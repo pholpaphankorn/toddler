@@ -9,7 +9,8 @@ const now = Date.now();
 const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>
   new Date(a[0], a[1] - 1, a[2], a[3], a[4]).getTime();
-import { codex, codexUsage } from "../src/providers/codex.ts";
+import { codexAdapter, codexUsage } from "../src/providers/codex.ts";
+const codex = codexAdapter(async () => "fake-auth");
 test("Codex identifies windows and per-model weekly buckets", () => {
   const weekly = { windowDurationMins: 10080, usedPercent: 25, resetsAt: null };
   const reading = codexUsage(
@@ -94,4 +95,27 @@ test("skill load line and model matching", () => {
   );
   assert.equal(codex.skillLoadLine([], index), "");
   assert.equal(codex.modelMatches("GPT-X", "gpt-x"), true);
+});
+
+test("Codex's agent gets its login through the setup stdin, clears the Claude token, and names its stop signal", async () => {
+  let seen: any;
+  const sandcastle = {
+    codex: (model: string, options: object) => {
+      seen = { model, ...options };
+      return { buildPrintCommand: () => ({ command: "native-cli" }) };
+    },
+  };
+  const built = await codex.buildAgent({
+    sandcastle: sandcastle as never,
+    model: "m",
+    effort: "low",
+  });
+  assert.equal(seen.model, "m");
+  assert.equal(seen.effort, "low");
+  assert.equal(built.setupStdin, "fake-auth");
+  assert.match(built.setupCommand, /\.codex\/auth\.json/);
+  const run = built.agent.buildPrintCommand({} as never).command;
+  assert.match(run, /unset [^;]*CLAUDE_CODE_OAUTH_TOKEN/);
+  assert.ok(!run.includes("CLAUDE_CODE_TMPDIR"));
+  assert.equal(codex.stopSignal, "SIGINT");
 });

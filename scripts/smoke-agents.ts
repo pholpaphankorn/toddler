@@ -4,19 +4,15 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createSandbox,
-  codex,
-  claudeCode,
-  type Sandbox,
-} from "@ai-hero/sandcastle";
+import * as sandcastle from "@ai-hero/sandcastle";
+import type { Sandbox } from "@ai-hero/sandcastle";
+const { createSandbox } = sandcastle;
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { command } from "../src/process.ts";
 import { Quotas } from "../src/quota.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import { Scheduler } from "../src/scheduler.ts";
 import { skillLinks } from "../src/skills.ts";
-import { privateHomeAgent } from "../src/agents.ts";
 import {
   defaults,
   loadConfig,
@@ -77,30 +73,24 @@ try {
     `umask 077; ${skillLinks(["canary"], index)}`,
   );
   if (links.exitCode) throw new Error("Private skill setup failed");
-  if (providers.includes("codex")) {
-    const setup = await sandbox.exec(
-      'umask 077; mkdir -p "$HOME/.codex"; cat > "$HOME/.codex/auth.json"',
-      { stdin: await providerAdapters.codex.login() },
-    );
-    if (setup.exitCode) throw new Error("Private Codex auth setup failed");
-  }
   for (const provider of providers) {
     for (const role of ["implementation", "review"] as const) {
       const model = config.roles[role].models[provider];
-      const base =
-        provider === "codex"
-          ? codex(model, { captureSessions: false })
-          : claudeCode(model, {
-              captureSessions: false,
-              env: {
-                CLAUDE_CODE_OAUTH_TOKEN: await providerAdapters.claude.login(),
-                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-              },
-            });
+      const built = await providerAdapters[provider].buildAgent({
+        sandcastle,
+        model,
+        effort: config.roles[role].efforts[provider],
+      });
+      if (built.setupCommand) {
+        const setup = await sandbox!.exec(`umask 077; ${built.setupCommand}`, {
+          stdin: built.setupStdin,
+        });
+        if (setup.exitCode) throw new Error(`${provider} login setup failed`);
+      }
       const reservation = scheduler.reserve(provider, model);
       await scheduler.run(reservation, async (signal) => {
         const result = await sandbox!.run({
-          agent: privateHomeAgent(base, provider),
+          agent: built.agent,
           maxIterations: 1,
           signal,
           name: `${provider}-${role}-smoke`,

@@ -3,7 +3,7 @@ title: Stage builds each agent through its provider's adapter
 labels: []
 blocked_by: [133]
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 
