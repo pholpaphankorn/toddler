@@ -1,9 +1,7 @@
 import { modelsForProvider } from "./config.ts";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { providers, type Defaults, type Provider } from "./config.ts";
-import { adapter, codexRpc, command } from "./process.ts";
+import { adapter } from "./process.ts";
+import { providerAdapters } from "./providers/index.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -18,32 +16,6 @@ export interface Reading {
   weeklyByModel: Record<string, Window>;
   // The provider's own yes/no on ordinary usage; null when it gives none.
   allowed: boolean | null;
-}
-interface CodexWindow {
-  usedPercent: number;
-  resetsAt: number | null;
-  windowDurationMins?: number;
-}
-interface CodexBucket {
-  limitId?: string;
-  normalModelSlug?: string | null;
-  primary?: CodexWindow | null;
-  secondary?: CodexWindow | null;
-}
-export interface CodexRateLimits {
-  ordinaryUsageAllowed?: boolean | null;
-  rateLimits?: CodexBucket;
-  rateLimitsByLimitId?: Record<string, CodexBucket>;
-}
-interface ClaudeLimit {
-  kind: string;
-  percent?: number | null;
-  utilization?: number | null;
-  resets_at?: string | null;
-  scope?: { model?: { display_name?: string }; surface?: unknown } | null;
-}
-export interface ClaudeUsage {
-  limits?: ClaudeLimit[] | null;
 }
 export type ReadUsage = (
   provider: Provider,
@@ -134,8 +106,8 @@ export function thresholdCondition(stopAt: Defaults["stopAt"]): StopCondition {
 }
 
 export function allowedCondition(): StopCondition {
-  return ({ provider, reading }) =>
-    provider === "codex" && reading.allowed === false
+  return ({ reading }) =>
+    reading.allowed === false
       ? [{ reason: "provider reports ordinary usage not allowed" }]
       : [];
 }
@@ -186,18 +158,6 @@ export function validateUsage(value: Reading, now = Date.now()): Reading {
     ),
   };
 }
-export function modelMatches(
-  provider: Provider,
-  label: string,
-  model: string,
-): boolean {
-  return provider === "codex"
-    ? label.toLowerCase() === model.toLowerCase()
-    : !!label.trim() &&
-        model
-          .toLowerCase()
-          .includes(label.trim().split(/\s+/)[0].toLowerCase());
-}
 export function weeklyLeft(
   reading: Reading,
   model: string,
@@ -206,126 +166,11 @@ export function weeklyLeft(
   return Math.min(
     reading.weekly?.remainingPercent ?? 100,
     ...Object.entries(reading.weeklyByModel)
-      .filter(([label]) => modelMatches(provider, label, model))
+      .filter(([label]) =>
+        providerAdapters[provider].modelMatches(label, model),
+      )
       .map(([, window]) => window.remainingPercent),
   );
-}
-export function codexUsage(result: CodexRateLimits, now = Date.now()): Reading {
-  const bucket =
-    result.rateLimitsByLimitId?.codex ??
-    (result.rateLimits?.limitId === "codex" ? result.rateLimits : undefined);
-  if (!bucket) throw new Error("Codex quota bucket 'codex' was not returned");
-  const find = (b: CodexBucket, duration: number): Window | null => {
-    const entry = [b.primary, b.secondary].find(
-      (w) =>
-        w &&
-        typeof w.windowDurationMins === "number" &&
-        Math.abs(w.windowDurationMins - duration) <= duration * 0.05,
-    );
-    if (entry && !Number.isFinite(entry.usedPercent))
-      throw new Error("Invalid Codex usage percentage");
-    return entry
-      ? { remainingPercent: 100 - entry.usedPercent, resetsAt: entry.resetsAt }
-      : null;
-  };
-  const weeklyByModel: Record<string, Window> = {};
-  for (const [id, b] of Object.entries(result.rateLimitsByLimitId ?? {})) {
-    const weekly = find(b, 10080);
-    if (id !== "codex" && b.normalModelSlug && weekly)
-      weeklyByModel[b.normalModelSlug] = weekly;
-  }
-  return validateUsage(
-    {
-      observedAt: now,
-      allowed:
-        typeof result.ordinaryUsageAllowed === "boolean"
-          ? result.ordinaryUsageAllowed
-          : null,
-      fiveHour: find(bucket, 300),
-      weekly: find(bucket, 10080),
-      weeklyByModel,
-    },
-    now,
-  );
-}
-export function claudeUsage(result: ClaudeUsage, now = Date.now()): Reading {
-  if (!Array.isArray(result.limits))
-    throw new Error("Claude did not return limits");
-  let fiveHour: Window | null = null,
-    weekly: Window | null = null;
-  const weeklyByModel: Record<string, Window> = {};
-  for (const row of result.limits) {
-    if (row.scope?.surface) continue;
-    if (
-      row.kind !== "session" &&
-      row.kind !== "weekly_all" &&
-      !(row.kind === "weekly_scoped" && row.scope?.model?.display_name)
-    )
-      continue;
-    const percent = row.percent ?? row.utilization;
-    if (percent == null) continue;
-    if (!Number.isFinite(percent))
-      throw new Error("Invalid Claude usage percentage");
-    const window = {
-      remainingPercent: 100 - percent,
-      resetsAt: row.resets_at == null ? null : Date.parse(row.resets_at) / 1000,
-    };
-    if (row.kind === "session") fiveHour = window;
-    else if (row.kind === "weekly_all") weekly = window;
-    else if (row.kind === "weekly_scoped" && row.scope?.model?.display_name)
-      weeklyByModel[row.scope.model.display_name] = window;
-  }
-  if (!weekly) throw new Error("Claude did not return weekly usage");
-  return validateUsage(
-    { observedAt: now, allowed: null, fiveHour, weekly, weeklyByModel },
-    now,
-  );
-}
-export async function claudeToken(): Promise<string> {
-  const native = await nativeClaudeToken();
-  if (native) return native;
-  throw new Error("Claude subscription login unavailable; run toddler setup");
-}
-async function nativeClaudeToken(): Promise<string | undefined> {
-  try {
-    const raw = await command(
-      "/usr/bin/security",
-      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-      { timeout: 5_000 },
-    );
-    const token = JSON.parse(raw).claudeAiOauth?.accessToken;
-    if (token) return token;
-  } catch {}
-  try {
-    const root = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
-    const token = JSON.parse(
-      await readFile(join(root, ".credentials.json"), "utf8"),
-    ).claudeAiOauth?.accessToken;
-    if (token) return token;
-  } catch {}
-  return undefined;
-}
-async function claudeUsageToken(): Promise<string> {
-  if (process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
-    const token = (
-      await adapter(process.env.CLAUDE_USAGE_TOKEN_COMMAND, 10_000)
-    ).trim();
-    if (/^sk-ant-[A-Za-z0-9_-]+$/.test(token)) return token;
-    throw new Error("CLAUDE_USAGE_TOKEN_COMMAND did not return an OAuth token");
-  }
-  return claudeToken();
-}
-export async function codexAuth(): Promise<string> {
-  const root = process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  const auth = JSON.parse(await readFile(join(root, "auth.json"), "utf8"));
-  if (!auth.tokens?.access_token || auth.auth_mode === "apikey") {
-    throw new Error("Codex needs a file-backed ChatGPT login; run codex login");
-  }
-  return JSON.stringify({
-    auth_mode: "chatgpt",
-    tokens: auth.tokens,
-    last_refresh: auth.last_refresh,
-  });
 }
 // One network read per provider per quotaReadGapMs: every stage start, fill and poll refreshes, and the Claude endpoint answers 429 when hit that often.
 export function throttled(read: ReadUsage, now = Date.now): ReadUsage {
@@ -348,28 +193,7 @@ async function fetchUsage(
     return validateUsage(
       JSON.parse(await adapter(override, config.quotaTimeoutMs)),
     );
-  if (provider === "codex")
-    return codexUsage(
-      await codexRpc<CodexRateLimits>(
-        "account/rateLimits/read",
-        {},
-        config.quotaTimeoutMs,
-      ),
-    );
-  const token = await claudeUsageToken();
-  // Undocumented Claude /usage endpoint: stop this provider if it changes.
-  const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "anthropic-beta": "oauth-2025-04-20",
-    },
-    signal: AbortSignal.timeout(config.quotaTimeoutMs),
-  });
-  if (!response.ok)
-    throw new Error(
-      `Claude usage query returned HTTP ${response.status}; run claude auth login for user:profile scope, or configure CLAUDE_USAGE_COMMAND`,
-    );
-  return claudeUsage((await response.json()) as ClaudeUsage);
+  return validateUsage(await providerAdapters[provider].readUsage(config));
 }
 export class Quotas {
   config: Defaults;

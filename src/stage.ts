@@ -1,3 +1,4 @@
+import { providerAdapters } from "./providers/index.ts";
 import { join } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { AgentProvider, CreateSandboxOptions } from "@ai-hero/sandcastle";
@@ -8,7 +9,7 @@ import {
   stripSignalListeners,
   sweepSandbox,
 } from "./agents.ts";
-import { limitSignal, type LimitSignal } from "./limits.ts";
+import type { LimitSignal } from "./providers/shared.ts";
 import { logTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
@@ -224,7 +225,10 @@ export class Stage implements StageRunner {
             onAgentStreamEvent: (event) => {
               const found =
                 event.type === "raw"
-                  ? limitSignal(provider, event.line, this.clock.now())
+                  ? providerAdapters[provider].limitSignal(
+                      event.line,
+                      this.clock.now(),
+                    )
                   : undefined;
               if (
                 found &&

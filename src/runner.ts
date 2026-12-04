@@ -1,3 +1,4 @@
+import { providerAdapters } from "./providers/index.ts";
 import { readFile } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,6 @@ import { fence } from "./logtail.ts";
 import { command, type Command } from "./process.ts";
 import type { Quotas } from "./quota.ts";
 import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
-import { skillLoadLine } from "./skills.ts";
 import { connect, type Tracker, type Forge } from "./forge.ts";
 import { AttentionError, Landing } from "./landing.ts";
 import {
@@ -279,7 +279,7 @@ export class Runner {
   }
   skillInstructions(provider: Provider, role: Role, job: Job): string {
     const names = this.config.roles[role].skills;
-    let line = skillLoadLine(provider, names);
+    let line = providerAdapters[provider].skillLoadLine(names);
     if (role === "review" && names.includes("code-review")) {
       line += `For code-review: the fixed point is \`${job.reviewedSha ?? job.baseSha}\`; the spec is the issue text in this prompt. Do not look up an issue tracker.\n`;
     }

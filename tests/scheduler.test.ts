@@ -260,7 +260,19 @@ test("a stop lifts on a reading above threshold", async () => {
   assert.equal(quotas.available("codex"), true);
 });
 
-test("allowed: false stops Codex only; true and null lift it; a poll finding false aborts Codex signals", async () => {
+test("ordinary usage refusal stops any provider", async () => {
+  const { quotas } = await scheduler(
+    {},
+    { claude: [reading({ allowed: false })] },
+  );
+  assert.equal(quotas.available("claude"), false);
+  assert.equal(
+    quotas.disabled.get("claude"),
+    "provider reports ordinary usage not allowed",
+  );
+});
+
+test("allowed: false stops Codex; true and null lift it; a poll finding false aborts Codex signals", async () => {
   const { scheduler: s, quotas } = await scheduler(
     {},
     {
@@ -270,7 +282,7 @@ test("allowed: false stops Codex only; true and null lift it; a poll finding fal
         reading({ allowed: false }),
         reading({ allowed: null }),
       ],
-      claude: [reading({ allowed: false })],
+      claude: [reading()],
     },
   );
   assert.equal(quotas.available("codex"), false);
