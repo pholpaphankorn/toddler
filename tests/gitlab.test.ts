@@ -259,7 +259,7 @@ test("publishing GitLab merge requests uses the tracker reference in the generat
       tracker: issues === "forge" ? forge.tracker : new FilesTracker(".", git),
     });
     assert.equal(
-      await runner.landing.land({
+      await runner.land({
         number: 3,
         title: "Example",
         labels: [],
@@ -320,7 +320,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
     console.error = () => {};
     try {
       assert.equal(
-        await runner.landing.land({
+        await runner.land({
           number: 3,
           title: "Example",
           labels: [],

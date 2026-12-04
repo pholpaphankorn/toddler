@@ -1,0 +1,749 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { rmSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defaults, type Config } from "../src/config.ts";
+import {
+  GitHubForge,
+  NoneForge,
+  type Forge,
+  type Polled,
+} from "../src/forge.ts";
+import { AttentionError, JobStore, type Job } from "../src/jobs.ts";
+import { Landing } from "../src/landing.ts";
+import { command } from "../src/process.ts";
+import { HostError, type Verified } from "../src/stage.ts";
+import { CloseRefused, FilesTracker, type Tracker } from "../src/tracker.ts";
+import {
+  hostMerge,
+  issueFile,
+  landingRepo,
+  withIssue,
+  type LandingRepo,
+} from "./landing-repo.ts";
+
+// Landing prints its progress lines.
+console.log = () => {};
+
+const config: Config = {
+  ...defaults,
+  autoMerge: true,
+  repository: "example/repo",
+  verify: "make check",
+  install: "",
+  format: "",
+  forge: "none",
+  issues: "files",
+};
+const issue = (number: number) => ({
+  number,
+  labels: [],
+  title: `Issue ${number}`,
+  body: "Fix the behavior",
+});
+const PR = "https://github.com/example/repo/pull/1";
+
+// Landing on real git with a fake tracker and verify and an in-memory store; the forge is the real NoneForge
+// unless a test brings its own.
+function build(
+  repo: LandingRepo,
+  options: {
+    config?: Partial<Config>;
+    forge?: Forge;
+    tracker?: Tracker;
+    verify?: (sha: string) => Verified;
+    job?: Partial<Job>;
+    wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  } = {},
+) {
+  const cfg = { ...config, ...options.config };
+  const job: Job = {
+    number: 1,
+    branch: "toddler/local-1",
+    baseBranch: "main",
+    baseSha: "",
+    status: "approved",
+    reviewRounds: 0,
+    mergeFixRounds: 0,
+    implementer: "codex",
+    reviewer: "claude",
+    reviewedSha: repo.reviewed,
+    report: {
+      verdict: "approved",
+      findings: [],
+      summary: "Corrected the handling",
+      validation: "Checks passed",
+    },
+    ...options.job,
+  };
+  const store = new JobStore(
+    { repository: cfg.repository, jobs: { 1: job } },
+    () => {},
+  );
+  const verified: string[] = [];
+  const tracker: Tracker =
+    options.tracker ??
+    ({
+      requestReference: (item: { number: number }) => ({
+        ref: `local issue ${item.number}`,
+        closes: "",
+      }),
+      close: async () => undefined,
+    } as unknown as Tracker);
+  const abort = new AbortController();
+  const waits: number[] = [];
+  const landing = new Landing({
+    store,
+    config: cfg,
+    clock: {
+      now: () => Date.now(),
+      wait: options.wait
+        ? (ms, signal) => {
+            waits.push(ms);
+            return options.wait!(ms, signal);
+          }
+        : async (ms) => {
+            waits.push(ms);
+          },
+    },
+    forge: options.forge ?? new NoneForge(repo.root),
+    tracker,
+    // Host git: a failure is a host fault, except merge-base's "not an ancestor".
+    git: async (args, cwd = repo.root) => {
+      try {
+        return await command("git", args, { cwd });
+      } catch (error) {
+        if (
+          (error as { code?: unknown }).code === 1 &&
+          args[0] === "merge-base"
+        )
+          throw error;
+        throw new HostError((error as Error).message);
+      }
+    },
+    gitCommand: command,
+    verify: async (_job, sha) => {
+      verified.push(sha);
+      return options.verify?.(sha) ?? { passed: true };
+    },
+  });
+  return {
+    landing,
+    store,
+    job,
+    verified,
+    abort,
+    waits,
+    land: () => landing.land(issue(1), abort.signal),
+  };
+}
+
+// A forge whose polls are scripted in order; deliver records the SHA and opens a waiting request.
+function scripted(
+  repo: LandingRepo,
+  polls: Polled["state"][],
+  hook?: (state: Polled["state"]) => void,
+) {
+  const delivered: string[] = [];
+  const polledShas: string[] = [];
+  const forge: Forge = {
+    request: { name: "pull request" },
+    hasRequest: async () => false,
+    base: async (branch = "main") => {
+      repo.git("fetch", "-q", "origin", branch);
+      return { branch, ref: `origin/${branch}` };
+    },
+    poll: async ({ sha }) => {
+      polledShas.push(sha);
+      const state = polls.shift();
+      if (!state) throw new Error("poll script ran out");
+      hook?.(state);
+      return { state } as Polled;
+    },
+    deliver: async (input) => {
+      delivered.push(input.sha);
+      return { state: "waiting", url: PR };
+    },
+    doctorChecks: () => [],
+  };
+  return { forge, delivered, polledShas };
+}
+
+const attention =
+  (reason: AttentionError["reason"], detail?: RegExp) => (error: unknown) =>
+    error instanceof AttentionError &&
+    error.reason === reason &&
+    (!detail || detail.test(error.message));
+
+async function withRepo(run: (repo: LandingRepo) => Promise<void>) {
+  const repo = landingRepo();
+  try {
+    await run(repo);
+  } finally {
+    rmSync(repo.top, { recursive: true, force: true });
+  }
+}
+
+test("NoneForge: a clean compare-and-swap lands and fast-forwards a clean checked-out base; poll follows the base", async () => {
+  for (const checkedOut of [true, false]) {
+    await withRepo(async (repo) => {
+      if (!checkedOut) repo.git("checkout", "-qb", "another");
+      const h = build(repo);
+      const forge = new NoneForge(repo.root);
+      const poll = () =>
+        forge.poll({
+          branch: "toddler/local-1",
+          sha: repo.reviewed,
+          base: "main",
+        });
+      assert.deepEqual(await poll(), { state: "none" });
+      assert.equal(await h.land(), "landed");
+      assert.equal(h.job.status, "landed");
+      assert.deepEqual([...h.store.landedThisRun], [1]);
+      assert.equal(repo.git("rev-parse", "main"), repo.reviewed);
+      assert.deepEqual(h.verified, [], "nothing to merge, nothing to verify");
+      assert.deepEqual(await poll(), { state: "landed" });
+      if (checkedOut) {
+        assert.equal(repo.git("rev-parse", "HEAD"), repo.reviewed);
+        assert.equal(repo.git("status", "--porcelain"), "");
+      } else assert.equal(repo.git("branch", "--show-current"), "another");
+    });
+  }
+});
+
+test("NoneForge: a base moved during verify is moved, then landing merges again and lands", async () => {
+  await withRepo(async (repo) => {
+    const first = repo.commit("main", "first");
+    let second = "";
+    const h = build(repo, {
+      verify: () => {
+        // The race: other work lands between the host merge and deliver.
+        if (!second) second = repo.commit("main", "second");
+        return { passed: true };
+      },
+    });
+    assert.equal(await h.land(), "landed");
+    assert.equal(h.job.status, "landed");
+    const head = repo.git("rev-parse", "main");
+    assert.deepEqual(h.verified, [repo.git("rev-parse", "main^1"), head]);
+    assert.equal(
+      repo.git("rev-parse", "main^1^1", "main^1^2", "main^2"),
+      [repo.reviewed, first, second].join("\n"),
+    );
+    assert.equal(
+      repo.git("log", "-1", "--format=%s", "main"),
+      "Merge main into toddler/local-1",
+    );
+    assert.equal(repo.git("rev-parse", "HEAD"), head);
+    assert.equal(repo.git("status", "--porcelain"), "");
+    assert.equal(repo.git("worktree", "list").split("\n").length, 1);
+  });
+});
+
+test("NoneForge: a dirty checked-out base is refused and the checkout is untouched", async () => {
+  await withRepo(async (repo) => {
+    writeFileSync(join(repo.root, "base"), "dirty");
+    const before = repo.git("rev-parse", "main");
+    const h = build(repo);
+    await assert.rejects(h.land(), attention("refused", /uncommitted changes/));
+    assert.equal(h.job.status, "approved");
+    assert.equal(repo.git("rev-parse", "main"), before);
+    assert.equal(readFileSync(join(repo.root, "base"), "utf8"), "dirty");
+  });
+});
+
+test("close commit: added once on reviewedSha, then a chain of two host merges lands", async () => {
+  await withRepo(async (repo) => {
+    const reviewed = withIssue(repo, "open");
+    const merges: string[] = [];
+    const h = build(repo, {
+      tracker: new FilesTracker(repo.root, command),
+      job: { reviewedSha: reviewed },
+      verify: () => {
+        // The base moves again during the first verify, so two host merges stack on the close commit.
+        if (!merges.length) merges.push(repo.commit("main", "m0"));
+        return { passed: true };
+      },
+    });
+    repo.commit("main", "first");
+    assert.equal(await h.land(), "landed");
+    assert.equal(h.verified.length, 2);
+    const close = repo.git("rev-parse", "main^1^1");
+    assert.equal(repo.git("rev-parse", `${close}^`), reviewed);
+    assert.equal(
+      repo.git("log", "-1", "--format=%s %ae %P", close),
+      `Close local issue 1 t@example.com ${reviewed}`,
+    );
+    assert.equal(
+      repo.git("show", `main:${issueFile}`),
+      "---\ntitle: Thing\nstatus: closed\nblocked_by: []\n---\nBody status: open",
+    );
+    assert.equal(
+      repo
+        .git("log", "--format=%s", "main")
+        .split("\n")
+        .filter((s) => s.startsWith("Close")).length,
+      1,
+    );
+    assert.equal(repo.git("worktree", "list").split("\n").length, 1);
+  });
+});
+
+test("the Tracker's close SHA is the one merged and delivered; a refused close needs attention", async () => {
+  await withRepo(async (repo) => {
+    repo.git("checkout", "-qb", "closing", repo.reviewed);
+    const closed = repo.commit("closing", "closed-marker");
+    repo.git("checkout", "-q", "main");
+    const asked: unknown[][] = [];
+    const h = build(repo, {
+      tracker: {
+        requestReference: () => ({ ref: "local issue 1", closes: "" }),
+        close: async (...args: unknown[]) => {
+          asked.push(args);
+          return closed;
+        },
+      } as unknown as Tracker,
+    });
+    assert.equal(await h.land(), "landed");
+    assert.deepEqual(asked.slice(0, 1), [[1, repo.reviewed]]);
+    assert.equal(repo.git("rev-parse", "main"), closed);
+  });
+  await withRepo(async (repo) => {
+    const before = repo.git("rev-parse", "main");
+    const h = build(repo, {
+      tracker: {
+        requestReference: () => ({ ref: "local issue 1", closes: "" }),
+        close: async () => {
+          throw new CloseRefused("not a regular file inside the repository");
+        },
+      } as unknown as Tracker,
+    });
+    await assert.rejects(h.land(), attention("refused", /not a regular file/));
+    assert.equal(repo.git("rev-parse", "main"), before);
+  });
+});
+
+test("a git failure while the Tracker closes is a host fault", async () => {
+  await withRepo(async (repo) => {
+    const h = build(repo, {
+      tracker: {
+        requestReference: () => ({ ref: "local issue 1", closes: "" }),
+        close: async () => {
+          throw new Error("fatal: worktree add failed");
+        },
+      } as unknown as Tracker,
+    });
+    await assert.rejects(
+      h.land(),
+      (error) =>
+        error instanceof HostError && /worktree add failed/.test(error.message),
+    );
+    assert.equal(h.job.attention, undefined);
+  });
+});
+
+test("chain proof: a foreign commit or a hand-edited merge refuses the publish", async () => {
+  for (const tamper of ["foreign commit", "hand-edited merge"] as const) {
+    await withRepo(async (repo) => {
+      const before = repo.commit("main", "first");
+      repo.git("checkout", "-qb", "evil", repo.reviewed);
+      if (tamper === "foreign commit") {
+        repo.commit("evil", "sneak");
+        repo.git(
+          "merge",
+          "-q",
+          "--no-ff",
+          "-m",
+          "Merge main into toddler/local-1",
+          "main",
+        );
+      } else {
+        repo.git("merge", "-q", "--no-ff", "--no-commit", "main");
+        writeFileSync(join(repo.root, "work"), "edited");
+        repo.git("commit", "-qam", "Merge main into toddler/local-1");
+      }
+      const evil = repo.git("rev-parse", "HEAD");
+      repo.git("checkout", "-q", "main");
+      const h = build(repo);
+      (h.landing as unknown as { merge: () => Promise<string> }).merge =
+        async () => evil;
+      await assert.rejects(
+        h.land(),
+        attention("refused", /neither the reviewed work/),
+      );
+      assert.equal(repo.git("rev-parse", "main"), before);
+    });
+  }
+});
+
+test("a refused delivery is needs attention and the job stays approved", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none"]);
+    forge.deliver = async () => ({
+      state: "refused",
+      reason: "Could not enable auto-merge on url: auto-merge is not allowed",
+    });
+    const h = build(repo, { forge });
+    await assert.rejects(
+      h.land(),
+      attention("refused", /auto-merge is not allowed/),
+    );
+    assert.equal(h.job.status, "approved");
+  });
+});
+
+test("fake forge: each forge needs-attention reason stops landing at once", async () => {
+  for (const [polled, reason, detail] of [
+    ["closed", "request-closed", `${PR} was closed`],
+    ["review-required", "review-required", `${PR} requires a human review`],
+    ["auto-merge-off", "auto-merge-off", `auto-merge was turned off on ${PR}`],
+  ] as const) {
+    await withRepo(async (repo) => {
+      const { forge, delivered } = scripted(repo, ["none", "waiting", polled]);
+      const h = build(repo, { forge });
+      await assert.rejects(
+        h.land(),
+        (error) =>
+          attention(reason)(error) && (error as Error).message === detail,
+      );
+      assert.equal(h.job.status, "landing");
+      assert.equal(delivered.length, 1);
+    });
+  }
+});
+
+test("fake forge: ci-failed is a merge fix from the pushed head with check names and tails", async () => {
+  await withRepo(async (repo) => {
+    const checks = [
+      {
+        name: "test",
+        link: "https://github.com/o/r/actions/runs/7/job/42",
+        tail: "not ok 1 - adds",
+      },
+      { name: "ci/external", link: "https://ci.example/9" },
+    ];
+    // A host merge was pushed in an earlier run; landing resumes from it.
+    const pushed = hostMerge(repo);
+    const script: Polled[] = [
+      { state: "waiting" },
+      { state: "ci-failed", checks },
+    ];
+    const { forge, polledShas } = scripted(repo, []);
+    forge.poll = async ({ sha }) => {
+      polledShas.push(sha);
+      return script.shift()!;
+    };
+    const h = build(repo, { forge, job: { deliveredSha: pushed } });
+    assert.equal(await h.land(), "merge-fix");
+    assert.deepEqual(polledShas, [pushed, pushed]);
+    assert.equal(h.job.status, "implementation");
+    assert.equal(h.job.mergeFixRounds, 1);
+    assert.deepEqual(h.job.mergeFix, {
+      trigger: "ci-failed",
+      checks,
+      from: pushed,
+    });
+  });
+});
+
+test("fake forge: landing polls every landingPollSeconds and an interrupt ends the wait at once", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "waiting", "waiting"]);
+    let waiting!: () => void;
+    const ready = new Promise<void>((resolve) => (waiting = resolve));
+    let given: AbortSignal | undefined;
+    const h = build(repo, {
+      forge,
+      config: { landingPollSeconds: 15 },
+      wait: (_ms, signal) => {
+        given = signal;
+        waiting();
+        return new Promise((resolve) =>
+          signal!.addEventListener("abort", () => resolve()),
+        );
+      },
+    });
+    const landing = h.land();
+    await ready;
+    h.abort.abort();
+    assert.equal(await landing, undefined);
+    assert.equal(given, h.abort.signal);
+    assert.deepEqual(h.waits, [15_000]);
+    assert.equal(h.job.status, "landing");
+    assert.equal(h.job.attention, undefined);
+  });
+});
+
+// behind (or a forge conflict) → host merge → verify → the merged SHA delivered; other work reaches the remote base meanwhile.
+async function behind(
+  outcome: "pass" | "verify fails" | "conflict",
+  output = "not ok 1 - merged result broke",
+) {
+  const repo = landingRepo();
+  try {
+    const { forge, delivered } = scripted(
+      repo,
+      // A forge conflict takes the same host merge path as behind.
+      ["none", outcome === "conflict" ? "conflict" : "behind", "landed"],
+      (state) => {
+        if (state === "behind" || state === "conflict")
+          repo.git("push", "-q", "origin", "other:main");
+      },
+    );
+    repo.git("checkout", "-qb", "other", "main");
+    const moved = repo.commit(
+      "other",
+      outcome === "conflict" ? "work" : "other",
+      "theirs",
+    );
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge" },
+      verify: () =>
+        outcome === "verify fails"
+          ? { passed: false, output }
+          : { passed: true },
+    });
+    const event = await h.land();
+    assert.equal(delivered[0], repo.reviewed);
+    assert.equal(repo.git("worktree", "list").split("\n").length, 1);
+    return { event, h, delivered, moved, repo };
+  } finally {
+    rmSync(repo.top, { recursive: true, force: true });
+  }
+}
+test("fake forge: behind means a host merge and verify with no agent, then the merged SHA is delivered", async () => {
+  const pass = await behind("pass");
+  const merged = pass.delivered[1];
+  assert.equal(pass.event, "landed");
+  assert.equal(pass.h.job.status, "landed");
+  assert.equal(pass.delivered.length, 2);
+  assert.deepEqual(pass.h.verified, [merged]);
+});
+test("fake forge: a conflicting host merge or a failing verify is a merge fix round, and nothing more is delivered", async () => {
+  const conflict = await behind("conflict");
+  assert.equal(conflict.event, "merge-fix");
+  assert.equal(conflict.delivered.length, 1);
+  assert.equal(conflict.h.job.status, "implementation");
+  assert.equal(conflict.h.job.attention, undefined);
+  assert.equal(conflict.h.job.mergeFixRounds, 1);
+  assert.deepEqual(conflict.h.job.mergeFix, {
+    trigger: "conflict",
+    base: conflict.moved,
+  });
+  const failed = await behind("verify fails");
+  assert.equal(failed.event, "merge-fix");
+  assert.equal(failed.delivered.length, 1);
+  assert.equal(failed.h.job.status, "implementation");
+  assert.deepEqual(failed.h.job.mergeFix, {
+    trigger: "verify",
+    base: failed.moved,
+    output: "not ok 1 - merged result broke",
+  });
+});
+
+test("a long verify failure keeps its last lines in the merge fix output", async () => {
+  const output =
+    Array.from(
+      { length: 60 },
+      (_, i) => `  ok ${i + 1} some test name here`,
+    ).join("\n") +
+    "\nnot ok 61 - the actual failure\nAssertionError: expected 1 to equal 2";
+  const { h } = await behind("verify fails", output);
+  const kept = h.job.mergeFix!.output!;
+  assert.ok(kept.length > 1000);
+  assert.match(kept, /some test name here\nnot ok 61/);
+  assert.ok(kept.endsWith("AssertionError: expected 1 to equal 2"));
+});
+
+test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and delivers nothing more", async () => {
+  await withRepo(async (repo) => {
+    const { forge, delivered } = scripted(repo, ["ci-failed"]);
+    const h = build(repo, {
+      forge,
+      config: { maxMergeFixRounds: 2 },
+      job: { mergeFixRounds: 2 },
+    });
+    await assert.rejects(h.land(), attention("merge-fix-cap"));
+    assert.equal(h.job.status, "approved");
+    assert.equal(h.job.mergeFixRounds, 2);
+    assert.deepEqual(delivered, []);
+  });
+});
+
+// Real git with a scripted GitHubForge.poll over raw `gh` JSON; deliver is recorded and moves the PR head,
+// and the first poll wait lets auto-merge land it.
+function githubLanding(
+  repo: LandingRepo,
+  head: string,
+  job: Partial<Job> = {},
+) {
+  let merged = false;
+  const github = new GitHubForge(
+    repo.root,
+    { ...config, forge: "github", issues: "forge" },
+    command,
+    async (_file, args = []) => {
+      assert.deepEqual(args.slice(0, 2), ["pr", "list"]);
+      return JSON.stringify(
+        merged
+          ? [{ url: "pr", state: "MERGED" }]
+          : [
+              {
+                url: "pr",
+                state: "OPEN",
+                headRefOid: head,
+                mergeable: "MERGEABLE",
+                mergeStateStatus: "BLOCKED",
+                reviewDecision: "APPROVED",
+                autoMergeRequest: { mergeMethod: "MERGE" },
+                statusCheckRollup: [],
+              },
+            ],
+      );
+    },
+  );
+  const delivered: string[] = [];
+  github.base = async (branch = "main") => {
+    repo.git("fetch", "-q", "origin", branch);
+    return { branch, ref: `origin/${branch}` };
+  };
+  github.deliver = async (input) => {
+    delivered.push(input.sha);
+    head = input.sha;
+    return { state: "waiting", url: "pr" };
+  };
+  const h = build(repo, {
+    forge: github,
+    config: { forge: "github", issues: "forge" },
+    job: { status: "landing", ...job },
+    wait: async () => {
+      merged = true;
+    },
+  });
+  return { ...h, delivered };
+}
+
+test("GitHub head: an older push of toddler's own is delivered over, never refused", async () => {
+  for (const scenario of ["after a merge fix round", "after a failed push"]) {
+    await withRepo(async (repo) => {
+      let job: Partial<Job>, expected: string;
+      if (scenario === "after a merge fix round") {
+        // The PR still shows the earlier push; the round's approved head builds on it.
+        const fixed = repo.commit("toddler/local-1", "fix");
+        repo.git("checkout", "-q", "main");
+        job = { reviewedSha: fixed, deliveredSha: repo.reviewed };
+        expected = fixed;
+      } else {
+        // deliveredSha was saved, then the push failed: the PR still shows the reviewed SHA.
+        expected = hostMerge(repo);
+        job = { deliveredSha: expected };
+      }
+      const h = githubLanding(repo, repo.reviewed, job);
+      assert.equal(await h.land(), "landed");
+      assert.equal(h.job.attention, undefined);
+      assert.deepEqual(h.delivered, [expected]);
+    });
+  }
+});
+
+test("GitHub head: an unrecorded proven host push is adopted without pushing again", async () => {
+  await withRepo(async (repo) => {
+    const merge = hostMerge(repo);
+    const h = githubLanding(repo, merge);
+    assert.equal(await h.land(), "landed");
+    assert.deepEqual(h.delivered, []);
+    assert.equal(h.job.deliveredSha, merge);
+  });
+});
+
+test("GitHub head: someone else's push is refused needs attention", async () => {
+  for (const scenario of ["on top of the reviewed work", "unknown here"]) {
+    await withRepo(async (repo) => {
+      let head = "f".repeat(40);
+      if (scenario === "on top of the reviewed work") {
+        repo.git("checkout", "-qb", "evil", repo.reviewed);
+        head = repo.commit("evil", "sneak");
+        repo.git("checkout", "-q", "main");
+      }
+      const h = githubLanding(repo, head);
+      await assert.rejects(h.land(), attention("refused"));
+      assert.deepEqual(h.delivered, []);
+      assert.equal(h.job.status, "landing");
+    });
+  }
+});
+
+test("files tracker: a merge fix round starts from the pushed close commit, so the next push fast-forwards and no second close commit is added", async () => {
+  await withRepo(async (repo) => {
+    const reviewed = withIssue(repo, "open");
+    repo.git("checkout", "-qb", "other", "main");
+    const moved = repo.commit("other", "work", "theirs");
+    repo.git("checkout", "-q", "main");
+    const { forge, delivered } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "files" },
+      tracker: new FilesTracker(repo.root, command),
+      job: { reviewedSha: reviewed },
+    });
+    assert.equal(await h.land(), "merge-fix");
+    assert.equal(delivered.length, 1);
+    const [close] = delivered;
+    assert.equal(
+      repo.git("log", "-1", "--format=%s %P", close),
+      `Close local issue 1 ${reviewed}`,
+    );
+    assert.deepEqual(h.job.mergeFix, {
+      trigger: "conflict",
+      base: moved,
+      from: close,
+    });
+    assert.equal(h.job.status, "implementation");
+    assert.equal(
+      repo
+        .git("log", "--format=%s", close)
+        .split("\n")
+        .filter((s) => s.startsWith("Close")).length,
+      1,
+    );
+  });
+});
+
+test("fake forge: a resumed job re-polls first; none delivers again, landed is done", async () => {
+  for (const first of ["none", "landed"] as const) {
+    await withRepo(async (repo) => {
+      const { forge, delivered, polledShas } = scripted(repo, [
+        first,
+        "landed",
+      ]);
+      const h = build(repo, { forge, job: { status: "landing", pr: PR } });
+      await h.land();
+      assert.equal(polledShas[0], repo.reviewed);
+      assert.deepEqual(delivered, first === "none" ? [repo.reviewed] : []);
+      assert.equal(h.job.status, "landed");
+    });
+  }
+});
+
+test("recheck: an approved request without auto-merge is re-polled and a hand merge lands it", async () => {
+  for (const polled of ["waiting", "landed"] as const) {
+    await withRepo(async (repo) => {
+      const { forge } = scripted(repo, [polled]);
+      const h = build(repo, {
+        forge,
+        config: { autoMerge: false },
+        job: { status: "approved", pr: PR },
+      });
+      await h.landing.recheck();
+      assert.equal(h.job.status, polled === "landed" ? "landed" : "approved");
+      assert.deepEqual(
+        [...h.store.landedThisRun],
+        polled === "landed" ? [1] : [],
+      );
+    });
+  }
+});
