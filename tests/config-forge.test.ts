@@ -20,8 +20,8 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
     assert.equal(load({ repository: "owner/name" }).forge, "github");
     assert.equal(load({ repository: "owner/name" }).issues, "forge");
     assert.equal(load({ forge: "none" }).issues, "files");
-    assert.equal(load({ repository: "owner/name" }).autoMerge, false);
-    assert.equal(load({ forge: "none", autoMerge: true }).autoMerge, true);
+    assert.equal(load({ repository: "owner/name" }).autoMerge, true);
+    assert.equal(load({ forge: "none", autoMerge: false }).autoMerge, false);
     assert.equal(load({ repository: "a/b" }).landingPollSeconds, 60);
     assert.equal(
       load({ repository: "a/b", landingPollSeconds: 10 }).landingPollSeconds,
@@ -154,7 +154,7 @@ test("init detects GitHub, GitLab, or no forge", () => {
       if (!github && scenario !== "gitlab")
         assert.match(
           result.stdout,
-          /"autoMerge": true.*fast-forward approved work/,
+          /fast-forwarded into the base branch; set "autoMerge": false/,
         );
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -22,7 +22,7 @@ export const defaults = {
   remote: "origin",
   forge: "github" as "github" | "gitlab" | "none",
   issues: "forge" as "forge" | "files",
-  autoMerge: false,
+  autoMerge: true,
   issueLabel: "toddler",
   parallelLabel: "parallel-safe",
   maxParallelIssues: 10,
@@ -45,7 +45,7 @@ export const defaults = {
     },
     review: {
       skills: ["code-review", "ponytail-review", "codebase-design"],
-      models: { codex: "gpt-6.1-sol", claude: "claude-opus-5-5" },
+      models: { codex: "gpt-6.2-sol", claude: "claude-opus-5-5" },
       efforts: { codex: "medium", claude: "medium" } as Efforts,
     },
   } satisfies Record<

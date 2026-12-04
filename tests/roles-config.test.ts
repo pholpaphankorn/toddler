@@ -23,7 +23,7 @@ test("role overrides merge by role, field and provider", () => {
     );
     assert.deepEqual(config.roles.review, {
       skills: defaults.roles.review.skills,
-      models: { codex: "gpt-6.1-sol", claude: "x" },
+      models: { codex: "gpt-6.2-sol", claude: "x" },
       efforts: defaults.roles.review.efforts,
     });
     assert.deepEqual(modelsForProvider(config, "claude"), [
