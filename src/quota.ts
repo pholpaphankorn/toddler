@@ -327,7 +327,19 @@ export async function codexAuth(): Promise<string> {
     last_refresh: auth.last_refresh,
   });
 }
-export async function readUsage(
+// One network read per provider per quotaReadGapMs: every stage start, fill and poll refreshes, and the Claude endpoint answers 429 when hit that often.
+export function throttled(read: ReadUsage, now = Date.now): ReadUsage {
+  const last = new Map<Provider, { at: number; reading: Promise<Reading> }>();
+  return (provider, config) => {
+    const hit = last.get(provider);
+    if (hit && now() - hit.at < config.quotaReadGapMs) return hit.reading;
+    const reading = read(provider, config);
+    last.set(provider, { at: now(), reading });
+    return reading;
+  };
+}
+export const readUsage = throttled(fetchUsage);
+async function fetchUsage(
   provider: Provider,
   config: Defaults,
 ): Promise<Reading> {

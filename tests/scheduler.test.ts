@@ -4,6 +4,7 @@ import { defaults, type Provider } from "../src/config.ts";
 import {
   Quotas,
   StopConditionError,
+  throttled,
   type ReadUsage,
   type Reading,
 } from "../src/quota.ts";
@@ -587,4 +588,22 @@ test("an ambiguous failure is a quota stop only when a fresh reading stops the p
   assert.equal(quotas.available("codex"), false);
   await s.refresh();
   assert.equal(quotas.available("claude"), true);
+});
+
+test("the usage reader hits each provider at most once per quotaReadGapMs", async () => {
+  let now = 0;
+  const calls: Provider[] = [];
+  const read = throttled(
+    async (provider) => {
+      calls.push(provider);
+      return { observedAt: now, allowed: true } as unknown as Reading;
+    },
+    () => now,
+  );
+  await read("claude", defaults);
+  await read("claude", defaults);
+  await read("codex", defaults);
+  now = defaults.quotaReadGapMs;
+  await read("claude", defaults);
+  assert.deepEqual(calls, ["claude", "codex", "claude"]);
 });
