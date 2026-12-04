@@ -57,6 +57,9 @@ _Avoid_: issue source, backend
 **Forge**: where a project's code is pushed and its pull or merge requests are opened: GitHub, GitLab, or none. Chosen apart from the tracker, so local issues can still open GitHub pull requests.
 _Avoid_: remote, host, tracker
 
+**Request**: a pull request (GitHub) or merge request (GitLab) that the forge opens for one issue's branch. A forge of none opens none.
+_Avoid_: PR, MR
+
 **Landing**: getting an approved issue's work into the base branch, through a pull or merge request or a local fast-forward, including the fixes needed along the way when it cannot merge.
 _Avoid_: shipping, publishing
 

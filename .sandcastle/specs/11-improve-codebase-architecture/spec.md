@@ -24,9 +24,9 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 |---|-----------|----------|----------------|-------|
 | 1 | One Stage module | Strong | (grilled 2026-12-04) → [125](issues/125-remove-provider-role-queue.md), [126](issues/126-check-concurrent-codex-logins.md), [127](issues/127-stage-module.md) | built (126 open, by hand) |
 | 2 | Provider seam: one adapter per provider | Strong | (grilled 2026-12-04) → [133](issues/133-provider-adapters.md), [134](issues/134-stage-agents-through-adapter.md) | open |
-| 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | [129](issues/129-grill-forge-and-tracker-seams.md) | open |
+| 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | (grilled 2026-12-04) → [135](issues/135-callers-ask-the-forge.md), [136](issues/136-tracker-module.md) | open |
 | 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | [130](issues/130-grill-shared-fill-pass.md) | open |
-| 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, after 129 |
+| 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, grill after 136 lands |
 | 6 | `Runner.run` returns the run's outcome; the CLI prints it | Speculative | [132](issues/132-grill-run-outcome.md) | open |
 
 ## User Stories
@@ -66,11 +66,22 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 - **Where it lives:** one module per adapter plus one for the interface and registry, in a providers folder. The limits module and the skill load line are absorbed into the adapters, and `LimitSignal` moves to the interface. `codexRpc` moves into the Codex adapter. The quota module keeps only the engine, `Reading`/`Window` and `validateUsage`. The agents module keeps the shared sandbox mechanics: `stopAgent` takes the signal from the adapter, and `privateHomeAgent` takes the variables to clear and the environment prefix from the adapter.
 - **Done means** no `provider === "codex"` or `"claude"` comparison outside the providers folder.
 
-### 3–6 (open)
+### 3. Forge and Tracker seams (settled 2026-12-04, grill session)
+
+- **The Forge says whether it opens requests** with one optional field, `request?: { name: "pull request" | "merge request" }`, which NoneForge leaves undefined. `Runner.finished`, the end-of-run "Waiting on you" line, `Landing.recheck` and the deliveredSha persist test `forge.request` in place of `forge === "none"`. `Landing.request()` takes the name from it in place of `forge === "gitlab"`. `autoMerge` stays in config.
+- **"Does this branch have a request?"** becomes `hasRequest(branch): Promise<boolean>`: true for an open, merged or closed request, false on NoneForge. `candidates()` calls it in place of `poll({ sha: "", base: "" })` and its `forge !== "none"` guard, so an issue whose request was closed by hand is still skipped. `findRequest` stays private with its own rule (ignore closed, so `deliver` opens a fresh one). `poll` is only about a delivered SHA.
+- **NoneForge stays a Forge**: it finds the base, fast-forwards and checks ancestry. It just has no `request`.
+- **The CLI asks the Forge too:** the Forge owns `signIn()` (`gh`/`glab`, a no-op on NoneForge) and its push-remote check (wrapping `validatePushRemote` with its own wording, a no-op on NoneForge). `offline()` and `main.ts`'s forge branches go.
+- **The Tracker module** holds `Tracker`, `Spec`, `FilesTracker`, `localIssue` and `closeIssueFile`. The GitHub and GitLab trackers stay inside their forge, which builds them, because they share its `gh`/API client. `connect()` is still the one place that picks forge and tracker from config.
+- **The Tracker owns closing:** `close(number, reviewedSha): Promise<string | undefined>` returns the SHA to deliver. FilesTracker gets `git` through its constructor and builds the close commit in a temporary worktree, and a bad path is still an `AttentionError("refused")`. The GitHub and GitLab trackers return `undefined`, because the request's `Closes #n` line closes the issue on merge. Landing's `close()` goes.
+- **The Tracker names the branch:** `branch(number)` gives `toddler/local-N` or `toddler/issue-N`, unchanged, so resumed jobs are unaffected. `Runner.local()` goes.
+- **The planning kit keeps reading config**: its template text is static and written at `toddler setup`.
+- **Done means** no `config.forge` or `config.issues` comparison outside `config.ts`, `kit.ts`, `connect()` and the forge and tracker modules.
+
+### 4–6 (open)
 
 Nothing is settled yet. Each grilling issue writes its decisions here under its own heading, with the date, before it breaks them into issues. Starting points from the review (proposals, not decisions):
 
-- **Forge and Tracker (129):** the Forge answers what callers now work out from config: whether it opens requests, whether a branch has a request, and what a request is called. The Tracker moves to its own module and owns closing, including the files tracker's close commit.
 - **Fill pass (130):** one fill-pass decision returns what to start and why. Runner acts on it and plan prints it, behind a provider-availability module whose maps are private.
 - **Landing (131):** Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
 - **Run outcome (132):** `Runner.run` returns `{ landed, waiting, needsAttention, slept }`, and the CLI prints it and sets the exit code.
@@ -92,7 +103,14 @@ ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.m
 - The Codex-specific asserts in Stage's "uses the requested model" test move to the adapter tests. Stage's tests use a fake adapter and check that Stage passes model and effort to it and that a line the adapter's limit reader recognises comes back on the `StageFailure`.
 - The quota validation test and the agent-stop tests stay (the latter pass the signal). New: `allowed: false` stops whichever provider gave the reading.
 
-### 3–6
+### 3. Forge and Tracker seams
+
+- The files tracker tests in `forge.test.ts` (reading a spec, open issues and `blocked_by`, frontmatter parsing) move to `tracker.test.ts`.
+- The close-commit tests in `workflow.test.ts` (already closed, frontmatter rewrites, a bad path refused) become `FilesTracker.close` tests on real git, with no Runner. Landing's workflow tests keep only that the SHA `close` returns is what gets merged and delivered.
+- New: `hasRequest` counts a closed request (GitHub and GitLab). NoneForge has no `request` and `hasRequest` is false. `request.name` is "pull request" on GitHub and "merge request" on GitLab.
+- The workflow fixture decides once, when it builds its fakes: the fake forge gets `request` (undefined for "none") and `hasRequest` from its delivered set, and the fake tracker gets `branch` and `close`. Runner and Landing never see `config.forge` or `config.issues`.
+
+### 4–6
 
 - Each grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule for all of them: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
 

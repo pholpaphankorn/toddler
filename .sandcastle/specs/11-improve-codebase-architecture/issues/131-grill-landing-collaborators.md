@@ -13,7 +13,7 @@ status: open
 
 For a person with an agent (`/grilling`), not toddler. Settle what **Landing** is built with so that it no longer takes the whole Runner and the two stop importing each other.
 
-Today Runner does `new Landing(this)`, and Landing uses about fifteen Runner members: state, persist, attend, git, the forge, the tracker, config, the clock, stopping, interrupted, `landedThisRun` and `stages`. Every landing test builds the full runner fixture. An issue's status changes are split across `Runner.work`, Landing and `Runner.attend`. The verify copy already went with [127](127-stage-module.md), and the Forge and Tracker changes come from [129](129-grill-forge-and-tracker-seams.md), so grill this after 129.
+Today Runner does `new Landing(this)`, and Landing uses about fifteen Runner members: state, persist, attend, git, the forge, the tracker, config, the clock, stopping, interrupted, `landedThisRun` and `stages`. Every landing test builds the full runner fixture. An issue's status changes are split across `Runner.work`, Landing and `Runner.attend`. The verify copy already went with [127](127-stage-module.md), and the Forge and Tracker changes come from [135](135-callers-ask-the-forge.md) and [136](136-tracker-module.md), so grill this after they land.
 
 Questions to settle: what a job store looks like (persist, landed this run, attend), and whether status changes gather there. How stopping and interruption reach Landing. Which landing tests move onto real git without a Runner.
 
