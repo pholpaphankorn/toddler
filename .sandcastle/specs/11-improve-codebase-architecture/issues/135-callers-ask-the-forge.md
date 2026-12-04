@@ -3,7 +3,7 @@ title: Runner, Landing and the CLI ask the Forge instead of reading config
 labels: [parallel-safe]
 blocked_by: []
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 

@@ -56,7 +56,7 @@ export class Landing {
   // Once per run: a request left to phol (no auto-merge) that was merged by hand becomes landed.
   async recheck(): Promise<void> {
     const { config, forge, state } = this.runner;
-    if (config.autoMerge || config.forge === "none") return;
+    if (config.autoMerge || !forge.request) return;
     for (const job of Object.values(state.jobs)) {
       if (job.status !== "approved" || !job.pr) continue;
       try {
@@ -244,8 +244,7 @@ export class Landing {
       }
       await this.prove(job, sha, base);
       // Recorded before the push: on resume the next round or delivery builds on it either way.
-      if (runner.config.forge !== "none")
-        runner.persist(job, { deliveredSha: sha });
+      if (runner.forge.request) runner.persist(job, { deliveredSha: sha });
       const delivered = await runner.forge.deliver({
         branch: job.branch,
         sha,
@@ -373,7 +372,7 @@ export class Landing {
     const { ref, closes } = tracker.requestReference(issue);
     return {
       title: `Fix ${ref}: ${issue.title}`.slice(0, 200),
-      body: `## Summary\n\nIssue ${ref} → implementation → review → ${config.forge === "gitlab" ? "merge" : "pull"} request\n\n${job.report!.summary}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report!.validation}\n\n${config.verify.trim() ? `Coordinator verification (\`${config.verify}\`): passed.` : "Coordinator verification: none configured."}\n\nReviewed by ${config.roles.review.models[job.reviewer!]} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
+      body: `## Summary\n\nIssue ${ref} → implementation → review → ${this.runner.forge.request?.name ?? "pull request"}\n\n${job.report!.summary}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report!.validation}\n\n${config.verify.trim() ? `Coordinator verification (\`${config.verify}\`): passed.` : "Coordinator verification: none configured."}\n\nReviewed by ${config.roles.review.models[job.reviewer!]} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
     };
   }
 }

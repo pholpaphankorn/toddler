@@ -32,6 +32,25 @@ const config = {
   remote: "origin",
 } as Config;
 
+test("GitHub: a closed request still counts for hasRequest, and requests are pull requests", async () => {
+  const forge = new GitHubForge(
+    ".",
+    config,
+    async () => "",
+    async (_, args = []) =>
+      JSON.stringify(args.includes("closed") ? [{ state: "CLOSED" }] : []),
+  );
+  assert.equal(forge.request.name, "pull request");
+  assert.equal(await forge.hasRequest("closed"), true);
+  assert.equal(await forge.hasRequest("fresh"), false);
+});
+
+test("NoneForge has no request and hasRequest is false", async () => {
+  const forge = new NoneForge(".");
+  assert.equal(forge.request, undefined);
+  assert.equal(await forge.hasRequest(), false);
+});
+
 test("files tracker reads a spec and its issues", async () => {
   const root = await mkdtemp(join(tmpdir(), "tracker-spec-"));
   try {

@@ -7,6 +7,7 @@ import {
   lstat,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Issue, ready } from "./policy.ts";
@@ -90,6 +91,14 @@ export interface Forge {
   // `base` is the base branch name; only NoneForge needs it.
   poll(job: { branch: string; sha: string; base: string }): Promise<Polled>;
   doctorChecks(config: Config): [string, () => Promise<string>][];
+  // What this forge calls its requests; none on NoneForge.
+  request?: { name: string };
+  // True when the branch has an open, merged or closed request.
+  hasRequest(branch: string): Promise<boolean>;
+  // `toddler setup`'s sign-in; `step` runs one CLI's status check, else its login.
+  signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
+  // Start-of-run check that the push remote is this forge's repository; none on NoneForge.
+  validatePushRemote?(run: Command): Promise<void>;
 }
 export class FilesTracker implements Tracker {
   private open = new Map<number, ReturnType<typeof localIssue>>();
@@ -263,6 +272,39 @@ function specChildren(
 }
 export class GitHubForge implements Forge {
   tracker: Tracker;
+  request = { name: "pull request" };
+  signIn(step: (cli: string, status: string[], login: string[]) => void) {
+    step(
+      "gh",
+      ["auth", "status", "--hostname", "github.com"],
+      ["auth", "login", "--hostname", "github.com"],
+    );
+  }
+  validatePushRemote(run: Command) {
+    return validatePushRemote(
+      run,
+      this.config.remote,
+      this.config.repository,
+      "github",
+    );
+  }
+  async hasRequest(branch: string): Promise<boolean> {
+    const requests: unknown[] = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.config.repository,
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--json",
+        "state",
+      ]),
+    );
+    return requests.length > 0;
+  }
   private gh(args: string[]) {
     return this.ghCommand("gh", args, { cwd: this.root });
   }
@@ -658,6 +700,31 @@ interface GitLabRequest {
 }
 export class GitLabForge implements Forge {
   tracker: Tracker;
+  request = { name: "merge request" };
+  signIn(step: (cli: string, status: string[], login: string[]) => void) {
+    const host = spawnSync("glab", ["config", "get", "host"], {
+      encoding: "utf8",
+    }).stdout?.trim();
+    step(
+      "glab",
+      ["auth", "status"],
+      ["auth", "login", "--hostname", host || "gitlab.com"],
+    );
+  }
+  validatePushRemote(run: Command) {
+    return validatePushRemote(
+      run,
+      this.config.remote,
+      this.config.repository,
+      "gitlab",
+    );
+  }
+  async hasRequest(branch: string): Promise<boolean> {
+    const requests: unknown[] = await this.list(
+      `${this.project}/merge_requests?source_branch=${encodeURIComponent(branch)}&per_page=100`,
+    );
+    return requests.length > 0;
+  }
   private project: string;
   private root: string;
   private config: Config;
@@ -1007,6 +1074,10 @@ export class GitLabForge implements Forge {
 }
 // Local landing: the base branch only moves by a fast-forward to the exact SHA, never under a dirty checkout.
 export class NoneForge implements Forge {
+  request?: { name: string };
+  async hasRequest(): Promise<boolean> {
+    return false;
+  }
   private root: string;
   private gitCommand: Command;
   constructor(root: string, gitCommand: Command = command) {
