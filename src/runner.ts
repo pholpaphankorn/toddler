@@ -167,7 +167,6 @@ export class Runner {
     if (value) this.stopping.abort();
     else if (this.interrupted) this.stopping = new AbortController();
   }
-  slots = new Map<string, Promise<void>>();
   constructor({
     root,
     config,
@@ -276,14 +275,6 @@ export class Runner {
     prompt: string,
     reservation?: Reservation,
   ): Promise<StageResult> {
-    const key = `${provider}-${role}`;
-    const previous = this.slots.get(key) ?? Promise.resolve();
-    let release!: () => void;
-    const next = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.slots.set(key, next);
-    await previous;
     // Called without a reservation, the stage holds its own.
     const own = reservation
       ? undefined
@@ -313,8 +304,6 @@ export class Runner {
       );
     } finally {
       own?.release();
-      release();
-      if (this.slots.get(key) === next) this.slots.delete(key);
     }
   }
   async runStage(

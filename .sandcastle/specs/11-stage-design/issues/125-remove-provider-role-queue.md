@@ -3,7 +3,7 @@ title: Let same-provider, same-role stages run at the same time
 labels: [parallel-safe]
 blocked_by: []
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 
