@@ -1,0 +1,486 @@
+import test from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { command } from "../src/process.ts";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { defaults, providers, type Config } from "../src/config.ts";
+import type { Job } from "../src/runner.ts";
+import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
+
+const fake = <T>(value: unknown) => value as T;
+const config: Config = {
+  ...defaults,
+  autoMerge: false,
+  maxParallelIssues: 2,
+  repository: "example/repo",
+  verify: "make check",
+  install: "",
+  format: "",
+};
+const report = (verdict = "approved") =>
+  `<sandcastle-review>${JSON.stringify({
+    verdict,
+    findings: verdict === "approved" ? [] : ["Fix incorrect handling"],
+    summary: "Corrected the handling",
+    validation: "Checks passed",
+  })}</sandcastle-review>`;
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const stageOf = (options: Partial<StageOptions>) =>
+  new Stage({
+    sandcastle: fake({}),
+    sandboxProvider: fake({}),
+    config,
+    root,
+    git: async () => "",
+    authentication: { codex: async () => "auth", claude: async () => "t" },
+    clock: { now: () => 1, wait: async () => {} },
+    ...options,
+  });
+const go = (
+  stage: Stage,
+  job: Job,
+  provider: (typeof providers)[number],
+  role: "implementation" | "review",
+  prompt = "task",
+) =>
+  stage.run({
+    job,
+    provider,
+    role,
+    prompt,
+    signal: new AbortController().signal,
+  });
+
+test("implementation stages run the formatter and commit its changes before verify; review never does", async () => {
+  const commands: string[] = [];
+  const gits: string[][] = [];
+  let dirty = false,
+    head = "implemented",
+    formatExit = 0;
+  const sandbox = {
+    worktreePath: "/fixture",
+    close: async () => ({}),
+    exec: async (cmd: string) => {
+      commands.push(cmd);
+      if (cmd === "npm run format") {
+        dirty = true;
+        return { exitCode: formatExit, stdout: "" };
+      }
+      return { exitCode: 0, stdout: "ok" };
+    },
+    run: async () => ({ stdout: "done" }),
+  };
+  const runner = stageOf({
+    root: fileURLToPath(new URL("../../", import.meta.url)),
+    config: { ...config, format: "npm run format" },
+    sandcastle: fake({
+      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
+      createSandbox: async () => sandbox,
+    }),
+    authentication: { codex: async () => "auth", claude: async () => "t" },
+    git: async (_file, args = []) => {
+      gits.push(args);
+      if (args[0] === "branch") return "toddler/issue-1";
+      if (args[0] === "rev-parse") return head;
+      if (args[0] === "status") return dirty ? " M src/a.ts" : "";
+      if (args[0] === "commit") {
+        dirty = false;
+        head = "formatted";
+      }
+      return "";
+    },
+  });
+  const job = fake<Job>({
+    number: 1,
+    branch: "toddler/issue-1",
+    baseSha: "base",
+  });
+  const result = await go(runner, job, "codex", "implementation", "task");
+  assert.equal(result.sha, "formatted");
+  assert.deepEqual(
+    commands.filter((cmd) => cmd === "npm run format" || cmd === "make check"),
+    ["npm run format", "make check"],
+  );
+  assert.ok(
+    gits.some(
+      (args) =>
+        args[0] === "commit" && args.includes("style: run project formatter"),
+    ),
+  );
+  commands.length = 0;
+  head = "reviewed";
+  await go(runner, job, "codex", "review", "task");
+  assert.ok(!commands.includes("npm run format"));
+  formatExit = 1;
+  head = "implemented";
+  await assert.rejects(
+    go(runner, job, "codex", "implementation", "task"),
+    /Formatter failed: npm run format/,
+  );
+});
+test("Sandcastle stage uses the requested model, runs the verify command in Seatbelt, and always closes", async () => {
+  for (const provider of providers) {
+    let closed = false,
+      captured: any;
+    const commands: { cmd: string; options: any }[] = [];
+    const root = fileURLToPath(new URL("../../", import.meta.url));
+    const sandbox = {
+      worktreePath: "/fixture",
+      close: async () => {
+        closed = true;
+        return {};
+      },
+      exec: async (cmd: string, options: unknown) => {
+        commands.push({ cmd, options });
+        return { exitCode: 0, stdout: "Checks passed" };
+      },
+      run: async (options: unknown) => {
+        captured = options;
+        return { stdout: report() };
+      },
+    };
+    const factories: Record<string, unknown> = {};
+    for (const name of ["codex", "claudeCode"])
+      factories[name] = (model: string, options: object) => ({
+        model,
+        ...options,
+        buildPrintCommand: () => ({ command: "native-cli", stdin: "task" }),
+      });
+    const runner = stageOf({
+      root,
+      config,
+      sandcastle: fake({ ...factories, createSandbox: async () => sandbox }),
+      authentication: {
+        codex: async () => "fake-private-auth",
+        claude: async () => "fake-oauth",
+      },
+      git: async (_file, args = []) =>
+        args[0] === "branch"
+          ? "codex/fixture"
+          : args[0] === "rev-parse"
+            ? "reviewed"
+            : "",
+    });
+    const result = await go(
+      runner,
+      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
+      provider,
+      "review",
+      "task",
+    );
+    assert.equal(captured.agent.model, config.roles.review.models[provider]);
+    assert.equal(captured.agent.captureSessions, false);
+    assert.equal(captured.logging.type, "file");
+    assert.match(
+      captured.agent.buildPrintCommand({}).command,
+      /toddler-agent\.pid"; unset CODEX_HOME .*; native-cli; /,
+    );
+    if (provider === "claude")
+      assert.ok(
+        captured.agent
+          .buildPrintCommand({})
+          .command.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'),
+      );
+    assert.ok(
+      commands.some(({ cmd, options }) => cmd === "make check" && !options),
+    );
+    const setup = commands.find(({ cmd }) =>
+      cmd.includes('"$HOME/.claude/skills"'),
+    )!;
+    assert.ok(setup.cmd.includes('"$HOME/.agents/skills"'));
+    for (const name of config.roles.review.skills)
+      assert.ok(setup.cmd.includes(`'${name}'`));
+    for (const name of config.roles.implementation.skills.filter(
+      (name) => !config.roles.review.skills.includes(name),
+    )) {
+      assert.ok(!setup.cmd.includes(`'${name}'`));
+    }
+    if (provider === "codex")
+      assert.equal(commands[0].options.stdin, "fake-private-auth");
+    assert.equal(result.verification, "Checks passed");
+    assert.equal(closed, true);
+    runner.config = { ...config, install: "npm ci" };
+    commands.length = 0;
+    await go(
+      runner,
+      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
+      provider,
+      "review",
+      "task",
+    );
+    assert.equal(
+      commands.filter(({ options }) => !options)[0].cmd,
+      "npm ci",
+      "install runs before verify",
+    );
+    sandbox.exec = async (cmd: string, options: unknown) => ({
+      exitCode: cmd === "npm ci" ? 1 : 0,
+      stdout: "",
+    });
+    closed = false;
+    await assert.rejects(
+      go(
+        runner,
+        fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
+        provider,
+        "review",
+        "task",
+      ),
+      /Sandbox install failed: npm ci/,
+    );
+    assert.equal(closed, true);
+    sandbox.exec = async (cmd: string, options: unknown) => {
+      commands.push({ cmd, options });
+      return { exitCode: 0, stdout: "Checks passed" };
+    };
+    runner.config = { ...config, verify: "" };
+    commands.length = 0;
+    closed = false;
+    const unverified = await go(
+      runner,
+      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
+      provider,
+      "review",
+      "task",
+    );
+    assert.ok(
+      !commands.some(
+        ({ cmd, options }) =>
+          !options &&
+          !cmd.includes("toddler-agent.pid") &&
+          cmd !== 'printf %s "$TMPDIR"',
+      ),
+      "no verify command runs when verify is empty",
+    );
+    assert.equal(unverified.verification, "");
+    assert.equal(closed, true);
+  }
+});
+
+test("reviewer commit mutation is rejected and sandbox is closed", async () => {
+  let closed = false,
+    reads = 0;
+  const runner = stageOf({
+    authentication: fake({ claude: async () => "fake" }),
+    sandcastle: fake({
+      claudeCode: () => ({
+        buildPrintCommand: () => ({ command: "native-cli" }),
+      }),
+      createSandbox: async () => ({
+        worktreePath: "/fixture",
+        run: async () => ({ stdout: report() }),
+        exec: async () => ({ exitCode: 0, stdout: "" }),
+        close: async () => {
+          closed = true;
+          return {};
+        },
+      }),
+    }),
+    git: async (_file, args = []) =>
+      args[0] === "branch"
+        ? "codex/fixture"
+        : args[0] === "rev-parse"
+          ? ++reads === 1
+            ? "before"
+            : "after"
+          : "",
+  });
+  await assert.rejects(
+    go(
+      runner,
+      fake<Job>({ number: 1, branch: "codex/fixture" }),
+      "claude",
+      "review",
+      "task",
+    ),
+    /Reviewer modified commits/,
+  );
+  assert.equal(closed, true);
+});
+
+test("the model and effort reach the agent, and a limit line in its output comes back on the failure", async () => {
+  for (const provider of providers) {
+    let agent: any;
+    const made = (model: string, options: object) => ({
+      model,
+      ...options,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    });
+    const stage = stageOf({
+      sandcastle: fake({
+        codex: made,
+        claudeCode: made,
+        createSandbox: async () => ({
+          worktreePath: "/fixture",
+          close: async () => ({}),
+          exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+          run: async (options: any) => {
+            agent = options.agent;
+            const message = "You’ve hit your usage limit. Try again later.";
+            for (const line of [
+              { type: "error", message },
+              { type: "turn.failed", error: { message } },
+            ])
+              options.logging.onAgentStreamEvent({
+                type: "raw",
+                line: JSON.stringify(line),
+              });
+            throw new Error("agent exited with code 1");
+          },
+        }),
+      }),
+      git: async (_file, args = []) =>
+        args[0] === "branch" ? "codex/fixture" : "head",
+    });
+    const job = fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "b" });
+    const error = await go(stage, job, provider, "implementation").catch(
+      (e) => e,
+    );
+    assert.ok(error instanceof StageFailure);
+    assert.match(error.log!, /issue-1-.*-implementation-1\.log$/);
+    if (provider === "codex") assert.ok(error.limit, "limit seen");
+    assert.equal(agent.model, config.roles.implementation.models[provider]);
+    assert.equal(agent.effort, config.roles.implementation.efforts[provider]);
+  }
+});
+
+test("verify runs the command in a fresh sandbox: pass, fail with its output, install failure", async () => {
+  const seen: string[] = [];
+  let exitCode = 0;
+  let closed = 0;
+  const stage = stageOf({
+    sandcastle: fake({
+      createSandbox: async (options: {
+        branch: string;
+        baseBranch: string;
+      }) => {
+        seen.push(`${options.branch}@${options.baseBranch}`);
+        return {
+          worktreePath: "/fixture",
+          close: async () => void closed++,
+          exec: async (cmd: string) => ({
+            exitCode: cmd === "make check" ? exitCode : 0,
+            stdout: "out",
+            stderr: "err",
+          }),
+        };
+      },
+    }),
+  });
+  assert.deepEqual(await stage.verify({ number: 7 }, "abcdef0123456789"), {
+    passed: true,
+  });
+  assert.deepEqual(seen, ["toddler/verify-7-abcdef012345@abcdef0123456789"]);
+  exitCode = 1;
+  assert.deepEqual(await stage.verify({ number: 7 }, "abcdef0123456789"), {
+    passed: false,
+    output: "out\nerr",
+  });
+  stage.config = { ...config, install: "npm ci", verify: "make check" };
+  stage.sandcastle = fake({
+    createSandbox: async () => ({
+      worktreePath: "/fixture",
+      close: async () => void closed++,
+      exec: async () => ({ exitCode: 1, stdout: "", stderr: "" }),
+    }),
+  });
+  await assert.rejects(
+    stage.verify({ number: 7 }, "abc"),
+    /Sandbox install failed: npm ci/,
+  );
+  assert.equal(closed, 3);
+  stage.config = { ...config, verify: "" };
+  assert.deepEqual(await stage.verify({ number: 7 }, "abc"), { passed: true });
+  assert.equal(seen.length, 2, "no sandbox without a verify command");
+});
+
+// A real repo: reviewed work on the branch, a base that moved on, and a merge fix round started by the host.
+test("a merge fix round must commit the pinned base and keep the approved work", async () => {
+  const top = mkdtempSync(join(tmpdir(), "toddler-stage-"));
+  const sh = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const repo = join(top, "repo");
+  mkdirSync(repo);
+  sh(repo, "init", "-q", "-b", "main");
+  sh(repo, "config", "user.email", "t@example.com");
+  sh(repo, "config", "user.name", "t");
+  const commit = (file: string) => {
+    writeFileSync(join(repo, file), file);
+    sh(repo, "add", ".");
+    sh(repo, "commit", "-qm", file);
+    return sh(repo, "rev-parse", "HEAD");
+  };
+  const baseSha = commit("base");
+  sh(repo, "checkout", "-qb", "toddler/local-1");
+  const reviewed = commit("work");
+  sh(repo, "checkout", "-q", "main");
+  const moved = commit("moved");
+  const worktree = join(top, "wt");
+  sh(repo, "worktree", "add", "-q", worktree, "toddler/local-1");
+  try {
+    const attempt = async (act: () => void) => {
+      spawnSync("git", ["merge", "--abort"], { cwd: worktree });
+      sh(worktree, "reset", "-q", "--hard", reviewed);
+      return go(
+        stageOf({
+          git: command,
+          config: { ...config, verify: "" },
+          sandcastle: fake({
+            codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
+            createSandbox: async () => ({
+              worktreePath: worktree,
+              close: async () => ({}),
+              exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+              run: async () => {
+                // The host prepared the merge of the pinned base before the agent ran.
+                sh(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+                act();
+                return { stdout: "done" };
+              },
+            }),
+          }),
+        }),
+        fake<Job>({
+          number: 1,
+          branch: "toddler/local-1",
+          baseSha,
+          reviewedSha: reviewed,
+          mergeFix: { trigger: "conflict", base: moved },
+        }),
+        "codex",
+        "implementation",
+      );
+    };
+    // Finishing the merge passes.
+    const ok = await attempt(() => sh(worktree, "commit", "-qm", "merge"));
+    assert.equal(sh(worktree, "rev-parse", "HEAD^2"), moved);
+    assert.equal(ok.sha, sh(worktree, "rev-parse", "HEAD"));
+    // Aborting the merge and committing something else drops the base.
+    await assert.rejects(
+      attempt(() => {
+        sh(worktree, "merge", "--abort");
+        writeFileSync(join(worktree, "x"), "x");
+        sh(worktree, "add", ".");
+        sh(worktree, "commit", "-qm", "x");
+      }),
+      /did not commit the merge of/,
+    );
+    // Resetting below the approved work drops it.
+    await assert.rejects(
+      attempt(() => {
+        sh(worktree, "merge", "--abort");
+        sh(worktree, "reset", "-q", "--hard", baseSha);
+        sh(worktree, "merge", "-q", "--no-edit", moved);
+      }),
+      /dropped approved work/,
+    );
+  } finally {
+    rmSync(top, { recursive: true, force: true });
+  }
+});

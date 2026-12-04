@@ -22,6 +22,14 @@ import { Scheduler } from "../src/scheduler.ts";
 import { Runner, type Job, type RunnerOptions } from "../src/runner.ts";
 import { command } from "../src/process.ts";
 import {
+  Stage,
+  StageFailure,
+  type StageRequest,
+  type StageResult,
+  type StageRunner,
+  type Verified,
+} from "../src/stage.ts";
+import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -39,6 +47,7 @@ import {
   providers,
   type Config,
   type Provider,
+  type Role,
 } from "../src/config.ts";
 import { indexSkills } from "../src/skills.ts";
 
@@ -56,10 +65,9 @@ test("current state round-trips on load", async () => {
 test("failed stages appear in the summary and survive a run without retry", async () => {
   const { runner, state } = fixture();
   runner.tracker.issues = async () => [issue(1)];
-  runner.runStage = async () => {
-    throw Object.assign(new Error("stage broke"), { log: "stage.log" });
+  stub(runner).impl = async () => {
+    throw new StageFailure("stage broke", "stage.log");
   };
-  runner.stage = Runner.prototype.stage.bind(runner);
   const lines: string[] = [];
   const original = console.log;
   const previousExit = process.exitCode;
@@ -131,7 +139,7 @@ test("a freed slot starts the next ready issue without waiting for the others", 
     [1, 2, 3].map((number) => issue(number, ["parallel-safe"]));
   const started: number[] = [];
   const gates = new Map<number, () => void>();
-  runner.stage = async (job, _provider, role) => {
+  stub(runner).impl = async (job, _provider, role) => {
     if (role === "implementation") {
       started.push(job.number);
       await new Promise<void>((resolve) => gates.set(job.number, resolve));
@@ -170,7 +178,7 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
     [1, 2].map((number) => issue(number, ["parallel-safe"]));
   const stages: string[] = [];
   let gate!: () => void;
-  runner.stage = async (job, _provider, role) => {
+  stub(runner).impl = async (job, _provider, role) => {
     stages.push(`${job.number}-${role}`);
     // Issue 2's implementation outlives issue 1's wait, then opens review quota.
     if (job.number === 2 && role === "implementation") {
@@ -206,7 +214,7 @@ test("a failing issue keeps its dependents blocked while the others land", async
   // 3 depends on 1, 4 depends on 2.
   runner.tracker.blocked = async (item, landed) =>
     (item.number === 3 && !landed!(1)) || (item.number === 4 && !landed!(2));
-  runner.stage = async (job, _provider, role) => {
+  stub(runner).impl = async (job, _provider, role) => {
     if (job.number === 1) throw new Error("stage broke");
     return {
       sha: "reviewed",
@@ -341,7 +349,7 @@ test("after a host fault, a slot that approves later is not delivered", async ()
   };
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
-  runner.stage = async (job, _provider, role) => {
+  stub(runner).impl = async (job, _provider, role) => {
     if (job.number === 1 && role === "implementation") await gate;
     return {
       sha: "reviewed",
@@ -386,8 +394,8 @@ test("an approved job labelled on-hold is not delivered", async () => {
 test("an interrupted run starts nothing new and lets the in-flight issue finish its stages", async () => {
   const { runner, events, state } = fixture();
   runner.tracker.issues = async () => [issue(1), issue(2)];
-  const stage = runner.stage;
-  runner.stage = async (job, provider, role, prompt) => {
+  const stage = stub(runner).impl;
+  stub(runner).impl = async (job, provider, role, prompt) => {
     runner.interrupted = true;
     return stage(job, provider, role, prompt);
   };
@@ -545,7 +553,7 @@ test("slot busy: the poll falls due, its stop cancels the stage, and the job is 
       } else runner.interrupted = true;
     },
   };
-  runner.stage = async (_job, provider, role) =>
+  stub(runner).impl = async (_job, provider, role) =>
     runner.scheduler.run(
       runner.scheduler.reserve(
         provider,
@@ -595,7 +603,7 @@ test("the poll repeats while one stage holds the slot, also after a wait that en
     polls.push(now);
     return refresh();
   };
-  runner.stage = (_job, _provider, role) =>
+  stub(runner).impl = (_job, _provider, role) =>
     role === "review"
       ? Promise.resolve({ sha: "reviewed", stdout: report(), verification: "" })
       : new Promise((resolve) => {
@@ -621,7 +629,7 @@ test("an interrupt during a stage drains the run without spinning on an aborted 
       await parked(signal);
     },
   };
-  runner.stage = async () => {
+  stub(runner).impl = async () => {
     runner.interrupted = true;
     await new Promise((resolve) => setTimeout(resolve, 50));
     return { sha: "reviewed", stdout: "done", verification: "" };
@@ -1230,6 +1238,47 @@ const parked = (signal?: AbortSignal) =>
     else signal?.addEventListener("abort", () => resolve());
   });
 
+// A Stage whose agent work a test scripts: `impl` answers run, `verified` answers verify.
+class FakeStage implements StageRunner {
+  impl: (
+    job: StageRequest["job"],
+    provider: Provider,
+    role: Role,
+    prompt: string,
+  ) => Promise<Omit<StageResult, "log"> & { log?: string }> = async () => {
+    throw new Error("no stage scripted");
+  };
+  verified: Verified = { passed: true };
+  async run({ job, provider, role, prompt }: StageRequest) {
+    return { log: "", ...(await this.impl(job, provider, role, prompt)) };
+  }
+  async verify() {
+    return this.verified;
+  }
+}
+const stub = (runner: Runner) => runner.stages as FakeStage;
+// The real Stage over a fake sandcastle, on whatever git the runner has now.
+function realStage(
+  runner: Runner,
+  sandcastle: unknown,
+  authentication = { codex: async () => "", claude: async () => "" },
+) {
+  const stage = new Stage({
+    sandcastle: fake(sandcastle),
+    sandboxProvider: fake({}),
+    config: runner.config,
+    root: runner.root,
+    git: (file, args, options) => runner.gitCommand(file, args, options),
+    authentication,
+    clock: {
+      now: () => runner.clock.now(),
+      wait: (ms, signal) => runner.clock.wait(ms, signal),
+    },
+  });
+  runner.stages = stage;
+  return stage;
+}
+
 function fixture(
   overrides: Partial<Config> = {},
   root = fileURLToPath(new URL("../../", import.meta.url)),
@@ -1251,6 +1300,7 @@ function fixture(
   const runner = new Runner({
     root,
     config: { ...config, ...overrides },
+    stage: new FakeStage(),
     quotas: fake(quotas),
     state,
     save: () => {},
@@ -1316,7 +1366,7 @@ function fixture(
       doctorChecks: () => [],
     },
   });
-  runner.stage = async (_job, provider, role) => {
+  stub(runner).impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
       sha: "reviewed",
@@ -1334,7 +1384,7 @@ test("stage prompts assemble role instructions, rules, skills, and issue in orde
     const { runner } = fixture({ forge: "none" }, root);
     runner.scheduler.ranker = alternating();
     const prompts: string[] = [];
-    runner.stage = async (_job, _provider, role, prompt) => {
+    stub(runner).impl = async (_job, _provider, role, prompt) => {
       prompts.push(prompt);
       return {
         sha: "reviewed",
@@ -1436,7 +1486,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
     runner.scheduler.ranker = ({ candidates }) =>
       candidates.map((c) => c.provider).sort((a) => (a === initial ? 1 : -1));
     const prompts: string[] = [];
-    runner.stage = async (_job, _provider, role, prompt) => {
+    stub(runner).impl = async (_job, _provider, role, prompt) => {
       prompts.push(prompt);
       return {
         sha: "reviewed",
@@ -1482,7 +1532,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
     },
   });
   const prompts: string[] = [];
-  runner.stage = async (_job, _provider, role, prompt) => {
+  stub(runner).impl = async (_job, _provider, role, prompt) => {
     prompts.push(prompt);
     return {
       sha: "reviewed",
@@ -1528,7 +1578,7 @@ test("implementation -> ranker-picked review -> push exact SHA -> PR without aut
 });
 test("pull request reports verification passed without including its output", async () => {
   const { runner, events } = fixture();
-  runner.stage = async (_job, _provider, role) => ({
+  stub(runner).impl = async (_job, _provider, role) => ({
     sha: "reviewed",
     stdout: role === "review" ? report() : "done",
     verification: "verbose test output",
@@ -1541,33 +1591,29 @@ test("pull request reports verification passed without including its output", as
 });
 test("a long verify failure keeps its last lines in attention.detail", async () => {
   const { runner, state, quotas } = fixture({ verify: "npm test" });
-  runner.stage = Runner.prototype.stage;
   const agent = (model: string) => ({
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  Object.assign(runner, {
-    authentication: { codex: async () => "", claude: async () => "" },
-    sandcastle: fake({
-      codex: agent,
-      claudeCode: agent,
-      createSandbox: async () => ({
-        worktreePath: "/fixture",
-        close: async () => ({}),
-        run: async () => ({ stdout: "done" }),
-        exec: async (cmd: string) =>
-          cmd === "npm test"
-            ? {
-                exitCode: 1,
-                stdout: Array.from(
-                  { length: 60 },
-                  (_, i) => `  ok ${i + 1} some test name here`,
-                ).join("\n"),
-                stderr:
-                  "not ok 61 - the actual failure\nAssertionError: expected 1 to equal 2",
-              }
-            : { exitCode: 0, stdout: "", stderr: "" },
-      }),
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async () => ({
+      worktreePath: "/fixture",
+      close: async () => ({}),
+      run: async () => ({ stdout: "done" }),
+      exec: async (cmd: string) =>
+        cmd === "npm test"
+          ? {
+              exitCode: 1,
+              stdout: Array.from(
+                { length: 60 },
+                (_, i) => `  ok ${i + 1} some test name here`,
+              ).join("\n"),
+              stderr:
+                "not ok 61 - the actual failure\nAssertionError: expected 1 to equal 2",
+            }
+          : { exitCode: 0, stdout: "", stderr: "" },
     }),
   });
   const git = runner.gitCommand;
@@ -1635,7 +1681,7 @@ function landing(
   runner.gitCommand = command;
   runner.forge = new NoneForge(repo.root);
   const sandboxes: string[] = [];
-  runner.sandcastle = fake({
+  const stage = realStage(runner, {
     createSandbox: async (options: { baseBranch: string }) => {
       sandboxes.push(options.baseBranch);
       return {
@@ -1645,9 +1691,6 @@ function landing(
       };
     },
   });
-  runner.stage = async () => {
-    throw new Error("landing never runs an agent");
-  };
   state.jobs[1] = {
     number: 1,
     branch: "toddler/local-1",
@@ -1661,7 +1704,7 @@ function landing(
     reviewedSha: repo.reviewed,
     report: reviewReport(report()),
   };
-  return { runner, state, events, sandboxes };
+  return { runner, state, events, sandboxes, stage };
 }
 const pass = () => ({ exitCode: 0, stdout: "" });
 const quiet = async <T>(action: () => Promise<T>) => {
@@ -2104,7 +2147,7 @@ test("fake forge: ci-failed is a merge fix from the pushed head with check names
     from: "hostmerge",
   });
   const prompts: string[] = [];
-  runner.stage = async (_job, _provider, role, prompt) => {
+  stub(runner).impl = async (_job, _provider, role, prompt) => {
     prompts.push(prompt);
     return {
       sha: "reviewed",
@@ -2241,7 +2284,8 @@ test("fake forge: behind means a host merge and verify with no agent, then the m
           });
           // The implementer gets the output under the command's name, fenced as untrusted data.
           const prompts: string[] = [];
-          runner.stage = async (_job, _provider, role, prompt) => {
+          runner.stages = new FakeStage();
+          stub(runner).impl = async (_job, _provider, role, prompt) => {
             prompts.push(prompt);
             return {
               sha: repo.reviewed,
@@ -2277,7 +2321,7 @@ function githubLanding(
   head: string,
   job: Partial<Job> = {},
 ) {
-  const { runner, state } = landing(repo, pass, {
+  const { runner, state, stage } = landing(repo, pass, {
     forge: "github",
     issues: "forge",
   });
@@ -2412,7 +2456,7 @@ function mergeFixRun(
   overrides: Partial<Config> = { issues: "forge" },
 ) {
   const worktree = join(repo.top, "issue-worktree");
-  const { runner, state } = landing(repo, pass, {
+  const { runner, state, stage } = landing(repo, pass, {
     forge: "github",
     ...overrides,
   });
@@ -2445,19 +2489,15 @@ function mergeFixRun(
   };
   const seen: { role: string; mergeHead: string; work: string }[] = [];
   const out = { runner, state, delivered, moved, seen, git, reviewPrompt: "" };
-  runner.stage = Runner.prototype.stage;
   runner.scheduler.run = (_reservation, action) =>
     action(new AbortController().signal);
-  Object.assign(runner, {
-    authentication: { codex: async () => "", claude: async () => "" },
-  });
   const agent = (model: string) => ({
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  const verifySandbox = runner.sandcastle!.createSandbox;
+  const verifySandbox = stage.sandcastle.createSandbox;
   let attempt = 0;
-  runner.sandcastle = fake({
+  stage.sandcastle = fake({
     codex: agent,
     claudeCode: agent,
     createSandbox: async (options: { branch: string }) => {
@@ -2751,7 +2791,7 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
   assert.equal(await quiet(() => runner.landing.land(issue(1))), "merge-fix");
   assert.equal(state.jobs[1].reviewRounds, 0);
   assert.equal(state.jobs[1].feedback, undefined);
-  runner.stage = async (_job, provider, role) => {
+  stub(runner).impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
       sha: "fixed",
@@ -2778,7 +2818,7 @@ test("merge fixes take a free slot ahead of fresh issues", async () => {
     mergeFixRounds: 1,
   });
   const order: number[] = [];
-  runner.stage = async (job, _provider, role) => {
+  stub(runner).impl = async (job, _provider, role) => {
     order.push(job.number);
     return {
       sha: "reviewed",
@@ -2896,7 +2936,7 @@ test("local issues with a forge open a PR that does not close a GitHub issue", a
 test("changes requested runs a fix then another review before publishing", async () => {
   const { runner, events } = fixture();
   let reviews = 0;
-  runner.stage = async (_job, provider, role) => {
+  stub(runner).impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
       sha: "reviewed",
@@ -2920,7 +2960,7 @@ test("quota interruption transfers unfinished implementation and uses remaining 
   const { runner, events, quotas, state } = fixture();
   let codexEnabled = true;
   quotas.available = (name: Provider) => name !== "codex" || codexEnabled;
-  runner.stage = async (_job, provider, role) => {
+  stub(runner).impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     if (provider === "codex") {
       codexEnabled = false;
@@ -2975,7 +3015,7 @@ test("a ranker that puts the implementer first has it review its own work", asyn
 test("malformed review and changed reviewed SHA cannot push or open a PR", async () => {
   for (const changedSha of [false, true]) {
     const { runner, events, state } = fixture();
-    runner.stage = async (_job, _provider, role) => ({
+    stub(runner).impl = async (_job, _provider, role) => ({
       sha: "different",
       stdout: role === "review" && changedSha ? report() : "missing verdict",
       verification: "",
@@ -3005,7 +3045,7 @@ test("a ranking failure while filling stops the run and releases every reservati
     issue(2, ["parallel-safe"]),
   ];
   let staged = false;
-  runner.stage = async () => {
+  stub(runner).impl = async () => {
     staged = true;
     throw new Error("unexpected stage");
   };
@@ -3071,294 +3111,34 @@ test("every configured model stopped by scoped weekly readings: nothing starts a
   await runner.run("main");
   assert.deepEqual(events, [["base", "main"]]);
 });
-
-test("implementation stages run the formatter and commit its changes before verify; review never does", async () => {
-  const commands: string[] = [];
-  const gits: string[][] = [];
-  let dirty = false,
-    head = "implemented",
-    formatExit = 0;
-  const sandbox = {
-    worktreePath: "/fixture",
-    close: async () => ({}),
-    exec: async (cmd: string) => {
-      commands.push(cmd);
-      if (cmd === "npm run format") {
-        dirty = true;
-        return { exitCode: formatExit, stdout: "" };
-      }
-      return { exitCode: 0, stdout: "ok" };
-    },
-    run: async () => ({ stdout: "done" }),
-  };
-  const runner = new Runner({
-    root: fileURLToPath(new URL("../../", import.meta.url)),
-    config: { ...config, format: "npm run format" },
-    quotas: fake({
-      refresh: async () => {},
-    }),
-    state: { repository: config.repository, jobs: {} },
-    save: () => {},
-    sandcastle: fake({
-      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
-      createSandbox: async () => sandbox,
-    }),
-    authentication: { codex: async () => "auth", claude: async () => "t" },
-    git: async (_file, args = []) => {
-      gits.push(args);
-      if (args[0] === "branch") return "toddler/issue-1";
-      if (args[0] === "rev-parse") return head;
-      if (args[0] === "status") return dirty ? " M src/a.ts" : "";
-      if (args[0] === "commit") {
-        dirty = false;
-        head = "formatted";
-      }
-      return "";
-    },
-  });
-  const job = fake<Job>({
-    number: 1,
-    branch: "toddler/issue-1",
-    baseSha: "base",
-  });
-  const result = await runner.stage(job, "codex", "implementation", "task");
-  assert.equal(result.sha, "formatted");
-  assert.deepEqual(
-    commands.filter((cmd) => cmd === "npm run format" || cmd === "make check"),
-    ["npm run format", "make check"],
-  );
-  assert.ok(
-    gits.some(
-      (args) =>
-        args[0] === "commit" && args.includes("style: run project formatter"),
-    ),
-  );
-  commands.length = 0;
-  head = "reviewed";
-  await runner.stage(job, "codex", "review", "task");
-  assert.ok(!commands.includes("npm run format"));
-  formatExit = 1;
-  head = "implemented";
-  await assert.rejects(
-    runner.stage(job, "codex", "implementation", "task"),
-    /Formatter failed: npm run format/,
-  );
-});
-test("Sandcastle stage uses the requested model, runs the verify command in Seatbelt, and always closes", async () => {
-  for (const provider of providers) {
-    let closed = false,
-      captured: any;
-    const commands: { cmd: string; options: any }[] = [];
-    const root = fileURLToPath(new URL("../../", import.meta.url));
-    const sandbox = {
-      worktreePath: "/fixture",
-      close: async () => {
-        closed = true;
-        return {};
-      },
-      exec: async (cmd: string, options: unknown) => {
-        commands.push({ cmd, options });
-        return { exitCode: 0, stdout: "Checks passed" };
-      },
-      run: async (options: unknown) => {
-        captured = options;
-        return { stdout: report() };
-      },
-    };
-    const factories: Record<string, unknown> = {};
-    for (const name of ["codex", "claudeCode"])
-      factories[name] = (model: string, options: object) => ({
-        model,
-        ...options,
-        buildPrintCommand: () => ({ command: "native-cli", stdin: "task" }),
-      });
-    const runner = new Runner({
-      root,
-      config,
-      quotas: fake({
-        refresh: async () => {},
-      }),
-      state: { repository: config.repository, jobs: {} },
-      save: () => {},
-      sandcastle: fake({ ...factories, createSandbox: async () => sandbox }),
-      authentication: {
-        codex: async () => "fake-private-auth",
-        claude: async () => "fake-oauth",
-      },
-      git: async (_file, args = []) =>
-        args[0] === "branch"
-          ? "codex/fixture"
-          : args[0] === "rev-parse"
-            ? "reviewed"
-            : "",
-    });
-    const result = await runner.stage(
-      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
-      provider,
-      "review",
-      "task",
-    );
-    assert.equal(captured.agent.model, config.roles.review.models[provider]);
-    assert.equal(captured.agent.captureSessions, false);
-    assert.equal(captured.logging.type, "file");
-    assert.match(
-      captured.agent.buildPrintCommand({}).command,
-      /toddler-agent\.pid"; unset CODEX_HOME .*; native-cli; /,
-    );
-    if (provider === "claude")
-      assert.ok(
-        captured.agent
-          .buildPrintCommand({})
-          .command.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'),
-      );
-    assert.ok(
-      commands.some(({ cmd, options }) => cmd === "make check" && !options),
-    );
-    const setup = commands.find(({ cmd }) =>
-      cmd.includes('"$HOME/.claude/skills"'),
-    )!;
-    assert.ok(setup.cmd.includes('"$HOME/.agents/skills"'));
-    for (const name of config.roles.review.skills)
-      assert.ok(setup.cmd.includes(`'${name}'`));
-    for (const name of config.roles.implementation.skills.filter(
-      (name) => !config.roles.review.skills.includes(name),
-    )) {
-      assert.ok(!setup.cmd.includes(`'${name}'`));
-    }
-    if (provider === "codex")
-      assert.equal(commands[0].options.stdin, "fake-private-auth");
-    assert.equal(result.verification, "Checks passed");
-    assert.equal(closed, true);
-    runner.config = { ...config, install: "npm ci" };
-    commands.length = 0;
-    await runner.stage(
-      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
-      provider,
-      "review",
-      "task",
-    );
-    assert.equal(
-      commands.filter(({ options }) => !options)[0].cmd,
-      "npm ci",
-      "install runs before verify",
-    );
-    sandbox.exec = async (cmd: string, options: unknown) => ({
-      exitCode: cmd === "npm ci" ? 1 : 0,
-      stdout: "",
-    });
-    closed = false;
-    await assert.rejects(
-      runner.stage(
-        fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
-        provider,
-        "review",
-        "task",
-      ),
-      /Sandbox install failed: npm ci/,
-    );
-    assert.equal(closed, true);
-    sandbox.exec = async (cmd: string, options: unknown) => {
-      commands.push({ cmd, options });
-      return { exitCode: 0, stdout: "Checks passed" };
-    };
-    runner.config = { ...config, verify: "" };
-    commands.length = 0;
-    closed = false;
-    const unverified = await runner.stage(
-      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
-      provider,
-      "review",
-      "task",
-    );
-    assert.ok(
-      !commands.some(
-        ({ cmd, options }) =>
-          !options &&
-          !cmd.includes("toddler-agent.pid") &&
-          cmd !== 'printf %s "$TMPDIR"',
-      ),
-      "no verify command runs when verify is empty",
-    );
-    assert.equal(unverified.verification, "");
-    assert.equal(closed, true);
-  }
-});
-
-test("reviewer commit mutation is rejected and sandbox is closed", async () => {
-  let closed = false,
-    reads = 0;
-  const runner = new Runner(
-    fake<RunnerOptions>({
-      root: "/fixture",
-      config,
-      quotas: {
-        refresh: async () => {},
-      },
-      state: { jobs: {} },
-      save: () => {},
-      authentication: { claude: async () => "fake" },
-      sandcastle: {
-        claudeCode: () => ({
-          buildPrintCommand: () => ({ command: "native-cli" }),
-        }),
-        createSandbox: async () => ({
-          worktreePath: "/fixture",
-          run: async () => ({ stdout: report() }),
-          exec: async () => ({ exitCode: 0, stdout: "" }),
-          close: async () => {
-            closed = true;
-            return {};
-          },
-        }),
-      },
-      git: async (_file: string, args: string[]) =>
-        args[0] === "branch"
-          ? "codex/fixture"
-          : args[0] === "rev-parse"
-            ? ++reads === 1
-              ? "before"
-              : "after"
-            : "",
-    }),
-  );
-  await assert.rejects(
-    runner.stage(
-      fake<Job>({ number: 1, branch: "codex/fixture" }),
-      "claude",
-      "review",
-      "task",
-    ),
-    /Reviewer modified commits/,
-  );
-  assert.equal(closed, true);
-});
-
 test("same provider/role stages for different issues overlap", async () => {
   const { runner } = fixture();
-  delete (runner as { stage?: unknown }).stage;
   let active = 0;
   let finishFirst!: () => void;
   const firstDone = new Promise<void>((resolve) => {
     finishFirst = resolve;
   });
-  const done = fake<Awaited<ReturnType<Runner["runStage"]>>>(undefined);
-  runner.runStage = async () => {
+  stub(runner).impl = async () => {
     active++;
     await firstDone;
     active--;
-    return done;
+    return { stdout: "", sha: "", verification: "" };
   };
+  const reserve = () =>
+    runner.scheduler.reserve("codex", config.roles.implementation.models.codex);
   const first = runner.stage(
     fake<Job>({ number: 1 }),
     "codex",
     "implementation",
     "task",
+    reserve(),
   );
   const second = runner.stage(
     fake<Job>({ number: 2 }),
     "codex",
     "implementation",
     "task",
+    reserve(),
   );
   await new Promise<void>((resolve) => setImmediate(resolve));
   try {
@@ -3513,35 +3293,31 @@ test("limit lines on a failed stage stop the provider and put the job back to re
       runner.interrupted = true;
     },
   };
-  runner.stage = Runner.prototype.stage;
   const agent = (model: string) => ({
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  Object.assign(runner, {
-    authentication: { codex: async () => "", claude: async () => "" },
-    sandcastle: fake({
-      codex: agent,
-      claudeCode: agent,
-      createSandbox: async () => ({
-        worktreePath: "/fixture",
-        close: async () => ({}),
-        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-        run: async (options: {
-          logging: { onAgentStreamEvent: (event: unknown) => void };
-        }) => {
-          const message = "You’ve hit your usage limit. Try again later.";
-          for (const line of [
-            { type: "error", message },
-            { type: "turn.failed", error: { message } },
-          ])
-            options.logging.onAgentStreamEvent({
-              type: "raw",
-              line: JSON.stringify(line),
-            });
-          throw new Error(`codex exited with code 1:\n${message}`);
-        },
-      }),
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async () => ({
+      worktreePath: "/fixture",
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async (options: {
+        logging: { onAgentStreamEvent: (event: unknown) => void };
+      }) => {
+        const message = "You’ve hit your usage limit. Try again later.";
+        for (const line of [
+          { type: "error", message },
+          { type: "turn.failed", error: { message } },
+        ])
+          options.logging.onAgentStreamEvent({
+            type: "raw",
+            line: JSON.stringify(line),
+          });
+        throw new Error(`codex exited with code 1:\n${message}`);
+      },
     }),
   });
   const git = runner.gitCommand;

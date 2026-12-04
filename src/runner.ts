@@ -2,8 +2,6 @@ import { readFile } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type * as SandcastleModule from "@ai-hero/sandcastle";
-import type { AgentProvider, CreateSandboxOptions } from "@ai-hero/sandcastle";
 import { type Config, type Provider, type Role } from "./config.ts";
 import {
   ready,
@@ -13,20 +11,31 @@ import {
   type Ranker,
   RankingError,
 } from "./policy.ts";
-import { fence, logTail } from "./logtail.ts";
+import { fence } from "./logtail.ts";
 import { command, type Command } from "./process.ts";
-import { claudeToken, codexAuth, type Quotas } from "./quota.ts";
-import { limitSignal, type LimitSignal } from "./limits.ts";
+import type { Quotas } from "./quota.ts";
 import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
-import {
-  privateHomeAgent,
-  stopAgent,
-  stripSignalListeners,
-  sweepSandbox,
-} from "./agents.ts";
-import { skillLinks, skillLoadLine } from "./skills.ts";
+import { skillLoadLine } from "./skills.ts";
 import { connect, type Tracker, type Forge } from "./forge.ts";
 import { AttentionError, Landing } from "./landing.ts";
+import {
+  HostError,
+  StageFailure,
+  type StageResult,
+  type StageRunner,
+} from "./stage.ts";
+
+export { HostError, StageFailure };
+
+// Stands in until the CLI gives the runner its Stage.
+const unavailable: StageRunner = {
+  run: async () => {
+    throw new Error("No stage runner configured");
+  },
+  verify: async () => {
+    throw new Error("No stage runner configured");
+  },
+};
 
 export interface Job {
   number: number;
@@ -73,31 +82,15 @@ export interface State {
   repository: string;
   jobs: Record<number, Job>;
 }
-export interface StageResult {
-  stdout: string;
-  sha: string;
-  verification: string;
-}
-export type SandcastleApi = Pick<
-  typeof SandcastleModule,
-  "createSandbox" | "codex" | "claudeCode"
->;
-export type SandboxProvider = CreateSandboxOptions["sandbox"];
-export interface Authentication {
-  codex: () => Promise<string>;
-  claude: () => Promise<string>;
-}
 export interface RunnerOptions {
   root: string;
   config: Config;
   quotas: Quotas;
-  sandcastle?: SandcastleApi;
-  sandboxProvider?: SandboxProvider;
+  stage?: StageRunner;
   state: State;
   save: () => void;
   git?: Command;
   gh?: Command;
-  authentication?: Authentication;
   ranker?: Ranker;
   tracker?: Tracker;
   forge?: Forge;
@@ -122,29 +115,15 @@ export function saveState(path: string, state: State): void {
   renameSync(`${path}.tmp`, path);
 }
 
-class HostError extends Error {}
-class StageFailure extends Error {
-  log?: string;
-  // Set when the provider refused the session for its own usage limit.
-  limit?: LimitSignal;
-  constructor(message: string, log?: string, limit?: LimitSignal) {
-    super(message);
-    this.log = log;
-    this.limit = limit;
-  }
-}
-
 export class Runner {
   root: string;
   config: Config;
   scheduler: Scheduler;
-  sandcastle?: SandcastleApi;
-  sandboxProvider?: SandboxProvider;
+  stages: StageRunner = unavailable;
   state: State;
   save: () => void;
   gitCommand: Command;
   ghCommand: Command;
-  authentication: Authentication;
   tracker: Tracker;
   forge: Forge;
   // Agent work holds a slot; landing is host work and takes none.
@@ -155,7 +134,6 @@ export class Runner {
     return this.scheduler.clock;
   }
   landedThisRun = new Set<number>();
-  stageLogs = new Map<number, string>();
   // Set by fill() when a ready issue or waiting job got no provider; only then is a sleep worth it.
   heldByQuota = false;
   // Aborted on interrupt, so waits end at once.
@@ -171,13 +149,11 @@ export class Runner {
     root,
     config,
     quotas,
-    sandcastle,
-    sandboxProvider,
+    stage,
     state,
     save,
     git = command,
     gh = command,
-    authentication = { codex: codexAuth, claude: claudeToken },
     ranker,
     tracker,
     forge,
@@ -186,13 +162,11 @@ export class Runner {
     this.root = root;
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
-    this.sandcastle = sandcastle;
-    this.sandboxProvider = sandboxProvider;
+    if (stage) this.stages = stage;
     this.state = state;
     this.save = save;
     this.gitCommand = git;
     this.ghCommand = gh;
-    this.authentication = authentication;
     const connected = connect(
       root,
       config,
@@ -268,283 +242,26 @@ export class Runner {
     }
     return result;
   }
+  // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(
-    job: Job,
-    provider: Provider,
-    role: Role,
-    prompt: string,
-    reservation?: Reservation,
-  ): Promise<StageResult> {
-    // Called without a reservation, the stage holds its own.
-    const own = reservation
-      ? undefined
-      : this.scheduler.reserve(
-          provider,
-          this.config.roles[role].models[provider],
-        );
-    try {
-      return await this.runStage(
-        job,
-        provider,
-        role,
-        prompt,
-        reservation ?? own!,
-      );
-    } catch (error) {
-      if (error instanceof HostError) throw error;
-      const { limit, log } = error as StageFailure;
-      const mine = reservation ?? own!;
-      // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
-      if (limit) this.scheduler.limitStop(provider, mine.model, limit);
-      else if (!mine.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure(
-        (error as Error).message,
-        log ?? this.stageLogs.get(job.number),
-        limit,
-      );
-    } finally {
-      own?.release();
-    }
-  }
-  async runStage(
     job: Job,
     provider: Provider,
     role: Role,
     prompt: string,
     reservation: Reservation,
   ): Promise<StageResult> {
-    const sandcastle = this.sandcastle!;
-    return this.scheduler.run(reservation, async (signal) => {
-      signal.throwIfAborted();
-      const sandbox = await sandcastle.createSandbox({
-        cwd: this.root,
-        branch: job.branch,
-        baseBranch: job.baseSha,
-        sandbox: this.sandboxProvider!,
-      });
-      stripSignalListeners();
-      try {
-        signal.throwIfAborted();
-        // Each stage gets a fresh worktree without ignored files such as node_modules, so install from the committed lockfile.
-        if (
-          this.config.install.trim() &&
-          (await sandbox.exec(this.config.install)).exitCode
-        ) {
-          throw new Error(`Sandbox install failed: ${this.config.install}`);
-        }
-        let agent: AgentProvider;
-        const model = this.config.roles[role].models[provider];
-        const effort = this.config.roles[role].efforts[provider];
-        const auth =
-          provider === "codex" ? await this.authentication.codex() : undefined;
-        const setupCommand =
-          `umask 077; ${skillLinks(this.config.roles[role].skills)}` +
-          (provider === "codex"
-            ? ' && mkdir -p "$HOME/.codex" && cat > "$HOME/.codex/auth.json"'
-            : "");
-        const setup = await sandbox.exec(
-          setupCommand,
-          auth === undefined ? {} : { stdin: auth },
-        );
-        if (setup.exitCode)
-          throw new Error("Could not initialize isolated skills and login");
-        if (provider === "codex") {
-          agent = sandcastle.codex(model, {
-            captureSessions: false,
-            effort: this.config.roles[role].efforts.codex,
-          });
-        } else {
-          agent = sandcastle.claudeCode(model, {
-            captureSessions: false,
-            effort: this.config.roles[role].efforts.claude,
-            env: {
-              CLAUDE_CODE_OAUTH_TOKEN: await this.authentication.claude(),
-              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-            },
-          });
-        }
-        agent = privateHomeAgent(agent, provider);
-        console.log(
-          `[issue #${job.number}] ${role}: ${provider} (${model}${effort ? `, ${effort}` : ""})`,
-        );
-        if (
-          (await this.git(
-            ["branch", "--show-current"],
-            sandbox.worktreePath,
-          )) !== job.branch
-        )
-          throw new Error("Unexpected worktree branch");
-        // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept.
-        if (role === "implementation" && job.mergeFix) {
-          const cwd = sandbox.worktreePath;
-          const merging = await this.gitCommand(
-            "git",
-            ["rev-parse", "-q", "--verify", "MERGE_HEAD"],
-            { cwd },
-          ).then(
-            () => true,
-            () => false,
-          );
-          // Proven host commits only; a no-op once HEAD contains them.
-          if (!merging && job.mergeFix.from)
-            await this.gitCommand(
-              "git",
-              ["merge", "--ff-only", "-q", job.mergeFix.from],
-              { cwd },
-            );
-          if (!merging && job.mergeFix.base)
-            await this.gitCommand(
-              "git",
-              ["merge", "--no-ff", "--no-commit", job.mergeFix.base],
-              { cwd },
-            ).catch((error) => {
-              // 1 = conflicts, left for the agent to resolve.
-              if ((error as { code?: unknown }).code !== 1) throw error;
-            });
-        }
-        const before = await this.git(
-          ["rev-parse", "HEAD"],
-          sandbox.worktreePath,
-        );
-        const log = join(
-          this.root,
-          ".sandcastle/logs",
-          `issue-${job.number}-${provider}-${role}-${this.clock.now()}.log`,
-        );
-        this.stageLogs.set(job.number, log);
-        let result;
-        let limit: LimitSignal | undefined;
-        try {
-          result = await sandbox.run({
-            agent,
-            prompt,
-            maxIterations: 1,
-            name: `issue-${job.number}-${provider}-${role}`,
-            signal,
-            logging: {
-              type: "file",
-              path: log,
-              onAgentStreamEvent: (event) => {
-                const found =
-                  event.type === "raw"
-                    ? limitSignal(provider, event.line, this.clock.now())
-                    : undefined;
-                if (found && (!limit || (!limit.resetsAt && found.resetsAt)))
-                  limit = found;
-              },
-            },
-          });
-        } catch (error) {
-          throw new StageFailure((error as Error).message, log, limit);
-        }
-        signal.throwIfAborted();
-        let after = await this.git(["rev-parse", "HEAD"], sandbox.worktreePath);
-        if (
-          (await this.git(
-            ["branch", "--show-current"],
-            sandbox.worktreePath,
-          )) !== job.branch
-        )
-          throw new Error("Agent changed the assigned branch");
-        const dirty = await this.git(
-          ["status", "--porcelain"],
-          sandbox.worktreePath,
-        );
-        if (dirty)
-          throw new Error(
-            `${role} left uncommitted files; worktree preserved for continuation`,
-          );
-        if (role === "review" && before !== after)
-          throw new Error("Reviewer modified commits; approval rejected");
-        // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
-        if (role === "implementation" && job.mergeFix) {
-          const contains = (commit: string) =>
-            this.git(
-              ["merge-base", "--is-ancestor", commit, after],
-              sandbox.worktreePath,
-            ).then(
-              () => true,
-              (error) => {
-                if ((error as { code?: unknown }).code !== 1) throw error;
-                return false;
-              },
-            );
-          if (!(await contains(job.reviewedSha!)))
-            throw new Error(
-              `Merge fix round dropped approved work: ${job.reviewedSha} is not in the new head`,
-            );
-          if (job.mergeFix.base && !(await contains(job.mergeFix.base)))
-            throw new Error(
-              `Merge fix round did not commit the merge of ${job.mergeFix.base}`,
-            );
-          if (job.mergeFix.from && !(await contains(job.mergeFix.from)))
-            throw new Error(
-              `Merge fix round dropped the pushed head ${job.mergeFix.from}`,
-            );
-          // --remerge-diff skips octopus merges.
-          if (
-            await this.git(
-              ["rev-list", "--min-parents=3", `${job.reviewedSha}..${after}`],
-              sandbox.worktreePath,
-            )
-          )
-            throw new Error(
-              "Merge fix round made a merge with more than two parents; merge only the pinned base",
-            );
-        }
-        await this.git(
-          ["merge-base", "--is-ancestor", job.baseSha, after],
-          sandbox.worktreePath,
-        );
-        if (after === job.baseSha)
-          throw new Error("No implementation commits were produced");
-        // Format deterministically before verify and review instead of trusting the agent to remember.
-        if (role === "implementation" && this.config.format.trim()) {
-          if ((await sandbox.exec(this.config.format)).exitCode)
-            throw new Error(`Formatter failed: ${this.config.format}`);
-          const formatted = await this.git(
-            ["status", "--porcelain"],
-            sandbox.worktreePath,
-          );
-          if (formatted) {
-            await this.git(["add", "-A"], sandbox.worktreePath);
-            await this.git(
-              ["commit", "--no-verify", "-m", "style: run project formatter"],
-              sandbox.worktreePath,
-            );
-            after = await this.git(["rev-parse", "HEAD"], sandbox.worktreePath);
-          }
-        }
-        // The command comes from the host config, not the agent-editable worktree.
-        if (!this.config.verify.trim())
-          return { stdout: result.stdout, sha: after, verification: "" };
-        const verification = await sandbox.exec(this.config.verify);
-        if (verification.exitCode) {
-          const { stdout, stderr } = verification;
-          const output =
-            stdout && !stdout.endsWith("\n")
-              ? `${stdout}\n${stderr}`
-              : stdout + stderr;
-          throw new Error(
-            `Host-required verification failed: ${this.config.verify}\n${logTail(output)}`,
-          );
-        }
-        return {
-          stdout: result.stdout,
-          sha: after,
-          verification: verification.stdout.trim(),
-        };
-      } finally {
-        // A no-op unless the agent is still running (cancel, timeout, failure).
-        await stopAgent(sandbox, provider);
-        await sweepSandbox(sandbox, job.number);
-        const closed = await sandbox.close();
-        if (closed.preservedWorktreePath)
-          console.log(
-            `[issue #${job.number}] preserved ${closed.preservedWorktreePath}`,
-          );
-      }
-    });
+    try {
+      return await this.scheduler.run(reservation, (signal) =>
+        this.stages.run({ job, provider, role, prompt, signal }),
+      );
+    } catch (error) {
+      if (error instanceof HostError) throw error;
+      const { limit, log } = error as StageFailure;
+      // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
+      if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
+      else if (!reservation.signal.aborted) await this.scheduler.refresh();
+      throw new StageFailure((error as Error).message, log, limit);
+    }
   }
   // Role prompt followed by the workflow rules.
   async prompt(role: Role): Promise<string> {
@@ -684,10 +401,7 @@ export class Runner {
             try {
               report = reviewReport(result.stdout);
             } catch (error) {
-              throw new StageFailure(
-                (error as Error).message,
-                this.stageLogs.get(job.number),
-              );
+              throw new StageFailure((error as Error).message, result.log);
             }
             if (report.verdict === "approved") {
               this.persist(job, {

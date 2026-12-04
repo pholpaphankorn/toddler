@@ -1,9 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stripSignalListeners, sweepSandbox } from "./agents.ts";
 import { closeIssueFile, type Delivered, type Polled } from "./forge.ts";
-import { logTail } from "./logtail.ts";
 import type { Issue } from "./policy.ts";
 import type { Job, Runner } from "./runner.ts";
 
@@ -361,40 +359,14 @@ export class Landing {
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
   private async verify(job: Job, sha: string, base: string): Promise<void> {
-    const { config, sandcastle, sandboxProvider } = this.runner;
-    if (!config.verify.trim()) return;
-    const branch = `toddler/verify-${job.number}-${sha.slice(0, 12)}`;
-    const sandbox = await sandcastle!.createSandbox({
-      cwd: this.runner.root,
-      branch,
-      baseBranch: sha,
-      sandbox: sandboxProvider!,
-    });
-    stripSignalListeners();
-    try {
-      if (
-        config.install.trim() &&
-        (await sandbox.exec(config.install)).exitCode
-      )
-        throw new Error(`Sandbox install failed: ${config.install}`);
-      const { exitCode, stdout, stderr } = await sandbox.exec(config.verify);
-      // The failure is in the merged result, so the round starts from the same merge.
-      if (exitCode)
-        throw new MergeFixNeeded({
-          trigger: "verify",
-          base,
-          output: logTail(
-            stdout && !stdout.endsWith("\n")
-              ? `${stdout}\n${stderr}`
-              : stdout + stderr,
-          ),
-        });
-    } finally {
-      await sweepSandbox(sandbox, job.number);
-      await sandbox.close();
-      // Best effort: a preserved worktree keeps its branch.
-      await this.runner.git(["branch", "-D", branch]).catch(() => {});
-    }
+    const result = await this.runner.stages.verify(job, sha);
+    // The failure is in the merged result, so the round starts from the same merge.
+    if (!result.passed)
+      throw new MergeFixNeeded({
+        trigger: "verify",
+        base,
+        output: result.output,
+      });
   }
   private request(issue: Issue, job: Job) {
     const { config, tracker } = this.runner;

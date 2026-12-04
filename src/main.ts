@@ -18,6 +18,7 @@ import {
   type Window,
 } from "./quota.ts";
 import { Runner, loadState, saveState } from "./runner.ts";
+import { Stage } from "./stage.ts";
 import { builtinRankers, loadRanker } from "./policy.ts";
 import { bundledSkillsPath } from "./skills.ts";
 import { planJson, planPass, planText } from "./plan.ts";
@@ -327,7 +328,7 @@ async function main() {
     const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
     // Sandcastle imports declared .env keys into the sandbox. These belong to
     // the host only; agents use their private homes and subscription credentials.
-    runner.sandboxProvider = seatbelt({
+    const sandboxProvider = seatbelt({
       mounts: [
         {
           hostPath: bundledSkillsPath,
@@ -349,7 +350,15 @@ async function main() {
         GITLAB_TOKEN: "",
       },
     });
-    runner.sandcastle = await import("@ai-hero/sandcastle");
+    runner.stages = new Stage({
+      sandcastle: await import("@ai-hero/sandcastle"),
+      sandboxProvider,
+      config,
+      root,
+      git: command,
+      authentication: { codex: codexAuth, claude: claudeToken },
+      clock: runner.clock,
+    });
     const { branch: baseBranch } = await runner.forge.base();
     // Disable unavailable logins without taking the other provider down.
     for (const provider of config.providers) {
