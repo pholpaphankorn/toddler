@@ -18,7 +18,6 @@ import {
   stripSignalListeners,
   sweepSandbox,
 } from "../src/agents.ts";
-import type { Provider } from "../src/config.ts";
 
 const running = (pattern: string) => {
   try {
@@ -41,14 +40,13 @@ const skip = (() => {
   }
 })();
 
-const signalOf = { claude: "SIGTERM", codex: "SIGINT" } as const;
 const fake = (command: string) =>
   ({ buildPrintCommand: () => ({ command }) }) as unknown as AgentProvider;
 
 // Starts `command` as a fake agent in a real seatbelt sandbox, waits for
 // `sleep <seconds>` to appear, runs `check`, and cleans up whatever is left.
 async function withAgent(
-  provider: Provider,
+  extra: { clear?: string },
   command: (seconds: number) => string,
   check: (sandbox: Sandbox, seconds: number, root: string) => Promise<void>,
 ) {
@@ -75,10 +73,7 @@ async function withAgent(
       sandbox: seatbelt(),
     });
     const agent = sandbox.exec(
-      privateHomeAgent(
-        fake(command(seconds)),
-        provider === "codex" ? { clear: "CLAUDE_CODE_OAUTH_TOKEN" } : {},
-      ).buildPrintCommand({
+      privateHomeAgent(fake(command(seconds)), extra).buildPrintCommand({
         prompt: "",
         dangerouslySkipPermissions: true,
       }).command,
@@ -98,20 +93,20 @@ async function withAgent(
 
 // Like the real CLIs, the fake starts its tool command in a new process group
 // and cleans it up only on the signal that provider handles.
-for (const [provider, handled] of [
-  ["claude", "TERM"],
-  ["codex", "INT"],
+for (const [provider, handled, signal, extra] of [
+  ["claude", "TERM", "SIGTERM", {}],
+  ["codex", "INT", "SIGINT", { clear: "CLAUDE_CODE_OAUTH_TOKEN" }],
 ] as const) {
   test(
     `cancel leaves no ${provider} shell command running`,
     { timeout: 30_000, skip },
     () =>
       withAgent(
-        provider,
+        extra,
         (seconds) =>
           `bash -c 'set -m; sleep ${seconds} & child=$!; trap "kill -9 -- -$child; exit 1" ${handled}; wait'`,
         async (sandbox, seconds) => {
-          await stopAgent(sandbox, signalOf[provider]);
+          await stopAgent(sandbox, signal);
           await sweepSandbox(sandbox, 1);
           assert.equal(running(`sleep ${seconds}`), "");
         },
@@ -124,7 +119,7 @@ test(
   { timeout: 30_000, skip },
   () =>
     withAgent(
-      "codex",
+      {},
       // macOS has no setsid(1); perl's POSIX::setsid does the same.
       (seconds) =>
         `bash -c 'trap "" INT TERM; perl -MPOSIX -e "setsid; exec @ARGV" nohup sleep ${seconds} >/dev/null 2>&1 & trap "exit 1" INT; wait'`,
@@ -145,7 +140,7 @@ test(
   { timeout: 30_000, skip },
   () =>
     withAgent(
-      "claude",
+      {},
       (seconds) => `bash -c 'trap "" INT TERM; sleep ${seconds}'`,
       async (sandbox, seconds, root) => {
         const host = spawn("sleep", [String(seconds + 1)], {

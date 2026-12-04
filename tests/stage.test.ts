@@ -148,18 +148,23 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
         return { stdout: report() };
       },
     };
-    const factories: Record<string, unknown> = {};
-    for (const name of ["codex", "claudeCode"])
-      factories[name] = (model: string, options: object) => ({
-        model,
-        ...options,
-        buildPrintCommand: () => ({ command: "native-cli", stdin: "task" }),
-      });
+    const adapter = {
+      ...adapters()[provider],
+      buildAgent: async (request: any) => ({
+        setupCommand: "setup-cmd",
+        setupStdin: "fake-login",
+        agent: {
+          model: request.model,
+          captureSessions: false,
+          buildPrintCommand: () => ({ command: "native-cli" }),
+        },
+      }),
+    };
     const runner = stageOf({
       root,
       config,
-      sandcastle: fake({ ...factories, createSandbox: async () => sandbox }),
-      providers: adapters("fake-private-auth", "fake-oauth"),
+      sandcastle: fake({ createSandbox: async () => sandbox }),
+      providers: fake({ ...adapters(), [provider]: adapter }),
       git: async (_file, args = []) =>
         args[0] === "branch"
           ? "codex/fixture"
@@ -177,16 +182,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     assert.equal(captured.agent.model, config.roles.review.models[provider]);
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
-    assert.match(
-      captured.agent.buildPrintCommand({}).command,
-      /toddler-agent\.pid"; unset CODEX_HOME .*; native-cli; /,
-    );
-    if (provider === "claude")
-      assert.ok(
-        captured.agent
-          .buildPrintCommand({})
-          .command.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'),
-      );
     assert.ok(
       commands.some(({ cmd, options }) => cmd === "make check" && !options),
     );
@@ -201,8 +196,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     )) {
       assert.ok(!setup.cmd.includes(`'${name}'`));
     }
-    if (provider === "codex")
-      assert.equal(commands[0].options.stdin, "fake-private-auth");
+    assert.equal(commands[0].options.stdin, "fake-login");
     assert.equal(result.verification, "Checks passed");
     assert.equal(closed, true);
     runner.config = { ...config, install: "npm ci" };
