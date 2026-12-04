@@ -3,7 +3,7 @@ title: Grill: a Provider seam with one adapter per provider
 labels: [adult]
 blocked_by: []
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 

@@ -23,7 +23,7 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 | # | Candidate | Strength | Grilling issue | State |
 |---|-----------|----------|----------------|-------|
 | 1 | One Stage module | Strong | (grilled 2026-12-04) → [125](issues/125-remove-provider-role-queue.md), [126](issues/126-check-concurrent-codex-logins.md), [127](issues/127-stage-module.md) | built (126 open, by hand) |
-| 2 | Provider seam: one adapter per provider | Strong | [128](issues/128-grill-provider-seam.md) | open |
+| 2 | Provider seam: one adapter per provider | Strong | (grilled 2026-12-04) → [133](issues/133-provider-adapters.md), [134](issues/134-stage-agents-through-adapter.md) | open |
 | 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | [129](issues/129-grill-forge-and-tracker-seams.md) | open |
 | 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | [130](issues/130-grill-shared-fill-pass.md) | open |
 | 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, after 129 |
@@ -54,11 +54,22 @@ Each candidate gets its own grilling session (a person with an agent) that settl
   - **Provider differences** (Codex vs Claude Code auth, setup, agent, limit lines) move into Stage as they are. A later Provider seam takes them out of one caller.
   - **The stage log** path is returned on the stage result and on `StageFailure`; Runner's `stageLogs` map goes.
 
-### 2–6 (open)
+### 2. Provider seam (settled 2026-12-04, grill session)
+
+- **The adapter owns everything that differs by provider:** reading usage (the wire format and the call, Codex RPC or Claude's `/usage` endpoint), reading the local login (replaces `codexAuth` and `claudeToken`), matching a usage label to a model, reading the limit line and which model it stops, building the agent for a stage (setup command and its stdin, the sandcastle agent, the variables to clear, the TMPDIR fix), the signal that stops the agent, the skill load line, its own doctor checks (the way `Forge.doctorChecks` works) and the `setup` sign-in commands.
+- **Quotas' engine keeps** the stop map, stop conditions, thresholds and the throttle. The `<PROVIDER>_USAGE_COMMAND` override and `validateUsage` stay in the engine and wrap whichever adapter reads.
+- **Provider names stay as keys.** `stopAt`, `roles.*.models`, `roles.*.efforts` and a project's stop-condition input keep `"codex"` and `"claude"`, so the `Provider` union stays. Beside it sits a registry, `Record<Provider, ProviderAdapter>`, the one place a name maps to its adapter.
+- **`allowedCondition`** stops any provider whose reading says `allowed: false`. Claude always reports `null`, so behaviour is unchanged.
+- **Logins:** the adapter only reads the local login. Toddler's own provider login ([spec 6](../6-provider-logins/spec.md)) stays paused, and would land behind the adapter's login method.
+- **`efforts`** stays in config as static data: it checks config and types `Efforts`, and moving it would make config loading depend on the adapters.
+- **How callers get it:** each adapter is built by a factory that takes its local-login reader, real by default (`claudeToken` reads the macOS keychain first, so tests can't fake it with an environment variable). Stage's constructor takes the registry in place of `authentication`, keeps `sandcastle`, and asks `adapter.agent({ sandcastle, model, effort })` for the setup command, its stdin and the wrapped agent. Everything else (Scheduler, plan, Quotas' default read, the CLI) imports the static registry, as it imports `providers` today; Quotas keeps its injected `read` for tests, and its default read is the override, else the adapter's read, throttled as now.
+- **Where it lives:** one module per adapter plus one for the interface and registry, in a providers folder. The limits module and the skill load line are absorbed into the adapters, and `LimitSignal` moves to the interface. `codexRpc` moves into the Codex adapter. The quota module keeps only the engine, `Reading`/`Window` and `validateUsage`. The agents module keeps the shared sandbox mechanics: `stopAgent` takes the signal from the adapter, and `privateHomeAgent` takes the variables to clear and the environment prefix from the adapter.
+- **Done means** no `provider === "codex"` or `"claude"` comparison outside the providers folder.
+
+### 3–6 (open)
 
 Nothing is settled yet. Each grilling issue writes its decisions here under its own heading, with the date, before it breaks them into issues. Starting points from the review (proposals, not decisions):
 
-- **Provider (128):** one adapter per provider owns usage reading, login, the agent, the limit line, model matching, the stop signal and the skill line. Callers ask the adapter, and Quotas stops knowing provider names. Its parsing tests sit beside each adapter.
 - **Forge and Tracker (129):** the Forge answers what callers now work out from config: whether it opens requests, whether a branch has a request, and what a request is called. The Tracker moves to its own module and owns closing, including the files tracker's close commit.
 - **Fill pass (130):** one fill-pass decision returns what to start and why. Runner acts on it and plan prints it, behind a provider-availability module whose maps are private.
 - **Landing (131):** Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
@@ -75,7 +86,13 @@ ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.m
 - Workflow tests that replace `runner.stage` on the instance pass a fake Stage to Runner instead; what they assert stays the same.
 - Landing's verify tests go through Stage's verify with the same fake sandcastle.
 
-### 2–6
+### 2. Provider seam
+
+- Each adapter gets its own test file: the usage-parsing tests now in the workflow tests, the limit-line tests split by provider, the skill load line, model matching, and the agent it builds on a fake sandcastle with a fake login (Codex: `auth.json` through the setup command's stdin and `CLAUDE_CODE_OAUTH_TOKEN` cleared; Claude: the token and `CLAUDE_CODE_TMPDIR` in the environment; both: the stop signal).
+- The Codex-specific asserts in Stage's "uses the requested model" test move to the adapter tests. Stage's tests use a fake adapter and check that Stage passes model and effort to it and that a line the adapter's limit reader recognises comes back on the `StageFailure`.
+- The quota validation test and the agent-stop tests stay (the latter pass the signal). New: `allowed: false` stops whichever provider gave the reading.
+
+### 3–6
 
 - Each grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule for all of them: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
 
