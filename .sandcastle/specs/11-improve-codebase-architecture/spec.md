@@ -27,7 +27,7 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 | 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | (grilled 2026-12-04) → [135](issues/135-callers-ask-the-forge.md), [136](issues/136-tracker-module.md) | open |
 | 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | (grilled 2026-12-04) → [137](issues/137-quotas-reading-and-stops.md), [138](issues/138-one-fill-pass.md) | open |
 | 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, grill after 136 lands |
-| 6 | `Runner.run` returns the run's outcome; the CLI prints it | Speculative | [132](issues/132-grill-run-outcome.md) | open |
+| 6 | `Runner.run` returns the run's outcome; the CLI prints it | Speculative | (grilled 2026-12-04) → [139](issues/139-run-returns-its-outcome.md) | open |
 
 ## User Stories
 
@@ -88,12 +88,19 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 - **Quotas keeps its maps private** (`values`, `disabled`, `disabledModels`, `unverified`, `permanent`). Callers ask `quotas.reading(provider)` for the last reading and `quotas.stops(provider)` for `{ model?, reason, kind: "stop" | "unverified" | "permanent" }[]`. `wakePlan`, `ranked`, `planText` and `planJson` use them. No separate provider-availability module.
 - **Order:** the Quotas change ([137](issues/137-quotas-reading-and-stops.md)) waits for the Provider adapters ([133](issues/133-provider-adapters.md)), which cut `quota.ts` down; the fill pass ([138](issues/138-one-fill-pass.md)) waits for 137, since both touch `plan.ts` and `scheduler.ts`.
 
-### 5–6 (open)
+### 5. Landing (open)
 
-Nothing is settled yet. Each grilling issue writes its decisions here under its own heading, with the date, before it breaks them into issues. Starting points from the review (proposals, not decisions):
+Nothing is settled yet. The grilling issue writes its decisions here, with the date, before it breaks them into issues. Starting point from the review (a proposal, not a decision): Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
 
-- **Landing (131):** Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
-- **Run outcome (132):** `Runner.run` returns `{ landed, waiting, needsAttention, slept }`, and the CLI prints it and sets the exit code.
+### 6. Run outcome (settled 2026-12-04, grill session)
+
+- **Kept**, though the review marked it speculative: about 20 run tests stop matching strings, and every exit code ends up in `main.ts`.
+- **`run()` resolves to a `RunOutcome`**: `{ stop, sleptMs, landed, waiting, needsAttention }`. `stop` is a tag (`no-issues`, `no-quota`, `interrupted`, `interrupted-sleeping`) or `{ error }`. `landed` is the issue numbers in landing order. `waiting` and `needsAttention` are jobs. Runner still chooses the waiting jobs, because it asks the Forge (`forge.request` after [135](issues/135-callers-ask-the-forge.md)).
+- **A host error no longer rejects.** Once in-flight stages end, `run()` returns with `stop: { error }`. `main.ts` prints the summary, then the error on stderr, and sets exit code 1, so the output is the same as today.
+- **The wording lives in `src/outcome.ts`**: the type plus a pure `summary(outcome): { lines, exitCode?: 1 }`, giving today's exact sentences and 1 when anything needs attention. `main.ts` prints the lines and applies the exit code.
+- **Known quirk, kept:** an interrupted run with an attention job exits 1, not 130 (attention overwrites the 130 set by Ctrl+C). Spec 11 changes no behaviour.
+- **Progress lines stay in Runner**: `[run] … sleeping until`, `[run] woke` and `[issue #n] paused:` are printed while the run is going.
+- **Order:** [139](issues/139-run-returns-its-outcome.md) waits for 135 and [138](issues/138-one-fill-pass.md), which both rewrite parts of `run()`.
 
 ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.md) is the only ADR.
 
@@ -126,9 +133,15 @@ ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.m
 - The run loop's sleep tests in `workflow.test.ts` stay. `scheduler.test.ts` gains one: `sleep` returns nothing while `busy > 0` or not `heldByQuota`.
 - Asserts on `quotas.disabled`/`disabledModels` in `scheduler.test.ts` and `workflow.test.ts` move to `quotas.stops(...)`.
 
-### 5–6
+### 5. Landing
 
-- Each grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule for all of them: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
+- The grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
+
+### 6. Run outcome
+
+- New `tests/outcome.test.ts` pins every summary line once: each stop tag, the error message, `Slept` only when `sleptMs > 0` and rounded to minutes, `none` for empty lists, `#n branch` vs `#n <request url>`, the attention detail with its log, and when `exitCode` is 1.
+- `workflow.test.ts` loses its `summary()` helper and the `process.exitCode` save and restore. Run tests assert on the returned outcome. The tests that count `[run] woke` and `still stopped` lines keep a plain console capture, for that only.
+- New: a host error resolves to `stop: { error }` after in-flight stages end.
 
 ## Out of Scope
 

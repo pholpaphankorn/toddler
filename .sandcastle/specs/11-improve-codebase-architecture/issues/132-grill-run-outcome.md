@@ -3,7 +3,7 @@ title: Grill: Runner.run returns the run's outcome and the CLI prints it
 labels: [adult]
 blocked_by: []
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 
