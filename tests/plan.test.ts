@@ -86,11 +86,9 @@ test("plan text: a non-parallel-safe issue waits", async () => {
 test("plan text: each stop kind with its lift line, and would sleep", async () => {
   const { scheduler, quotas } = await setup({
     codex: reading({ fiveHour: 3 }),
-    claude: reading(),
+    claude: new Error("boom"),
   });
-  // Force a failed read and a limit.
-  quotas.unverified.add("claude");
-  quotas.disable("claude", "subscription usage could not be verified: boom");
+  // A limit on top of the failed read.
   scheduler.limitStop("codex", defaults.roles.implementation.models.codex, {
     type: "five_hour",
     resetsAt: RESET * 1000,
@@ -104,7 +102,7 @@ test("plan text: each stop kind with its lift line, and would sleep", async () =
   );
   assert.match(
     out,
-    /stop claude: subscription usage could not be verified: boom; recheck on next read/,
+    /stop claude: subscription usage could not be verified: boom \(run doctor for details\); recheck on next read/,
   );
   assert.match(
     out,
@@ -158,4 +156,25 @@ test("--json shape", async () => {
       model: defaults.roles.implementation.models.codex,
     },
   ]);
+});
+
+test("--json lists providers in the order their reads finished", async () => {
+  const config = { ...defaults };
+  assert.deepEqual(config.providers, ["codex", "claude"]);
+  const read: ReadUsage = async (provider) => {
+    if (provider === "codex") await new Promise((r) => setTimeout(r, 20));
+    return reading({ allowed: false });
+  };
+  const model = (provider: Provider) =>
+    config.roles.implementation.models[provider];
+  const quotas = new Quotas(config, read, [
+    ({ provider }) => [{ model: model(provider), reason: `${provider} model` }],
+  ]);
+  await quotas.refresh();
+  const scheduler = new Scheduler({ config, quotas, clock });
+  const json = planJson(scheduler, planPass(scheduler, [], {}));
+  const keys = ["claude", "codex"];
+  assert.deepEqual(Object.keys(json.quotas), keys);
+  assert.deepEqual(Object.keys(json.unavailable), keys);
+  assert.deepEqual(Object.keys(json.unavailableModels), keys);
 });

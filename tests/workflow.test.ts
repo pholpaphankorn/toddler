@@ -432,7 +432,10 @@ test("custom stop conditions stop a provider and preserve the first reason", asy
     () => [{ reason: "second" }],
   ]);
   await quotas.refresh();
-  assert.equal(quotas.disabled.get("codex"), "first");
+  assert.equal(
+    quotas.stops("codex").find((s) => s.model === undefined)?.reason,
+    "first",
+  );
 });
 
 test("stop modules run in order, stop models, and re-read stopped and unverifiable providers", async () => {
@@ -463,13 +466,20 @@ test("stop modules run in order, stop models, and re-read stopped and unverifiab
     );
     await quotas.refresh();
     assert.equal(
-      quotas.disabledModels
-        .get("codex")
-        ?.get(config.roles.implementation.models.codex),
+      quotas
+        .stops("codex")
+        .find((s) => s.model === config.roles.implementation.models.codex)
+        ?.reason,
       "first",
     );
-    assert.equal(quotas.disabled.get("codex"), "whole");
-    assert.match(quotas.disabled.get("claude")!, /could not be verified/);
+    assert.equal(
+      quotas.stops("codex").find((s) => s.model === undefined)?.reason,
+      "whole",
+    );
+    assert.match(
+      quotas.stops("claude").find((s) => s.model === undefined)?.reason!,
+      /could not be verified/,
+    );
     await quotas.refresh();
     assert.equal(calls, 4);
   } finally {
@@ -506,7 +516,10 @@ test("invalid stop modules and results fail with the module name", async () => {
         );
         await quotas.refresh();
         assert.equal(quotas.available("codex"), false);
-        assert.match(quotas.disabled.get("codex")!, new RegExp(file));
+        assert.match(
+          quotas.stops("codex").find((s) => s.model === undefined)?.reason!,
+          new RegExp(file),
+        );
       }
     }
     await assert.rejects(
@@ -649,7 +662,10 @@ test("built-in stops run before custom conditions, which still run", async () =>
     },
   ]);
   await quotas.refresh();
-  assert.match(quotas.disabled.get("codex")!, /fiveHour remaining/);
+  assert.match(
+    quotas.stops("codex").find((s) => s.model === undefined)?.reason!,
+    /fiveHour remaining/,
+  );
   assert.equal(calls, 2);
 });
 
@@ -1196,11 +1212,8 @@ function fixture(
     available: (_name: Provider) => true,
     refresh: async () => {},
     stop: () => {},
-    disabled: new Map(),
-    disabledModels: new Map(),
-    unverified: new Set(),
-    permanent: new Set(),
-    values: new Map(providers.map((provider) => [provider, usage(50)])),
+    reading: (_name: Provider) => usage(50),
+    stops: (_name: Provider) => [],
   };
   let skew = 0;
   const runner = new Runner({

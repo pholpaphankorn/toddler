@@ -267,7 +267,7 @@ test("ordinary usage refusal stops any provider", async () => {
   );
   assert.equal(quotas.available("claude"), false);
   assert.equal(
-    quotas.disabled.get("claude"),
+    quotas.stops("claude").find((s) => s.model === undefined)?.reason,
     "provider reports ordinary usage not allowed",
   );
 });
@@ -287,7 +287,7 @@ test("allowed: false stops Codex; true and null lift it; a poll finding false ab
   );
   assert.equal(quotas.available("codex"), false);
   assert.equal(
-    quotas.disabled.get("codex"),
+    quotas.stops("codex").find((s) => s.model === undefined)?.reason,
     "provider reports ordinary usage not allowed",
   );
   assert.equal(quotas.available("claude"), true);
@@ -315,12 +315,18 @@ test("per-model and provider-wide stops lift independently; a changed reason is 
     await quotas.refresh();
     stops = [{ reason: "wide 3%" }, { model, reason: "model" }];
     await quotas.refresh();
-    assert.equal(quotas.disabled.get("codex"), "wide 4%");
+    assert.equal(
+      quotas.stops("codex").find((s) => s.model === undefined)?.reason,
+      "wide 4%",
+    );
     assert.equal(all.filter((line) => line.includes("codex")).length, 2);
     stops = [{ model, reason: "model" }];
     await quotas.refresh();
     assert.equal(quotas.available("codex", model), false);
-    assert.equal(quotas.disabled.has("codex"), false);
+    assert.equal(
+      quotas.stops("codex").some((s) => s.model === undefined),
+      false,
+    );
     stops = [];
     await quotas.refresh();
     assert.equal(quotas.available("codex", model), true);
@@ -355,7 +361,7 @@ test("an interrupt starts nothing new and is not a quota stop", async () => {
   s.stop();
   assert.equal(held.signal.aborted, true);
   assert.equal(s.pick("implementation", issue(1)), undefined);
-  assert.equal(quotas.disabled.size, 0);
+  assert.equal(quotas.stops("codex").length + quotas.stops("claude").length, 0);
   await quotas.refresh();
   assert.equal(s.pick("implementation", issue(1)), undefined);
 });
@@ -373,7 +379,10 @@ test("a failed read does not mask a following quota stop", async () => {
   assert.equal(held.signal.aborted, false);
   await quotas.refresh();
   assert.equal(held.signal.aborted, true);
-  assert.match(quotas.disabled.get("codex")!, /fiveHour remaining/);
+  assert.match(
+    quotas.stops("codex").find((s) => s.model === undefined)?.reason!,
+    /fiveHour remaining/,
+  );
 });
 
 test("sticky implementer moves at once when stopped and never moves back after the lift", async () => {
@@ -460,6 +469,26 @@ test("wakeAt is the earliest stopped reset plus a minute, capped at 30 minutes; 
   assert.equal((await make({})).wakeAt(), undefined);
 });
 
+test("a failed read after a per-model stop still says usage could not be verified for that model", async () => {
+  const T = Date.now();
+  const { scheduler: s, quotas } = await scheduler(
+    {},
+    {
+      claude: [
+        reading({ resetsAt: Math.floor(T / 1000) + 300 }),
+        new Error("down"),
+      ],
+      codex: [reading()],
+    },
+  );
+  s.clock = { now: () => T, wait: async () => {} };
+  quotas.disableModel("claude", "opus", "weekly");
+  await quotas.refresh();
+  const detail = s.wakePlan()!.detail;
+  assert.match(detail, /claude \(opus\): usage could not be verified, recheck/);
+  assert.equal(s.wakeAt(), T + 30 * 60_000);
+});
+
 test("nextPollAt is none at 0 running, else the last refresh plus the interval, pushed back by a re-read", async () => {
   const clock = testClock();
   const config = { ...defaults, pollIntervalMs: 60_000 };
@@ -522,7 +551,10 @@ test("a throwing stop module is a failed read naming the module, lifted by the n
   broken = true;
   await s.poll();
   assert.equal(quotas.available("codex"), false);
-  assert.match(quotas.disabled.get("codex")!, /x\.mjs: boom/);
+  assert.match(
+    quotas.stops("codex").find((s) => s.model === undefined)?.reason!,
+    /x\.mjs: boom/,
+  );
   assert.equal(held.signal.aborted, false);
   assert.equal(quotas.interrupted, false);
   broken = false;
@@ -618,4 +650,69 @@ test("the usage reader hits each provider at most once per quotaReadGapMs", asyn
   now = defaults.quotaReadGapMs;
   await read("claude", defaults);
   assert.deepEqual(calls, ["claude", "codex", "claude"]);
+});
+
+test("quotas.reading is undefined before the first good read", async () => {
+  const quotas = new Quotas(defaults, scripted({ codex: [reading()] }));
+  assert.equal(quotas.reading("codex"), undefined);
+  await quotas.refresh();
+  assert.equal(quotas.reading("codex")?.fiveHour?.remainingPercent, 50);
+});
+
+test("quotas.stops reports provider-wide, per-model, unverified and permanent stops", async () => {
+  const model = defaults.roles.implementation.models.codex;
+  const quotas = new Quotas(
+    defaults,
+    scripted({ codex: [reading()], claude: [new Error("boom")] }),
+    [
+      ({ provider }) =>
+        provider === "codex"
+          ? [{ reason: "wide" }, { model, reason: "only model" }]
+          : [],
+    ],
+  );
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await quotas.refresh();
+    assert.deepEqual(quotas.stops("codex"), [
+      { reason: "wide", kind: "stop" },
+      { model, reason: "only model", kind: "stop" },
+    ]);
+    const [failed] = quotas.stops("claude");
+    assert.equal(failed.kind, "unverified");
+    assert.match(failed.reason, /could not be verified: boom/);
+    assert.equal(quotas.reading("claude"), undefined);
+    quotas.lock("claude", "subscription login unavailable");
+  } finally {
+    console.log = log;
+  }
+  assert.equal(quotas.stops("claude")[0].kind, "permanent");
+});
+
+test("a lock during a pending refresh survives a read that only stops a model", async () => {
+  const model = defaults.roles.implementation.models.codex;
+  let release!: (r: Reading) => void;
+  const quotas = new Quotas(
+    { ...defaults, providers: ["codex"] },
+    () => new Promise<Reading>((resolve) => (release = resolve)),
+    [() => [{ model, reason: "only model" }]],
+  );
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const pending = quotas.refresh();
+    quotas.lock("codex", "subscription login unavailable");
+    release(reading());
+    await pending;
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(
+    quotas.stops("codex").map((s) => [s.model, s.kind]),
+    [
+      [undefined, "permanent"],
+      [model, "stop"],
+    ],
+  );
 });

@@ -3,7 +3,7 @@ title: Quotas answers through reading and stops, and keeps its maps private
 labels: []
 blocked_by: [133]
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 
