@@ -26,6 +26,7 @@ import { defaults, type Config } from "../src/config.ts";
 
 const config = {
   ...defaults,
+  autoMerge: false,
   repository: "owner/repo",
   issueLabel: "ready now",
   remote: "origin",

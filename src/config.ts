@@ -22,7 +22,7 @@ export const defaults = {
   remote: "origin",
   forge: "github" as "github" | "gitlab" | "none",
   issues: "forge" as "forge" | "files",
-  autoMerge: false,
+  autoMerge: true,
   issueLabel: "toddler",
   parallelLabel: "parallel-safe",
   maxParallelIssues: 10,

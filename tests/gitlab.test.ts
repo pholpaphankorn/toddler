@@ -7,6 +7,7 @@ import type { Quotas } from "../src/quota.ts";
 
 const config = {
   ...defaults,
+  autoMerge: false,
   forge: "gitlab",
   repository: "group/sub/project",
   issueLabel: "workflow::ready",
