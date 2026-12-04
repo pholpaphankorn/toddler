@@ -86,11 +86,9 @@ test("plan text: a non-parallel-safe issue waits", async () => {
 test("plan text: each stop kind with its lift line, and would sleep", async () => {
   const { scheduler, quotas } = await setup({
     codex: reading({ fiveHour: 3 }),
-    claude: reading(),
+    claude: new Error("boom"),
   });
-  // Force a failed read and a limit.
-  quotas.unverified.add("claude");
-  quotas.disable("claude", "subscription usage could not be verified: boom");
+  // A limit on top of the failed read.
   scheduler.limitStop("codex", defaults.roles.implementation.models.codex, {
     type: "five_hour",
     resetsAt: RESET * 1000,
@@ -104,7 +102,7 @@ test("plan text: each stop kind with its lift line, and would sleep", async () =
   );
   assert.match(
     out,
-    /stop claude: subscription usage could not be verified: boom; recheck on next read/,
+    /stop claude: subscription usage could not be verified: boom \(run doctor for details\); recheck on next read/,
   );
   assert.match(
     out,

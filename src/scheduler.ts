@@ -149,9 +149,9 @@ export class Scheduler {
     const parts: string[] = [];
     let earliest = Infinity;
     const note = (provider: Provider, model: string | undefined) => {
-      const reading = q.unverified.has(provider)
-        ? undefined
-        : q.values.get(provider);
+      const stop = q.stops(provider).find((stop) => stop.model === model);
+      const reading =
+        stop?.kind === "unverified" ? undefined : q.reading(provider);
       const windows = [
         reading?.fiveHour,
         reading?.weekly,
@@ -173,11 +173,10 @@ export class Scheduler {
           );
       const reset = Math.min(...resets);
       earliest = Math.min(earliest, reset);
-      const reason = q.unverified.has(provider)
-        ? "usage could not be verified"
-        : model === undefined
-          ? q.disabled.get(provider)
-          : q.disabledModels.get(provider)?.get(model);
+      const reason =
+        stop?.kind === "unverified"
+          ? "usage could not be verified"
+          : stop?.reason;
       parts.push(
         `${provider}${model ? ` (${model})` : ""}: ` +
           (resets.length
@@ -186,10 +185,9 @@ export class Scheduler {
       );
     };
     for (const provider of this.config.providers) {
-      if (q.permanent.has(provider)) continue;
-      if (q.disabled.has(provider)) note(provider, undefined);
-      for (const model of q.disabledModels.get(provider)?.keys() ?? [])
-        note(provider, model);
+      const stops = q.stops(provider);
+      if (stops.some((stop) => stop.kind === "permanent")) continue;
+      for (const stop of stops) note(provider, stop.model);
     }
     if (!parts.length) return undefined;
     const at = Math.min(earliest + SLACK_MS, recheck);
@@ -242,7 +240,7 @@ export class Scheduler {
   private ranked(role: Role): Provider[] {
     const candidates = this.config.providers.flatMap((provider) => {
       const model = this.config.roles[role].models[provider];
-      const reading = this.quotas.values.get(provider);
+      const reading = this.quotas.reading(provider);
       return reading && this.quotas.available(provider, model)
         ? [{ provider, model, reading, running: this.running(provider) }]
         : [];

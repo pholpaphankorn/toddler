@@ -83,13 +83,25 @@ export function planJson(
 ) {
   const { quotas } = scheduler;
   return {
-    quotas: Object.fromEntries(quotas.values),
-    unavailable: Object.fromEntries(quotas.disabled),
+    quotas: Object.fromEntries(
+      scheduler.config.providers.flatMap((p) => {
+        const reading = quotas.reading(p);
+        return reading ? [[p, reading]] : [];
+      }),
+    ),
+    unavailable: Object.fromEntries(
+      scheduler.config.providers.flatMap((p) => {
+        const wide = quotas.stops(p).find((s) => s.model === undefined);
+        return wide ? [[p, wide.reason]] : [];
+      }),
+    ),
     unavailableModels: Object.fromEntries(
-      [...quotas.disabledModels].map(([provider, models]) => [
-        provider,
-        Object.fromEntries(models),
-      ]),
+      scheduler.config.providers.flatMap((p) => {
+        const models = quotas.stops(p).filter((s) => s.model !== undefined);
+        return models.length
+          ? [[p, Object.fromEntries(models.map((s) => [s.model, s.reason]))]]
+          : [];
+      }),
     ),
     next: pass.lines.flatMap(({ issue, stage, provider, model }) =>
       provider
@@ -144,12 +156,17 @@ export function planText(
     }
     const held = /held until (\S+)$/.exec(reason);
     if (held) return `held until ${held[1]}`;
-    if (quotas.unverified.has(provider)) return "recheck on next read";
+    if (
+      quotas
+        .stops(provider)
+        .some((s) => s.model === undefined && s.kind === "unverified")
+    )
+      return "recheck on next read";
     return "lifts when a reading allows it; recheck on next read";
   };
   const out = ["Providers"];
   for (const provider of config.providers) {
-    const reading = quotas.values.get(provider);
+    const reading = quotas.reading(provider);
     out.push(
       `  ${provider}: ` +
         (reading
@@ -157,12 +174,13 @@ export function planText(
           : "usage unknown") +
         `, running ${scheduler.running(provider)}`,
     );
-    const wide = quotas.disabled.get(provider);
+    const stops = quotas.stops(provider);
+    const wide = stops.find((s) => s.model === undefined)?.reason;
     if (wide)
       out.push(
         `    stop ${provider}: ${wide}; ${lift(provider, wide, reading)}`,
       );
-    for (const [model, reason] of quotas.disabledModels.get(provider) ?? [])
+    for (const { model, reason } of stops.filter((s) => s.model !== undefined))
       out.push(
         `    stop ${provider} (${model}): ${reason}; ${lift(provider, reason, reading, model)}`,
       );

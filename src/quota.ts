@@ -195,16 +195,22 @@ async function fetchUsage(
     );
   return validateUsage(await providerAdapters[provider].readUsage(config));
 }
+export interface QuotaStop {
+  model?: string;
+  reason: string;
+  // "unverified" is a failed read, "permanent" a lost login.
+  kind: "stop" | "unverified" | "permanent";
+}
 export class Quotas {
   config: Defaults;
   read: ReadUsage;
   // Stops, keyed by provider (+ model); a fresh reading recomputes them and lifts the ones no condition returns.
-  disabled = new Map<Provider, string>();
-  disabledModels = new Map<Provider, Map<string, string>>();
+  private disabled = new Map<Provider, string>();
+  private disabledModels = new Map<Provider, Map<string, string>>();
   // Providers stopped for good (no login); never re-read or lifted.
-  permanent = new Set<Provider>();
+  private permanent = new Set<Provider>();
   // Providers whose current provider-wide stop is a failed read; a good read replaces it.
-  unverified = new Set<Provider>();
+  private unverified = new Set<Provider>();
   // Run-level interrupt: starts nothing new, outside the stop map, never lifts.
   interrupted = false;
   // Told of every stop; the scheduler aborts the reservations it covers.
@@ -213,7 +219,7 @@ export class Quotas {
     model: string | undefined,
     reason: string,
   ) => void;
-  values = new Map<Provider, Reading>();
+  private values = new Map<Provider, Reading>();
   refreshing: Promise<void[]> | null = null;
   conditions: StopCondition[];
   constructor(
@@ -227,6 +233,31 @@ export class Quotas {
       allowedCondition(),
       thresholdCondition(config.stopAt),
       ...conditions,
+    ];
+  }
+  // The provider's last good reading; undefined before the first one.
+  reading(provider: Provider): Reading | undefined {
+    return this.values.get(provider);
+  }
+  // Current stops: the provider-wide one first (no model), then per-model ones.
+  stops(provider: Provider): QuotaStop[] {
+    const wide = this.disabled.get(provider);
+    return [
+      ...(wide === undefined
+        ? []
+        : [
+            {
+              reason: wide,
+              kind: this.permanent.has(provider)
+                ? ("permanent" as const)
+                : this.unverified.has(provider)
+                  ? ("unverified" as const)
+                  : ("stop" as const),
+            },
+          ]),
+      ...[...(this.disabledModels.get(provider) ?? [])].map(
+        ([model, reason]) => ({ model, reason, kind: "stop" as const }),
+      ),
     ];
   }
   available(provider: Provider, model?: string): boolean {
