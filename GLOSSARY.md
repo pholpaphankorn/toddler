@@ -19,6 +19,9 @@ _Avoid_: system prompt, guardrails
 
 **Agent**: one provider running one role for one stage. Use it only for that pairing, never to mean the provider or the role alone.
 
+**Stage**: one agent working an issue's branch in a fresh sandbox, ending in a commit toddler has checked or a stage failure. A verify with no agent is not a stage.
+_Avoid_: step, phase, turn
+
 **Sandbox**: the boundary toddler puts around one agent: what it may read, write and reach on phol's machine. Toddler owns it; it is never the provider's own sandbox or permission mode.
 _Avoid_: container, jail
 
