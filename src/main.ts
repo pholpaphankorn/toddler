@@ -15,7 +15,7 @@ import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
 import { builtinRankers, loadRanker } from "./policy.ts";
 import { bundledSkillsPath } from "./skills.ts";
-import { planJson, planPass, planText } from "./plan.ts";
+import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit.ts";
@@ -282,7 +282,7 @@ async function main() {
   });
   if (mode === "plan") {
     await quotas.refresh();
-    const pass = planPass(
+    const pass = previewFill(
       runner.scheduler,
       await runner.candidates(),
       state.jobs,

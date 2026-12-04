@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "./config.ts";
 import {
-  ready,
   reviewReport,
   type Issue,
   type ReviewReport,
@@ -18,6 +17,7 @@ import type { Quotas } from "./quota.ts";
 import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
 import { connect, type Forge } from "./forge.ts";
 import { type Tracker } from "./tracker.ts";
+import { fillPass } from "./fill.ts";
 import { AttentionError, Landing } from "./landing.ts";
 import {
   HostError,
@@ -507,40 +507,16 @@ export class Runner {
     this.heldByQuota = false;
     const land = (issue: Issue) =>
       track(this.landing.land(issue).then(() => {}));
-    // Merge fixes, then waiting jobs, then fresh issues (a stable sort keeps the rest in order).
-    const jobs = this.state.jobs;
-    const order = (issue: Issue) =>
-      jobs[issue.number]?.mergeFix ? 0 : jobs[issue.number] ? 1 : 2;
-    const issues = (await this.candidates()).sort(
-      (a, b) => order(a) - order(b),
+    const pass = fillPass(
+      this.scheduler,
+      await this.candidates(),
+      this.state.jobs,
+      [...this.working.values()].map((slot) => slot.issue),
     );
-    for (const issue of issues) {
-      const job = this.state.jobs[issue.number];
-      // On-hold or blocked labels hold approved work too.
-      if (!ready(issue, this.config)) continue;
-      if (job?.status === "approved" || job?.status === "landing") {
-        land(issue);
-        continue;
-      }
-      // A fresh issue starts only when admitted and a provider is free for it.
-      if (
-        !this.scheduler.admit(
-          issue,
-          [...this.working.values()].map((slot) => slot.issue),
-        )
-      )
-        continue;
-      const reservation = this.scheduler.pick(
-        job?.status === "review" ? "review" : "implementation",
-        issue,
-        job,
-      );
-      if (!reservation) {
-        this.heldByQuota = true;
-        continue;
-      }
-      const provider = reservation.provider;
-      this.working.set(issue.number, { issue, provider });
+    this.heldByQuota = pass.heldByQuota;
+    for (const issue of pass.landing) land(issue);
+    for (const { issue, reservation } of pass.starts) {
+      this.working.set(issue.number, { issue, provider: reservation.provider });
       track(
         this.work(issue, base.branch, base.ref, reservation)
           .then(() => {
@@ -576,9 +552,10 @@ export class Runner {
       while (true) {
         if (!this.interrupted && !failure) await this.fill(baseBranch, track);
         if (failure) throw failure.error;
-        if (!this.working.size && !this.landing.jobs.size) {
+        const busy = this.working.size + this.landing.jobs.size;
+        if (!busy) {
           if (this.interrupted) return;
-          const plan = this.heldByQuota ? this.scheduler.wakePlan() : undefined;
+          const plan = this.scheduler.sleepPlan(busy, this.heldByQuota);
           if (!plan) {
             stop = this.scheduler.anyAvailable()
               ? "Stopped: no available issues."
