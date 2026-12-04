@@ -710,6 +710,9 @@ test("a lock during a pending refresh survives a read that only stops a model", 
   }
   assert.deepEqual(
     quotas.stops("codex").map((s) => [s.model, s.kind]),
-    [[undefined, "permanent"], [model, "stop"]],
+    [
+      [undefined, "permanent"],
+      [model, "stop"],
+    ],
   );
 });
