@@ -14,6 +14,21 @@ const config = {
   verify: "",
 } as Config;
 
+test("GitLab: a closed request still counts for hasRequest, and requests are merge requests", async () => {
+  const forge = new GitLabForge(
+    ".",
+    config,
+    async () => "",
+    async (_, args = []) =>
+      JSON.stringify(
+        args[1].includes("source_branch=closed") ? [{ state: "closed" }] : [],
+      ),
+  );
+  assert.equal(forge.request.name, "merge request");
+  assert.equal(await forge.hasRequest("closed"), true);
+  assert.equal(await forge.hasRequest("fresh"), false);
+});
+
 test("GitLab reads spec references and reports duplicate lines only when reading", async () => {
   let duplicate = false;
   const tracker = new GitLabForge(

@@ -75,10 +75,6 @@ export interface Config extends Defaults {
   format: string;
 }
 
-export function offline(config: Pick<Defaults, "forge">): boolean {
-  return config.forge === "none";
-}
-
 export function configPath(root: string): string {
   return join(root, ".sandcastle/config.json");
 }
