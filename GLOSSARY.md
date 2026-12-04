@@ -22,6 +22,9 @@ _Avoid_: system prompt, guardrails
 **Stage**: one agent working an issue's branch in a fresh sandbox, ending in a commit toddler has checked or a stage failure. A verify with no agent is not a stage.
 _Avoid_: step, phase, turn
 
+**Job**: toddler's saved record of one issue's progress through its stages and landing (where it stands, its rounds, its branch, what was reviewed and delivered, and any attention), kept across runs.
+_Avoid_: task, ticket
+
 **Sandbox**: the boundary toddler puts around one agent: what it may read, write and reach on phol's machine. Toddler owns it; it is never the provider's own sandbox or permission mode.
 _Avoid_: container, jail
 

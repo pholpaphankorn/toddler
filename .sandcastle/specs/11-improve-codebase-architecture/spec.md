@@ -26,7 +26,7 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 | 2 | Provider seam: one adapter per provider | Strong | (grilled 2026-12-04) → [133](issues/133-provider-adapters.md), [134](issues/134-stage-agents-through-adapter.md) | open |
 | 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | (grilled 2026-12-04) → [135](issues/135-callers-ask-the-forge.md), [136](issues/136-tracker-module.md) | open |
 | 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | (grilled 2026-12-04) → [137](issues/137-quotas-reading-and-stops.md), [138](issues/138-one-fill-pass.md) | open |
-| 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, grill after 136 lands |
+| 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | (grilled 2026-12-04) → [140](issues/140-landing-narrow-collaborators.md) | open |
 | 6 | `Runner.run` returns the run's outcome; the CLI prints it | Speculative | (grilled 2026-12-04) → [139](issues/139-run-returns-its-outcome.md) | open |
 
 ## User Stories
@@ -88,9 +88,18 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 - **Quotas keeps its maps private** (`values`, `disabled`, `disabledModels`, `unverified`, `permanent`). Callers ask `quotas.reading(provider)` for the last reading and `quotas.stops(provider)` for `{ model?, reason, kind: "stop" | "unverified" | "permanent" }[]`. `wakePlan`, `ranked`, `planText` and `planJson` use them. No separate provider-availability module.
 - **Order:** the Quotas change ([137](issues/137-quotas-reading-and-stops.md)) waits for the Provider adapters ([133](issues/133-provider-adapters.md)), which cut `quota.ts` down; the fill pass ([138](issues/138-one-fill-pass.md)) waits for 137, since both touch `plan.ts` and `scheduler.ts`.
 
-### 5. Landing (open)
+### 5. Landing (settled 2026-12-04, grill session)
 
-Nothing is settled yet. The grilling issue writes its decisions here, with the date, before it breaks them into issues. Starting point from the review (a proposal, not a decision): Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
+Grilled against the settled 135 and 136: by then `close()`, `local()` and Landing's `config.forge` checks are gone, so what Landing still takes from Runner is the job state, `persist`, `attend`, `landedThisRun`, `git`/`gitCommand`, the Forge, the Tracker, config, the clock, `stopping`/`interrupted` and `stages.verify`.
+
+- **A job store in `src/jobs.ts`.** `Job`, `State`, `loadState`/`saveState` and `AttentionError` move there from `runner.ts` and `landing.ts`, beside a small `JobStore { jobs, persist(job, changes), landedThisRun }` that Runner and Landing share. Runner's `state`, `save`, `persist` and `landedThisRun` become the store's. `AttentionError` moves because Runner (review cap) and, after 136, the FilesTracker throw it too. `MergeFixNeeded` and `LandingEvent` stay in Landing.
+- **Status changes stay with their owners.** `work` sets the stage statuses, Landing the landing ones, `attend` the attention. The store only persists; it holds no transition rules.
+- **`attend` stays in Runner.** Runner wraps the call, `this.attend(issue, job, () => landing.land(issue, job, signal))`, and Landing only throws. Landing keeps its `jobs` set, which Runner reads.
+- **Interruption comes in as a signal**, one per `land` call, as with Stage: `signal.aborted` in place of `runner.interrupted`, and the signal to `clock.wait`. Runner swaps its `AbortController` on reset, so a signal per call stays right where a held controller would go stale. `recheck()` takes none.
+- **Git comes in twice, unchanged:** Runner's `git` (a failure is a `HostError`; `merge-base` exit 1 passes through) and the raw `gitCommand` for the host merge, whose exit 1 is a conflict and whose other failures pause the issue instead of ending the run.
+- **Runner builds Landing** in its constructor: `new Landing({ jobs, git, gitCommand, forge, tracker, stages, config, clock })`. `main.ts` is unchanged. Landing no longer imports `runner.ts`.
+- **Progress lines stay in Landing** (landed, the request URL, base moved, the merge fix round), as with 6.
+- **Order:** [140](issues/140-landing-narrow-collaborators.md) waits for [136](issues/136-tracker-module.md) (close and branch names gone from Landing) and [139](issues/139-run-returns-its-outcome.md) (rewrites `run()` and reads `landedThisRun`, which moves into the store).
 
 ### 6. Run outcome (settled 2026-12-04, grill session)
 
@@ -135,7 +144,9 @@ ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.m
 
 ### 5. Landing
 
-- The grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
+- **Rule:** a test that asserts only on what Landing does to the job and the forge moves to a new `tests/landing.test.ts`, which builds Landing directly on real git with a fake forge, a fake tracker, a fake Stage verify and an in-memory `JobStore`. A test that asserts on what Runner does next (dependents, slots, stages, reviews) stays in `workflow.test.ts`.
+- **Move:** chain proof (a foreign commit or hand-edited merge refused); close commit then a chain of host merges; both NoneForge compare-and-swap tests; the three GitHub head tests; behind → host merge → verify → merged SHA delivered; ci-failed is a merge fix from the pushed head; each forge attention reason stops landing; landingPollSeconds and an interrupt ending the wait; a refused delivery; a long verify failure's tail; the landing half of the merge fix cap; the files tracker merge fix from the pushed close commit; a resumed job re-polls first; `recheck` landing a hand merge.
+- **Stay:** dependents blocked or unblocked by landing, implementation → review → PR, merge fix → delta review → landing again, rejoining landing at the back, a local run without autoMerge, an on-hold approved job, after a host fault.
 
 ### 6. Run outcome
 
@@ -151,4 +162,4 @@ ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.m
 
 ## Further Notes
 
-This spec was called *Stage design* until 2026-12-04, when it became the home for the whole architecture review. Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Stage**, **Slot**, **Agent**, **Role**, **Provider**). In the code today the queue's map is called `slots`, which clashes with the glossary's **Slot**. Removing the queue removes the clash.
+This spec was called *Stage design* until 2026-12-04, when it became the home for the whole architecture review. Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Stage**, **Slot**, **Agent**, **Role**, **Provider**, **Job**). In the code today the queue's map is called `slots`, which clashes with the glossary's **Slot**. Removing the queue removes the clash.

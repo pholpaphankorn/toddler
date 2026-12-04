@@ -3,7 +3,7 @@ title: Grill: Landing takes narrow collaborators, not the whole Runner
 labels: [adult]
 blocked_by: [129]
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 
