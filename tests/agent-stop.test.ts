@@ -28,6 +28,19 @@ const running = (pattern: string) => {
   }
 };
 
+// Toddler's verify runs inside Seatbelt, and macOS refuses to nest it, so
+// these tests skip there and run only when `npm test` runs on the host.
+const skip = (() => {
+  try {
+    seatbelt();
+    return false;
+  } catch (error) {
+    if ((error as { _tag?: string })._tag !== "NativeSandboxUnavailableError")
+      throw error;
+    return (error as Error).message;
+  }
+})();
+
 const fake = (command: string) =>
   ({ buildPrintCommand: () => ({ command }) }) as unknown as AgentProvider;
 
@@ -87,7 +100,7 @@ for (const [provider, handled] of [
 ] as const) {
   test(
     `cancel leaves no ${provider} shell command running`,
-    { timeout: 30_000 },
+    { timeout: 30_000, skip },
     () =>
       withAgent(
         provider,
@@ -104,7 +117,7 @@ for (const [provider, handled] of [
 
 test(
   "the sweep kills a self-detached command that ignores INT and TERM",
-  { timeout: 30_000 },
+  { timeout: 30_000, skip },
   () =>
     withAgent(
       "codex",
@@ -125,7 +138,7 @@ test(
 
 test(
   "the sweep kills an agent that ignores its signal past the grace period and spares host processes",
-  { timeout: 30_000 },
+  { timeout: 30_000, skip },
   () =>
     withAgent(
       "claude",
@@ -153,7 +166,7 @@ test(
 
 test(
   "after createSandbox only toddler's signal listener remains",
-  { timeout: 30_000 },
+  { timeout: 30_000, skip },
   async () => {
     const own = () => {};
     const off = onStopSignal(own);
