@@ -6,17 +6,10 @@ import { mkdir, open, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
-import { command, codexRpc } from "./process.ts";
+import { command } from "./process.ts";
+import { providerAdapters } from "./providers/index.ts";
 import { onStopSignal } from "./agents.ts";
-import {
-  readUsage,
-  codexAuth,
-  claudeToken,
-  Quotas,
-  loadStopConditions,
-  modelMatches,
-  type Window,
-} from "./quota.ts";
+import { readUsage, Quotas, loadStopConditions, type Window } from "./quota.ts";
 import { Runner, loadState, saveState } from "./runner.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
@@ -167,8 +160,7 @@ async function doctor(config: Config, root: string) {
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {
-      if (provider === "codex") await codexAuth();
-      else await claudeToken();
+      await providerAdapters[provider].login();
       return "subscription credentials available (not displayed)";
     });
     await check(`${provider} quota`, async () => {
@@ -179,7 +171,7 @@ async function doctor(config: Config, root: string) {
           : "no limit";
       const buckets = Object.entries(reading.weeklyByModel).map(
         ([label, window]) =>
-          `${label}: ${describe(window)}${modelsForProvider(config, provider).some((model) => modelMatches(provider, label, model)) ? "" : " (no configured model matches)"}`,
+          `${label}: ${describe(window)}${modelsForProvider(config, provider).some((model) => providerAdapters[provider].modelMatches(label, model)) ? "" : " (no configured model matches)"}`,
       );
       return [
         `five-hour: ${describe(reading.fiveHour)}`,
@@ -187,30 +179,15 @@ async function doctor(config: Config, root: string) {
         ...buckets,
       ].join("; ");
     });
-    await check(`${provider} CLI`, () =>
-      command(provider === "claude" ? "claude" : "codex", ["--version"]),
-    );
+    await check(`${provider} CLI`, () => providerAdapters[provider].version());
   }
-  await check("Codex requested models", async () => {
-    const response = await codexRpc<{ data: { model: string }[] }>(
-      "model/list",
-      { limit: 100 },
-    );
-    const names = response.data.map((entry) => entry.model);
-    const missing = modelsForProvider(config, "codex").filter(
-      (name) => !names.includes(name),
-    );
-    if (missing.length)
-      throw new Error(
-        `Not advertised by this account/CLI: ${missing.join(", ")}`,
-      );
-    return modelsForProvider(config, "codex").join(", ");
-  });
-  console.log(
-    "Claude pins: " +
-      modelsForProvider(config, "claude").join(", ") +
-      " (access is verified by Claude when a task starts).",
-  );
+  for (const provider of providers) {
+    const adapter = providerAdapters[provider];
+    const models = modelsForProvider(config, provider);
+    for (const [name, action] of adapter.doctorChecks(models))
+      await check(name, action);
+    for (const note of adapter.doctorNotes(models)) console.log(note);
+  }
   process.exitCode = failures ? 1 : 0;
 }
 
@@ -247,7 +224,10 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
     config,
     root,
     git: command,
-    authentication: { codex: codexAuth, claude: claudeToken },
+    authentication: {
+      codex: providerAdapters.codex.login,
+      claude: providerAdapters.claude.login,
+    },
     clock,
   });
 }
@@ -278,9 +258,10 @@ async function main() {
     for (const provider of providers)
       if (!config.providers.includes(provider))
         console.log(`${provider}: skipped (no role uses it)`);
-      else if (provider === "codex")
-        signIn("codex", ["login", "status"], ["login"]);
-      else signIn("claude", ["auth", "status"], ["auth", "login"]);
+      else {
+        const entry = providerAdapters[provider].signIn;
+        signIn(entry.command, entry.status, entry.login);
+      }
     return doctor(config, root);
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
@@ -350,8 +331,7 @@ async function main() {
     // Disable unavailable logins without taking the other provider down.
     for (const provider of config.providers) {
       try {
-        if (provider === "codex") await codexAuth();
-        else await claudeToken();
+        await providerAdapters[provider].login();
       } catch {
         quotas.lock(provider, "subscription login unavailable");
       }

@@ -10,8 +10,6 @@ import { fileURLToPath } from "node:url";
 import { reviewReport } from "../src/policy.ts";
 import {
   Quotas,
-  codexUsage,
-  claudeUsage,
   validateUsage,
   weeklyLeft,
   readUsage,
@@ -901,106 +899,6 @@ test("single provider reviews itself and resumed implementer remains sticky", as
       ["claude", "implementation"],
       ["codex", "review"],
     ],
-  );
-});
-test("Claude parses limits and ignores unrelated and surface rows", () => {
-  const reset = new Date(now + 100000).toISOString();
-  const reading = claudeUsage(
-    {
-      limits: [
-        { kind: "session", percent: 20, resets_at: reset },
-        { kind: "weekly_all", percent: 30, resets_at: null },
-        {
-          kind: "weekly_scoped",
-          percent: 80,
-          resets_at: reset,
-          scope: { model: { display_name: "Fable 5" } },
-        },
-        {
-          kind: "weekly_scoped",
-          percent: 100,
-          scope: { surface: {}, model: { display_name: "ignored" } },
-        },
-        { kind: "seven_day_oauth_apps", percent: 100 },
-      ],
-    },
-    now,
-  );
-  assert.equal(reading.fiveHour?.remainingPercent, 80);
-  assert.equal(reading.fiveHour?.resetsAt, (now + 100000) / 1000);
-  assert.equal(reading.weekly?.remainingPercent, 70);
-  assert.deepEqual(Object.keys(reading.weeklyByModel), ["Fable 5"]);
-  assert.equal(weeklyLeft(reading, "claude-fable-5", "claude"), 20);
-  assert.equal(weeklyLeft(reading, "claude-other", "claude"), 70);
-  assert.equal(
-    claudeUsage(
-      {
-        limits: [
-          { kind: "weekly_all", percent: 25 },
-          { kind: "session", percent: null },
-        ],
-      },
-      now,
-    ).fiveHour,
-    null,
-  );
-  assert.throws(() => claudeUsage({}, now));
-  assert.throws(() => claudeUsage({ limits: [] }, now));
-});
-test("Claude ignores invalid percentages in unrelated and unscoped rows", () => {
-  const reading = claudeUsage(
-    fake({
-      limits: [
-        { kind: "weekly_all", percent: 20 },
-        { kind: "seven_day_oauth_apps", percent: "unknown" },
-        { kind: "weekly_scoped", percent: "unknown", scope: {} },
-      ],
-    }),
-    now,
-  );
-  assert.equal(reading.weekly?.remainingPercent, 80);
-  assert.deepEqual(reading.weeklyByModel, {});
-});
-test("Codex identifies windows and per-model weekly buckets", () => {
-  const weekly = { windowDurationMins: 10080, usedPercent: 25, resetsAt: null };
-  const reading = codexUsage(
-    {
-      rateLimitsByLimitId: {
-        codex: { primary: weekly },
-        other: {
-          normalModelSlug: "GPT-X",
-          secondary: { ...weekly, usedPercent: 90 },
-        },
-        empty: { normalModelSlug: "ignored" },
-      },
-    },
-    now,
-  );
-  assert.equal(reading.fiveHour, null);
-  assert.equal(reading.weekly?.remainingPercent, 75);
-  assert.equal(weeklyLeft(reading, "gpt-x", "codex"), 10);
-  assert.equal(weeklyLeft(reading, "gpt-x-extra", "codex"), 75);
-  assert.deepEqual(
-    codexUsage({ rateLimits: { limitId: "codex" } }, now).weekly,
-    null,
-  );
-  assert.throws(() => codexUsage({}, now));
-});
-test("codexUsage reads ordinaryUsageAllowed; missing and Claude give null", () => {
-  const bucket = {
-    codex: {
-      primary: { windowDurationMins: 300, usedPercent: 1, resetsAt: null },
-    },
-  };
-  const read = (extra: object) =>
-    codexUsage({ rateLimitsByLimitId: bucket, ...extra }, now).allowed;
-  assert.equal(read({ ordinaryUsageAllowed: true }), true);
-  assert.equal(read({ ordinaryUsageAllowed: false }), false);
-  assert.equal(read({ ordinaryUsageAllowed: null }), null);
-  assert.equal(read({}), null);
-  assert.equal(
-    claudeUsage({ limits: [{ kind: "weekly_all", percent: 5 }] }, now).allowed,
-    null,
   );
 });
 test("quota validation rejects stale and invalid data and resets past windows", () => {

@@ -12,9 +12,10 @@ import {
 } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { command } from "../src/process.ts";
-import { codexAuth, claudeToken, Quotas } from "../src/quota.ts";
+import { Quotas } from "../src/quota.ts";
+import { providerAdapters } from "../src/providers/index.ts";
 import { Scheduler } from "../src/scheduler.ts";
-import { skillLinks, skillLoadLine } from "../src/skills.ts";
+import { skillLinks } from "../src/skills.ts";
 import { privateHomeAgent } from "../src/agents.ts";
 import {
   defaults,
@@ -79,7 +80,7 @@ try {
   if (providers.includes("codex")) {
     const setup = await sandbox.exec(
       'umask 077; mkdir -p "$HOME/.codex"; cat > "$HOME/.codex/auth.json"',
-      { stdin: await codexAuth() },
+      { stdin: await providerAdapters.codex.login() },
     );
     if (setup.exitCode) throw new Error("Private Codex auth setup failed");
   }
@@ -92,7 +93,7 @@ try {
           : claudeCode(model, {
               captureSessions: false,
               env: {
-                CLAUDE_CODE_OAUTH_TOKEN: await claudeToken(),
+                CLAUDE_CODE_OAUTH_TOKEN: await providerAdapters.claude.login(),
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
               },
             });
@@ -104,7 +105,7 @@ try {
           signal,
           name: `${provider}-${role}-smoke`,
           prompt:
-            skillLoadLine(provider, ["canary"], index) +
+            providerAdapters[provider].skillLoadLine(["canary"], index) +
             "Reply with READY and the code in the skill, then end your turn.",
           logging: {
             type: "file",
