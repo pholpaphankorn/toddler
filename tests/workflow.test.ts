@@ -70,41 +70,31 @@ test("failed stages appear in the summary and survive a run without retry", asyn
   stub(runner).impl = async () => {
     throw new StageFailure("stage broke", "stage.log");
   };
-  const lines: string[] = [];
-  const original = console.log;
-  const previousExit = process.exitCode;
-  console.log = (...args) => lines.push(args.join(" "));
-  try {
-    await runner.run("main");
-    assert.equal(state.jobs[1].attention?.reason, "stage-failed");
-    assert.equal(state.jobs[1].attention?.log, "stage.log");
-    assert.ok(
-      lines.some((line) =>
-        line.includes("#1 stage-failed: stage broke (stage.log)"),
-      ),
-    );
-    assert.equal(process.exitCode, 1);
-    runner.tracker.issues = async () => [];
-    await runner.run("main");
-    assert.equal(state.jobs[1].attention?.detail, "stage broke");
-  } finally {
-    console.log = original;
-    process.exitCode = previousExit;
-  }
+  const outcome = await runner.run("main");
+  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
+  assert.equal(state.jobs[1].attention?.log, "stage.log");
+  assert.deepEqual(outcome.attention, [
+    {
+      number: 1,
+      reason: "stage-failed",
+      detail: "stage broke",
+      log: "stage.log",
+    },
+  ]);
+  runner.tracker.issues = async () => [];
+  await runner.run("main");
+  assert.equal(state.jobs[1].attention?.detail, "stage broke");
 });
 
-async function summary(run: () => Promise<void>) {
+// Only the tests that count progress lines need the console.
+async function captureLog<T>(run: () => Promise<T>) {
   const lines: string[] = [];
   const original = console.log;
-  const previousExit = process.exitCode;
-  process.exitCode = undefined;
   console.log = (...args) => lines.push(args.join(" "));
   try {
-    await run();
-    return { lines, exitCode: process.exitCode };
+    return { outcome: await run(), lines };
   } finally {
     console.log = original;
-    process.exitCode = previousExit;
   }
 }
 
@@ -112,18 +102,22 @@ test("a run with only waiting-on-you jobs exits 0", async () => {
   for (const forge of ["github", "none"] as const) {
     const { runner, state } = fixture({ forge });
     runner.tracker.issues = async () => [issue(1)];
-    const { lines, exitCode } = await summary(() => runner.run("main"));
+    const outcome = await runner.run("main");
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(state.jobs[1].attention, undefined);
-    assert.equal(exitCode ?? 0, 0);
-    assert.ok(lines.includes("Stopped: no available issues."));
-    assert.ok(lines.includes("Landed this run: none"));
-    assert.ok(
-      lines.includes(
-        `Waiting on you: #1 ${forge === "none" ? "toddler/issue-1" : "https://github.com/example/repo/pull/1"}`,
-      ),
-    );
-    assert.ok(lines.includes("Needs attention: none"));
+    assert.deepEqual(outcome.attention, []);
+    assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
+    assert.deepEqual(outcome.landed, []);
+    assert.deepEqual(outcome.waiting, [
+      {
+        number: 1,
+        ref:
+          forge === "none"
+            ? "toddler/issue-1"
+            : "https://github.com/example/repo/pull/1",
+      },
+    ]);
+    assert.deepEqual(outcome.attention, []);
   }
 });
 
@@ -152,7 +146,7 @@ test("a freed slot starts the next ready issue without waiting for the others", 
       verification: "",
     };
   };
-  const run = summary(() => runner.run("main"));
+  const run = runner.run("main");
   await until(() => gates.size === 2);
   const [first, second] = started;
   assert.deepEqual(started.toSorted(), [1, 2]);
@@ -163,9 +157,9 @@ test("a freed slot starts the next ready issue without waiting for the others", 
   assert.equal(state.jobs[second].status, "implementation");
   gates.get(second)!();
   gates.get(3)!();
-  const { lines, exitCode } = await run;
-  assert.ok(lines.includes("Stopped: no available issues."));
-  assert.equal(exitCode ?? 0, 0);
+  const outcome = await run;
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
+  assert.deepEqual(outcome.attention, []);
   for (const number of [1, 2, 3])
     assert.equal(state.jobs[number].status, "approved");
 });
@@ -193,7 +187,7 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
       verification: "",
     };
   };
-  const run = summary(() => runner.run("main"));
+  const run = runner.run("main");
   await until(
     () =>
       stages.includes("2-implementation") && !!gate && !runner.working.has(1),
@@ -203,10 +197,10 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(runner.working.has(1), false);
   gate();
-  const { lines } = await run;
+  const outcome = await run;
   assert.ok(stages.includes("1-review") && stages.includes("2-review"));
   assert.equal(state.jobs[1].status, "approved");
-  assert.ok(lines.includes("Stopped: no available issues."));
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
 test("a failing issue keeps its dependents blocked while the others land", async () => {
@@ -224,14 +218,14 @@ test("a failing issue keeps its dependents blocked while the others land", async
       verification: "",
     };
   };
-  const { lines, exitCode } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(state.jobs[1].attention?.reason, "stage-failed");
   assert.equal(state.jobs[2].status, "landed");
   assert.equal(state.jobs[3], undefined);
   assert.equal(state.jobs[4].status, "landed");
-  assert.ok(lines.includes("Stopped: no available issues."));
-  assert.ok(lines.includes("Landed this run: #2, #4"));
-  assert.equal(exitCode, 1);
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
+  assert.deepEqual(outcome.landed, [2, 4]);
+  assert.ok(outcome.attention.length);
 });
 
 test("with nothing able to start, the run sleeps until wakeAt through the injected wait", async () => {
@@ -247,11 +241,11 @@ test("with nothing able to start, the run sleeps until wakeAt through the inject
     waits.push(ms);
     quotas.available = () => true;
   };
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(waits.length, 1);
   assert.ok(waits[0] > 0 && waits[0] <= 60_000);
   assert.equal(state.jobs[1].pr, "https://github.com/example/repo/pull/1");
-  assert.ok(lines.includes("Stopped: no available issues."));
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
 // Both providers read as stopped (resetting 10 minutes out) until `stoppedFor` waits have happened.
@@ -282,10 +276,10 @@ function sleepingRun(stoppedFor: number, onWait?: (runner: Runner) => void) {
 
 test("every provider stopped: the run sleeps until the reset plus a minute, wakes and carries on", async () => {
   const { runner, state, waits } = sleepingRun(1);
-  const { lines, exitCode } = await summary(() => runner.run("main"));
+  const { outcome, lines } = await captureLog(() => runner.run("main"));
   assert.deepEqual(waits, [660_000]);
   assert.equal(state.jobs[1].status, "approved");
-  assert.equal(exitCode, undefined);
+  assert.deepEqual(outcome.attention, []);
   assert.equal(lines.filter((l) => l === "[run] woke").length, 1);
   assert.equal(
     lines.filter((l) =>
@@ -295,23 +289,24 @@ test("every provider stopped: the run sleeps until the reset plus a minute, wake
     ).length,
     1,
   );
-  assert.ok(lines.includes("Slept: 11 min in total"));
-  assert.ok(lines.includes("Stopped: no available issues."));
+  assert.equal(Math.round(outcome.sleptMs / 60_000), 11);
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
 test("still stopped on wake: logged once and the run sleeps again", async () => {
   const { runner, state, waits } = sleepingRun(2);
-  const { lines, exitCode } = await summary(() => runner.run("main"));
+  const { outcome, lines } = await captureLog(() => runner.run("main"));
   assert.deepEqual(waits, [660_000, 660_000]);
   assert.equal(state.jobs[1].status, "approved");
-  assert.equal(exitCode, undefined);
+  assert.deepEqual(outcome.attention, []);
   assert.equal(lines.filter((l) => l === "[run] woke").length, 2);
   assert.equal(
     lines.filter((l) => l.startsWith("[run] still stopped, sleeping until"))
       .length,
     1,
   );
-  assert.ok(lines.includes("Slept: 22 min in total"));
+  assert.equal(Math.round(outcome.sleptMs / 60_000), 22);
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
 test("no work left with one provider stopped: the run ends instead of sleeping", async () => {
@@ -322,19 +317,19 @@ test("no work left with one provider stopped: the run ends instead of sleeping",
   );
   const waits: number[] = [];
   runner.scheduler.clock.wait = async (ms) => void waits.push(ms);
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.deepEqual(waits, []);
-  assert.ok(lines.includes("Stopped: no available issues."));
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
 test("an interrupt during a sleep ends the run at once and the summary says so", async () => {
   const { runner, state, waits } = sleepingRun(99, (r) => {
     r.interrupted = true;
   });
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(waits.length, 1);
   assert.equal(state.jobs[1], undefined);
-  assert.ok(lines.includes("Stopped: run interrupted while sleeping."));
+  assert.deepEqual(outcome.stop, { kind: "interrupted-while-sleeping" });
 });
 
 test("after a host fault, a slot that approves later is not delivered", async () => {
@@ -359,11 +354,15 @@ test("after a host fault, a slot that approves later is not delivered", async ()
       verification: "",
     };
   };
-  const run = summary(() => runner.run("main"));
-  void run.catch(() => {});
+  const run = runner.run("main");
   await until(() => runner.interrupted);
   release();
-  await assert.rejects(run, /broken repo/);
+  const outcome = await run;
+  assert.equal(outcome.stop.kind, "host-error");
+  assert.match(
+    outcome.stop.kind === "host-error" ? outcome.stop.error.message : "",
+    /broken repo/,
+  );
   await turn();
   assert.equal(state.jobs[1].status, "approved");
   assert.ok(!events.some((event) => event[0] === "open"));
@@ -385,12 +384,12 @@ test("an approved job labelled on-hold is not delivered", async () => {
     reviewedSha: "reviewed",
     report: reviewReport(report()),
   };
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(state.jobs[1].pr, undefined);
   assert.ok(!events.some((event) => event[0] === "open"));
-  assert.ok(lines.includes("Stopped: no available issues."));
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
 test("an interrupted run starts nothing new and lets the in-flight issue finish its stages", async () => {
@@ -401,11 +400,11 @@ test("an interrupted run starts nothing new and lets the in-flight issue finish 
     runner.interrupted = true;
     return stage(job, provider, role, prompt);
   };
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(state.jobs[2], undefined);
   assert.equal(state.jobs[1].status, "approved");
   assert.ok(!events.some((event) => event[0] === "open"));
-  assert.ok(lines.includes("Stopped: run interrupted."));
+  assert.deepEqual(outcome.stop, { kind: "interrupted" });
 });
 
 test("forge and tracker failures pause only their issue and the run continues", async () => {
@@ -417,13 +416,13 @@ test("forge and tracker failures pause only their issue and the run continues", 
     if (input.branch.endsWith("-2")) throw new Error("fetch failed");
     return { state: "waiting", url: "https://github.com/example/repo/pull/3" };
   };
-  const { lines, exitCode } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(state.jobs[1].attention?.reason, "refused");
   assert.equal(state.jobs[2].attention?.reason, "stage-failed");
   assert.equal(state.jobs[2].attention?.detail, "fetch failed");
   assert.equal(state.jobs[3].pr, "https://github.com/example/repo/pull/3");
-  assert.ok(lines.includes("Stopped: no available issues."));
-  assert.equal(exitCode, 1);
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
+  assert.ok(outcome.attention.length);
 });
 
 test("custom stop conditions stop a provider and preserve the first reason", async () => {
@@ -583,7 +582,7 @@ test("slot busy: the poll falls due, its stop cancels the stage, and the job is 
           });
         }),
     );
-  await summary(() => runner.run("main"));
+  await runner.run("main");
   assert.deepEqual(polls, [config.pollIntervalMs]);
   assert.equal(aborted, true);
   assert.equal(state.jobs[1].status, "implementation");
@@ -625,7 +624,7 @@ test("the poll repeats while one stage holds the slot, also after a wait that en
           finish = () =>
             resolve({ sha: "reviewed", stdout: "done", verification: "" });
         });
-  await summary(() => runner.run("main"));
+  await runner.run("main");
   // The wait is re-armed after every wake, early or not.
   assert.ok(waits.length >= 4);
   assert.ok(polls.length >= 4);
@@ -649,7 +648,7 @@ test("an interrupt during a stage drains the run without spinning on an aborted 
     await new Promise((resolve) => setTimeout(resolve, 50));
     return { sha: "reviewed", stdout: "done", verification: "" };
   };
-  await summary(() => runner.run("main"));
+  await runner.run("main");
   assert.ok(waits < 10, `waits: ${waits}`);
 });
 
@@ -1870,16 +1869,14 @@ test("regression: a failed local fast-forward never ends in landed and keeps dep
       item.number === 2 && !landed!(1);
     // Any git error while moving the base: here another git process holds the index.
     writeFileSync(join(repo.root, ".git", "index.lock"), "");
-    const { lines, exitCode } = await quiet(() =>
-      summary(() => runner.run("main")),
-    );
+    const outcome = await quiet(() => runner.run("main"));
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(state.jobs[1].attention?.reason, "refused");
     assert.match(state.jobs[1].attention!.detail, /index\.lock/);
     assert.equal(state.jobs[2], undefined);
     assert.equal(repo.git("rev-parse", "main"), before);
-    assert.ok(lines.includes("Landed this run: none"));
-    assert.equal(exitCode, 1);
+    assert.deepEqual(outcome.landed, []);
+    assert.ok(outcome.attention.length);
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
   }
@@ -1889,13 +1886,13 @@ test("a local run without autoMerge stops at approved and does not unblock depen
   runner.tracker.issues = async () => [issue(1), issue(2)];
   runner.tracker.blocked = async (item, landed) =>
     item.number === 2 && !landed!(1);
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[2], undefined);
   assert.ok(
     !events.some((event) => event[0] === "poll" || event[0] === "open"),
   );
-  assert.ok(lines.includes("Waiting on you: #1 toddler/issue-1"));
+  assert.deepEqual(outcome.waiting, [{ number: 1, ref: "toddler/issue-1" }]);
 });
 
 // A fake forge: only deliver and poll are scripted, per job, in order.
@@ -1940,7 +1937,7 @@ test("fake forge: deliver, waiting until auto-merge lands it, and only then do d
     if (runner.working.size) return parked(signal);
     waits.push(ms);
   };
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.deepEqual(delivered, ["reviewed", "reviewed"]);
   assert.deepEqual(waits, Array(5).fill(60_000));
   assert.equal(state.jobs[1].status, "landed");
@@ -1959,7 +1956,7 @@ test("fake forge: deliver, waiting until auto-merge lands it, and only then do d
     2,
   );
   assert.equal(state.jobs[2].status, "landed");
-  assert.ok(lines.includes("Landed this run: #1, #2"));
+  assert.deepEqual(outcome.landed, [1, 2]);
 });
 test("fake forge: each forge needs-attention reason stops landing at once", async () => {
   for (const [polled, reason, detail] of [
@@ -2000,10 +1997,10 @@ test("an issue without a job whose only request is closed is skipped before any 
   const { runner, state, events } = fixture({ autoMerge: true });
   runner.tracker.issues = async () => [issue(1)];
   runner.forge.hasRequest = async () => true;
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.equal(state.jobs[1], undefined);
   assert.ok(!events.some((event) => event[0] === "stage"));
-  assert.ok(lines.includes("Stopped: no available issues."));
+  assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 test("fake forge: a refused auto-merge enable ends as auto-merge-off on the next run, not waiting forever", async () => {
   const { runner, state } = fixture({ autoMerge: true });
@@ -2106,14 +2103,12 @@ test("resume: an approved PR without auto-merge is re-polled each run and a hand
     await runner.work(issue(1), "main");
     state.jobs[1].pr = "https://github.com/example/repo/pull/1";
     runner.forge.poll = async () => ({ state: polled });
-    const { lines } = await summary(() => runner.run("main"));
+    const outcome = await runner.run("main");
     assert.equal(
       state.jobs[1].status,
       polled === "landed" ? "landed" : "approved",
     );
-    assert.ok(
-      lines.includes(`Landed this run: ${polled === "landed" ? "#1" : "none"}`),
-    );
+    assert.ok(outcome.landed.join() === (polled === "landed" ? "1" : ""));
   }
 });
 test("fake forge: behind means a host merge and verify with no agent, then the merged SHA is delivered", async () => {
@@ -2453,15 +2448,15 @@ test("fake forge: behind → conflict → a merge fix round on MERGE_HEAD of the
       git("commit", "-qam", "resolve");
     });
     const { runner, state, seen, moved, delivered } = run;
-    const first = await quiet(() => summary(() => runner.run("main")));
-    assert.equal(first.exitCode, 1);
+    const first = await quiet(() => runner.run("main"));
+    assert.ok(first.attention.length);
     assert.equal(state.jobs[1].attention?.reason, "stage-failed");
     assert.deepEqual(state.jobs[1].mergeFix, {
       trigger: "conflict",
       base: moved,
     });
     await new Promise((resolve) => setTimeout(resolve, 2));
-    await quiet(() => summary(() => runner.run("main")));
+    await quiet(() => runner.run("main"));
     const job = state.jobs[1];
     const reviewPrompt = run.reviewPrompt;
     assert.equal(seen[0].mergeHead, moved);
@@ -2525,7 +2520,7 @@ test("regression: a commit smuggled in through a side branch off the base shows 
       writeFileSync(join(repo.top, "issue-worktree", "work"), "both");
       git("commit", "-qam", "resolve");
     });
-    await quiet(() => summary(() => run.runner.run("main")));
+    await quiet(() => run.runner.run("main"));
     assert.equal(run.seen.at(-1)!.role, "review");
     assert.match(run.reviewPrompt, /\n\+sneaky\n/);
   } finally {
@@ -2538,7 +2533,7 @@ test("a merge fix implementation that does not commit the pinned base's merge fa
     const run = mergeFixRun(repo, (git) => {
       git("merge", "--abort");
     });
-    await quiet(() => summary(() => run.runner.run("main")));
+    await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
     assert.equal(job.attention?.reason, "stage-failed");
     assert.match(
@@ -2592,7 +2587,7 @@ test("a merge fix implementation that drops approved work fails the stage", asyn
       git("commit", "-qam", "resolve");
     });
     run.state.jobs[1].reviewedSha = fixed;
-    await quiet(() => summary(() => run.runner.run("main")));
+    await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
     assert.equal(job.attention?.reason, "stage-failed");
     assert.match(job.attention!.detail, /dropped approved work/);
@@ -2632,7 +2627,7 @@ test("a merge fix implementation that makes an octopus merge fails the stage", a
       );
       git("reset", "-q", "--hard", octopus);
     });
-    await quiet(() => summary(() => run.runner.run("main")));
+    await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
     assert.equal(job.attention?.reason, "stage-failed");
     assert.match(job.attention!.detail, /more than two parents/);
@@ -2655,7 +2650,7 @@ test("files tracker: a merge fix round starts from the pushed close commit, so t
       { issues: "files" },
     );
     run.state.jobs[1].reviewedSha = reviewed;
-    await quiet(() => summary(() => run.runner.run("main")));
+    await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
     assert.equal(job.attention, undefined);
     assert.equal(job.status, "landed");
@@ -2736,11 +2731,11 @@ test("a job fixed after a merge fix rejoins landing at the back", async () => {
     delivered.push(input.branch);
     return { state: "waiting", url: "https://github.com/example/repo/pull/1" };
   };
-  const { lines } = await summary(() => runner.run("main"));
+  const outcome = await runner.run("main");
   assert.deepEqual(delivered, ["toddler/issue-2", "toddler/issue-1"]);
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[1].mergeFixRounds, 1);
-  assert.ok(lines.includes("Landed this run: #2, #1"));
+  assert.deepEqual(outcome.landed, [2, 1]);
 });
 test("fake forge: a resumed job re-polls first; none delivers again, landed is done", async () => {
   for (const first of ["none", "landed"] as const) {
@@ -2762,7 +2757,7 @@ test("fake forge: a resumed job re-polls first; none delivers again, landed is d
     };
     const delivered: string[] = [];
     scripted(runner, { "toddler/issue-1": [first, "landed"] }, delivered);
-    await summary(() => runner.run("main"));
+    await runner.run("main");
     assert.deepEqual(delivered, first === "none" ? ["reviewed"] : []);
     assert.equal(state.jobs[1].status, "landed");
     assert.ok(!events.some((event) => event[0] === "stage"));
@@ -2937,8 +2932,11 @@ test("a ranking failure while filling stops the run and releases every reservati
     staged = true;
     throw new Error("unexpected stage");
   };
-  await assert.rejects(runner.run("main"), (error: Error) =>
-    error.message.includes(path),
+  const outcome = await runner.run("main");
+  assert.equal(outcome.stop.kind, "host-error");
+  assert.ok(
+    outcome.stop.kind === "host-error" &&
+      outcome.stop.error.message.includes(path),
   );
   assert.equal(staged, false);
   assert.equal(state.jobs[2], undefined);
@@ -3215,7 +3213,7 @@ test("limit lines on a failed stage stop the provider and put the job back to re
   const git = runner.gitCommand;
   runner.gitCommand = async (file, args = [], options) =>
     args[0] === "branch" ? runner.branch(1) : git(file, args, options);
-  await summary(() => runner.run("main"));
+  await runner.run("main");
   assert.equal(state.jobs[1].status, "implementation");
   assert.equal(state.jobs[1].reviewRounds, 0);
   assert.equal(state.jobs[1].mergeFixRounds, 0);
