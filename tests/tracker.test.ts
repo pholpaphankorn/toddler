@@ -239,3 +239,19 @@ test("close: a symlinked issue file or specs directory is refused and the outsid
     }
   }
 });
+
+test("close: an unparsable issue file is refused, not a stray error", async () => {
+  const { root, git, commit } = await repo();
+  try {
+    await commit("open");
+    await writeFile(join(root, file), "---\nblocked_by: [x]\n---\nBody\n");
+    git("commit", "-qam", "bad");
+    await assert.rejects(
+      new FilesTracker(root, command).close(1, git("rev-parse", "HEAD")),
+      (error) =>
+        error instanceof CloseRefused && /blocked_by/.test(error.message),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

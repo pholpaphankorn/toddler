@@ -139,7 +139,11 @@ export class FilesTracker implements Tracker {
           cwd: this.root,
         },
       );
-      const closing = await closeIssueFile(directory, number);
+      const closing = await closeIssueFile(directory, number).catch((error) => {
+        throw error instanceof CloseRefused
+          ? error
+          : new CloseRefused((error as Error).message);
+      });
       if (!closing) return;
       await this.git(
         "git",

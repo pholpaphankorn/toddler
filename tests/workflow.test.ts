@@ -15,7 +15,12 @@ import {
   type Reading,
 } from "../src/quota.ts";
 import { Scheduler } from "../src/scheduler.ts";
-import { Runner, type Job, type RunnerOptions } from "../src/runner.ts";
+import {
+  HostError,
+  Runner,
+  type Job,
+  type RunnerOptions,
+} from "../src/runner.ts";
 import { command } from "../src/process.ts";
 import {
   Stage,
@@ -1878,6 +1883,24 @@ test("the Tracker's close SHA is the one merged and delivered; a refused close n
     assert.equal(refusing.git("rev-parse", "main"), before);
   } finally {
     rmSync(refusing.top, { recursive: true, force: true });
+  }
+});
+test("a git failure while the Tracker closes is a host fault that ends the run", async () => {
+  const repo = landingRepo();
+  try {
+    const { runner, state } = landing(repo, pass);
+    runner.tracker.close = async () => {
+      throw new Error("fatal: worktree add failed");
+    };
+    state.jobs[1].reviewedSha = repo.reviewed;
+    await assert.rejects(
+      quiet(() => runner.landing.land(issue(1))),
+      (error) =>
+        error instanceof HostError && /worktree add failed/.test(error.message),
+    );
+    assert.equal(state.jobs[1].attention, undefined);
+  } finally {
+    rmSync(repo.top, { recursive: true, force: true });
   }
 });
 test("chain proof: a foreign commit or a hand-edited merge refuses the publish", async () => {

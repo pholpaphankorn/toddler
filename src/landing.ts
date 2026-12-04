@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Delivered, type Polled } from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
-import type { Job, Runner } from "./runner.ts";
+import { HostError, type Job, type Runner } from "./runner.ts";
 
 export class AttentionError extends Error {
   reason: NonNullable<Job["attention"]>["reason"];
@@ -274,7 +274,8 @@ export class Landing {
     } catch (error) {
       if (error instanceof CloseRefused)
         throw new AttentionError("refused", error.message);
-      throw error;
+      if (error instanceof HostError) throw error;
+      throw new HostError((error as Error).message);
     }
   }
   // First-parent from sha down to reviewedSha: at most one close commit right on reviewedSha, then clean host merges
