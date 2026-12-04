@@ -352,6 +352,10 @@ outside the worktree. Tests cover scheduling, review gates, quota cancellation,
 fallback, and PR delivery using fake agents. Actual issue implementation still
 requires model calls and the project's own verification.
 
+The agent-stop tests start real Seatbelt sandboxes, which macOS cannot nest, so
+they skip inside toddler's own `verify` and run only when `npm test` runs on the
+host. Run it by hand after changing how agents are stopped or swept.
+
 `toddler smoke` explicitly makes four small subscription model calls
 in a disposable Seatbelt sandbox to check actual authentication and model access.
 Pass `claude` or `codex` to test only one provider. Claude's own temporary
