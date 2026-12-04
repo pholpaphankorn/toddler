@@ -3333,27 +3333,18 @@ test("reviewer commit mutation is rejected and sandbox is closed", async () => {
   assert.equal(closed, true);
 });
 
-test("same provider/role sessions queue while distinct roles can proceed", async () => {
+test("same provider/role stages for different issues overlap", async () => {
   const { runner } = fixture();
   delete (runner as { stage?: unknown }).stage;
-  let active = 0,
-    maximum = 0,
-    startReview!: () => void;
-  const reviewStarted = new Promise<void>((resolve) => {
-    startReview = resolve;
-  });
+  let active = 0;
   let finishFirst!: () => void;
   const firstDone = new Promise<void>((resolve) => {
     finishFirst = resolve;
   });
   const done = fake<Awaited<ReturnType<Runner["runStage"]>>>(undefined);
-  runner.runStage = async (job, _provider, role) => {
-    if (role === "review") {
-      startReview();
-      return done;
-    }
-    maximum = Math.max(maximum, ++active);
-    if (job.number === 1) await firstDone;
+  runner.runStage = async () => {
+    active++;
+    await firstDone;
     active--;
     return done;
   };
@@ -3369,17 +3360,13 @@ test("same provider/role sessions queue while distinct roles can proceed", async
     "implementation",
     "task",
   );
-  const review = runner.stage(
-    fake<Job>({ number: 3 }),
-    "codex",
-    "review",
-    "task",
-  );
-  await reviewStarted;
-  assert.equal(active, 1);
-  finishFirst();
-  await Promise.all([first, second, review]);
-  assert.equal(maximum, 1);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(active, 2);
+  } finally {
+    finishFirst();
+    await Promise.all([first, second]);
+  }
 });
 
 test("project config overrides defaults, must name a repository, and verify is optional", () => {
