@@ -220,7 +220,7 @@ and worktrees are ignored by Git.
 
 | Provider    | Implementation      | Review            |
 | ----------- | ------------------- | ----------------- |
-| Codex       | `gpt-6.1-terra`     | `gpt-6.1-sol`     |
+| Codex       | `gpt-6.1-terra`     | `gpt-6.2-sol`     |
 | Claude Code | `claude-sonnet-5-5` | `claude-opus-5-5` |
 
 These are four logical roles, invoked as native CLI sessions. The coordinator runs
