@@ -41,6 +41,7 @@ const skip = (() => {
   }
 })();
 
+const signalOf = { claude: "SIGTERM", codex: "SIGINT" } as const;
 const fake = (command: string) =>
   ({ buildPrintCommand: () => ({ command }) }) as unknown as AgentProvider;
 
@@ -74,7 +75,10 @@ async function withAgent(
       sandbox: seatbelt(),
     });
     const agent = sandbox.exec(
-      privateHomeAgent(fake(command(seconds)), provider).buildPrintCommand({
+      privateHomeAgent(
+        fake(command(seconds)),
+        provider === "codex" ? { clear: "CLAUDE_CODE_OAUTH_TOKEN" } : {},
+      ).buildPrintCommand({
         prompt: "",
         dangerouslySkipPermissions: true,
       }).command,
@@ -107,7 +111,7 @@ for (const [provider, handled] of [
         (seconds) =>
           `bash -c 'set -m; sleep ${seconds} & child=$!; trap "kill -9 -- -$child; exit 1" ${handled}; wait'`,
         async (sandbox, seconds) => {
-          await stopAgent(sandbox, provider);
+          await stopAgent(sandbox, signalOf[provider]);
           await sweepSandbox(sandbox, 1);
           assert.equal(running(`sleep ${seconds}`), "");
         },
@@ -125,7 +129,7 @@ test(
       (seconds) =>
         `bash -c 'trap "" INT TERM; perl -MPOSIX -e "setsid; exec @ARGV" nohup sleep ${seconds} >/dev/null 2>&1 & trap "exit 1" INT; wait'`,
       async (sandbox, seconds) => {
-        await stopAgent(sandbox, "codex", 2_000);
+        await stopAgent(sandbox, "SIGINT", 2_000);
         assert.ok(running(`sleep ${seconds}`), "detached sleep died early");
         const killed = await sweepSandbox(sandbox, 1);
         assert.ok(killed.length > 0);
@@ -149,7 +153,7 @@ test(
           stdio: "ignore",
         });
         try {
-          await stopAgent(sandbox, "claude", 300);
+          await stopAgent(sandbox, "SIGTERM", 300);
           assert.ok(running(`sleep ${seconds}$`), "agent stopped on its own");
           const killed = await sweepSandbox(sandbox, 1);
           assert.ok(!killed.includes(host.pid!));

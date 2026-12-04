@@ -1,14 +1,9 @@
-import { providerAdapters } from "./providers/index.ts";
+import type { ProviderAdapters } from "./providers/index.ts";
 import { join } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
-import type { AgentProvider, CreateSandboxOptions } from "@ai-hero/sandcastle";
+import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import type { Config, Provider, Role } from "./config.ts";
-import {
-  privateHomeAgent,
-  stopAgent,
-  stripSignalListeners,
-  sweepSandbox,
-} from "./agents.ts";
+import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
 import type { LimitSignal } from "./providers/shared.ts";
 import { logTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
@@ -21,10 +16,6 @@ export type SandcastleApi = Pick<
   "createSandbox" | "codex" | "claudeCode"
 >;
 export type SandboxProvider = CreateSandboxOptions["sandbox"];
-export interface Authentication {
-  codex: () => Promise<string>;
-  claude: () => Promise<string>;
-}
 
 // A host git failure: ends the run.
 export class HostError extends Error {}
@@ -70,7 +61,7 @@ export interface StageOptions {
   config: Config;
   root: string;
   git: Command;
-  authentication: Authentication;
+  providers: ProviderAdapters;
   clock: Clock;
 }
 
@@ -84,7 +75,7 @@ export class Stage implements StageRunner {
   config: Config;
   root: string;
   gitCommand: Command;
-  authentication: Authentication;
+  providers: ProviderAdapters;
   clock: Clock;
   constructor(options: StageOptions) {
     this.sandcastle = options.sandcastle;
@@ -92,7 +83,7 @@ export class Stage implements StageRunner {
     this.config = options.config;
     this.root = options.root;
     this.gitCommand = options.git;
-    this.authentication = options.authentication;
+    this.providers = options.providers;
     this.clock = options.clock;
   }
   // Host git: a failure ends the run, except the exit 1 of merge-base.
@@ -123,6 +114,7 @@ export class Stage implements StageRunner {
     seen: { log?: string; limit?: LimitSignal },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
+    const adapter = this.providers[provider];
     signal.throwIfAborted();
     const sandbox = await sandcastle.createSandbox({
       cwd: this.root,
@@ -139,38 +131,16 @@ export class Stage implements StageRunner {
         (await sandbox.exec(config.install)).exitCode
       )
         throw new Error(`Sandbox install failed: ${config.install}`);
-      let agent: AgentProvider;
       const model = config.roles[role].models[provider];
       const effort = config.roles[role].efforts[provider];
-      const auth =
-        provider === "codex" ? await this.authentication.codex() : undefined;
-      const setupCommand =
-        `umask 077; ${skillLinks(config.roles[role].skills)}` +
-        (provider === "codex"
-          ? ' && mkdir -p "$HOME/.codex" && cat > "$HOME/.codex/auth.json"'
-          : "");
+      const built = await adapter.buildAgent({ sandcastle, model, effort });
+      const { agent } = built;
       const setup = await sandbox.exec(
-        setupCommand,
-        auth === undefined ? {} : { stdin: auth },
+        `umask 077; ${skillLinks(config.roles[role].skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
+        built.setupStdin === undefined ? {} : { stdin: built.setupStdin },
       );
       if (setup.exitCode)
         throw new Error("Could not initialize isolated skills and login");
-      if (provider === "codex") {
-        agent = sandcastle.codex(model, {
-          captureSessions: false,
-          effort: config.roles[role].efforts.codex,
-        });
-      } else {
-        agent = sandcastle.claudeCode(model, {
-          captureSessions: false,
-          effort: config.roles[role].efforts.claude,
-          env: {
-            CLAUDE_CODE_OAUTH_TOKEN: await this.authentication.claude(),
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-          },
-        });
-      }
-      agent = privateHomeAgent(agent, provider);
       console.log(
         `[issue #${job.number}] ${role}: ${provider} (${model}${effort ? `, ${effort}` : ""})`,
       );
@@ -225,10 +195,7 @@ export class Stage implements StageRunner {
             onAgentStreamEvent: (event) => {
               const found =
                 event.type === "raw"
-                  ? providerAdapters[provider].limitSignal(
-                      event.line,
-                      this.clock.now(),
-                    )
+                  ? adapter.limitSignal(event.line, this.clock.now())
                   : undefined;
               if (
                 found &&
@@ -316,7 +283,7 @@ export class Stage implements StageRunner {
       };
     } finally {
       // A no-op unless the agent is still running (cancel, timeout, failure).
-      await stopAgent(sandbox, provider);
+      await stopAgent(sandbox, adapter.stopSignal);
       await sweepSandbox(sandbox, job.number);
       const closed = await sandbox.close();
       if (closed.preservedWorktreePath)

@@ -36,6 +36,9 @@ import {
   chmodSync,
   symlinkSync,
 } from "node:fs";
+import "../src/providers/index.ts";
+import { codexAdapter } from "../src/providers/codex.ts";
+import { claudeAdapter } from "../src/providers/claude.ts";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1159,7 +1162,10 @@ const stub = (runner: Runner) => runner.stages as FakeStage;
 function realStage(
   runner: Runner,
   sandcastle: unknown,
-  authentication = { codex: async () => "", claude: async () => "" },
+  providers = {
+    codex: codexAdapter(async () => ""),
+    claude: claudeAdapter(async () => ""),
+  },
 ) {
   const stage = new Stage({
     sandcastle: fake(sandcastle),
@@ -1167,7 +1173,7 @@ function realStage(
     config: runner.config,
     root: runner.root,
     git: (file, args, options) => runner.gitCommand(file, args, options),
-    authentication,
+    providers,
     clock: {
       now: () => runner.clock.now(),
       wait: (ms, signal) => runner.clock.wait(ms, signal),

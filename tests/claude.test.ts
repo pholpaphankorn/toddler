@@ -10,7 +10,8 @@ const fake = <T>(value: unknown) => value as T;
 const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>
   new Date(a[0], a[1] - 1, a[2], a[3], a[4]).getTime();
-import { claude, claudeUsage } from "../src/providers/claude.ts";
+import { claudeAdapter, claudeUsage } from "../src/providers/claude.ts";
+const claude = claudeAdapter(async () => "fake-oauth");
 test("Claude parses limits and ignores unrelated and surface rows", () => {
   const reset = new Date(now + 100000).toISOString();
   const reading = claudeUsage(
@@ -136,4 +137,29 @@ test("skill load line and model matching", () => {
   );
   assert.equal(claude.skillLoadLine([], index), "");
   assert.equal(claude.modelMatches("Fable 5", "claude-fable-5"), true);
+});
+
+test("Claude's agent gets its token and private temp directory, and it names its stop signal", async () => {
+  let seen: any;
+  const sandcastle = {
+    claudeCode: (model: string, options: object) => {
+      seen = { model, ...options };
+      return { buildPrintCommand: () => ({ command: "native-cli" }) };
+    },
+  };
+  const built = await claude.buildAgent({
+    sandcastle: fake(sandcastle),
+    model: "m",
+    effort: "high",
+  });
+  assert.equal(seen.model, "m");
+  assert.equal(seen.effort, "high");
+  assert.equal(seen.env.CLAUDE_CODE_OAUTH_TOKEN, "fake-oauth");
+  assert.equal(seen.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
+  assert.equal(built.setupCommand, "");
+  assert.equal(built.setupStdin, undefined);
+  const run = built.agent.buildPrintCommand({} as never).command;
+  assert.ok(run.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'));
+  assert.ok(!/unset [^;]*CLAUDE_CODE_OAUTH_TOKEN/.test(run));
+  assert.equal(claude.stopSignal, "SIGTERM");
 });
