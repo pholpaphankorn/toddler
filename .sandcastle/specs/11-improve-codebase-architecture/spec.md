@@ -1,0 +1,90 @@
+---
+title: Improve codebase architecture
+labels: [adult]
+status: open
+---
+# Improve codebase architecture
+
+## Problem Statement
+
+An architecture review on 2026-12-04 found six places where toddler's modules are shallow or leak across their seams. The hot spots are `runner.ts`, `workflow.test.ts`, `forge.ts`, `config.ts`, `quota.ts` and `landing.ts`. The friction phol feels:
+
+1. **Stage** (done): every stage rule sat in a closure inside Runner, so it could only be tested by building a whole Runner, and Landing kept its own copy of verify. Stages also queued on `provider-role`, so two issues both implementing on Codex took turns.
+2. **Provider** has two real adapters (Claude Code, Codex) but no seam. `provider === "codex"` branches sit in Stage, Quotas, agents, limits, skills and the CLI, and `quota.ts` mixes each provider's wire format and credentials with the provider-agnostic stop-condition engine.
+3. **Forge** has three adapters, yet Runner and Landing still decide forge behaviour from `config.forge` and `config.issues`, and poll with a dummy `sha: ""` just to ask whether a request exists. The files **Tracker** lives inside `forge.ts`, and Landing builds its close commit.
+4. **`toddler plan`** repeats the run's fill pass by hand (sort, readiness, admit then pick, sleep), so it can explain a schedule the run won't make. Both plan and Scheduler read five of Quotas' internal maps.
+5. **Landing** takes the whole Runner and uses about fifteen of its members, so the two import each other. Landing tests build the full runner fixture, and an issue's status changes are split across Runner, Landing and `attend`.
+6. **Run outcome**: `Runner.run` prints the end-of-run summary and sets `process.exitCode` itself, so run-level tests replace `console.log` and match strings.
+
+## Solution
+
+Each candidate gets its own grilling session (a person with an agent) that settles the shape of the deeper module: its interface, what sits behind the seam, and which tests survive. The decisions are written into this spec, and then the session breaks them into toddler-ready issues here. Candidate 1 has already been through that and is built.
+
+| # | Candidate | Strength | Grilling issue | State |
+|---|-----------|----------|----------------|-------|
+| 1 | One Stage module | Strong | (grilled 2026-12-04) → [125](issues/125-remove-provider-role-queue.md), [126](issues/126-check-concurrent-codex-logins.md), [127](issues/127-stage-module.md) | built (126 open, by hand) |
+| 2 | Provider seam: one adapter per provider | Strong | [128](issues/128-grill-provider-seam.md) | open |
+| 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | [129](issues/129-grill-forge-and-tracker-seams.md) | open |
+| 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | [130](issues/130-grill-shared-fill-pass.md) | open |
+| 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, after 129 |
+| 6 | `Runner.run` returns the run's outcome; the CLI prints it | Speculative | [132](issues/132-grill-run-outcome.md) | open |
+
+## User Stories
+
+1. As phol, I want every free slot to work an issue as soon as quota allows, so that a run with one provider still runs issues in parallel.
+2. As phol, I want to know whether Codex sandboxes running together break each other's login, so that I can decide whether [spec 6 Provider logins](../6-provider-logins/spec.md) has to come back.
+3. As phol, I want everything about one provider in one place, so that changing how Codex or Claude Code is read, signed in or stopped touches one module, and a third provider would too.
+4. As phol, I want Runner and Landing to ask the Forge and the Tracker what to do instead of reading config, so that their tests use a fake forge without branching on `forge` and `issues`.
+5. As phol, I want `toddler plan` to run the same decision as `toddler run`, so that the plan never explains a schedule the run won't make.
+6. As phol, I want Landing to depend only on what it uses, so that I can test it on real git without building a whole Runner.
+7. As phol, I want run-level tests to check the run's outcome as data, so that rewording a message doesn't break them.
+
+## Implementation Decisions
+
+### 1. Stage (settled, built)
+
+- **Settled (phol, 2026-12-04):** the `provider-role` queue in `Runner.stage()` is removed outright and not replaced by a per-provider lock ([125](issues/125-remove-provider-role-queue.md)). It came in with the first import (`b74761e`), with no spec, ADR or comment. Slots and reservations, added later, cover what it did. It never protected the Codex login anyway: Codex implementation and review stages already overlap.
+- **Settled:** the Codex login risk is handled separately and checked by hand ([126](issues/126-check-concurrent-codex-logins.md)). Every sandbox gets a copy of the host's Codex login, including its refresh token. The first copy to refresh rotates the token, and the other copies then fail with `refresh_token_reused` ([codex-login-facts](../../../docs/research/codex-login-facts.md)). Spec 6 stays paused unless that check fails.
+- **Settled (phol, 2026-12-04, grill session):** the split between Runner and a Stage module ([127](issues/127-stage-module.md)), after 125 lands:
+  - **Stage owns** what happens inside the sandbox: create it, install, skill links and login copying, build and run the agent, scan for limit lines, the branch and merge fix round preparation, the checks afterwards (dirty tree, reviewer moved commits, merge fix ancestry, octopus merges), formatting and committing, verify, and teardown. It takes an abort signal, never a reservation, and never imports the Scheduler.
+  - **Runner keeps** the scheduling half as one short private method: run the stage under its reservation (`scheduler.run`), and on failure either stop the provider for its limit or refresh quota, then rethrow. Both callers pass a reservation; the path where a stage takes its own reservation is removed (only tests used it).
+  - **Dependencies** come in through Stage's constructor: sandcastle, the sandbox provider, config, root, git, authentication, clock. `main.ts` builds Stage and hands it to Runner, so Runner's optional `sandcastle`/`sandboxProvider` fields and their non-null assertions go.
+  - **Git failures** keep their meaning: Stage gets Runner's `git`, so a host git failure is still a `HostError` that ends the run. `HostError` and `StageFailure` move to the Stage module; Runner's `attend` checks are unchanged.
+  - **Verify with no agent:** Stage also verifies a given SHA in a fresh sandbox (create, install, verify, sweep, close, delete the temporary branch) and returns pass or fail with the output's tail. `Landing.verify` uses it; Landing still decides that a failure is a merge fix round.
+  - **Provider differences** (Codex vs Claude Code auth, setup, agent, limit lines) move into Stage as they are. A later Provider seam takes them out of one caller.
+  - **The stage log** path is returned on the stage result and on `StageFailure`; Runner's `stageLogs` map goes.
+
+### 2–6 (open)
+
+Nothing is settled yet. Each grilling issue writes its decisions here under its own heading, with the date, before it breaks them into issues. Starting points from the review (proposals, not decisions):
+
+- **Provider (128):** one adapter per provider owns usage reading, login, the agent, the limit line, model matching, the stop signal and the skill line. Callers ask the adapter, and Quotas stops knowing provider names. Its parsing tests sit beside each adapter.
+- **Forge and Tracker (129):** the Forge answers what callers now work out from config: whether it opens requests, whether a branch has a request, and what a request is called. The Tracker moves to its own module and owns closing, including the files tracker's close commit.
+- **Fill pass (130):** one fill-pass decision returns what to start and why. Runner acts on it and plan prints it, behind a provider-availability module whose maps are private.
+- **Landing (131):** Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
+- **Run outcome (132):** `Runner.run` returns `{ landed, waiting, needsAttention, slept }`, and the CLI prints it and sets the exit code.
+
+ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.md) is the only ADR.
+
+## Testing Decisions
+
+### 1. Stage
+
+- The test that pins the queue ("same provider/role sessions queue while distinct roles can proceed") is replaced by one showing that same-provider, same-role stages run at the same time.
+- The stage rules (merge fix preparation and checks, reviewer can't move commits, formatting, verify, model and effort passed to the agent, provider limit seen in the stream) are tested on Stage directly in their own test file: real git, a fake sandcastle. They move out of the workflow tests that build a whole Runner to reach them.
+- Workflow tests that replace `runner.stage` on the instance pass a fake Stage to Runner instead; what they assert stays the same.
+- Landing's verify tests go through Stage's verify with the same fake sandcastle.
+
+### 2–6
+
+- Each grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule for all of them: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
+
+## Out of Scope
+
+- Per-sandbox Codex logins ([spec 6](../6-provider-logins/spec.md), paused).
+- Slot count and quota reservation rules ([spec 9](../9-scheduling-and-quota/spec.md)). Candidate 4 changes where those rules are decided, not the rules themselves.
+- Behaviour changes. Every candidate is a refactor: a run does the same thing before and after.
+
+## Further Notes
+
+This spec was called *Stage design* until 2026-12-04, when it became the home for the whole architecture review. Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Stage**, **Slot**, **Agent**, **Role**, **Provider**). In the code today the queue's map is called `slots`, which clashes with the glossary's **Slot**. Removing the queue removes the clash.

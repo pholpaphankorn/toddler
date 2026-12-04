@@ -7,7 +7,7 @@ status: closed
 ---
 ## Parent
 
-[Stage design](../spec.md)
+[Improve codebase architecture](../spec.md)
 
 ## What to build
 
