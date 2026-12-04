@@ -112,13 +112,18 @@ export function allowedCondition(): StopCondition {
       : [];
 }
 
-export function validateUsage(value: Reading, now = Date.now()): Reading {
+// maxAgeMs is the source's 60s contract; a re-check of a throttled reading adds the cache's age.
+export function validateUsage(
+  value: Reading,
+  now = Date.now(),
+  maxAgeMs = 60_000,
+): Reading {
   if (
     !value ||
     typeof value !== "object" ||
     !Number.isFinite(value.observedAt) ||
     value.observedAt > now + 5_000 ||
-    now - value.observedAt > 60_000 ||
+    now - value.observedAt > maxAgeMs ||
     !("fiveHour" in value) ||
     !("weekly" in value) ||
     !value.weeklyByModel ||
@@ -315,7 +320,11 @@ export class Quotas {
         if (this.permanent.has(provider)) return;
         let usage: Reading;
         try {
-          usage = validateUsage(await this.read(provider, this.config));
+          usage = validateUsage(
+            await this.read(provider, this.config),
+            Date.now(),
+            this.config.quotaReadGapMs + 60_000,
+          );
         } catch (error) {
           this.failRead(provider, error);
           return;

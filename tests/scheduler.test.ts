@@ -716,3 +716,16 @@ test("a lock during a pending refresh survives a read that only stops a model", 
     ],
   );
 });
+
+test("a throttled reading served from cache still passes the freshness check", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+  const quotas = new Quotas(
+    { ...defaults, providers: ["claude"] },
+    throttled(async () => reading()),
+  );
+  await quotas.refresh();
+  assert.equal(quotas.available("claude"), true);
+  t.mock.timers.tick(defaults.quotaReadGapMs - 1_000);
+  await quotas.refresh();
+  assert.deepEqual(quotas.stops("claude"), []);
+});
