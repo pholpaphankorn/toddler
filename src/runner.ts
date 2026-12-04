@@ -18,6 +18,7 @@ import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
 import { connect, type Forge } from "./forge.ts";
 import { type Tracker } from "./tracker.ts";
 import { fillPass } from "./fill.ts";
+import type { RunOutcome, StopReason } from "./outcome.ts";
 import { AttentionError, Landing } from "./landing.ts";
 import {
   HostError,
@@ -532,8 +533,8 @@ export class Runner {
       );
     }
   }
-  async run(baseBranch: string): Promise<void> {
-    let stop = "Stopped: run interrupted.";
+  async run(baseBranch: string): Promise<RunOutcome> {
+    let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
     let failure: { error: unknown } | undefined;
@@ -554,13 +555,15 @@ export class Runner {
         if (failure) throw failure.error;
         const busy = this.working.size + this.landing.jobs.size;
         if (!busy) {
-          if (this.interrupted) return;
+          if (this.interrupted) break;
           const plan = this.scheduler.sleepPlan(busy, this.heldByQuota);
           if (!plan) {
-            stop = this.scheduler.anyAvailable()
-              ? "Stopped: no available issues."
-              : "Stopped: no provider has verified quota above its stop thresholds.";
-            return;
+            stop = {
+              kind: this.scheduler.anyAvailable()
+                ? "no-available-issues"
+                : "no-provider-quota",
+            };
+            break;
           }
           console.log(`[run] ${slept ? "still stopped, " : ""}${plan.detail}`);
           const from = this.clock.now();
@@ -571,8 +574,8 @@ export class Runner {
           slept += this.clock.now() - from;
           console.log("[run] woke");
           if (this.interrupted) {
-            stop = "Stopped: run interrupted while sleeping.";
-            return;
+            stop = { kind: "interrupted-while-sleeping" };
+            break;
           }
           continue;
         }
@@ -599,35 +602,34 @@ export class Runner {
         }
       }
     } catch (error) {
-      stop = `Stopped: ${(error as Error).message}`;
+      stop = { kind: "host-error", error: error as Error };
       // Only host faults (and ranking failures) end the run; let in-flight stages end first.
       this.interrupted = true;
       if (error instanceof RankingError) this.scheduler.stop();
       // A promise settling here can still add another; wait until none is left.
       while (inflight.size) await Promise.all(inflight);
-      throw error;
-    } finally {
-      console.log(stop);
-      if (slept)
-        console.log(`Slept: ${Math.round(slept / 60_000)} min in total`);
-      const jobs = Object.values(this.state.jobs);
-      console.log(
-        `Landed this run: ${[...this.landedThisRun].map((n) => `#${n}`).join(", ") || "none"}`,
-      );
-      const waiting = jobs.filter(
-        (job) =>
-          job.status === "approved" &&
-          !job.attention &&
-          (job.pr || !this.forge.request),
-      );
-      console.log(
-        `Waiting on you: ${waiting.map((job) => `#${job.number} ${job.pr ?? job.branch}`).join(", ") || "none"}`,
-      );
-      const attention = jobs.filter((job) => job.attention);
-      console.log(
-        `Needs attention: ${attention.map((job) => `#${job.number} ${job.attention!.reason}: ${job.attention!.detail}${job.attention!.log ? ` (${job.attention!.log})` : ""}`).join(", ") || "none"}`,
-      );
-      if (attention.length) process.exitCode = 1;
     }
+    const jobs = Object.values(this.state.jobs);
+    return {
+      stop,
+      sleptMs: slept,
+      landed: [...this.landedThisRun],
+      waiting: jobs
+        .filter(
+          (job) =>
+            job.status === "approved" &&
+            !job.attention &&
+            (job.pr || !this.forge.request),
+        )
+        .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+      attention: jobs
+        .filter((job) => job.attention)
+        .map((job) => ({
+          number: job.number,
+          reason: job.attention!.reason,
+          detail: job.attention!.detail,
+          ...(job.attention!.log && { log: job.attention!.log }),
+        })),
+    };
   }
 }

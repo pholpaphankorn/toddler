@@ -10,6 +10,7 @@ import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { onStopSignal } from "./agents.ts";
 import { readUsage, Quotas, loadStopConditions, type Window } from "./quota.ts";
+import { summarize } from "./outcome.ts";
 import { Runner, loadState, saveState } from "./runner.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
@@ -333,7 +334,13 @@ async function main() {
         quotas.lock(provider, "subscription login unavailable");
       }
     }
-    await runner.run(baseBranch);
+    const outcome = await runner.run(baseBranch);
+    const { lines, exitCode } = summarize(outcome);
+    for (const line of lines) console.log(line);
+    if (outcome.stop.kind === "host-error") {
+      console.error(outcome.stop.error.message);
+      process.exitCode = 1;
+    } else if (exitCode) process.exitCode = exitCode;
   } finally {
     offStop();
     process.removeListener("exit", unlock);

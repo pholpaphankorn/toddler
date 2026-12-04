@@ -1,0 +1,48 @@
+// What a run hands back: why it stopped and where every job stands. summarize turns it into the end-of-run lines.
+export type StopReason =
+  | { kind: "no-available-issues" }
+  | { kind: "no-provider-quota" }
+  | { kind: "interrupted" }
+  | { kind: "interrupted-while-sleeping" }
+  | { kind: "host-error"; error: Error };
+
+export interface RunOutcome {
+  stop: StopReason;
+  // Milliseconds spent sleeping across the run.
+  sleptMs: number;
+  // Issue numbers in landing order.
+  landed: number[];
+  // Jobs waiting on phol: the request URL, or the branch when the forge opens none.
+  waiting: { number: number; ref: string }[];
+  attention: { number: number; reason: string; detail: string; log?: string }[];
+}
+
+const stopLine = (stop: StopReason) =>
+  stop.kind === "no-available-issues"
+    ? "Stopped: no available issues."
+    : stop.kind === "no-provider-quota"
+      ? "Stopped: no provider has verified quota above its stop thresholds."
+      : stop.kind === "interrupted"
+        ? "Stopped: run interrupted."
+        : stop.kind === "interrupted-while-sleeping"
+          ? "Stopped: run interrupted while sleeping."
+          : `Stopped: ${stop.error.message}`;
+
+export function summarize(outcome: RunOutcome): {
+  lines: string[];
+  exitCode: 0 | 1;
+} {
+  const list = (items: string[]) => items.join(", ") || "none";
+  return {
+    lines: [
+      stopLine(outcome.stop),
+      ...(outcome.sleptMs
+        ? [`Slept: ${Math.round(outcome.sleptMs / 60_000)} min in total`]
+        : []),
+      `Landed this run: ${list(outcome.landed.map((n) => `#${n}`))}`,
+      `Waiting on you: ${list(outcome.waiting.map((job) => `#${job.number} ${job.ref}`))}`,
+      `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${job.detail}${job.log ? ` (${job.log})` : ""}`))}`,
+    ],
+    exitCode: outcome.attention.length ? 1 : 0,
+  };
+}
