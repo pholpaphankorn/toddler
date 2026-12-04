@@ -43,6 +43,9 @@ _Avoid_: worker, lane
 **Sticky implementer**: the provider that keeps implementing an issue across its rounds, including merge fix rounds and later runs, for as long as it is not stopped. When it is stopped, the issue moves to another provider for good.
 _Avoid_: owner, assigned provider
 
+**Fill pass**: one decision about what starts now: which issues take a free slot and which provider each of their stages gets, which approved issues go to landing, and why the rest wait. `toddler run` acts on it; `toddler plan` only shows it.
+_Avoid_: tick, cycle, schedule
+
 **Spec**: the description of one piece of work and the set of issues that build it.
 _Avoid_: map, epic
 

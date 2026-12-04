@@ -3,7 +3,7 @@ title: Grill: one fill pass for toddler run and toddler plan
 labels: [adult]
 blocked_by: []
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 

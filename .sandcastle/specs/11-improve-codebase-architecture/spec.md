@@ -25,7 +25,7 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 | 1 | One Stage module | Strong | (grilled 2026-12-04) → [125](issues/125-remove-provider-role-queue.md), [126](issues/126-check-concurrent-codex-logins.md), [127](issues/127-stage-module.md) | built (126 open, by hand) |
 | 2 | Provider seam: one adapter per provider | Strong | (grilled 2026-12-04) → [133](issues/133-provider-adapters.md), [134](issues/134-stage-agents-through-adapter.md) | open |
 | 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | (grilled 2026-12-04) → [135](issues/135-callers-ask-the-forge.md), [136](issues/136-tracker-module.md) | open |
-| 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | [130](issues/130-grill-shared-fill-pass.md) | open |
+| 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | (grilled 2026-12-04) → [137](issues/137-quotas-reading-and-stops.md), [138](issues/138-one-fill-pass.md) | open |
 | 5 | Landing takes narrow collaborators, not the whole Runner | Worth exploring | [131](issues/131-grill-landing-collaborators.md) | open, grill after 136 lands |
 | 6 | `Runner.run` returns the run's outcome; the CLI prints it | Speculative | [132](issues/132-grill-run-outcome.md) | open |
 
@@ -78,11 +78,20 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 - **The planning kit keeps reading config**: its template text is static and written at `toddler setup`.
 - **Done means** no `config.forge` or `config.issues` comparison outside `config.ts`, `kit.ts`, `connect()` and the forge and tracker modules.
 
-### 4–6 (open)
+### 4. Fill pass (settled 2026-12-04, grill session)
+
+- **One fill pass, `fillPass(scheduler, issues, jobs, running)`, in its own module** (`src/fill.ts`). It holds the order (merge fixes, then waiting jobs, then fresh issues), readiness, the hand-off to landing, admit then pick, and the stage label with its round. Scheduler stays about providers, slots and reservations. `planPass` goes.
+- **It returns** `{ starts: { issue, role, stage, reservation }[], landing: Issue[], waiting: { issue, stage, why }[], heldByQuota }`. It reserves as it goes, because the ranker counts running sessions and two picks in one pass must see each other. `Runner.fill` starts `work` for each start and lands each landing issue. Plan prints the pass and releases every reservation in a `finally`.
+- **It never awaits.** `forge.base` and `scheduler.refresh` stay in `Runner.fill` before the call, and plan keeps its own `quotas.refresh()`. `running` is the issues already in slots (the run's `working`, empty for plan).
+- **`why` is a tagged reason**: `no-slot`, `not-parallel-safe` with its blockers, or `quota`. Plan words it exactly as today. Plan's quota wording, which lists every configured provider as stopped even one with no reading yet, stays as it is: spec 11 changes no behaviour.
+- **One sleep rule**: `scheduler.sleep({ busy, heldByQuota })` returns `wakePlan()` or nothing. The run loop passes its slots plus landing jobs; plan passes its starts plus landing issues.
+- **Quotas keeps its maps private** (`values`, `disabled`, `disabledModels`, `unverified`, `permanent`). Callers ask `quotas.reading(provider)` for the last reading and `quotas.stops(provider)` for `{ model?, reason, kind: "stop" | "unverified" | "permanent" }[]`. `wakePlan`, `ranked`, `planText` and `planJson` use them. No separate provider-availability module.
+- **Order:** the Quotas change ([137](issues/137-quotas-reading-and-stops.md)) waits for the Provider adapters ([133](issues/133-provider-adapters.md)), which cut `quota.ts` down; the fill pass ([138](issues/138-one-fill-pass.md)) waits for 137, since both touch `plan.ts` and `scheduler.ts`.
+
+### 5–6 (open)
 
 Nothing is settled yet. Each grilling issue writes its decisions here under its own heading, with the date, before it breaks them into issues. Starting points from the review (proposals, not decisions):
 
-- **Fill pass (130):** one fill-pass decision returns what to start and why. Runner acts on it and plan prints it, behind a provider-availability module whose maps are private.
 - **Landing (131):** Landing is built with git, the Forge, the Tracker, Stage's verify and a job store, which breaks the import cycle. Most of it falls out of 1 and 3.
 - **Run outcome (132):** `Runner.run` returns `{ landed, waiting, needsAttention, slept }`, and the CLI prints it and sets the exit code.
 
@@ -110,7 +119,14 @@ ADR conflicts: none found. [ADR 0001](../../../docs/adr/0001-code-agent-or-cut.m
 - New: `hasRequest` counts a closed request (GitHub and GitLab). NoneForge has no `request` and `hasRequest` is false. `request.name` is "pull request" on GitHub and "merge request" on GitLab.
 - The workflow fixture decides once, when it builds its fakes: the fake forge gets `request` (undefined for "none") and `hasRequest` from its delivered set, and the fake tracker gets `branch` and `close`. Runner and Landing never see `config.forge` or `config.issues`.
 
-### 4–6
+### 4. Fill pass
+
+- New `tests/fill.test.ts` calls `fillPass` on a real Scheduler with an injected `read` and asserts on the returned data: the order (taking over the workflow test "merge fixes take a free slot ahead of fresh issues", which goes), issues not ready skipped, approved and landing jobs in `landing`, each tagged `why` with `heldByQuota`, the stage label with review and merge fix rounds, and running issues counting against slots.
+- `plan.test.ts` keeps only wording: the text, `--json`, and that every reservation is released, built on `fillPass`. Its `quotas.unverified.add` becomes a failed read through the injected `read`.
+- The run loop's sleep tests in `workflow.test.ts` stay. `scheduler.test.ts` gains one: `sleep` returns nothing while `busy > 0` or not `heldByQuota`.
+- Asserts on `quotas.disabled`/`disabledModels` in `scheduler.test.ts` and `workflow.test.ts` move to `quotas.stops(...)`.
+
+### 5–6
 
 - Each grilling session decides which tests move to the deeper module's interface and which workflow tests it retires. Rule for all of them: test through the module's interface, with real git and a fake sandcastle or fake adapter, as `stage.test.ts` does.
 
