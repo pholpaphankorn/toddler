@@ -239,6 +239,17 @@ export class Quotas {
   reading(provider: Provider): Reading | undefined {
     return this.values.get(provider);
   }
+  // Providers with a reading, a provider-wide stop or a per-model stop, in the order they first got one.
+  providers(of: "reading" | "stop" | "modelStop"): Provider[] {
+    return [
+      ...(of === "reading"
+        ? this.values
+        : of === "stop"
+          ? this.disabled
+          : this.disabledModels
+      ).keys(),
+    ];
+  }
   // Current stops: the provider-wide one first (no model), then per-model ones.
   stops(provider: Provider): QuotaStop[] {
     const wide = this.disabled.get(provider);

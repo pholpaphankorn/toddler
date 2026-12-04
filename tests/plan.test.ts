@@ -157,3 +157,24 @@ test("--json shape", async () => {
     },
   ]);
 });
+
+test("--json lists providers in the order their reads finished", async () => {
+  const config = { ...defaults };
+  assert.deepEqual(config.providers, ["codex", "claude"]);
+  const read: ReadUsage = async (provider) => {
+    if (provider === "codex") await new Promise((r) => setTimeout(r, 20));
+    return reading({ allowed: false });
+  };
+  const model = (provider: Provider) =>
+    config.roles.implementation.models[provider];
+  const quotas = new Quotas(config, read, [
+    ({ provider }) => [{ model: model(provider), reason: `${provider} model` }],
+  ]);
+  await quotas.refresh();
+  const scheduler = new Scheduler({ config, quotas, clock });
+  const json = planJson(scheduler, planPass(scheduler, [], {}));
+  const keys = ["claude", "codex"];
+  assert.deepEqual(Object.keys(json.quotas), keys);
+  assert.deepEqual(Object.keys(json.unavailable), keys);
+  assert.deepEqual(Object.keys(json.unavailableModels), keys);
+});

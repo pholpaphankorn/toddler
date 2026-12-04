@@ -84,24 +84,24 @@ export function planJson(
   const { quotas } = scheduler;
   return {
     quotas: Object.fromEntries(
-      scheduler.config.providers.flatMap((p) => {
-        const reading = quotas.reading(p);
-        return reading ? [[p, reading]] : [];
-      }),
+      quotas.providers("reading").map((p) => [p, quotas.reading(p)]),
     ),
     unavailable: Object.fromEntries(
-      scheduler.config.providers.flatMap((p) => {
+      quotas.providers("stop").flatMap((p) => {
         const wide = quotas.stops(p).find((s) => s.model === undefined);
         return wide ? [[p, wide.reason]] : [];
       }),
     ),
     unavailableModels: Object.fromEntries(
-      scheduler.config.providers.flatMap((p) => {
-        const models = quotas.stops(p).filter((s) => s.model !== undefined);
-        return models.length
-          ? [[p, Object.fromEntries(models.map((s) => [s.model, s.reason]))]]
-          : [];
-      }),
+      quotas.providers("modelStop").map((p) => [
+        p,
+        Object.fromEntries(
+          quotas
+            .stops(p)
+            .filter((s) => s.model !== undefined)
+            .map((s) => [s.model, s.reason]),
+        ),
+      ]),
     ),
     next: pass.lines.flatMap(({ issue, stage, provider, model }) =>
       provider
