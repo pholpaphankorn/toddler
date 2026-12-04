@@ -1,9 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closeIssueFile, type Delivered, type Polled } from "./forge.ts";
+import { type Delivered, type Polled } from "./forge.ts";
+import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
-import type { Job, Runner } from "./runner.ts";
+import { HostError, type Job, type Runner } from "./runner.ts";
 
 export class AttentionError extends Error {
   reason: NonNullable<Job["attention"]>["reason"];
@@ -266,33 +267,15 @@ export class Landing {
       throw error;
     }
   }
-  // Files tracker only: the host's commit on reviewedSha that sets the issue file to closed; undefined when it already is.
+  // The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
   private async close(job: Job): Promise<string | undefined> {
-    const runner = this.runner;
-    if (!runner.local()) return;
-    const directory = await mkdtemp(join(tmpdir(), "toddler-close-"));
     try {
-      await runner.git([
-        "worktree",
-        "add",
-        "--detach",
-        directory,
-        job.reviewedSha!,
-      ]);
-      const closing = await closeIssueFile(directory, job.number).catch(
-        (error) => {
-          throw new AttentionError("refused", (error as Error).message);
-        },
-      );
-      if (!closing) return;
-      await runner.git(
-        ["commit", "--no-verify", "-qam", `Close local issue ${job.number}`],
-        directory,
-      );
-      return await runner.git(["rev-parse", "HEAD"], directory);
-    } finally {
-      await runner.git(["worktree", "remove", "--force", directory]);
-      await rm(directory, { recursive: true, force: true });
+      return await this.runner.tracker.close(job.number, job.reviewedSha!);
+    } catch (error) {
+      if (error instanceof CloseRefused)
+        throw new AttentionError("refused", error.message);
+      if (error instanceof HostError) throw error;
+      throw new HostError((error as Error).message);
     }
   }
   // First-parent from sha down to reviewedSha: at most one close commit right on reviewedSha, then clean host merges

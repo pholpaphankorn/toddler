@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FilesTracker, GitLabForge } from "../src/forge.ts";
+import { GitLabForge } from "../src/forge.ts";
+import { FilesTracker } from "../src/tracker.ts";
 import { defaults, type Config } from "../src/config.ts";
 import { Runner, type Job } from "../src/runner.ts";
 import type { Quotas } from "../src/quota.ts";
@@ -255,7 +256,7 @@ test("publishing GitLab merge requests uses the tracker reference in the generat
       save: () => {},
       git,
       forge,
-      tracker: issues === "forge" ? forge.tracker : new FilesTracker("."),
+      tracker: issues === "forge" ? forge.tracker : new FilesTracker(".", git),
     });
     assert.equal(
       await runner.landing.land({
