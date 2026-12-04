@@ -289,7 +289,7 @@ export default ({ provider, reading, models }) =>
     : [];
 ```
 
-Each default export receives the provider, its valid quota reading, and the distinct models its roles use. Return an array of stops: omit `model` to stop the provider, or name a model from `models` to stop only that model. The built-in conditions (Codex reporting ordinary usage not allowed, then the thresholds) run first, followed by project conditions in config order on every refresh. The first reason for each stop is kept. Invalid results or errors count as a failed read for that provider and name the module; `toddler doctor` checks that modules load.
+Each default export receives the provider, its valid quota reading, and the distinct models its roles use. Return an array of stops: omit `model` to stop the provider, or name a model from `models` to stop only that model. The built-in conditions (a reading with `allowed: false`, then the thresholds) run first, followed by project conditions in config order on every refresh. An `allowed: false` reading stops either provider, including Claude when a usage override returns it. The first reason for each stop is kept. Invalid results or errors count as a failed read for that provider and name the module; `toddler doctor` checks that modules load.
 
 Codex usage is read through the documented `account/rateLimits/read` app-server API,
 selecting five-hour and weekly windows in the `codex` bucket. Claude's usage

@@ -82,6 +82,10 @@ test("codex date form with an ordinal parses, and garbage lines are ignored", ()
   assert.equal(codex.limitSignal("not json"), undefined);
 });
 
+test("Codex limits stop the provider even for a model-specific bucket", () => {
+  assert.equal(codex.limitModel("seven_day_opus", "opus"), undefined);
+});
+
 test("skill load line and model matching", () => {
   const index = new Map([["canary", "/fixture/canary"]]);
   assert.equal(

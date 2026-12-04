@@ -76,6 +76,14 @@ test("Claude reports no ordinary usage permission", () => {
     null,
   );
 });
+
+test("Claude ignores Codex usage-limit errors", () => {
+  const line = JSON.stringify({
+    type: "error",
+    message: "You’ve hit your usage limit. Try again at Dec 5th, 2030 3:04 PM.",
+  });
+  assert.equal(claude.limitSignal(line), undefined);
+});
 for (const name of readdirSync(dir).filter((name) =>
   name.startsWith("claude"),
 )) {
