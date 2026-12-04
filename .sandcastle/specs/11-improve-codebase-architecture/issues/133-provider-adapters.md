@@ -1,6 +1,6 @@
 ---
 title: Each provider's usage, limits, models, skills and checks come from its adapter
-labels: []
+labels: [parallel-safe]
 blocked_by: []
 parent: 11
 status: open
