@@ -689,3 +689,27 @@ test("quotas.stops reports provider-wide, per-model, unverified and permanent st
   }
   assert.equal(quotas.stops("claude")[0].kind, "permanent");
 });
+
+test("a lock during a pending refresh survives a read that only stops a model", async () => {
+  const model = defaults.roles.implementation.models.codex;
+  let release!: (r: Reading) => void;
+  const quotas = new Quotas(
+    { ...defaults, providers: ["codex"] },
+    () => new Promise<Reading>((resolve) => (release = resolve)),
+    [() => [{ model, reason: "only model" }]],
+  );
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const pending = quotas.refresh();
+    quotas.lock("codex", "subscription login unavailable");
+    release(reading());
+    await pending;
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(
+    quotas.stops("codex").map((s) => [s.model, s.kind]),
+    [[undefined, "permanent"], [model, "stop"]],
+  );
+});

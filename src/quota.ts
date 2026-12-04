@@ -341,6 +341,7 @@ export class Quotas {
         // A failed-read stop is replaced by whatever the checks say now, so a real stop fires onStop.
         if (
           wide !== undefined &&
+          !this.permanent.has(provider) && // a login lost while this read was pending stays locked
           (!stops.has(undefined) || this.unverified.has(provider))
         ) {
           this.disabled.delete(provider);
