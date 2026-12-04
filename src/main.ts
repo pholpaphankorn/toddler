@@ -5,7 +5,7 @@ import { existsSync, rmSync } from "node:fs";
 import { mkdir, open, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { configPath, loadConfig, offline, type Config } from "./config.ts";
+import { configPath, loadConfig, type Config } from "./config.ts";
 import { command, codexRpc } from "./process.ts";
 import { onStopSignal } from "./agents.ts";
 import {
@@ -23,7 +23,7 @@ import { realClock, type Clock } from "./scheduler.ts";
 import { builtinRankers, loadRanker } from "./policy.ts";
 import { bundledSkillsPath } from "./skills.ts";
 import { planJson, planPass, planText } from "./plan.ts";
-import { connect, validatePushRemote } from "./forge.ts";
+import { connect } from "./forge.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit.ts";
 
@@ -274,22 +274,7 @@ async function main() {
       throw new Error("No .sandcastle/config.json: run `toddler init` first");
     const config = loadConfig(root, { checkSkillNames: false });
     for (const line of writeKit(root, config)) console.log(line);
-    if (config.forge === "github")
-      signIn(
-        "gh",
-        ["auth", "status", "--hostname", "github.com"],
-        ["auth", "login", "--hostname", "github.com"],
-      );
-    if (config.forge === "gitlab") {
-      const host = spawnSync("glab", ["config", "get", "host"], {
-        encoding: "utf8",
-      }).stdout?.trim();
-      signIn(
-        "glab",
-        ["auth", "status"],
-        ["auth", "login", "--hostname", host || "gitlab.com"],
-      );
-    }
+    connect(root, config).forge.signIn?.(signIn);
     for (const provider of providers)
       if (!config.providers.includes(provider))
         console.log(`${provider}: skipped (no role uses it)`);
@@ -336,14 +321,7 @@ async function main() {
     throw new Error(
       "Commit or stash repository changes before starting Sandcastle",
     );
-  if (!offline(config)) {
-    await validatePushRemote(
-      command,
-      config.remote,
-      config.repository,
-      config.forge,
-    );
-  }
+  await runner.forge.validatePushRemote?.(command);
   await mkdir(join(root, ".sandcastle/logs"), { recursive: true });
   const lockPath = join(root, ".sandcastle/runner.lock");
   let lock: FileHandle;

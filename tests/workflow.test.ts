@@ -1283,7 +1283,8 @@ function fixture(
   overrides: Partial<Config> = {},
   root = fileURLToPath(new URL("../../", import.meta.url)),
 ) {
-  const events: string[][] = [],
+  const none = overrides.forge === "none",
+    events: string[][] = [],
     delivered = new Set<string>(),
     state = { repository: config.repository, jobs: {} as Record<number, Job> };
   const quotas = {
@@ -1331,12 +1332,11 @@ function fixture(
       },
     },
     forge: {
+      ...(none ? {} : { request: { name: "pull request" } }),
+      hasRequest: async (branch: string) => !none && delivered.has(branch),
       base: async (branch = "main") => {
         events.push(["base", branch]);
-        return {
-          branch,
-          ref: overrides.forge === "none" ? branch : `origin/${branch}`,
-        };
+        return { branch, ref: none ? branch : `origin/${branch}` };
       },
       // NoneForge lands at once; a forge request waits, then auto-merge lands it.
       poll: async ({ branch }) => {
@@ -1359,7 +1359,7 @@ function fixture(
           input.body,
         ]);
         delivered.add(input.branch);
-        return overrides.forge === "none"
+        return none
           ? { state: "landed" }
           : { state: "waiting", url: "https://github.com/example/repo/pull/1" };
       },
@@ -1996,8 +1996,6 @@ function scripted(
   delivered: string[],
 ) {
   runner.forge.poll = async ({ branch, sha }) => {
-    // The candidate check (no job yet, no sha) is not part of the script.
-    if (!sha) return { state: "none" };
     const state = polls[branch]?.shift();
     if (!state) throw new Error(`poll script for ${branch} ran out`);
     return { state } as Polled;
@@ -2092,7 +2090,7 @@ test("fake forge: each forge needs-attention reason stops landing at once", asyn
 test("an issue without a job whose only request is closed is skipped before any agent runs", async () => {
   const { runner, state, events } = fixture({ autoMerge: true });
   runner.tracker.issues = async () => [issue(1)];
-  runner.forge.poll = async () => ({ state: "closed" });
+  runner.forge.hasRequest = async () => true;
   const { lines } = await summary(() => runner.run("main"));
   assert.equal(state.jobs[1], undefined);
   assert.ok(!events.some((event) => event[0] === "stage"));
@@ -2462,6 +2460,8 @@ function mergeFixRun(
   });
   state.jobs[1].baseSha = repo.git("rev-parse", "main");
   runner.tracker.issues = async () => [issue(1)];
+  // A scripted request forge, on the real git of a NoneForge.
+  runner.forge.request = { name: "pull request" };
   runner.forge.base = async (branch = "main") => {
     repo.git("fetch", "-q", "origin", branch);
     return { branch, ref: `origin/${branch}` };
@@ -3239,6 +3239,8 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
   };
   runner.forge = {
     base: async () => ({ branch: "main", ref: "origin/main" }),
+    request: { name: "pull request" },
+    hasRequest: async (branch) => branch.endsWith("3"),
     poll: async ({ branch }) => ({
       state: branch.endsWith("3") ? "landed" : "none",
     }),

@@ -203,7 +203,7 @@ export class Runner {
       // With auto-merge on, an approved job with a PR is back from a merge fix and lands again.
       (job?.status === "approved" &&
         !this.config.autoMerge &&
-        (!!job.pr || this.config.forge === "none"))
+        (!!job.pr || !this.forge.request))
     );
   }
   async candidates(): Promise<Issue[]> {
@@ -219,17 +219,10 @@ export class Runner {
         this.finished(issue.number)
       )
         continue;
-      // No job yet: skip an issue that already has a request, a closed one included (sha unused off NoneForge).
+      // No job yet: skip an issue that already has a request, a closed one included.
       if (
         !this.state.jobs[issue.number] &&
-        this.config.forge !== "none" &&
-        (
-          await this.forge.poll({
-            branch: this.branch(issue.number),
-            sha: "",
-            base: "",
-          })
-        ).state !== "none"
+        (await this.forge.hasRequest(this.branch(issue.number)))
       )
         continue;
       if (
@@ -650,7 +643,7 @@ export class Runner {
         (job) =>
           job.status === "approved" &&
           !job.attention &&
-          (job.pr || this.config.forge === "none"),
+          (job.pr || !this.forge.request),
       );
       console.log(
         `Waiting on you: ${waiting.map((job) => `#${job.number} ${job.pr ?? job.branch}`).join(", ") || "none"}`,
