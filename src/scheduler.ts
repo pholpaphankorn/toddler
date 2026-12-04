@@ -137,6 +137,13 @@ export class Scheduler {
     this.held.set(reservation, controller);
     return reservation;
   }
+  // The sleep rule: only with nothing busy and a stage held by quota; `busy` counts slots plus landing.
+  sleepPlan(
+    busy: number,
+    heldByQuota: boolean,
+  ): { at: number; detail: string } | undefined {
+    return busy || !heldByQuota ? undefined : this.wakePlan();
+  }
   // When to try again once nothing can start (ms epoch), or none when nothing is stopped.
   wakeAt(): number | undefined {
     return this.wakePlan()?.at;

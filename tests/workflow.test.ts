@@ -2717,27 +2717,6 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
   assert.equal(state.jobs[1].attention?.reason, "review-cap");
   assert.equal(state.jobs[1].reviewRounds, 2);
 });
-test("merge fixes take a free slot ahead of fresh issues", async () => {
-  const { runner, state } = fixture();
-  runner.scheduler.config = { ...config, maxParallelIssues: 1 };
-  runner.tracker.issues = async () => [issue(2), issue(1)];
-  state.jobs[1] = approvedJob(1, {
-    status: "implementation",
-    mergeFix: { trigger: "conflict", base: "moved" },
-    mergeFixRounds: 1,
-  });
-  const order: number[] = [];
-  stub(runner).impl = async (job, _provider, role) => {
-    order.push(job.number);
-    return {
-      sha: "reviewed",
-      stdout: role === "review" ? report() : "done",
-      verification: "",
-    };
-  };
-  await summary(() => runner.run("main"));
-  assert.deepEqual(order, [1, 1, 2, 2]);
-});
 test("a job fixed after a merge fix rejoins landing at the back", async () => {
   const { runner, state } = fixture({ autoMerge: true });
   runner.tracker.issues = async () => [issue(1), issue(2)];

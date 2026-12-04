@@ -1,86 +1,23 @@
 import { providerAdapters } from "./providers/index.ts";
-import type { Provider, Role } from "./config.ts";
-import { labels, ready, type Issue } from "./policy.ts";
+import type { Provider } from "./config.ts";
+import { fillPass, type Fill, type Wait } from "./fill.ts";
+import type { Issue } from "./policy.ts";
 import type { Job } from "./runner.ts";
 import { type Reading, type Window } from "./quota.ts";
-import { clock, type Reservation, type Scheduler } from "./scheduler.ts";
+import { clock, type Scheduler } from "./scheduler.ts";
 
-interface Line {
-  issue: Issue;
-  stage: string;
-  provider?: Provider;
-  model?: string;
-  why?: string;
-}
-
-// What the first fill would start, in the run loop's order; every reservation is released before returning.
-export function planPass(
+// What the first fill would start; every reservation is released before returning.
+export function previewFill(
   scheduler: Scheduler,
   issues: Issue[],
   jobs: Record<number, Job | undefined>,
-) {
-  const { config } = scheduler;
-  const order = (issue: Issue) =>
-    jobs[issue.number]?.mergeFix ? 0 : jobs[issue.number] ? 1 : 2;
-  const started: Issue[] = [];
-  const lines: Line[] = [];
-  const held: Reservation[] = [];
-  let landing = 0;
-  let heldByQuota = false;
-  try {
-    for (const issue of [...issues].sort((a, b) => order(a) - order(b))) {
-      const job = jobs[issue.number];
-      if (!ready(issue, config)) continue;
-      if (job?.status === "approved" || job?.status === "landing") {
-        landing++;
-        continue;
-      }
-      const role: Role = job?.status === "review" ? "review" : "implementation";
-      const stage = job?.mergeFix
-        ? `${role} (merge fix round ${job.mergeFixRounds})`
-        : job?.reviewRounds
-          ? `${role} (round ${job.reviewRounds})`
-          : role;
-      const line: Line = { issue, stage };
-      lines.push(line);
-      if (!scheduler.admit(issue, started)) {
-        const safe = (item: Issue) =>
-          labels(item).includes(config.parallelLabel);
-        const blockers = started.filter((item) => !safe(issue) || !safe(item));
-        line.why =
-          started.length >= config.maxParallelIssues
-            ? "not started: no free slot"
-            : `waits: not parallel-safe, ${blockers.map((i) => `#${i.number}`).join(", ")} running`;
-        continue;
-      }
-      const reservation = scheduler.pick(role, issue, job);
-      if (!reservation) {
-        heldByQuota = true;
-        line.why = config.providers
-          .map((p) => `${p} stopped for ${config.roles[role].models[p]}`)
-          .join(", ");
-        continue;
-      }
-      held.push(reservation);
-      started.push(issue);
-      line.provider = reservation.provider;
-      line.model = reservation.model;
-    }
-  } finally {
-    for (const reservation of held) reservation.release();
-  }
-  // Like the run loop: it sleeps only with nothing started or landing and a stage held by quota.
-  const wake =
-    started.length || landing || !heldByQuota
-      ? undefined
-      : scheduler.wakePlan();
-  return { lines, started, wake };
+): Fill {
+  const fill = fillPass(scheduler, issues, jobs, []);
+  for (const { reservation } of fill.starts) reservation.release();
+  return fill;
 }
 
-export function planJson(
-  scheduler: Scheduler,
-  pass: ReturnType<typeof planPass>,
-) {
+export function planJson(scheduler: Scheduler, fill: Fill) {
   const { quotas } = scheduler;
   return {
     quotas: Object.fromEntries(
@@ -103,18 +40,17 @@ export function planJson(
         ),
       ]),
     ),
-    next: pass.lines.flatMap(({ issue, stage, provider, model }) =>
-      provider
-        ? [{ issue: issue.number, title: issue.title, stage, provider, model }]
-        : [],
-    ),
+    next: fill.starts.map(({ issue, stage, reservation }) => ({
+      issue: issue.number,
+      title: issue.title,
+      stage,
+      provider: reservation.provider,
+      model: reservation.model,
+    })),
   };
 }
 
-export function planText(
-  scheduler: Scheduler,
-  pass: ReturnType<typeof planPass>,
-): string {
+export function planText(scheduler: Scheduler, fill: Fill): string {
   const { config, quotas } = scheduler;
   const now = scheduler.clock.now();
   const when = (ms: number) =>
@@ -164,6 +100,14 @@ export function planText(
       return "recheck on next read";
     return "lifts when a reading allows it; recheck on next read";
   };
+  const why = ({ reason, role }: Wait) =>
+    reason.kind === "no-slot"
+      ? "not started: no free slot"
+      : reason.kind === "not-parallel-safe"
+        ? `waits: not parallel-safe, ${reason.blockers.map((i) => `#${i.number}`).join(", ")} running`
+        : config.providers
+            .map((p) => `${p} stopped for ${config.roles[role].models[p]}`)
+            .join(", ");
   const out = ["Providers"];
   for (const provider of config.providers) {
     const reading = quotas.reading(provider);
@@ -185,7 +129,13 @@ export function planText(
         `    stop ${provider} (${model}): ${reason}; ${lift(provider, reason, reading, model)}`,
       );
   }
-  const holders = pass.started.map((i) => `#${i.number}`);
+  const holders = fill.starts.map((s) => `#${s.issue.number}`);
+  const lines = [...fill.starts, ...fill.waits].sort((a, b) => a.at - b.at);
+  // Like the run loop: it sleeps only with nothing started or landing and a stage held by quota.
+  const wake = scheduler.sleepPlan(
+    fill.starts.length + fill.landing.length,
+    fill.heldByQuota,
+  );
   out.push(
     "",
     "Slots",
@@ -194,16 +144,20 @@ export function planText(
     "",
     `Next stages (ranking: ${config.ranking})`,
   );
-  if (!pass.lines.length) out.push("  none");
-  for (const { issue, stage, provider, model, why } of pass.lines)
+  if (!lines.length) out.push("  none");
+  for (const line of lines) {
+    const { issue, stage } = line;
     out.push(
       `  #${issue.number} ${issue.title}: ${stage} ` +
-        (provider ? `→ ${provider} (${model})` : `— ${why}`),
+        ("reservation" in line
+          ? `→ ${line.reservation.provider} (${line.reservation.model})`
+          : `— ${why(line)}`),
     );
+  }
   out.push(
     "",
-    pass.wake
-      ? `Would ${pass.wake.detail.replace(/^sleeping/, "sleep")}`
+    wake
+      ? `Would ${wake.detail.replace(/^sleeping/, "sleep")}`
       : "Would sleep: no",
   );
   return out.join("\n");

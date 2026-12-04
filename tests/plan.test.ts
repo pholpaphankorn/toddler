@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { defaults, type Provider } from "../src/config.ts";
 import { Quotas, type ReadUsage, type Reading } from "../src/quota.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
-import { planJson, planPass, planText } from "../src/plan.ts";
+import { planJson, planText, previewFill } from "../src/plan.ts";
 import type { Job } from "../src/runner.ts";
 
 process.env.TZ = "UTC";
@@ -51,7 +51,7 @@ const text = (
   scheduler: Scheduler,
   issues: ReturnType<typeof issue>[],
   jobs = {},
-) => planText(scheduler, planPass(scheduler, issues, jobs));
+) => planText(scheduler, previewFill(scheduler, issues, jobs));
 
 test("plan text: healthy providers, free slots and a would-sleep no", async () => {
   const { scheduler } = await setup();
@@ -132,7 +132,7 @@ test("a resumed review job previews the review stage and round; reservations are
   const jobs = {
     5: { number: 5, status: "review", reviewRounds: 2 } as Job,
   };
-  const pass = planPass(scheduler, [issue(5)], jobs);
+  const pass = previewFill(scheduler, [issue(5)], jobs);
   assert.match(planText(scheduler, pass), /#5 Issue 5: review \(round 2\) → /);
   for (const provider of defaults.providers)
     assert.equal(scheduler.running(provider), 0);
@@ -140,7 +140,7 @@ test("a resumed review job previews the review stage and round; reservations are
 
 test("--json shape", async () => {
   const { scheduler } = await setup();
-  const json = planJson(scheduler, planPass(scheduler, [issue(1)], {}));
+  const json = planJson(scheduler, previewFill(scheduler, [issue(1)], {}));
   assert.deepEqual(Object.keys(json), [
     "quotas",
     "unavailable",
@@ -172,7 +172,7 @@ test("--json lists providers in the order their reads finished", async () => {
   ]);
   await quotas.refresh();
   const scheduler = new Scheduler({ config, quotas, clock });
-  const json = planJson(scheduler, planPass(scheduler, [], {}));
+  const json = planJson(scheduler, previewFill(scheduler, [], {}));
   const keys = ["claude", "codex"];
   assert.deepEqual(Object.keys(json.quotas), keys);
   assert.deepEqual(Object.keys(json.unavailable), keys);

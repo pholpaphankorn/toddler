@@ -182,6 +182,18 @@ test("a threshold reading from the script stops reservations on refresh", async 
   assert.equal(held.signal.aborted, true);
 });
 
+test("the sleep rule gives nothing while anything is busy or nothing was held by quota", async () => {
+  const stopped = reading({ allowed: false, fiveHour: 0, weekly: 0 });
+  const { scheduler: s } = await scheduler(
+    {},
+    { claude: [stopped], codex: [stopped] },
+  );
+  assert.ok(s.sleepPlan(0, true));
+  assert.deepEqual(s.sleepPlan(0, true), s.wakePlan());
+  assert.equal(s.sleepPlan(1, true), undefined);
+  assert.equal(s.sleepPlan(0, false), undefined);
+});
+
 test("the injected clock waits without real time", async () => {
   const clock = testClock();
   const before = clock.now();
