@@ -469,6 +469,26 @@ test("wakeAt is the earliest stopped reset plus a minute, capped at 30 minutes; 
   assert.equal((await make({})).wakeAt(), undefined);
 });
 
+test("a failed read after a per-model stop still says usage could not be verified for that model", async () => {
+  const T = Date.now();
+  const { scheduler: s, quotas } = await scheduler(
+    {},
+    {
+      claude: [
+        reading({ resetsAt: Math.floor(T / 1000) + 300 }),
+        new Error("down"),
+      ],
+      codex: [reading()],
+    },
+  );
+  s.clock = { now: () => T, wait: async () => {} };
+  quotas.disableModel("claude", "opus", "weekly");
+  await quotas.refresh();
+  const detail = s.wakePlan()!.detail;
+  assert.match(detail, /claude \(opus\): usage could not be verified, recheck/);
+  assert.equal(s.wakeAt(), T + 30 * 60_000);
+});
+
 test("nextPollAt is none at 0 running, else the last refresh plus the interval, pushed back by a re-read", async () => {
   const clock = testClock();
   const config = { ...defaults, pollIntervalMs: 60_000 };

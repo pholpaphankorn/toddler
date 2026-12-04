@@ -149,9 +149,12 @@ export class Scheduler {
     const parts: string[] = [];
     let earliest = Infinity;
     const note = (provider: Provider, model: string | undefined) => {
-      const stop = q.stops(provider).find((stop) => stop.model === model);
-      const reading =
-        stop?.kind === "unverified" ? undefined : q.reading(provider);
+      const stops = q.stops(provider);
+      const stop = stops.find((stop) => stop.model === model);
+      const unverified = stops.some(
+        (s) => s.model === undefined && s.kind === "unverified",
+      );
+      const reading = unverified ? undefined : q.reading(provider);
       const windows = [
         reading?.fiveHour,
         reading?.weekly,
@@ -173,10 +176,7 @@ export class Scheduler {
           );
       const reset = Math.min(...resets);
       earliest = Math.min(earliest, reset);
-      const reason =
-        stop?.kind === "unverified"
-          ? "usage could not be verified"
-          : stop?.reason;
+      const reason = unverified ? "usage could not be verified" : stop?.reason;
       parts.push(
         `${provider}${model ? ` (${model})` : ""}: ` +
           (resets.length
