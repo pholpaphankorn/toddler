@@ -27,7 +27,7 @@ import {
 
 export { HostError, StageFailure };
 
-// Stands in until the CLI gives the runner its Stage.
+// Stands in when no Stage was given: `toddler plan` and tests that never run a stage.
 const unavailable: StageRunner = {
   run: async () => {
     throw new Error("No stage runner configured");

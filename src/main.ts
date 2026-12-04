@@ -19,6 +19,7 @@ import {
 } from "./quota.ts";
 import { Runner, loadState, saveState } from "./runner.ts";
 import { Stage } from "./stage.ts";
+import { realClock, type Clock } from "./scheduler.ts";
 import { builtinRankers, loadRanker } from "./policy.ts";
 import { bundledSkillsPath } from "./skills.ts";
 import { planJson, planPass, planText } from "./plan.ts";
@@ -213,6 +214,44 @@ async function doctor(config: Config, root: string) {
   process.exitCode = failures ? 1 : 0;
 }
 
+// The sandbox every stage and verify runs in; only `toddler run` needs one.
+async function sandboxedStage(config: Config, root: string, clock: Clock) {
+  const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
+  // Sandcastle imports declared .env keys into the sandbox. These belong to
+  // the host only; agents use their private homes and subscription credentials.
+  const sandboxProvider = seatbelt({
+    mounts: [
+      {
+        hostPath: bundledSkillsPath,
+        sandboxPath: bundledSkillsPath,
+        readonly: true,
+      },
+    ],
+    env: {
+      CODEX_HOME: "",
+      CLAUDE_CONFIG_DIR: "",
+      CODEX_USAGE_COMMAND: "",
+      CLAUDE_USAGE_COMMAND: "",
+      CLAUDE_USAGE_TOKEN_COMMAND: "",
+      OPENAI_API_KEY: "",
+      CODEX_API_KEY: "",
+      ANTHROPIC_API_KEY: "",
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GITLAB_TOKEN: "",
+    },
+  });
+  return new Stage({
+    sandcastle: await import("@ai-hero/sandcastle"),
+    sandboxProvider,
+    config,
+    root,
+    git: command,
+    authentication: { codex: codexAuth, claude: claudeToken },
+    clock,
+  });
+}
+
 async function main() {
   const mode = process.argv[2] ?? "run";
   if (mode === "smoke" && process.argv[3] === "forge")
@@ -266,10 +305,14 @@ async function main() {
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const quotas = new Quotas(config, undefined, stopConditions);
+  const clock = { ...realClock };
   const runner = new Runner({
     root,
     config,
     quotas,
+    stage:
+      mode === "run" ? await sandboxedStage(config, root, clock) : undefined,
+    clock,
     ranker,
     state,
     save: () => saveState(statePath, state),
@@ -325,40 +368,6 @@ async function main() {
   const offStop = onStopSignal(stop);
   try {
     await lock.writeFile(`${process.pid}\n`);
-    const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
-    // Sandcastle imports declared .env keys into the sandbox. These belong to
-    // the host only; agents use their private homes and subscription credentials.
-    const sandboxProvider = seatbelt({
-      mounts: [
-        {
-          hostPath: bundledSkillsPath,
-          sandboxPath: bundledSkillsPath,
-          readonly: true,
-        },
-      ],
-      env: {
-        CODEX_HOME: "",
-        CLAUDE_CONFIG_DIR: "",
-        CODEX_USAGE_COMMAND: "",
-        CLAUDE_USAGE_COMMAND: "",
-        CLAUDE_USAGE_TOKEN_COMMAND: "",
-        OPENAI_API_KEY: "",
-        CODEX_API_KEY: "",
-        ANTHROPIC_API_KEY: "",
-        GH_TOKEN: "",
-        GITHUB_TOKEN: "",
-        GITLAB_TOKEN: "",
-      },
-    });
-    runner.stages = new Stage({
-      sandcastle: await import("@ai-hero/sandcastle"),
-      sandboxProvider,
-      config,
-      root,
-      git: command,
-      authentication: { codex: codexAuth, claude: claudeToken },
-      clock: runner.clock,
-    });
     const { branch: baseBranch } = await runner.forge.base();
     // Disable unavailable logins without taking the other provider down.
     for (const provider of config.providers) {
