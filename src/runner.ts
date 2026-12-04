@@ -16,7 +16,8 @@ import { command, type Command } from "./process.ts";
 import type { Quotas } from "./quota.ts";
 import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
 import { skillLoadLine } from "./skills.ts";
-import { connect, type Tracker, type Forge } from "./forge.ts";
+import { connect, type Forge } from "./forge.ts";
+import { type Tracker } from "./tracker.ts";
 import { AttentionError, Landing } from "./landing.ts";
 import {
   HostError,
@@ -189,11 +190,8 @@ export class Runner {
     Object.assign(job, changes);
     this.save();
   }
-  local(): boolean {
-    return this.config.issues === "files";
-  }
   branch(number: number): string {
-    return `toddler/${this.local() ? "local" : "issue"}-${number}`;
+    return this.tracker.branch(number);
   }
   // Landed, or approved and waiting on phol: a PR without auto-merge, or a local run without autoMerge.
   finished(number: number): boolean {

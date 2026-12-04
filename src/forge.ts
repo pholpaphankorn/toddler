@@ -1,12 +1,4 @@
-import {
-  readFile,
-  readdir,
-  mkdtemp,
-  writeFile,
-  rm,
-  lstat,
-} from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +6,7 @@ import { type Issue, ready } from "./policy.ts";
 import { command, type Command } from "./process.ts";
 import { type Config } from "./config.ts";
 import { logTails } from "./logtail.ts";
+import { FilesTracker, type Spec, type Tracker } from "./tracker.ts";
 
 export async function validatePushRemote(
   run: Command,
@@ -40,19 +33,6 @@ export async function validatePushRemote(
         `Configured push remote does not match the ${forge === "gitlab" ? "GitLab" : "GitHub"} repository`,
       );
   }
-}
-export interface Spec {
-  id: number;
-  title: string;
-  body: string;
-  issues: { number: number; title: string; state: "open" | "closed" }[];
-}
-export interface Tracker {
-  issues(): Promise<Issue[]>;
-  blocked(issue: Issue, done?: (number: number) => boolean): Promise<boolean>;
-  comments(issue: Issue): Promise<string[]>;
-  spec(id: number): Promise<Spec>;
-  requestReference(issue: Issue): { ref: string; closes: string };
 }
 export interface Delivery {
   branch: string;
@@ -99,98 +79,6 @@ export interface Forge {
   signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
   // Start-of-run check that the push remote is this forge's repository; none on NoneForge.
   validatePushRemote?(run: Command): Promise<void>;
-}
-export class FilesTracker implements Tracker {
-  private open = new Map<number, ReturnType<typeof localIssue>>();
-  private root: string;
-  constructor(root: string) {
-    this.root = root;
-  }
-  async issues(): Promise<Issue[]> {
-    const prefix = ".sandcastle/specs/";
-    let files = existsSync(join(this.root, prefix))
-      ? await readdir(join(this.root, prefix), { recursive: true })
-      : [];
-    files = files.filter((file) => /^[^/]+\/issues\/[^/]+\.md$/.test(file));
-    const parsed = await Promise.all(
-      files.map(async (file) =>
-        localIssue(file, await readFile(join(this.root, prefix, file), "utf8")),
-      ),
-    );
-    const seen = new Set<number>();
-    for (const issue of parsed) {
-      if (seen.has(issue.number))
-        throw new Error(
-          `.sandcastle/specs: more than one file for issue ${issue.number}`,
-        );
-      seen.add(issue.number);
-    }
-    this.open = new Map(
-      parsed
-        .filter((issue) => !issue.closed)
-        .map((issue) => [issue.number, issue]),
-    );
-    return [...this.open.values()]
-      .sort((a, b) => a.number - b.number)
-      .map(({ number, title, body, labels }) => ({
-        number,
-        title,
-        body,
-        labels,
-      }));
-  }
-  async blocked(
-    issue: Issue,
-    done: (number: number) => boolean = () => false,
-  ): Promise<boolean> {
-    return (
-      this.open
-        .get(issue.number)
-        ?.blockedBy.some((number) => this.open.has(number) && !done(number)) ??
-      false
-    );
-  }
-  async comments(_issue: Issue): Promise<string[]> {
-    return [];
-  }
-  async spec(id: number): Promise<Spec> {
-    const prefix = join(this.root, ".sandcastle/specs");
-    const folders = (await readdir(prefix)).filter((name) =>
-      name.startsWith(`${id}-`),
-    );
-    if (folders.length !== 1)
-      throw new Error(`Expected one folder for spec ${id}`);
-    const folder = folders[0];
-    const body = await readFile(join(prefix, folder, "spec.md"), "utf8");
-    const dir = join(prefix, folder, "issues");
-    const files = existsSync(dir) ? await readdir(dir) : [];
-    const issues = await Promise.all(
-      files
-        .filter((file) => file.endsWith(".md"))
-        .map(async (file) => {
-          const issue = localIssue(
-            `${folder}/issues/${file}`,
-            await readFile(join(dir, file), "utf8"),
-          );
-          return {
-            number: issue.number,
-            title: issue.title,
-            state: issue.closed ? ("closed" as const) : ("open" as const),
-          };
-        }),
-    );
-    return {
-      id,
-      title:
-        /^#\s+(.+)\s*$/m.exec(body)?.[1].trim() ??
-        folder.slice(String(id).length + 1).replace(/-/g, " "),
-      body,
-      issues,
-    };
-  }
-  requestReference(issue: Issue) {
-    return { ref: `local issue ${issue.number}`, closes: "" };
-  }
 }
 // Shared by GitHub and GitLab: push the exact SHA, reuse or open the request, (re)enable auto-merge.
 async function deliverRequest(
@@ -378,6 +266,8 @@ export class GitHubForge implements Forge {
         ref: `#${issue.number}`,
         closes: `Closes #${issue.number}\n\n`,
       }),
+      branch: (number) => `toddler/issue-${number}`,
+      close: async () => undefined,
       spec: async (id) => {
         const [owner, name] = config.repository.split("/");
         const result = JSON.parse(
@@ -801,6 +691,8 @@ export class GitLabForge implements Forge {
         ref: `#${issue.number}`,
         closes: `Closes #${issue.number}\n\n`,
       }),
+      branch: (number) => `toddler/issue-${number}`,
+      close: async () => undefined,
       spec: async (id) => {
         const spec = await this.api(`${this.project}/issues/${id}`);
         const items = await this.list(
@@ -1160,91 +1052,6 @@ export function connect(
         ? new GitLabForge(root, config, git, gh)
         : new GitHubForge(root, config, git, gh);
   const tracker =
-    config.issues === "files" ? new FilesTracker(root) : forge.tracker!;
+    config.issues === "files" ? new FilesTracker(root, git) : forge.tracker!;
   return { forge, tracker };
-}
-
-// Sets `status: closed` in issue `number`'s file under root; false when it is already closed or has no file.
-// root is agent-written: throws unless every path component is a real directory and the file a regular file.
-export async function closeIssueFile(
-  root: string,
-  number: number,
-): Promise<boolean> {
-  const prefix = join(root, ".sandcastle/specs");
-  const files = existsSync(prefix)
-    ? await readdir(prefix, { recursive: true })
-    : [];
-  for (const file of files.filter(
-    (file) =>
-      Number(/^\d+-[^/]+\/issues\/(\d+)[^/]*\.md$/.exec(file)?.[1]) === number,
-  )) {
-    const parts = [".sandcastle", "specs", ...file.split("/")];
-    for (let i = 1; i <= parts.length; i++) {
-      const stat = await lstat(join(root, ...parts.slice(0, i)));
-      if (i === parts.length ? !stat.isFile() : !stat.isDirectory())
-        throw new Error(
-          `.sandcastle/specs/${file}: not a regular file inside the repository`,
-        );
-    }
-    const text = await readFile(join(prefix, file), "utf8");
-    const issue = localIssue(file, text);
-    if (issue.number !== number) continue;
-    if (issue.closed) return false;
-    const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-    const start = text.indexOf("\n") + 1;
-    await writeFile(
-      join(prefix, file),
-      !front
-        ? `---\nstatus: closed\n---\n${text}`
-        : text.slice(0, start) +
-            (/^\s*status:/m.test(front[1])
-              ? front[1].replace(/^\s*status:.*$/gm, "status: closed")
-              : `${front[1]}\nstatus: closed`) +
-            text.slice(start + front[1].length),
-    );
-    return true;
-  }
-  return false;
-}
-// .sandcastle/specs/<spec-number>-<slug>/issues/<number>-<slug>.md (next to that spec's spec.md), with optional "key: value" frontmatter
-// (title, labels: [a, b], blocked_by: [1, 2], status: closed). Issue numbers are unique across specs.
-function localIssue(
-  file: string,
-  text: string,
-): Issue & { blockedBy: number[]; closed: boolean; file: string } {
-  const number = Number(/^\d+-[^/]+\/issues\/(\d+)[^/]*\.md$/.exec(file)?.[1]);
-  if (!number)
-    throw new Error(
-      `.sandcastle/specs/${file}: path must be <spec-number>-<slug>/issues/<issue-number>-<slug>.md, e.g. 1-auth/issues/3-fix-login.md`,
-    );
-  const name = file.slice(file.lastIndexOf("/") + 1);
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  const fields: Record<string, string> = {};
-  for (const line of match?.[1].split(/\r?\n/) ?? []) {
-    const pair = /^(\w+):\s*(.*)$/.exec(line.trim());
-    if (pair) fields[pair[1]] = pair[2];
-  }
-  const list = (value = "") =>
-    value
-      .replace(/^\[|\]$/g, "")
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-  const blockedBy = list(fields.blocked_by).map(Number);
-  if (blockedBy.some((value) => !Number.isInteger(value)))
-    throw new Error(
-      `.sandcastle/specs/${file}: blocked_by must list issue numbers`,
-    );
-  return {
-    number,
-    title:
-      fields.title ||
-      name.replace(/^\d+-?|\.md$/g, "").replace(/-/g, " ") ||
-      `Issue ${number}`,
-    body: match ? text.slice(match[0].length) : text,
-    labels: list(fields.labels),
-    blockedBy,
-    closed: fields.status?.toLowerCase() === "closed",
-    file,
-  };
 }

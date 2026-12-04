@@ -1,9 +1,5 @@
-import {
-  FilesTracker,
-  GitHubForge,
-  NoneForge,
-  type Polled,
-} from "../src/forge.ts";
+import { GitHubForge, NoneForge, type Polled } from "../src/forge.ts";
+import { CloseRefused, FilesTracker } from "../src/tracker.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -1322,6 +1318,9 @@ function fixture(
         overrides.issues === "files"
           ? { ref: `local issue ${item.number}`, closes: "" }
           : { ref: `#${item.number}`, closes: `Closes #${item.number}\n\n` },
+      branch: (number) =>
+        `toddler/${overrides.issues === "files" ? "local" : "issue"}-${number}`,
+      close: async () => undefined,
     },
     // Waiting moves time on and yields a turn, so a due poll never starves the stage.
     clock: {
@@ -1680,6 +1679,10 @@ function landing(
   );
   runner.gitCommand = command;
   runner.forge = new NoneForge(repo.root);
+  // The real files tracker closes issues in these tests; the fixture's fake never does.
+  runner.tracker = new FilesTracker(repo.root, (file, args, options) =>
+    runner.gitCommand(file, args, options),
+  );
   const sandboxes: string[] = [];
   const stage = realStage(runner, {
     createSandbox: async (options: { baseBranch: string }) => {
@@ -1842,73 +1845,39 @@ test("close commit: added once on reviewedSha, then a chain of two host merges l
     rmSync(repo.top, { recursive: true, force: true });
   }
 });
-test("close commit: none when the file is already closed, re-added after an agent reverted it", async () => {
-  for (const reverted of [false, true]) {
-    const repo = landingRepo();
-    try {
-      let reviewed = withIssue(repo, "closed");
-      if (reverted) reviewed = withIssue(repo, "open");
-      const { runner, state } = landing(repo, pass);
-      state.jobs[1].reviewedSha = reviewed;
-      assert.equal(await runner.landing.land(issue(1)), "landed");
-      if (!reverted) assert.equal(repo.git("rev-parse", "main"), reviewed);
-      else {
-        assert.equal(repo.git("rev-parse", "main^"), reviewed);
-        assert.equal(
-          repo.git("log", "-1", "--format=%s", "main"),
-          "Close local issue 1",
-        );
-        assert.match(
-          repo.git("show", `main:${issueFile}`),
-          /^status: closed$/m,
-        );
-      }
-    } finally {
-      rmSync(repo.top, { recursive: true, force: true });
-    }
+test("the Tracker's close SHA is the one merged and delivered; a refused close needs attention", async () => {
+  const repo = landingRepo();
+  try {
+    repo.git("checkout", "-qb", "closing", repo.reviewed);
+    const closed = repo.commit("closing", "closed-marker");
+    repo.git("checkout", "-q", "main");
+    const { runner, state } = landing(repo, pass);
+    const asked: unknown[][] = [];
+    runner.tracker.close = async (...args) => {
+      asked.push(args);
+      return closed;
+    };
+    state.jobs[1].reviewedSha = repo.reviewed;
+    assert.equal(await runner.landing.land(issue(1)), "landed");
+    assert.deepEqual(asked.slice(0, 1), [[1, repo.reviewed]]);
+    assert.equal(repo.git("rev-parse", "main"), closed);
+  } finally {
+    rmSync(repo.top, { recursive: true, force: true });
   }
-});
-test("close commit: a symlinked issue file or specs directory is refused and the outside file is untouched", async () => {
-  for (const link of ["issue file", "specs directory"] as const) {
-    const repo = landingRepo();
-    try {
-      // Outside the repository: what the agent's symlink points at.
-      const outside = join(repo.top, "outside");
-      mkdirSync(join(outside, "1-landing/issues"), { recursive: true });
-      const secret = join(outside, "1-landing/issues/1-thing.md");
-      writeFileSync(secret, "---\nstatus: open\n---\nhost file\n");
-      repo.git("checkout", "-q", "toddler/local-1");
-      mkdirSync(join(repo.root, ".sandcastle/specs/1-landing/issues"), {
-        recursive: true,
-      });
-      if (link === "issue file")
-        symlinkSync(secret, join(repo.root, issueFile));
-      else {
-        rmSync(join(repo.root, ".sandcastle/specs"), { recursive: true });
-        symlinkSync(outside, join(repo.root, ".sandcastle/specs"));
-      }
-      repo.git("add", ".");
-      repo.git("commit", "-qm", "link");
-      const reviewed = repo.git("rev-parse", "HEAD");
-      repo.git("checkout", "-q", "main");
-      const before = repo.git("rev-parse", "main");
-      const { runner, state } = landing(repo, pass);
-      state.jobs[1].reviewedSha = reviewed;
-      assert.equal(
-        await quiet(() => runner.landing.land(issue(1))),
-        "attention",
-      );
-      assert.equal(state.jobs[1].attention?.reason, "refused");
-      assert.match(state.jobs[1].attention!.detail, /not a regular file/);
-      assert.equal(
-        readFileSync(secret, "utf8"),
-        "---\nstatus: open\n---\nhost file\n",
-      );
-      assert.equal(repo.git("rev-parse", "main"), before);
-      assert.equal(repo.git("worktree", "list").split("\n").length, 1);
-    } finally {
-      rmSync(repo.top, { recursive: true, force: true });
-    }
+  const refusing = landingRepo();
+  try {
+    const before = refusing.git("rev-parse", "main");
+    const { runner, state } = landing(refusing, pass);
+    runner.tracker.close = async () => {
+      throw new CloseRefused("not a regular file inside the repository");
+    };
+    state.jobs[1].reviewedSha = refusing.reviewed;
+    assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
+    assert.equal(state.jobs[1].attention?.reason, "refused");
+    assert.match(state.jobs[1].attention!.detail, /not a regular file/);
+    assert.equal(refusing.git("rev-parse", "main"), before);
+  } finally {
+    rmSync(refusing.top, { recursive: true, force: true });
   }
 });
 test("chain proof: a foreign commit or a hand-edited merge refuses the publish", async () => {
@@ -3236,6 +3205,8 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
       ref: `#${item.number}`,
       closes: `Closes #${item.number}\n\n`,
     }),
+    branch: (number) => `toddler/issue-${number}`,
+    close: async () => undefined,
   };
   runner.forge = {
     base: async () => ({ branch: "main", ref: "origin/main" }),
