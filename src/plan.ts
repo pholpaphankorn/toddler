@@ -2,7 +2,7 @@ import { providerAdapters } from "./providers/index.ts";
 import type { Provider } from "./config.ts";
 import { fillPass, type Fill, type Wait } from "./fill.ts";
 import type { Issue } from "./policy.ts";
-import type { Job } from "./runner.ts";
+import type { Job } from "./jobs.ts";
 import { type Reading, type Window } from "./quota.ts";
 import { clock, type Scheduler } from "./scheduler.ts";
 

@@ -1,6 +1,5 @@
 import { providerAdapters } from "./providers/index.ts";
 import { readFile } from "node:fs/promises";
-import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "./config.ts";
@@ -19,7 +18,8 @@ import { connect, type Forge } from "./forge.ts";
 import { type Tracker } from "./tracker.ts";
 import { fillPass } from "./fill.ts";
 import type { RunOutcome, StopReason } from "./outcome.ts";
-import { AttentionError, Landing } from "./landing.ts";
+import { Landing, type LandingEvent } from "./landing.ts";
+import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
   HostError,
   StageFailure,
@@ -28,6 +28,7 @@ import {
 } from "./stage.ts";
 
 export { HostError, StageFailure };
+export { loadState, saveState, type Job, type State } from "./jobs.ts";
 
 // Stands in when no Stage was given: `toddler plan` and tests that never run a stage.
 const unavailable: StageRunner = {
@@ -39,51 +40,6 @@ const unavailable: StageRunner = {
   },
 };
 
-export interface Job {
-  number: number;
-  branch: string;
-  baseBranch: string;
-  baseSha: string;
-  status: "implementation" | "review" | "approved" | "landing" | "landed";
-  reviewRounds: number;
-  mergeFixRounds: number;
-  mergeFix?: {
-    trigger: "conflict" | "ci-failed" | "verify";
-    base?: string;
-    // The proven host chain last pushed on a forge; the round fast-forwards to it first.
-    from?: string;
-    checks?: { name: string; link: string; tail?: string }[];
-    output?: string;
-  };
-  attention?: {
-    reason:
-      | "stage-failed"
-      | "review-cap"
-      | "merge-fix-cap"
-      | "review-required"
-      | "request-closed"
-      | "auto-merge-off"
-      | "refused";
-    detail: string;
-    log?: string;
-    at: string;
-  };
-  // The provider whose implementation stage last succeeded; sticky while it has quota.
-  implementer?: Provider;
-  implementationSha?: string;
-  verification?: string;
-  feedback?: string[];
-  reviewedSha?: string;
-  // Last SHA handed to a forge's deliver (reviewedSha or proven host commits on it).
-  deliveredSha?: string;
-  reviewer?: Provider;
-  report?: ReviewReport;
-  pr?: string;
-}
-export interface State {
-  repository: string;
-  jobs: Record<number, Job>;
-}
 export interface RunnerOptions {
   root: string;
   config: Config;
@@ -103,39 +59,31 @@ export interface RunnerOptions {
 const own = (name: string) =>
   fileURLToPath(new URL(`../prompts/${name}`, import.meta.url));
 
-export function loadState(path: string, repository: string): State {
-  if (!existsSync(path)) return { repository, jobs: {} };
-  const state = JSON.parse(readFileSync(path, "utf8"));
-  if (state.repository !== repository || !state.jobs)
-    throw new Error("State belongs to another repository or is invalid");
-  return state;
-}
-export function saveState(path: string, state: State): void {
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(state, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  renameSync(`${path}.tmp`, path);
-}
-
 export class Runner {
   root: string;
   config: Config;
   scheduler: Scheduler;
   stages: StageRunner = unavailable;
-  state: State;
-  save: () => void;
+  store: JobStore;
   gitCommand: Command;
   ghCommand: Command;
   tracker: Tracker;
   forge: Forge;
   // Agent work holds a slot; landing is host work and takes none.
   working = new Map<number, { issue: Issue; provider: Provider }>();
-  landing = new Landing(this);
+  landing: Landing;
+  // Issues in landing right now, so they are neither started again nor counted as idle.
+  landingJobs = new Set<number>();
   started = new Date().toISOString();
   get clock(): Clock {
     return this.scheduler.clock;
   }
-  landedThisRun = new Set<number>();
+  get state(): State {
+    return this.store.state;
+  }
+  get landedThisRun(): Set<number> {
+    return this.store.landedThisRun;
+  }
   // Set by fill() when a ready issue or waiting job got no provider; only then is a sleep worth it.
   heldByQuota = false;
   // Aborted on interrupt, so waits end at once.
@@ -165,8 +113,7 @@ export class Runner {
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
     if (stage) this.stages = stage;
-    this.state = state;
-    this.save = save;
+    this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
     const connected = connect(
@@ -177,6 +124,41 @@ export class Runner {
     );
     this.tracker = tracker ?? connected.tracker;
     this.forge = forge ?? connected.forge;
+    // Live views, so a collaborator replaced on the Runner (a test double) is the one Landing uses.
+    const runner = this;
+    this.landing = new Landing({
+      store: this.store,
+      get config() {
+        return runner.config;
+      },
+      get clock() {
+        return runner.clock;
+      },
+      get forge() {
+        return runner.forge;
+      },
+      get tracker() {
+        return runner.tracker;
+      },
+      git: (args, cwd) => runner.git(args, cwd),
+      gitCommand: (file, args, options) =>
+        runner.gitCommand(file, args, options),
+      verify: (job, sha) => runner.stages.verify(job, sha),
+    });
+  }
+  // Landing only throws; the attention handling is ours. Undefined when the run was interrupted.
+  async land(issue: Issue): Promise<LandingEvent> {
+    const job = this.state.jobs[issue.number];
+    this.landingJobs.add(issue.number);
+    let event: LandingEvent = "attention";
+    try {
+      await this.attend(issue, job, async () => {
+        event = await this.landing.land(issue, this.stopping.signal);
+      });
+      return event;
+    } finally {
+      this.landingJobs.delete(issue.number);
+    }
   }
   async git(args: string[], cwd = this.root): Promise<string> {
     try {
@@ -188,8 +170,7 @@ export class Runner {
     }
   }
   persist(job: Job, changes: Partial<Job>): void {
-    Object.assign(job, changes);
-    this.save();
+    this.store.persist(job, changes);
   }
   branch(number: number): string {
     return this.tracker.branch(number);
@@ -212,7 +193,7 @@ export class Runner {
       const attention = this.state.jobs[issue.number]?.attention;
       if (
         this.working.has(issue.number) ||
-        this.landing.jobs.has(issue.number) ||
+        this.landingJobs.has(issue.number) ||
         // Needs attention since this run started: skipped until the next run.
         (attention && attention.at >= this.started) ||
         this.finished(issue.number)
@@ -311,7 +292,7 @@ export class Runner {
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
-      this.save();
+      this.store.save();
     }
     let held = first;
     // The first stage uses fill's reservation; later ones pick their own.
@@ -506,8 +487,7 @@ export class Runner {
     const base = await this.forge.base(baseBranch);
     await this.scheduler.refresh();
     this.heldByQuota = false;
-    const land = (issue: Issue) =>
-      track(this.landing.land(issue).then(() => {}));
+    const land = (issue: Issue) => track(this.land(issue).then(() => {}));
     const pass = fillPass(
       this.scheduler,
       await this.candidates(),
@@ -553,7 +533,7 @@ export class Runner {
       while (true) {
         if (!this.interrupted && !failure) await this.fill(baseBranch, track);
         if (failure) throw failure.error;
-        const busy = this.working.size + this.landing.jobs.size;
+        const busy = this.working.size + this.landingJobs.size;
         if (!busy) {
           if (this.interrupted) break;
           const plan = this.scheduler.sleepPlan(busy, this.heldByQuota);

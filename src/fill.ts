@@ -1,6 +1,6 @@
 import type { Role } from "./config.ts";
 import { labels, ready, type Issue } from "./policy.ts";
-import type { Job } from "./runner.ts";
+import type { Job } from "./jobs.ts";
 import type { Reservation, Scheduler } from "./scheduler.ts";
 
 export type WaitReason =

@@ -4,21 +4,13 @@ import { join } from "node:path";
 import { type Delivered, type Polled } from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
-import { HostError, type Job, type Runner } from "./runner.ts";
-
-export class AttentionError extends Error {
-  reason: NonNullable<Job["attention"]>["reason"];
-  log?: string;
-  constructor(
-    reason: NonNullable<Job["attention"]>["reason"],
-    message: string,
-    log?: string,
-  ) {
-    super(message);
-    this.reason = reason;
-    this.log = log;
-  }
-}
+import { AttentionError, type Job, type JobStore } from "./jobs.ts";
+import type { Config } from "./config.ts";
+import type { Forge } from "./forge.ts";
+import type { Tracker } from "./tracker.ts";
+import type { Command } from "./process.ts";
+import { HostError, type Verified } from "./stage.ts";
+import type { Clock } from "./scheduler.ts";
 
 // Something an agent can fix blocks the merge: the job goes back for a merge fix round.
 class MergeFixNeeded extends Error {
@@ -33,32 +25,40 @@ class MergeFixNeeded extends Error {
 export type LandingEvent =
   "landed" | "approved" | "attention" | "merge-fix" | undefined;
 
+// What Landing needs, and no more: Runner and tests each build one.
+export interface LandingDeps {
+  store: JobStore;
+  config: Config;
+  clock: Clock;
+  forge: Forge;
+  tracker: Tracker;
+  // Host git: a failure is a host fault that ends the run.
+  git: (args: string[], cwd?: string) => Promise<string>;
+  // The raw git command, for the host merge: a conflict is a merge fix round, any other failure pauses the issue.
+  gitCommand: Command;
+  verify: (job: Job, sha: string) => Promise<Verified>;
+}
+
 // Gets approved jobs into the base: host merge + verify + deliver one job at a time, then polls until landed.
 export class Landing {
-  jobs = new Set<number>();
-  private runner: Runner;
+  private deps: LandingDeps;
   private turn: Promise<void> = Promise.resolve();
-  constructor(runner: Runner) {
-    this.runner = runner;
+  constructor(deps: LandingDeps) {
+    this.deps = deps;
   }
-  async land(issue: Issue): Promise<LandingEvent> {
-    const job = this.runner.state.jobs[issue.number];
-    this.jobs.add(issue.number);
-    let event: LandingEvent = "attention";
-    try {
-      await this.runner.attend(issue, job, async () => {
-        event = await this.follow(issue, job);
-      });
-      return event;
-    } finally {
-      this.jobs.delete(issue.number);
-    }
+  // Only throws: Runner wraps each landing in its attention handling. Stops waiting at once when `signal` fires.
+  async land(issue: Issue, signal: AbortSignal): Promise<LandingEvent> {
+    return await this.follow(
+      issue,
+      this.deps.store.state.jobs[issue.number],
+      signal,
+    );
   }
   // Once per run: a request left to phol (no auto-merge) that was merged by hand becomes landed.
   async recheck(): Promise<void> {
-    const { config, forge, state } = this.runner;
+    const { config, forge, store } = this.deps;
     if (config.autoMerge || !forge.request) return;
-    for (const job of Object.values(state.jobs)) {
+    for (const job of Object.values(store.state.jobs)) {
       if (job.status !== "approved" || !job.pr) continue;
       try {
         const { state: polled } = await forge.poll({
@@ -67,8 +67,11 @@ export class Landing {
           base: job.baseBranch,
         });
         if (polled !== "landed") continue;
-        this.runner.persist(job, { status: "landed", attention: undefined });
-        this.runner.landedThisRun.add(job.number);
+        this.deps.store.persist(job, {
+          status: "landed",
+          attention: undefined,
+        });
+        this.deps.store.landedThisRun.add(job.number);
         console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
       } catch (error) {
         console.error(
@@ -77,8 +80,12 @@ export class Landing {
       }
     }
   }
-  private async follow(issue: Issue, job: Job): Promise<LandingEvent> {
-    const { forge, config } = this.runner;
+  private async follow(
+    issue: Issue,
+    job: Job,
+    signal: AbortSignal,
+  ): Promise<LandingEvent> {
+    const { forge, config, clock } = this.deps;
     // Build on what was already pushed, so the next plain push fast-forwards it.
     let sha = (await this.pushed(job)) ?? job.reviewedSha!;
     const poll = async (): Promise<Polled> => {
@@ -97,9 +104,9 @@ export class Landing {
       // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
       if (await is(job.reviewedSha!, head)) {
         const { ref } = await forge.base(job.baseBranch);
-        await this.prove(job, head, await this.runner.git(["rev-parse", ref]));
+        await this.prove(job, head, await this.deps.git(["rev-parse", ref]));
         sha = head;
-        this.runner.persist(job, { deliveredSha: sha });
+        this.deps.store.persist(job, { deliveredSha: sha });
         return polled;
       }
       throw new AttentionError(
@@ -109,11 +116,11 @@ export class Landing {
     };
     // Resume re-checks the forge (or the local base) before acting.
     let polled = await poll();
-    while (!this.runner.interrupted) {
+    while (!signal.aborted) {
       switch (polled.state) {
         case "landed":
-          this.runner.persist(job, { status: "landed" });
-          this.runner.landedThisRun.add(job.number);
+          this.deps.store.persist(job, { status: "landed" });
+          this.deps.store.landedThisRun.add(job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           return "landed";
         case "none":
@@ -121,7 +128,9 @@ export class Landing {
         case "conflict": {
           let result;
           try {
-            result = await this.serial(() => this.deliver(issue, job, sha));
+            result = await this.serial(() =>
+              this.deliver(issue, job, sha, signal),
+            );
           } catch (error) {
             if (!(error instanceof MergeFixNeeded)) throw error;
             return await this.mergeFix(job, error.fix);
@@ -136,7 +145,7 @@ export class Landing {
             continue;
           }
           if (delivered.state === "waiting") {
-            this.runner.persist(job, {
+            this.deps.store.persist(job, {
               status: config.autoMerge ? "landing" : "approved",
               pr: delivered.url,
             });
@@ -168,11 +177,8 @@ export class Landing {
             checks: polled.checks,
           });
       }
-      await this.runner.clock.wait(
-        config.landingPollSeconds * 1000,
-        this.runner.stopping.signal,
-      );
-      if (this.runner.interrupted) return;
+      await clock.wait(config.landingPollSeconds * 1000, signal);
+      if (signal.aborted) return;
       polled = await poll();
     }
   }
@@ -194,12 +200,12 @@ export class Landing {
   ): Promise<LandingEvent> {
     const from = await this.pushed(job);
     if (from) fix = { ...fix, from };
-    if (job.mergeFixRounds >= this.runner.config.maxMergeFixRounds)
+    if (job.mergeFixRounds >= this.deps.config.maxMergeFixRounds)
       throw new AttentionError(
         "merge-fix-cap",
         `Merge fix round limit reached (${fix.trigger}); needs human attention`,
       );
-    this.runner.persist(job, {
+    this.deps.store.persist(job, {
       status: "implementation",
       mergeFix: fix,
       mergeFixRounds: job.mergeFixRounds + 1,
@@ -227,26 +233,27 @@ export class Landing {
     issue: Issue,
     job: Job,
     sha: string,
+    signal: AbortSignal,
   ): Promise<{ sha: string; delivered: Delivered } | undefined> {
-    const runner = this.runner;
-    if ((await runner.git(["rev-parse", job.branch])) !== job.reviewedSha)
+    const { forge } = this.deps;
+    if ((await this.deps.git(["rev-parse", job.branch])) !== job.reviewedSha)
       throw new AttentionError(
         "refused",
         "Branch changed after review; refusing to publish",
       );
     if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
-    while (!runner.interrupted) {
-      const { ref } = await runner.forge.base(job.baseBranch);
-      const base = await runner.git(["rev-parse", ref]);
+    while (!signal.aborted) {
+      const { ref } = await forge.base(job.baseBranch);
+      const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
         sha = await this.merge(job, sha, base);
         await this.verify(job, sha, base);
-        if (runner.interrupted) return;
+        if (signal.aborted) return;
       }
       await this.prove(job, sha, base);
       // Recorded before the push: on resume the next round or delivery builds on it either way.
-      if (runner.forge.request) runner.persist(job, { deliveredSha: sha });
-      const delivered = await runner.forge.deliver({
+      if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
+      const delivered = await forge.deliver({
         branch: job.branch,
         sha,
         base: job.baseBranch,
@@ -260,7 +267,7 @@ export class Landing {
   }
   private async ancestor(older: string, newer: string): Promise<boolean> {
     try {
-      await this.runner.git(["merge-base", "--is-ancestor", older, newer]);
+      await this.deps.git(["merge-base", "--is-ancestor", older, newer]);
       return true;
     } catch (error) {
       if ((error as { code?: unknown }).code === 1) return false;
@@ -270,7 +277,7 @@ export class Landing {
   // The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
   private async close(job: Job): Promise<string | undefined> {
     try {
-      return await this.runner.tracker.close(job.number, job.reviewedSha!);
+      return await this.deps.tracker.close(job.number, job.reviewedSha!);
     } catch (error) {
       if (error instanceof CloseRefused)
         throw new AttentionError("refused", error.message);
@@ -281,7 +288,7 @@ export class Landing {
   // First-parent from sha down to reviewedSha: at most one close commit right on reviewedSha, then clean host merges
   // of the base. Proven by recomputing each tree, never by trusting authors or messages.
   private async prove(job: Job, sha: string, base: string): Promise<void> {
-    const git = (args: string[]) => this.runner.git(args);
+    const git = (args: string[]) => this.deps.git(args);
     const tree = (commit: string) => git(["rev-parse", `${commit}^{tree}`]);
     for (let commit = sha; commit !== job.reviewedSha;) {
       const [, first, second, ...more] = (
@@ -309,12 +316,11 @@ export class Landing {
   }
   // A throwaway host worktree, so phol's checkout is never touched.
   private async merge(job: Job, sha: string, base: string): Promise<string> {
-    const runner = this.runner;
     const directory = await mkdtemp(join(tmpdir(), "toddler-merge-"));
     try {
-      await runner.git(["worktree", "add", "--detach", directory, sha]);
+      await this.deps.git(["worktree", "add", "--detach", directory, sha]);
       try {
-        await runner.gitCommand(
+        await this.deps.gitCommand(
           "git",
           [
             "merge",
@@ -333,15 +339,15 @@ export class Landing {
           `Host merge of ${job.baseBranch} (${base}) into ${job.branch} failed: ${(error as Error).message}`,
         );
       }
-      return await runner.git(["rev-parse", "HEAD"], directory);
+      return await this.deps.git(["rev-parse", "HEAD"], directory);
     } finally {
-      await runner.git(["worktree", "remove", "--force", directory]);
+      await this.deps.git(["worktree", "remove", "--force", directory]);
       await rm(directory, { recursive: true, force: true });
     }
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
   private async verify(job: Job, sha: string, base: string): Promise<void> {
-    const result = await this.runner.stages.verify(job, sha);
+    const result = await this.deps.verify(job, sha);
     // The failure is in the merged result, so the round starts from the same merge.
     if (!result.passed)
       throw new MergeFixNeeded({
@@ -351,11 +357,11 @@ export class Landing {
       });
   }
   private request(issue: Issue, job: Job) {
-    const { config, tracker } = this.runner;
+    const { config, tracker } = this.deps;
     const { ref, closes } = tracker.requestReference(issue);
     return {
       title: `Fix ${ref}: ${issue.title}`.slice(0, 200),
-      body: `## Summary\n\nIssue ${ref} → implementation → review → ${this.runner.forge.request?.name ?? "pull request"}\n\n${job.report!.summary}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report!.validation}\n\n${config.verify.trim() ? `Coordinator verification (\`${config.verify}\`): passed.` : "Coordinator verification: none configured."}\n\nReviewed by ${config.roles.review.models[job.reviewer!]} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
+      body: `## Summary\n\nIssue ${ref} → implementation → review → ${this.deps.forge.request?.name ?? "pull request"}\n\n${job.report!.summary}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report!.validation}\n\n${config.verify.trim() ? `Coordinator verification (\`${config.verify}\`): passed.` : "Coordinator verification: none configured."}\n\nReviewed by ${config.roles.review.models[job.reviewer!]} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
     };
   }
 }

@@ -4,7 +4,7 @@ import { defaults, type Provider } from "../src/config.ts";
 import { fillPass } from "../src/fill.ts";
 import { Quotas, type ReadUsage, type Reading } from "../src/quota.ts";
 import { Scheduler } from "../src/scheduler.ts";
-import type { Job } from "../src/runner.ts";
+import type { Job } from "../src/jobs.ts";
 
 const reading = (allowed: boolean | null = null): Reading => ({
   observedAt: Date.now(),

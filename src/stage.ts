@@ -9,7 +9,7 @@ import { logTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
-import type { Job } from "./runner.ts";
+import type { Job } from "./jobs.ts";
 
 export type SandcastleApi = Pick<
   typeof SandcastleModule,

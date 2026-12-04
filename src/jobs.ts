@@ -1,0 +1,94 @@
+import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import type { Provider } from "./config.ts";
+import type { ReviewReport } from "./policy.ts";
+
+export interface Job {
+  number: number;
+  branch: string;
+  baseBranch: string;
+  baseSha: string;
+  status: "implementation" | "review" | "approved" | "landing" | "landed";
+  reviewRounds: number;
+  mergeFixRounds: number;
+  mergeFix?: {
+    trigger: "conflict" | "ci-failed" | "verify";
+    base?: string;
+    // The proven host chain last pushed on a forge; the round fast-forwards to it first.
+    from?: string;
+    checks?: { name: string; link: string; tail?: string }[];
+    output?: string;
+  };
+  attention?: {
+    reason:
+      | "stage-failed"
+      | "review-cap"
+      | "merge-fix-cap"
+      | "review-required"
+      | "request-closed"
+      | "auto-merge-off"
+      | "refused";
+    detail: string;
+    log?: string;
+    at: string;
+  };
+  // The provider whose implementation stage last succeeded; sticky while it has quota.
+  implementer?: Provider;
+  implementationSha?: string;
+  verification?: string;
+  feedback?: string[];
+  reviewedSha?: string;
+  // Last SHA handed to a forge's deliver (reviewedSha or proven host commits on it).
+  deliveredSha?: string;
+  reviewer?: Provider;
+  report?: ReviewReport;
+  pr?: string;
+}
+export interface State {
+  repository: string;
+  jobs: Record<number, Job>;
+}
+
+export function loadState(path: string, repository: string): State {
+  if (!existsSync(path)) return { repository, jobs: {} };
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  if (state.repository !== repository || !state.jobs)
+    throw new Error("State belongs to another repository or is invalid");
+  return state;
+}
+export function saveState(path: string, state: State): void {
+  writeFileSync(`${path}.tmp`, `${JSON.stringify(state, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  renameSync(`${path}.tmp`, path);
+}
+
+// Work that needs a human (or a fresh run) before it can go on; Runner records it on the job.
+export class AttentionError extends Error {
+  reason: NonNullable<Job["attention"]>["reason"];
+  log?: string;
+  constructor(
+    reason: NonNullable<Job["attention"]>["reason"],
+    message: string,
+    log?: string,
+  ) {
+    super(message);
+    this.reason = reason;
+    this.log = log;
+  }
+}
+
+// The jobs of a run, shared by Runner and Landing: holds them, saves a change, and remembers what landed this run.
+// It holds no rules about which status follows which.
+export class JobStore {
+  state: State;
+  save: () => void;
+  landedThisRun = new Set<number>();
+  constructor(state: State, save: () => void) {
+    this.state = state;
+    this.save = save;
+  }
+  persist(job: Job, changes: Partial<Job>): void {
+    Object.assign(job, changes);
+    this.save();
+  }
+}

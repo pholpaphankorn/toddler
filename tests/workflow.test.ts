@@ -52,6 +52,14 @@ import {
   type Role,
 } from "../src/config.ts";
 import { indexSkills } from "../src/skills.ts";
+import {
+  issueFile,
+  landingRepo,
+  pass,
+  quiet,
+  withIssue,
+  type LandingRepo,
+} from "./landing-repo.ts";
 
 test("current state round-trips on load", async () => {
   const { loadState } = await import("../src/runner.ts");
@@ -1473,7 +1481,7 @@ test("implementation -> ranker-picked review -> push exact SHA -> PR without aut
   const { runner, events, state } = fixture();
   runner.scheduler.ranker = alternating();
   await runner.work(issue(1), "main");
-  await runner.landing.land(issue(1));
+  await runner.land(issue(1));
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -1504,7 +1512,7 @@ test("pull request reports verification passed without including its output", as
     verification: "verbose test output",
   });
   await runner.work(issue(1), "main");
-  await runner.landing.land(issue(1));
+  await runner.land(issue(1));
   const body = events.find((event) => event[0] === "open")![5];
   assert.match(body, /Coordinator verification \(`make check`\): passed\./);
   assert.doesNotMatch(body, /verbose test output/);
@@ -1545,52 +1553,9 @@ test("a long verify failure keeps its last lines in attention.detail", async () 
   assert.match(error, /some test name here\nnot ok 61/);
   assert.ok(error.endsWith("AssertionError: expected 1 to equal 2"));
 });
-test("a refused delivery is needs attention and the job stays approved", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
-  runner.forge.deliver = async () => ({
-    state: "refused",
-    reason: "Could not enable auto-merge on url: auto-merge is not allowed",
-  });
-  await runner.work(issue(1), "main");
-  assert.equal(await runner.landing.land(issue(1)), "attention");
-  assert.equal(state.jobs[1].status, "approved");
-  assert.equal(state.jobs[1].attention?.reason, "refused");
-  assert.match(state.jobs[1].attention!.detail, /auto-merge is not allowed/);
-});
-// A real temp repo whose main is pushed to a bare remote; toddler/local-1 holds the reviewed work.
-function landingRepo() {
-  const top = mkdtempSync(join(tmpdir(), "toddler-land-"));
-  const root = join(top, "work");
-  mkdirSync(root);
-  const git = (...args: string[]) => {
-    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  const commit = (branch: string, file: string, text = file) => {
-    git("checkout", "-q", branch);
-    writeFileSync(join(root, file), text);
-    git("add", ".");
-    git("commit", "-qm", file);
-    return git("rev-parse", "HEAD");
-  };
-  spawnSync("git", ["init", "-q", "--bare", "-b", "main", join(top, "remote")]);
-  git("init", "-q", "-b", "main");
-  git("config", "user.email", "t@example.com");
-  git("config", "user.name", "t");
-  git("remote", "add", "origin", join(top, "remote"));
-  writeFileSync(join(root, "base"), "base");
-  git("add", ".");
-  git("commit", "-qm", "base");
-  git("push", "-q", "origin", "main");
-  git("branch", "toddler/local-1");
-  const reviewed = commit("toddler/local-1", "work");
-  git("checkout", "-q", "main");
-  return { top, root, git, commit, reviewed };
-}
 // Landing on real git: the real NoneForge unless a test scripts the forge; verify runs through a fake sandbox.
 function landing(
-  repo: ReturnType<typeof landingRepo>,
+  repo: LandingRepo,
   verify: (command: string) => { exitCode: number; stdout: string },
   overrides: Partial<Config> = {},
 ) {
@@ -1630,235 +1595,7 @@ function landing(
   };
   return { runner, state, events, sandboxes, stage };
 }
-const pass = () => ({ exitCode: 0, stdout: "" });
-const quiet = async <T>(action: () => Promise<T>) => {
-  const original = console.error;
-  console.error = () => {};
-  try {
-    return await action();
-  } finally {
-    console.error = original;
-  }
-};
 
-test("NoneForge: a clean compare-and-swap lands and fast-forwards a clean checked-out base; poll follows the base", async () => {
-  for (const checkedOut of [true, false]) {
-    const repo = landingRepo();
-    try {
-      if (!checkedOut) repo.git("checkout", "-qb", "another");
-      const { runner, state, sandboxes } = landing(repo, pass);
-      const forge = new NoneForge(repo.root);
-      const poll = () =>
-        forge.poll({
-          branch: "toddler/local-1",
-          sha: repo.reviewed,
-          base: "main",
-        });
-      assert.deepEqual(await poll(), { state: "none" });
-      assert.equal(await runner.landing.land(issue(1)), "landed");
-      assert.equal(state.jobs[1].status, "landed");
-      assert.deepEqual([...runner.landedThisRun], [1]);
-      assert.equal(repo.git("rev-parse", "main"), repo.reviewed);
-      assert.deepEqual(sandboxes, [], "nothing to merge, nothing to verify");
-      assert.deepEqual(await poll(), { state: "landed" });
-      if (checkedOut) {
-        assert.equal(repo.git("rev-parse", "HEAD"), repo.reviewed);
-        assert.equal(repo.git("status", "--porcelain"), "");
-      } else assert.equal(repo.git("branch", "--show-current"), "another");
-    } finally {
-      rmSync(repo.top, { recursive: true, force: true });
-    }
-  }
-});
-test("NoneForge: a base moved during verify is moved, then landing merges again and lands", async () => {
-  const repo = landingRepo();
-  try {
-    const first = repo.commit("main", "first");
-    let second = "";
-    const { runner, state, sandboxes } = landing(repo, (cmd) => {
-      assert.equal(cmd, "make check");
-      // The race: other work lands between the host merge and deliver.
-      if (!second) second = repo.commit("main", "second");
-      return pass();
-    });
-    assert.equal(await runner.landing.land(issue(1)), "landed");
-    assert.equal(state.jobs[1].status, "landed");
-    const head = repo.git("rev-parse", "main");
-    assert.deepEqual(sandboxes, [repo.git("rev-parse", "main^1"), head]);
-    assert.equal(
-      repo.git("rev-parse", "main^1^1", "main^1^2", "main^2"),
-      [repo.reviewed, first, second].join("\n"),
-    );
-    assert.equal(
-      repo.git("log", "-1", "--format=%s", "main"),
-      "Merge main into toddler/local-1",
-    );
-    assert.equal(repo.git("rev-parse", "HEAD"), head);
-    assert.equal(repo.git("status", "--porcelain"), "");
-    assert.equal(repo.git("worktree", "list").split("\n").length, 1);
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-});
-test("NoneForge: a dirty checked-out base is refused and the checkout is untouched", async () => {
-  const repo = landingRepo();
-  try {
-    writeFileSync(join(repo.root, "base"), "dirty");
-    const before = repo.git("rev-parse", "main");
-    const { runner, state } = landing(repo, pass);
-    assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
-    assert.equal(state.jobs[1].status, "approved");
-    assert.equal(state.jobs[1].attention?.reason, "refused");
-    assert.match(state.jobs[1].attention!.detail, /uncommitted changes/);
-    assert.equal(repo.git("rev-parse", "main"), before);
-    assert.equal(readFileSync(join(repo.root, "base"), "utf8"), "dirty");
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-});
-// Issue 1's file on toddler/local-1 with the given frontmatter status; reviewedSha moves to that commit.
-const issueFile = ".sandcastle/specs/1-landing/issues/1-thing.md";
-function withIssue(repo: ReturnType<typeof landingRepo>, status: string) {
-  mkdirSync(join(repo.root, ".sandcastle/specs/1-landing/issues"), {
-    recursive: true,
-  });
-  const sha = repo.commit(
-    "toddler/local-1",
-    issueFile,
-    `---\ntitle: Thing\nstatus: ${status}\nblocked_by: []\n---\nBody status: open\n`,
-  );
-  repo.git("checkout", "-q", "main");
-  return sha;
-}
-test("close commit: added once on reviewedSha, then a chain of two host merges lands", async () => {
-  const repo = landingRepo();
-  try {
-    const reviewed = withIssue(repo, "open");
-    const merges: string[] = [];
-    const { runner, state, sandboxes } = landing(repo, () => {
-      // The base moves again during the first verify, so two host merges stack on the close commit.
-      if (!merges.length) merges.push(repo.commit("main", `m${merges.length}`));
-      return pass();
-    });
-    repo.commit("main", "first");
-    state.jobs[1].reviewedSha = reviewed;
-    assert.equal(await runner.landing.land(issue(1)), "landed");
-    assert.equal(sandboxes.length, 2);
-    const close = repo.git("rev-parse", "main^1^1");
-    assert.equal(repo.git("rev-parse", `${close}^`), reviewed);
-    assert.equal(
-      repo.git("log", "-1", "--format=%s %ae %P", close),
-      `Close local issue 1 t@example.com ${reviewed}`,
-    );
-    assert.equal(
-      repo.git("show", `main:${issueFile}`),
-      "---\ntitle: Thing\nstatus: closed\nblocked_by: []\n---\nBody status: open",
-    );
-    assert.equal(
-      repo
-        .git("log", "--format=%s", "main")
-        .split("\n")
-        .filter((s) => s.startsWith("Close")).length,
-      1,
-    );
-    assert.equal(repo.git("worktree", "list").split("\n").length, 1);
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-});
-test("the Tracker's close SHA is the one merged and delivered; a refused close needs attention", async () => {
-  const repo = landingRepo();
-  try {
-    repo.git("checkout", "-qb", "closing", repo.reviewed);
-    const closed = repo.commit("closing", "closed-marker");
-    repo.git("checkout", "-q", "main");
-    const { runner, state } = landing(repo, pass);
-    const asked: unknown[][] = [];
-    runner.tracker.close = async (...args) => {
-      asked.push(args);
-      return closed;
-    };
-    state.jobs[1].reviewedSha = repo.reviewed;
-    assert.equal(await runner.landing.land(issue(1)), "landed");
-    assert.deepEqual(asked.slice(0, 1), [[1, repo.reviewed]]);
-    assert.equal(repo.git("rev-parse", "main"), closed);
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-  const refusing = landingRepo();
-  try {
-    const before = refusing.git("rev-parse", "main");
-    const { runner, state } = landing(refusing, pass);
-    runner.tracker.close = async () => {
-      throw new CloseRefused("not a regular file inside the repository");
-    };
-    state.jobs[1].reviewedSha = refusing.reviewed;
-    assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
-    assert.equal(state.jobs[1].attention?.reason, "refused");
-    assert.match(state.jobs[1].attention!.detail, /not a regular file/);
-    assert.equal(refusing.git("rev-parse", "main"), before);
-  } finally {
-    rmSync(refusing.top, { recursive: true, force: true });
-  }
-});
-test("a git failure while the Tracker closes is a host fault that ends the run", async () => {
-  const repo = landingRepo();
-  try {
-    const { runner, state } = landing(repo, pass);
-    runner.tracker.close = async () => {
-      throw new Error("fatal: worktree add failed");
-    };
-    state.jobs[1].reviewedSha = repo.reviewed;
-    await assert.rejects(
-      quiet(() => runner.landing.land(issue(1))),
-      (error) =>
-        error instanceof HostError && /worktree add failed/.test(error.message),
-    );
-    assert.equal(state.jobs[1].attention, undefined);
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-});
-test("chain proof: a foreign commit or a hand-edited merge refuses the publish", async () => {
-  for (const tamper of ["foreign commit", "hand-edited merge"] as const) {
-    const repo = landingRepo();
-    try {
-      const before = repo.commit("main", "first");
-      repo.git("checkout", "-qb", "evil", repo.reviewed);
-      if (tamper === "foreign commit") {
-        repo.commit("evil", "sneak");
-        repo.git(
-          "merge",
-          "-q",
-          "--no-ff",
-          "-m",
-          "Merge main into toddler/local-1",
-          "main",
-        );
-      } else {
-        repo.git("merge", "-q", "--no-ff", "--no-commit", "main");
-        writeFileSync(join(repo.root, "work"), "edited");
-        repo.git("commit", "-qam", "Merge main into toddler/local-1");
-      }
-      const evil = repo.git("rev-parse", "HEAD");
-      repo.git("checkout", "-q", "main");
-      const { runner, state } = landing(repo, pass);
-      runner.landing["merge"] = async () => evil;
-      assert.equal(
-        await quiet(() => runner.landing.land(issue(1))),
-        "attention",
-      );
-      assert.equal(state.jobs[1].attention?.reason, "refused");
-      assert.match(
-        state.jobs[1].attention!.detail,
-        /neither the reviewed work/,
-      );
-      assert.equal(repo.git("rev-parse", "main"), before);
-    } finally {
-      rmSync(repo.top, { recursive: true, force: true });
-    }
-  }
-});
 test("regression: a failed local fast-forward never ends in landed and keeps dependents blocked", async () => {
   const repo = landingRepo();
   try {
@@ -1958,41 +1695,6 @@ test("fake forge: deliver, waiting until auto-merge lands it, and only then do d
   assert.equal(state.jobs[2].status, "landed");
   assert.deepEqual(outcome.landed, [1, 2]);
 });
-test("fake forge: each forge needs-attention reason stops landing at once", async () => {
-  for (const [polled, reason, detail] of [
-    [
-      "closed",
-      "request-closed",
-      "https://github.com/example/repo/pull/1 was closed",
-    ],
-    [
-      "review-required",
-      "review-required",
-      "https://github.com/example/repo/pull/1 requires a human review",
-    ],
-    [
-      "auto-merge-off",
-      "auto-merge-off",
-      "auto-merge was turned off on https://github.com/example/repo/pull/1",
-    ],
-  ] as const) {
-    const { runner, state } = fixture({ autoMerge: true });
-    const delivered: string[] = [];
-    scripted(
-      runner,
-      { "toddler/issue-1": ["none", "waiting", polled] },
-      delivered,
-    );
-    await runner.work(issue(1), "main");
-    assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
-    assert.equal(state.jobs[1].status, "landing");
-    assert.deepEqual(
-      [state.jobs[1].attention?.reason, state.jobs[1].attention?.detail],
-      [reason, detail],
-    );
-    assert.equal(delivered.length, 1);
-  }
-});
 test("an issue without a job whose only request is closed is skipped before any agent runs", async () => {
   const { runner, state, events } = fixture({ autoMerge: true });
   runner.tracker.issues = async () => [issue(1)];
@@ -2013,10 +1715,10 @@ test("fake forge: a refused auto-merge enable ends as auto-merge-off on the next
   let polled = 0;
   runner.forge.poll = async () => ({ state: polls[polled++] });
   await runner.work(issue(1), "main");
-  assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
+  assert.equal(await quiet(() => runner.land(issue(1))), "attention");
   assert.equal(state.jobs[1].attention?.reason, "refused");
   // Next run: attend clears the attention, the poll sets it again.
-  assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
+  assert.equal(await quiet(() => runner.land(issue(1))), "attention");
   assert.equal(state.jobs[1].attention?.reason, "auto-merge-off");
   assert.equal(polled, 2);
 });
@@ -2040,7 +1742,7 @@ test("fake forge: ci-failed is a merge fix from the pushed head with check names
       ? { state: "waiting" }
       : { state: "ci-failed", checks };
   };
-  assert.equal(await runner.landing.land(issue(1)), "merge-fix");
+  assert.equal(await runner.land(issue(1)), "merge-fix");
   assert.deepEqual(polled, ["hostmerge", "hostmerge"]);
   const job = state.jobs[1];
   assert.equal(job.status, "implementation");
@@ -2069,47 +1771,6 @@ test("fake forge: ci-failed is a merge fix from the pushed head with check names
   );
   assert.equal(job.status, "approved");
   assert.equal(job.mergeFix, undefined);
-});
-test("fake forge: landing polls every landingPollSeconds and an interrupt ends the wait at once", async () => {
-  const { runner, state } = fixture({
-    autoMerge: true,
-    landingPollSeconds: 15,
-  });
-  const delivered: string[] = [];
-  scripted(
-    runner,
-    { "toddler/issue-1": ["none", "waiting", "waiting"] },
-    delivered,
-  );
-  const waits: number[] = [];
-  runner.clock.wait = (ms, signal) => {
-    waits.push(ms);
-    return new Promise((resolve) =>
-      signal!.addEventListener("abort", () => resolve()),
-    );
-  };
-  await runner.work(issue(1), "main");
-  const landing = runner.landing.land(issue(1));
-  await until(() => waits.length === 1);
-  runner.interrupted = true;
-  assert.equal(await landing, undefined);
-  assert.deepEqual(waits, [15_000]);
-  assert.equal(state.jobs[1].status, "landing");
-  assert.equal(state.jobs[1].attention, undefined);
-});
-test("resume: an approved PR without auto-merge is re-polled each run and a hand merge lands it", async () => {
-  for (const polled of ["waiting", "landed"] as const) {
-    const { runner, state } = fixture({});
-    await runner.work(issue(1), "main");
-    state.jobs[1].pr = "https://github.com/example/repo/pull/1";
-    runner.forge.poll = async () => ({ state: polled });
-    const outcome = await runner.run("main");
-    assert.equal(
-      state.jobs[1].status,
-      polled === "landed" ? "landed" : "approved",
-    );
-    assert.ok(outcome.landed.join() === (polled === "landed" ? "1" : ""));
-  }
 });
 test("fake forge: behind means a host merge and verify with no agent, then the merged SHA is delivered", async () => {
   for (const outcome of ["pass", "verify fails", "conflict"] as const) {
@@ -2155,7 +1816,7 @@ test("fake forge: behind means a host merge and verify with no agent, then the m
           repo.git("push", "-q", "origin", "other:main");
         return result;
       };
-      const event = await quiet(() => runner.landing.land(issue(1)));
+      const event = await quiet(() => runner.land(issue(1)));
       const merged = delivered[1];
       assert.equal(delivered[0], repo.reviewed);
       assert.equal(repo.git("worktree", "list").split("\n").length, 1);
@@ -2216,144 +1877,10 @@ test("fake forge: behind means a host merge and verify with no agent, then the m
     }
   }
 });
-// Real git and the real GitHubForge.poll over raw `gh` JSON; deliver is recorded and moves the PR head,
-// and the first poll wait lets auto-merge land it.
-function githubLanding(
-  repo: ReturnType<typeof landingRepo>,
-  head: string,
-  job: Partial<Job> = {},
-) {
-  const { runner, state, stage } = landing(repo, pass, {
-    forge: "github",
-    issues: "forge",
-  });
-  Object.assign(state.jobs[1], { status: "landing", ...job });
-  let merged = false;
-  const github = new GitHubForge(
-    repo.root,
-    runner.config,
-    command,
-    async (_file, args = []) => {
-      assert.deepEqual(args.slice(0, 2), ["pr", "list"]);
-      return JSON.stringify(
-        merged
-          ? [{ url: "pr", state: "MERGED" }]
-          : [
-              {
-                url: "pr",
-                state: "OPEN",
-                headRefOid: head,
-                mergeable: "MERGEABLE",
-                mergeStateStatus: "BLOCKED",
-                reviewDecision: "APPROVED",
-                autoMergeRequest: { mergeMethod: "MERGE" },
-                statusCheckRollup: [],
-              },
-            ],
-      );
-    },
-  );
-  const delivered: string[] = [];
-  github.base = async (branch = "main") => {
-    repo.git("fetch", "-q", "origin", branch);
-    return { branch, ref: `origin/${branch}` };
-  };
-  github.deliver = async (input) => {
-    delivered.push(input.sha);
-    head = input.sha;
-    return { state: "waiting", url: "pr" };
-  };
-  runner.forge = github;
-  runner.clock.wait = async () => {
-    merged = true;
-  };
-  return { runner, state, delivered };
-}
-// A clean host merge of a moved main into the reviewed work, as landing would make it.
-function hostMerge(repo: ReturnType<typeof landingRepo>) {
-  repo.commit("main", "other");
-  repo.git("push", "-q", "origin", "main");
-  repo.git("checkout", "-q", "--detach", repo.reviewed);
-  repo.git(
-    "merge",
-    "-q",
-    "--no-ff",
-    "-m",
-    "Merge main into toddler/local-1",
-    "main",
-  );
-  const merge = repo.git("rev-parse", "HEAD");
-  repo.git("checkout", "-q", "main");
-  return merge;
-}
-test("GitHub head: an older push of toddler's own is delivered over, never refused", async () => {
-  for (const scenario of ["after a merge fix round", "after a failed push"]) {
-    const repo = landingRepo();
-    try {
-      let job: Partial<Job>, expected: string;
-      if (scenario === "after a merge fix round") {
-        // The PR still shows the earlier push; the round's approved head builds on it.
-        const fixed = repo.commit("toddler/local-1", "fix");
-        repo.git("checkout", "-q", "main");
-        job = { reviewedSha: fixed, deliveredSha: repo.reviewed };
-        expected = fixed;
-      } else {
-        // deliveredSha was saved, then the push failed: the PR still shows the reviewed SHA.
-        expected = hostMerge(repo);
-        job = { deliveredSha: expected };
-      }
-      const { runner, state, delivered } = githubLanding(
-        repo,
-        repo.reviewed,
-        job,
-      );
-      assert.equal(await quiet(() => runner.landing.land(issue(1))), "landed");
-      assert.equal(state.jobs[1].attention, undefined);
-      assert.deepEqual(delivered, [expected]);
-    } finally {
-      rmSync(repo.top, { recursive: true, force: true });
-    }
-  }
-});
-test("GitHub head: an unrecorded proven host push is adopted without pushing again", async () => {
-  const repo = landingRepo();
-  try {
-    const merge = hostMerge(repo);
-    const { runner, state, delivered } = githubLanding(repo, merge);
-    assert.equal(await quiet(() => runner.landing.land(issue(1))), "landed");
-    assert.deepEqual(delivered, []);
-    assert.equal(state.jobs[1].deliveredSha, merge);
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-});
-test("GitHub head: someone else's push is refused needs attention", async () => {
-  for (const scenario of ["on top of the reviewed work", "unknown here"]) {
-    const repo = landingRepo();
-    try {
-      let head = "f".repeat(40);
-      if (scenario === "on top of the reviewed work") {
-        repo.git("checkout", "-qb", "evil", repo.reviewed);
-        head = repo.commit("evil", "sneak");
-        repo.git("checkout", "-q", "main");
-      }
-      const { runner, state, delivered } = githubLanding(repo, head);
-      assert.equal(
-        await quiet(() => runner.landing.land(issue(1))),
-        "attention",
-      );
-      assert.equal(state.jobs[1].attention?.reason, "refused");
-      assert.deepEqual(delivered, []);
-      assert.equal(state.jobs[1].status, "landing");
-    } finally {
-      rmSync(repo.top, { recursive: true, force: true });
-    }
-  }
-});
 // behind → host merge conflict → a merge fix round with real stages on a real issue worktree, kept between
 // stages like a preserved one; `implement` scripts the implementer (attempt counts from 1), the reviewer approves.
 function mergeFixRun(
-  repo: ReturnType<typeof landingRepo>,
+  repo: LandingRepo,
   implement: (git: (...args: string[]) => string, attempt: number) => void,
   overrides: Partial<Config> = { issues: "forge" },
 ) {
@@ -2637,52 +2164,12 @@ test("a merge fix implementation that makes an octopus merge fails the stage", a
     rmSync(repo.top, { recursive: true, force: true });
   }
 });
-test("files tracker: a merge fix round starts from the pushed close commit, so the next push fast-forwards and no second close commit is added", async () => {
-  const repo = landingRepo();
-  try {
-    const reviewed = withIssue(repo, "open");
-    const run = mergeFixRun(
-      repo,
-      (git) => {
-        writeFileSync(join(repo.top, "issue-worktree", "work"), "both");
-        git("commit", "-qam", "resolve");
-      },
-      { issues: "files" },
-    );
-    run.state.jobs[1].reviewedSha = reviewed;
-    await quiet(() => run.runner.run("main"));
-    const job = run.state.jobs[1];
-    assert.equal(job.attention, undefined);
-    assert.equal(job.status, "landed");
-    assert.equal(job.mergeFixRounds, 1);
-    const merged = repo.git("rev-parse", "toddler/local-1");
-    assert.equal(job.reviewedSha, merged);
-    const [first, second] = run.delivered;
-    assert.equal(run.delivered.length, 2);
-    assert.equal(
-      repo.git("log", "-1", "--format=%s %P", first),
-      `Close local issue 1 ${reviewed}`,
-    );
-    // The round's merge sits on the pushed close commit: a plain push of it fast-forwards the PR branch.
-    assert.equal(
-      repo.git("rev-parse", `${merged}^1`, `${merged}^2`),
-      `${first}\n${run.moved}`,
-    );
-    assert.equal(second, merged);
-    assert.match(repo.git("show", `${second}:${issueFile}`), /status: closed/);
-    assert.equal(repo.git("show", `${second}:work`), "both");
-    // The pushed close commit is host work, not part of the delta review.
-    assert.doesNotMatch(run.reviewPrompt, /\n {4}Close local issue/);
-  } finally {
-    rmSync(repo.top, { recursive: true, force: true });
-  }
-});
 test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections count from 0 each round up to review-cap", async () => {
   {
     const { runner, state, events } = fixture({ maxMergeFixRounds: 2 });
     conflicts(runner);
     state.jobs[1] = approvedJob(1, { mergeFixRounds: 2 });
-    assert.equal(await quiet(() => runner.landing.land(issue(1))), "attention");
+    assert.equal(await quiet(() => runner.land(issue(1))), "attention");
     assert.equal(state.jobs[1].attention?.reason, "merge-fix-cap");
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(state.jobs[1].mergeFixRounds, 2);
@@ -2692,7 +2179,7 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
   conflicts(runner);
   // One rejection left before the round started: without the reset the first rejection would cap.
   state.jobs[1] = approvedJob(1, { reviewRounds: 1, feedback: ["old"] });
-  assert.equal(await quiet(() => runner.landing.land(issue(1))), "merge-fix");
+  assert.equal(await quiet(() => runner.land(issue(1))), "merge-fix");
   assert.equal(state.jobs[1].reviewRounds, 0);
   assert.equal(state.jobs[1].feedback, undefined);
   stub(runner).impl = async (_job, provider, role) => {
@@ -2736,32 +2223,6 @@ test("a job fixed after a merge fix rejoins landing at the back", async () => {
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[1].mergeFixRounds, 1);
   assert.deepEqual(outcome.landed, [2, 1]);
-});
-test("fake forge: a resumed job re-polls first; none delivers again, landed is done", async () => {
-  for (const first of ["none", "landed"] as const) {
-    const { runner, state, events } = fixture({ autoMerge: true });
-    runner.tracker.issues = async () => [issue(1)];
-    state.jobs[1] = {
-      number: 1,
-      branch: "toddler/issue-1",
-      baseBranch: "main",
-      baseSha: "base",
-      status: "landing",
-      reviewRounds: 0,
-      mergeFixRounds: 0,
-      implementer: "codex",
-      reviewer: "claude",
-      reviewedSha: "reviewed",
-      report: reviewReport(report()),
-      pr: "https://github.com/example/repo/pull/1",
-    };
-    const delivered: string[] = [];
-    scripted(runner, { "toddler/issue-1": [first, "landed"] }, delivered);
-    await runner.run("main");
-    assert.deepEqual(delivered, first === "none" ? ["reviewed"] : []);
-    assert.equal(state.jobs[1].status, "landed");
-    assert.ok(!events.some((event) => event[0] === "stage"));
-  }
 });
 test("local issues skip closed and blocked files, never call GitHub, and stop on a local branch with forge none", async () => {
   const root = mkdtempSync(join(tmpdir(), "toddler-local-"));
@@ -2808,7 +2269,7 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
 test("local issues with a forge open a PR that does not close a GitHub issue", async () => {
   const { runner, events, state } = fixture({ issues: "files" });
   await runner.work(issue(7), "codex", "main");
-  await runner.landing.land(issue(7));
+  await runner.land(issue(7));
   assert.equal(state.jobs[7].status, "approved");
   const create = events.find((event) => event[0] === "open")!;
   assert.equal(create[1], "toddler/local-7");
@@ -2831,7 +2292,7 @@ test("changes requested runs a fix then another review before publishing", async
     };
   };
   await runner.work(issue(1), "main");
-  await runner.landing.land(issue(1));
+  await runner.land(issue(1));
   assert.equal(events.filter((event) => event[0] === "stage").length, 4);
   assert.equal(
     events.findIndex((event) => event[0] === "open") >
@@ -2904,7 +2365,7 @@ test("malformed review and changed reviewed SHA cannot push or open a PR", async
       verification: "",
     });
     await runner.work(issue(1), "main");
-    await runner.landing.land(issue(1));
+    await runner.land(issue(1));
     assert.ok(state.jobs[1].attention);
     assert.ok(
       !events.some((event) => event[0] === "open" || event[0] === "open"),
