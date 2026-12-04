@@ -4,14 +4,14 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import type { Provider } from "./config.ts";
 
 const execFileAsync = promisify(execFile);
 
 // Sandcastle supplies HOME and TMPDIR for each private Seatbelt sandbox.
 export function privateHomeAgent(
   baseAgent: AgentProvider,
-  provider: Provider,
+  // Provider extras: variables to unset (space-separated) and shell to run first.
+  extra: { clear?: string; env?: string } = {},
 ): AgentProvider {
   return {
     ...baseAgent,
@@ -19,11 +19,8 @@ export function privateHomeAgent(
       const print = baseAgent.buildPrintCommand(options);
       const hostOnly =
         "CODEX_HOME CLAUDE_CONFIG_DIR OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY GH_TOKEN GITHUB_TOKEN GITLAB_TOKEN CODEX_USAGE_COMMAND CLAUDE_USAGE_COMMAND CLAUDE_USAGE_TOKEN_COMMAND";
-      const clear = `unset ${hostOnly}${provider === "codex" ? " CLAUDE_CODE_OAUTH_TOKEN" : ""}; `;
-      // Claude defaults to /tmp on macOS even when TMPDIR is set; keep its
-      // internal files inside Seatbelt's private temp directory.
-      const temp =
-        provider === "claude" ? 'export CLAUDE_CODE_TMPDIR="$TMPDIR"; ' : "";
+      const clear = `unset ${hostOnly}${extra.clear ? ` ${extra.clear}` : ""}; `;
+      const temp = extra.env ?? "";
       // stopAgent signals this shell's process group while the file exists.
       // The no-op trap keeps the shell alive until the agent has cleaned up,
       // and unlike an ignored signal it is not inherited by the agent.
@@ -38,11 +35,11 @@ export function privateHomeAgent(
 
 // Sandcastle only SIGKILLs the agent's process group, but both CLIs start shell
 // commands in groups of their own, which would outlive it. Claude kills them on
-// SIGTERM; codex exec on SIGINT, its only handler. Seatbelt blocks signals from
+// SIGTERM; codex exec on SIGINT, its only handler (each adapter names its own). Seatbelt blocks signals from
 // another sandbox-exec, so they come from the host.
 export async function stopAgent(
   sandbox: Sandbox,
-  provider: Provider,
+  stopSignal: NodeJS.Signals,
   graceMs = 10_000,
 ): Promise<void> {
   const read = await sandbox
@@ -58,7 +55,7 @@ export async function stopAgent(
       return false;
     }
   };
-  if (!signal(provider === "codex" ? "SIGINT" : "SIGTERM")) return;
+  if (!signal(stopSignal)) return;
   for (const end = Date.now() + graceMs; Date.now() < end && signal(0);)
     await sleep(100);
 }

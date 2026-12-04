@@ -1,10 +1,16 @@
 import { validateUsage, type Reading, type Window } from "../quota.ts";
-import type { Defaults } from "../config.ts";
+import type { Defaults, Efforts } from "../config.ts";
 import { command, subscriptionEnv } from "../process.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { skillPaths, type LimitSignal } from "./shared.ts";
+import { privateHomeAgent } from "../agents.ts";
+import {
+  skillPaths,
+  type AgentRequest,
+  type BuiltAgent,
+  type LimitSignal,
+} from "./shared.ts";
 import { spawn } from "node:child_process";
 interface CodexWindow {
   usedPercent: number;
@@ -139,7 +145,7 @@ export function codexRpc<T>(
   });
 }
 
-export const codex = {
+export const codexAdapter = (readLogin: () => Promise<string> = codexAuth) => ({
   readUsage: async (config: Defaults): Promise<Reading> =>
     codexUsage(
       await codexRpc<CodexRateLimits>(
@@ -148,7 +154,26 @@ export const codex = {
         config.quotaTimeoutMs,
       ),
     ),
-  login: codexAuth,
+  login: readLogin,
+  // codex exec stops its shell commands on SIGINT, its only handler.
+  stopSignal: "SIGINT" as NodeJS.Signals,
+  async buildAgent({
+    sandcastle,
+    model,
+    effort,
+  }: AgentRequest): Promise<BuiltAgent> {
+    return {
+      setupCommand: 'mkdir -p "$HOME/.codex" && cat > "$HOME/.codex/auth.json"',
+      setupStdin: await readLogin(),
+      agent: privateHomeAgent(
+        sandcastle.codex(model, {
+          captureSessions: false,
+          effort: effort as Efforts["codex"],
+        }),
+        { clear: "CLAUDE_CODE_OAUTH_TOKEN" },
+      ),
+    };
+  },
   version: () => command("codex", ["--version"]),
   signIn: { command: "codex", status: ["login", "status"], login: ["login"] },
   modelMatches: (label: string, model: string) =>
@@ -215,4 +240,4 @@ export const codex = {
   doctorNotes(_models: string[]): string[] {
     return [];
   },
-};
+});

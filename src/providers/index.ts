@@ -1,3 +1,7 @@
-import { codex } from "./codex.ts";
-import { claude } from "./claude.ts";
-export const providerAdapters = { codex, claude };
+import { codexAdapter } from "./codex.ts";
+import { claudeAdapter } from "./claude.ts";
+export const providerAdapters = {
+  codex: codexAdapter(),
+  claude: claudeAdapter(),
+};
+export type ProviderAdapters = typeof providerAdapters;

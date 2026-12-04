@@ -1,10 +1,16 @@
 import { validateUsage, type Reading, type Window } from "../quota.ts";
-import type { Defaults } from "../config.ts";
+import type { Defaults, Efforts } from "../config.ts";
 import { command, adapter } from "../process.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { skillPaths, type LimitSignal } from "./shared.ts";
+import { privateHomeAgent } from "../agents.ts";
+import {
+  skillPaths,
+  type AgentRequest,
+  type BuiltAgent,
+  type LimitSignal,
+} from "./shared.ts";
 interface ClaudeLimit {
   kind: string;
   percent?: number | null;
@@ -83,7 +89,9 @@ async function claudeUsageToken(): Promise<string> {
   return claudeToken();
 }
 
-export const claude = {
+export const claudeAdapter = (
+  readLogin: () => Promise<string> = claudeToken,
+) => ({
   async readUsage(config: Defaults): Promise<Reading> {
     const token = await claudeUsageToken();
     const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
@@ -99,7 +107,31 @@ export const claude = {
       );
     return claudeUsage((await response.json()) as ClaudeUsage);
   },
-  login: claudeToken,
+  login: readLogin,
+  // Claude kills its shell commands on SIGTERM.
+  stopSignal: "SIGTERM" as NodeJS.Signals,
+  async buildAgent({
+    sandcastle,
+    model,
+    effort,
+  }: AgentRequest): Promise<BuiltAgent> {
+    const agent = sandcastle.claudeCode(model, {
+      captureSessions: false,
+      effort: effort as Efforts["claude"],
+      env: {
+        CLAUDE_CODE_OAUTH_TOKEN: await readLogin(),
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      },
+    });
+    return {
+      setupCommand: "",
+      // Claude defaults to /tmp on macOS even when TMPDIR is set; keep its
+      // internal files inside Seatbelt's private temp directory.
+      agent: privateHomeAgent(agent, {
+        env: 'export CLAUDE_CODE_TMPDIR="$TMPDIR"; ',
+      }),
+    };
+  },
   version: () => command("claude", ["--version"]),
   signIn: {
     command: "claude",
@@ -148,4 +180,4 @@ export const claude = {
         " (access is verified by Claude when a task starts).",
     ];
   },
-};
+});

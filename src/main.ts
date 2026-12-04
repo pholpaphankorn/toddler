@@ -224,10 +224,7 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
     config,
     root,
     git: command,
-    authentication: {
-      codex: providerAdapters.codex.login,
-      claude: providerAdapters.claude.login,
-    },
+    providers: providerAdapters,
     clock,
   });
 }

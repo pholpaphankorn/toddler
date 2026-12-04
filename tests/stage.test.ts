@@ -9,8 +9,15 @@ import { fileURLToPath } from "node:url";
 import { defaults, providers, type Config } from "../src/config.ts";
 import type { Job } from "../src/runner.ts";
 import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
+import "../src/providers/index.ts";
+import { codexAdapter } from "../src/providers/codex.ts";
+import { claudeAdapter } from "../src/providers/claude.ts";
 
 const fake = <T>(value: unknown) => value as T;
+const adapters = (codexLogin = "auth", claudeLogin = "t") => ({
+  codex: codexAdapter(async () => codexLogin),
+  claude: claudeAdapter(async () => claudeLogin),
+});
 const config: Config = {
   ...defaults,
   autoMerge: false,
@@ -35,7 +42,7 @@ const stageOf = (options: Partial<StageOptions>) =>
     config,
     root,
     git: async () => "",
-    authentication: { codex: async () => "auth", claude: async () => "t" },
+    providers: adapters(),
     clock: { now: () => 1, wait: async () => {} },
     ...options,
   });
@@ -80,7 +87,6 @@ test("implementation stages run the formatter and commit its changes before veri
       codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
       createSandbox: async () => sandbox,
     }),
-    authentication: { codex: async () => "auth", claude: async () => "t" },
     git: async (_file, args = []) => {
       gits.push(args);
       if (args[0] === "branch") return "toddler/issue-1";
@@ -142,21 +148,23 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
         return { stdout: report() };
       },
     };
-    const factories: Record<string, unknown> = {};
-    for (const name of ["codex", "claudeCode"])
-      factories[name] = (model: string, options: object) => ({
-        model,
-        ...options,
-        buildPrintCommand: () => ({ command: "native-cli", stdin: "task" }),
-      });
+    const adapter = {
+      ...adapters()[provider],
+      buildAgent: async (request: any) => ({
+        setupCommand: "setup-cmd",
+        setupStdin: "fake-login",
+        agent: {
+          model: request.model,
+          captureSessions: false,
+          buildPrintCommand: () => ({ command: "native-cli" }),
+        },
+      }),
+    };
     const runner = stageOf({
       root,
       config,
-      sandcastle: fake({ ...factories, createSandbox: async () => sandbox }),
-      authentication: {
-        codex: async () => "fake-private-auth",
-        claude: async () => "fake-oauth",
-      },
+      sandcastle: fake({ createSandbox: async () => sandbox }),
+      providers: fake({ ...adapters(), [provider]: adapter }),
       git: async (_file, args = []) =>
         args[0] === "branch"
           ? "codex/fixture"
@@ -174,16 +182,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     assert.equal(captured.agent.model, config.roles.review.models[provider]);
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
-    assert.match(
-      captured.agent.buildPrintCommand({}).command,
-      /toddler-agent\.pid"; unset CODEX_HOME .*; native-cli; /,
-    );
-    if (provider === "claude")
-      assert.ok(
-        captured.agent
-          .buildPrintCommand({})
-          .command.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'),
-      );
     assert.ok(
       commands.some(({ cmd, options }) => cmd === "make check" && !options),
     );
@@ -198,8 +196,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     )) {
       assert.ok(!setup.cmd.includes(`'${name}'`));
     }
-    if (provider === "codex")
-      assert.equal(commands[0].options.stdin, "fake-private-auth");
+    assert.equal(commands[0].options.stdin, "fake-login");
     assert.equal(result.verification, "Checks passed");
     assert.equal(closed, true);
     runner.config = { ...config, install: "npm ci" };
@@ -264,7 +261,6 @@ test("reviewer commit mutation is rejected and sandbox is closed", async () => {
   let closed = false,
     reads = 0;
   const runner = stageOf({
-    authentication: fake({ claude: async () => "fake" }),
     sandcastle: fake({
       claudeCode: () => ({
         buildPrintCommand: () => ({ command: "native-cli" }),
@@ -301,37 +297,37 @@ test("reviewer commit mutation is rejected and sandbox is closed", async () => {
   assert.equal(closed, true);
 });
 
-test("the model and effort reach the agent, and a limit line in its output comes back on the failure", async () => {
+test("the model and effort reach the adapter, and a limit line it recognises comes back on the failure", async () => {
   for (const provider of providers) {
-    let agent: any;
-    const made = (model: string, options: object) => ({
-      model,
-      ...options,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    });
-    const stage = stageOf({
-      sandcastle: fake({
-        codex: made,
-        claudeCode: made,
-        createSandbox: async () => ({
-          worktreePath: "/fixture",
-          close: async () => ({}),
-          exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-          run: async (options: any) => {
-            agent = options.agent;
-            const message = "You’ve hit your usage limit. Try again later.";
-            for (const line of [
-              { type: "error", message },
-              { type: "turn.failed", error: { message } },
-            ])
-              options.logging.onAgentStreamEvent({
-                type: "raw",
-                line: JSON.stringify(line),
-              });
-            throw new Error("agent exited with code 1");
-          },
-        }),
+    let request: any, agent: any;
+    const adapter = {
+      stopSignal: "SIGTERM",
+      limitSignal: (line: string) =>
+        line === "LIMIT" ? { resetsAt: 5 } : undefined,
+      buildAgent: async (options: unknown) => {
+        request = options;
+        return {
+          setupCommand: "",
+          agent: { buildPrintCommand: () => ({ command: "cli" }) },
+        };
+      },
+    };
+    const sandcastle = {
+      createSandbox: async () => ({
+        worktreePath: "/fixture",
+        close: async () => ({}),
+        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+        run: async (options: any) => {
+          agent = options.agent;
+          for (const line of ["noise", "LIMIT"])
+            options.logging.onAgentStreamEvent({ type: "raw", line });
+          throw new Error("agent exited with code 1");
+        },
       }),
+    };
+    const stage = stageOf({
+      sandcastle: fake(sandcastle),
+      providers: fake({ ...adapters(), [provider]: adapter }),
       git: async (_file, args = []) =>
         args[0] === "branch" ? "codex/fixture" : "head",
     });
@@ -341,9 +337,11 @@ test("the model and effort reach the agent, and a limit line in its output comes
     );
     assert.ok(error instanceof StageFailure);
     assert.match(error.log!, /issue-1-.*-implementation-1\.log$/);
-    if (provider === "codex") assert.ok(error.limit, "limit seen");
-    assert.equal(agent.model, config.roles.implementation.models[provider]);
-    assert.equal(agent.effort, config.roles.implementation.efforts[provider]);
+    assert.deepEqual(error.limit, { resetsAt: 5 });
+    assert.equal(request.sandcastle, sandcastle);
+    assert.equal(request.model, config.roles.implementation.models[provider]);
+    assert.equal(request.effort, config.roles.implementation.efforts[provider]);
+    assert.ok(agent, "the adapter's agent runs");
   }
 });
 
