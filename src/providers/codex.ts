@@ -1,0 +1,218 @@
+import { validateUsage, type Reading, type Window } from "../quota.ts";
+import type { Defaults } from "../config.ts";
+import { command, subscriptionEnv } from "../process.ts";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { skillPaths, type LimitSignal } from "./shared.ts";
+import { spawn } from "node:child_process";
+interface CodexWindow {
+  usedPercent: number;
+  resetsAt: number | null;
+  windowDurationMins?: number;
+}
+interface CodexBucket {
+  limitId?: string;
+  normalModelSlug?: string | null;
+  primary?: CodexWindow | null;
+  secondary?: CodexWindow | null;
+}
+export interface CodexRateLimits {
+  ordinaryUsageAllowed?: boolean | null;
+  rateLimits?: CodexBucket;
+  rateLimitsByLimitId?: Record<string, CodexBucket>;
+}
+export function codexUsage(result: CodexRateLimits, now = Date.now()): Reading {
+  const bucket =
+    result.rateLimitsByLimitId?.codex ??
+    (result.rateLimits?.limitId === "codex" ? result.rateLimits : undefined);
+  if (!bucket) throw new Error("Codex quota bucket 'codex' was not returned");
+  const find = (b: CodexBucket, duration: number): Window | null => {
+    const entry = [b.primary, b.secondary].find(
+      (w) =>
+        w &&
+        typeof w.windowDurationMins === "number" &&
+        Math.abs(w.windowDurationMins - duration) <= duration * 0.05,
+    );
+    if (entry && !Number.isFinite(entry.usedPercent))
+      throw new Error("Invalid Codex usage percentage");
+    return entry
+      ? { remainingPercent: 100 - entry.usedPercent, resetsAt: entry.resetsAt }
+      : null;
+  };
+  const weeklyByModel: Record<string, Window> = {};
+  for (const [id, b] of Object.entries(result.rateLimitsByLimitId ?? {})) {
+    const weekly = find(b, 10080);
+    if (id !== "codex" && b.normalModelSlug && weekly)
+      weeklyByModel[b.normalModelSlug] = weekly;
+  }
+  return validateUsage(
+    {
+      observedAt: now,
+      allowed:
+        typeof result.ordinaryUsageAllowed === "boolean"
+          ? result.ordinaryUsageAllowed
+          : null,
+      fiveHour: find(bucket, 300),
+      weekly: find(bucket, 10080),
+      weeklyByModel,
+    },
+    now,
+  );
+}
+export async function codexAuth(): Promise<string> {
+  const root = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  const auth = JSON.parse(await readFile(join(root, "auth.json"), "utf8"));
+  if (!auth.tokens?.access_token || auth.auth_mode === "apikey") {
+    throw new Error("Codex needs a file-backed ChatGPT login; run codex login");
+  }
+  return JSON.stringify({
+    auth_mode: "chatgpt",
+    tokens: auth.tokens,
+    last_refresh: auth.last_refresh,
+  });
+}
+// Account queries do not start a model turn.
+export function codexRpc<T>(
+  method: string,
+  params: object = {},
+  timeoutMs = 12_000,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
+      env: subscriptionEnv(),
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let buffer = "",
+      settled = false;
+    const finish = (error: Error | null, value?: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      child.kill("SIGTERM");
+      if (error) reject(error);
+      else resolve(value as T);
+    };
+    const timer = setTimeout(
+      () => finish(new Error("Codex account query timed out")),
+      timeoutMs,
+    );
+    const send = (message: object) =>
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+    child.stdin.on("error", () => {});
+    child.on("error", () =>
+      finish(new Error("Cannot launch codex app-server")),
+    );
+    child.on("exit", () =>
+      finish(new Error("Codex app-server exited before replying")),
+    );
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk;
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (message.error)
+          return finish(
+            new Error(`Codex account query failed (${message.error.code})`),
+          );
+        if (message.id === 1) {
+          send({ method: "initialized", params: {} });
+          send({ id: 2, method, params });
+        } else if (message.id === 2) finish(null, message.result);
+      }
+    });
+    send({
+      id: 1,
+      method: "initialize",
+      params: {
+        clientInfo: { name: "toddler", version: "1.0.0" },
+      },
+    });
+  });
+}
+
+export const codex = {
+  readUsage: async (config: Defaults): Promise<Reading> =>
+    codexUsage(
+      await codexRpc<CodexRateLimits>(
+        "account/rateLimits/read",
+        {},
+        config.quotaTimeoutMs,
+      ),
+    ),
+  login: codexAuth,
+  version: () => command("codex", ["--version"]),
+  signIn: { command: "codex", status: ["login", "status"], login: ["login"] },
+  modelMatches: (label: string, model: string) =>
+    label.toLowerCase() === model.toLowerCase(),
+  limitSignal(line: string, now = Date.now()): LimitSignal | undefined {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return undefined;
+    }
+    const text = event?.type === "error" ? String(event.message ?? "") : "";
+    if (!/You[’']ve hit your usage limit/.test(text)) return undefined;
+    const when = /try again at (.+?)\.(?:\s|$)/i.exec(text)?.[1];
+    let resetsAt: number | undefined;
+    if (when) {
+      const clock = /^(\d{1,2}):(\d{2}) (AM|PM)$/i.exec(when);
+      if (clock) {
+        // Codex prints the bare time only for today, local.
+        const date = new Date(now);
+        date.setHours(
+          (Number(clock[1]) % 12) + (clock[3].toUpperCase() === "PM" ? 12 : 0),
+          Number(clock[2]),
+          0,
+          0,
+        );
+        resetsAt = date.getTime();
+      } else
+        resetsAt = new Date(
+          when.replace(/(\d)(st|nd|rd|th),/, "$1,"),
+        ).getTime();
+      if (!Number.isFinite(resetsAt) || resetsAt! <= now) resetsAt = undefined;
+    }
+    return { resetsAt };
+  },
+  limitModel: (_type: string | undefined, _model: string): string | undefined =>
+    undefined,
+  skillLoadLine(names: string[], index?: Map<string, string>): string {
+    const paths = skillPaths(names, index);
+    return paths.length
+      ? `\nLoad these skills: ${names.map((name, i) => `[$${name}](${paths[i]})`).join(" ")}\n`
+      : "";
+  },
+  doctorChecks(models: string[]): [string, () => Promise<string>][] {
+    return [
+      [
+        "Codex requested models",
+        async () => {
+          const response = await codexRpc<{ data: { model: string }[] }>(
+            "model/list",
+            { limit: 100 },
+          );
+          const names = response.data.map((entry) => entry.model);
+          const missing = models.filter((name) => !names.includes(name));
+          if (missing.length)
+            throw new Error(
+              `Not advertised by this account/CLI: ${missing.join(", ")}`,
+            );
+          return models.join(", ");
+        },
+      ],
+    ];
+  },
+  doctorNotes(_models: string[]): string[] {
+    return [];
+  },
+};

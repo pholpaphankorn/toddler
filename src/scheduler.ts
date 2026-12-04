@@ -1,3 +1,4 @@
+import { providerAdapters } from "./providers/index.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   modelsForProvider,
@@ -6,8 +7,8 @@ import {
   type Role,
 } from "./config.ts";
 import { labels, type Issue, type Ranker } from "./policy.ts";
-import { limitModel, type LimitSignal } from "./limits.ts";
-import { modelMatches, type Quotas, type StopCondition } from "./quota.ts";
+import type { LimitSignal } from "./providers/shared.ts";
+import { type Quotas, type StopCondition } from "./quota.ts";
 
 const SLACK_MS = 60_000;
 const RECHECK_MS = 30 * 60_000;
@@ -88,7 +89,7 @@ export class Scheduler {
       signal.resetsAt && signal.resetsAt > now
         ? signal.resetsAt
         : now + RECHECK_MS;
-    const scope = limitModel(provider, signal.type, model);
+    const scope = providerAdapters[provider].limitModel(signal.type, model);
     const reason = `${provider} usage limit reached${signal.type ? ` (${signal.type})` : ""}, held until ${clock(until)}`;
     this.limits.push({ provider, model: scope, until, reason });
     if (!this.quotas.conditions.includes(this.limitCondition))
@@ -157,7 +158,8 @@ export class Scheduler {
         ...Object.entries(reading?.weeklyByModel ?? {})
           .filter(
             ([label]) =>
-              model === undefined || modelMatches(provider, label, model),
+              model === undefined ||
+              providerAdapters[provider].modelMatches(label, model),
           )
           .map(([, window]) => window),
       ];

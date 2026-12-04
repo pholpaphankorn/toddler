@@ -3,7 +3,7 @@ title: Each provider's usage, limits, models, skills and checks come from its ad
 labels: [parallel-safe]
 blocked_by: []
 parent: 11
-status: open
+status: closed
 ---
 ## Parent
 

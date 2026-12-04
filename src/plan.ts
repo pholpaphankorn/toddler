@@ -1,7 +1,8 @@
+import { providerAdapters } from "./providers/index.ts";
 import type { Provider, Role } from "./config.ts";
 import { labels, ready, type Issue } from "./policy.ts";
 import type { Job } from "./runner.ts";
-import { modelMatches, type Reading, type Window } from "./quota.ts";
+import { type Reading, type Window } from "./quota.ts";
 import { clock, type Reservation, type Scheduler } from "./scheduler.ts";
 
 interface Line {
@@ -131,7 +132,8 @@ export function planText(
               ...Object.entries(reading?.weeklyByModel ?? {})
                 .filter(
                   ([label]) =>
-                    model !== undefined && modelMatches(provider, label, model),
+                    model !== undefined &&
+                    providerAdapters[provider].modelMatches(label, model),
                 )
                 .map(([, w]) => w),
             ];
