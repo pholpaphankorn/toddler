@@ -24,6 +24,8 @@ A spec, ready for toddler to build, that makes a run safe to leave overnight: (1
 
 ## Decisions so far
 
+- [What happens when a local login expires mid-run, and whether toddler can renew it](issues/142-login-renewal-facts.md): both CLIs exit 1 on a dead login, with stream lines toddler doesn't match yet; Codex sandboxes can break the host login (shared refresh token, `refresh_token_reused`), Claude's can't; toddler can renew access tokens on the host before each stage, not the login itself; untested: give Codex sandboxes no refresh token.
+
 ## Not yet specified
 
 - Landing's own long-night risks (a request whose CI never finishes, merge fix rounds that keep failing, a forge that stays down while landing polls): which become fix issues depends on what the failure audit finds.
