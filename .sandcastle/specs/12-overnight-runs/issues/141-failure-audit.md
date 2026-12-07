@@ -4,6 +4,7 @@ labels: [wayfinder:research, adult]
 blocked_by: []
 parent: 12
 status: open
+assignee: claude (research subagent)
 ---
 ## Question
 
