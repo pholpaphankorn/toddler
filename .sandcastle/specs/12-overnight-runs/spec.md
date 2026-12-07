@@ -1,0 +1,37 @@
+---
+title: Overnight runs
+labels: [wayfinder:map, adult]
+status: open
+---
+<!-- Wayfinder map. Tickets are files in issues/ with `parent: 12`. All carry `adult` so `toddler` never tries to implement them. -->
+
+## Destination
+
+A spec, ready for toddler to build, that makes a run safe to leave overnight: (1) concrete tests, both scenario tests at the Runner level and a fake-agent smoke run of the real CLI, that inject the failures a night can bring and check the run keeps going; and (2) toddler-ready issues that fix every risk those tests or a code read expose, each with its tests.
+
+## Notes
+
+- **The bar** (phol, 2026-12-07): a run ends only when the backlog is done or something truly needs phol. A failure an agent or toddler can get past (an implementer that forgot to commit, a flaky install, a transient forge, network or provider error) is handled inside the run and does not park the issue. A crash of the toddler process from an error it throws itself is a bug to remove. **Needs attention** is only for what a person must fix (glossary updated).
+- **What phol saw**: most likely the process dying (not a hang). No run log exists, so the cause is unknown; the strongest suspect from a code read is a forge or tracker call in `fill()` (`forge.base`, `tracker.issues`, `forge.hasRequest`) that throws outside `attend` and ends the run as a host error.
+- **Settled while charting** (phol, 2026-12-07):
+  - Tests are both kinds: **(A)** Runner-level scenario tests in `npm test` (fake sandcastle, forge and clock, like `workflow.test.ts`), and **(C)** one fake-agent smoke run: the real `toddler run` with real git and sandboxes, a scripted agent CLI that misbehaves on purpose and a flaky fake `gh`. No overnight soak on real providers.
+  - Every run writes its own log under `.sandcastle/logs/`, and keeps the Mac awake for as long as it runs with `caffeinate -is` (`-s` holds only on AC power; a closed lid with no external display still sleeps). No watchdog that restarts a dead run: it would hide the bugs this spec fixes.
+  - Logins: a provider whose login expires mid-run renews it if toddler can, else is stopped and the run carries on with the other provider. Toddler holding its own provider logins ([spec 6](../6-provider-logins/spec.md), paused) stays out unless renewal cannot be done without it.
+- Code today: [runner.ts](../../../src/runner.ts) (`attend`, `candidates` skips an issue needing attention since this run started, `run`'s catch ends the run on any error out of `fill`), [stage.ts](../../../src/stage.ts) (the after-stage checks: uncommitted files, branch moved, no commits, formatter, verify; `HostError` for host git), [landing.ts](../../../src/landing.ts), sandcastle's `idleTimeoutSeconds` (default 600, toddler leaves it).
+- Tracker: these files, same conventions as spec 9. Claim = `assignee:` frontmatter; resolve = `## Answer` + `status: closed`; blocking = `blocked_by`. Ticket numbers continue from spec 11 (141+). Fix issues come after the map, from `.sandcastle/templates/issue.md`.
+- Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Run**, **Stage**, **Needs attention**, **Job**, **Local login**, **Provider limit**).
+- Skills: grilling + domain-modeling (HITL), research (research tickets), tdd and codebase-design for the test ticket.
+
+## Decisions so far
+
+## Not yet specified
+
+- Landing's own long-night risks (a request whose CI never finishes, merge fix rounds that keep failing, a forge that stays down while landing polls): which become fix issues depends on what the failure audit finds.
+- Errors outside the run loop's catch: unhandled rejections, a sandcastle crash, a sandbox that never closes. Whether the smoke run (C) is how they are found or each needs its own decision.
+- Writing the spec itself: Problem, Solution, User Stories, Implementation and Testing Decisions from the settled tickets, then breaking it into toddler issues (the run log and `caffeinate` included).
+
+## Out of scope
+
+- A watchdog or supervisor that restarts a dead run (settled while charting).
+- An overnight soak test on real providers (settled while charting).
+- New features, speed, and the paused [spec 5 PM role](../5-pm-role/spec.md) and [spec 6 Provider logins](../6-provider-logins/spec.md), unless a login renewal needs spec 6.
