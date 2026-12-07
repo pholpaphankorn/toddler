@@ -93,5 +93,5 @@ _Avoid_: session, batch
 **Sleeping**: a run that can start nothing because every provider is stopped, waiting for a quota reset before it tries again. It sleeps for as long as that takes, until phol interrupts it.
 _Avoid_: paused, idle, waiting
 
-**Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, a failure no agent or retry can get past). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota.
+**Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, the same issue failing 6 stages in a row (by default) after toddler sent each failure back to the agent). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota.
 _Avoid_: paused, stuck, failed
