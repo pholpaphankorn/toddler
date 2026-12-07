@@ -1,7 +1,7 @@
 ---
 title: Improve codebase architecture
 labels: [adult]
-status: open
+status: closed
 ---
 # Improve codebase architecture
 
@@ -22,7 +22,7 @@ Each candidate gets its own grilling session (a person with an agent) that settl
 
 | # | Candidate | Strength | Grilling issue | State |
 |---|-----------|----------|----------------|-------|
-| 1 | One Stage module | Strong | (grilled 2026-12-04) → [125](issues/125-remove-provider-role-queue.md), [126](issues/126-check-concurrent-codex-logins.md), [127](issues/127-stage-module.md) | built (126 open, by hand) |
+| 1 | One Stage module | Strong | (grilled 2026-12-04) → [125](issues/125-remove-provider-role-queue.md), [126](issues/126-check-concurrent-codex-logins.md), [127](issues/127-stage-module.md) | built (126 open, by hand: needs a run across a Codex token refresh, next on 2026-12-14) |
 | 2 | Provider seam: one adapter per provider | Strong | (grilled 2026-12-04) → [133](issues/133-provider-adapters.md), [134](issues/134-stage-agents-through-adapter.md) | open |
 | 3 | Forge answers instead of callers reading config; Tracker in its own module | Strong | (grilled 2026-12-04) → [135](issues/135-callers-ask-the-forge.md), [136](issues/136-tracker-module.md) | open |
 | 4 | One fill pass for `toddler run` and `toddler plan`; Quotas keeps its maps private | Worth exploring | (grilled 2026-12-04) → [137](issues/137-quotas-reading-and-stops.md), [138](issues/138-one-fill-pass.md) | open |
