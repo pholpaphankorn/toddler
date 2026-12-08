@@ -8,7 +8,7 @@ export const end = "<!-- toddler:end -->";
 const block = `${start}
 ## Specs and issues for toddler
 
-toddler builds this repo's issues. When you write a spec or break one into issues (by hand, or with the to-spec / to-tickets skills), use \`.sandcastle/templates/spec.md\` and \`.sandcastle/templates/issue.md\` for the shape, where each one goes, and the labels toddler needs. These override the skills' own tracker steps. If an issue isn't written that way, toddler never picks it up.
+toddler builds this repo's issues. Any spec, issue, ticket, plan, or planning map you write (by hand, or with any skill: to-spec, to-tickets, wayfinder, triage, or another) goes where \`.sandcastle/templates/spec.md\` and \`.sandcastle/templates/issue.md\` say, in their shape and with the labels toddler needs. These override every skill's own tracker steps and default locations, such as \`.scratch/\`. A planning map is a spec; its decision tickets are issues of that spec. A ticket a person, not toddler, should handle (research, a question, a decision) carries the label the issue template gives for that. If an issue isn't written that way, toddler never picks it up.
 
 (Written by \`toddler setup\`; anything between these markers is replaced on the next run.)
 ${end}`;
