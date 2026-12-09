@@ -242,10 +242,11 @@ export class Runner {
     role: Role,
     prompt: string,
     reservation: Reservation,
+    resumed = false,
   ): Promise<StageResult> {
     try {
       return await this.scheduler.run(reservation, (signal) =>
-        this.stages.run({ job, provider, role, prompt, signal }),
+        this.stages.run({ job, provider, role, prompt, signal, resumed }),
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
@@ -298,6 +299,8 @@ export class Runner {
     first?: Reservation,
   ): Promise<void> {
     let job = this.state.jobs[issue.number];
+    // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
+    let resumed = !!job && !job.attention && !this.retried.has(issue.number);
     if (!job) {
       job = {
         number: issue.number,
@@ -316,6 +319,11 @@ export class Runner {
       this.store.save();
     }
     let held = first;
+    const takeResumed = () => {
+      const taken = resumed;
+      resumed = false;
+      return taken;
+    };
     // The first stage uses fill's reservation; later ones pick their own.
     const reserve = (role: Role) => {
       const taken = held;
@@ -351,6 +359,7 @@ export class Runner {
                   (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
+                takeResumed(),
               );
               this.persist(job, {
                 implementerNote: undefined,
@@ -390,6 +399,7 @@ export class Runner {
                     ? `\nMerge fix round ${job.mergeFixRounds} (trigger: ${job.mergeFix.trigger}): the complete diff was approved at ${job.reviewedSha}; review only this delta to ${job.branch}, merges shown as remerge diffs:\n${fence(await this.git(["log", "-p", "--remerge-diff", `${job.reviewedSha}..${job.branch}`, ...[job.mergeFix.base, job.mergeFix.from].filter(Boolean).map((sha) => `^${sha}`)]))}\n`
                     : ""),
                 reservation,
+                takeResumed(),
               );
             } catch (error) {
               if ((error as Error).message === REVIEWER_MODIFIED) throw error;
