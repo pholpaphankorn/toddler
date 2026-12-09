@@ -124,6 +124,7 @@ export function realStage(
     claude: claudeAdapter(async () => ""),
   },
 ) {
+  limits.clear();
   const stage = new Stage({
     sandcastle: fake(sandcastle),
     sandboxProvider: fake({}),

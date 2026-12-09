@@ -81,7 +81,14 @@ test("a stage past 3 h is stopped, counts one failure and re-runs with the small
       );
     },
   });
+  const counted: number[] = [];
+  const failStage = runner.failStage.bind(runner);
+  runner.failStage = (job, error) => {
+    failStage(job, error);
+    counted.push(job.failedStages!);
+  };
   await runner.run("main");
+  assert.deepEqual(counted, [1]);
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /stopped after 3 h[\s\S]*smaller steps/);
   assert.equal(state.jobs[1].status, "approved");

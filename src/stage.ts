@@ -117,6 +117,13 @@ const joined = (stdout: string, stderr: string) =>
   stdout && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : stdout + stderr;
 
 // Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
+class InstallTimedOut extends Error {
+  timeout: CommandTimedOut;
+  constructor(timeout: CommandTimedOut) {
+    super(timeout.message);
+    this.timeout = timeout;
+  }
+}
 export class Stage implements StageRunner {
   sandcastle: SandcastleApi;
   sandboxProvider: SandboxProvider;
@@ -561,6 +568,22 @@ export class Stage implements StageRunner {
   ): Promise<Verified> {
     const { config } = this;
     if (!config.verify.trim()) return { passed: true };
+    // A timed-out install is retried in a fresh sandbox: the hung one is closed first, so two installs never share a worktree.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.verifyOnce(job, sha, signal);
+      } catch (error) {
+        if (!(error instanceof InstallTimedOut)) throw error;
+        if (attempt >= 3 || signal.aborted) throw error.timeout;
+      }
+    }
+  }
+  private async verifyOnce(
+    job: { number: number },
+    sha: string,
+    signal: AbortSignal,
+  ): Promise<Verified> {
+    const { config } = this;
     const branch = `toddler/verify-${job.number}-${sha.slice(0, 12)}`;
     const sandbox = await this.sandcastle.createSandbox({
       cwd: this.root,
@@ -571,16 +594,13 @@ export class Stage implements StageRunner {
     stripSignalListeners();
     try {
       if (config.install.trim()) {
-        // A timed-out install is retried, like at the start of any stage.
-        for (let attempt = 1; ; attempt++) {
-          try {
-            if ((await this.exec(sandbox, config.install, signal)).exitCode)
-              throw new Error(`Sandbox install failed: ${config.install}`);
-            break;
-          } catch (error) {
-            if (!(error instanceof CommandTimedOut) || attempt >= 3)
-              throw error;
-          }
+        try {
+          if ((await this.exec(sandbox, config.install, signal)).exitCode)
+            throw new Error(`Sandbox install failed: ${config.install}`);
+        } catch (error) {
+          if (error instanceof CommandTimedOut)
+            throw new InstallTimedOut(error);
+          throw error;
         }
       }
       // A hung verify is a failed one: the landing queue behind it moves.
