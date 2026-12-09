@@ -289,7 +289,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
         calls.push(args);
         if (args.includes("POST")) return JSON.stringify({ web_url: url });
         if (args.includes("PUT")) {
-          if (refused) throw new Error("merge refused");
+          if (refused) throw new Error("HTTP 403: merge refused");
           requests = JSON.stringify([{ state: "merged", web_url: url }]);
           return "{}";
         }
@@ -335,7 +335,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
       assert.equal(job.attention?.reason, "refused");
       assert.match(
         job.attention!.detail,
-        /Could not enable auto-merge on .*merge_requests\/42: merge refused/,
+        /Could not enable auto-merge on .*merge_requests\/42: HTTP 403: merge refused/,
       );
     } else assert.equal(job.status, "landed");
     assert.ok(
