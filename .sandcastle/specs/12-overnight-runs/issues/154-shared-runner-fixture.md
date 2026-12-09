@@ -3,7 +3,7 @@ title: Shared Runner fixture and steady tests
 labels: []
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

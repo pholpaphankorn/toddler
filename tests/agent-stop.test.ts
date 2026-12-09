@@ -4,7 +4,6 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   createSandbox,
   type AgentProvider,
@@ -26,6 +25,15 @@ const running = (pattern: string) => {
     return "";
   }
 };
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+};
 
 // Toddler's verify runs inside Seatbelt, and macOS refuses to nest it, so
 // these tests skip there and run only when `npm test` runs on the host.
@@ -44,14 +52,23 @@ const fake = (command: string) =>
   ({ buildPrintCommand: () => ({ command }) }) as unknown as AgentProvider;
 
 // Starts `command` as a fake agent in a real seatbelt sandbox, waits for
-// `sleep <seconds>` to appear, runs `check`, and cleans up whatever is left.
+// a readiness line with the child PID, runs `check`, and cleans up whatever is left.
 async function withAgent(
   extra: { clear?: string },
   command: (seconds: number) => string,
-  check: (sandbox: Sandbox, seconds: number, root: string) => Promise<void>,
+  signal: AbortSignal,
+  check: (
+    sandbox: Sandbox,
+    child: number,
+    seconds: number,
+    root: string,
+  ) => Promise<void>,
 ) {
   const seconds = 600 + Math.floor(Math.random() * 300);
   const root = mkdtempSync(join(tmpdir(), "toddler-stop-"));
+  let sandbox: Sandbox | undefined;
+  let agent: Promise<unknown> | undefined;
+  let child: number | undefined;
   try {
     execFileSync("git", ["init", "-q", "-b", "main", root]);
     writeFileSync(join(root, "f"), "f\n");
@@ -67,27 +84,70 @@ async function withAgent(
       "-qm",
       "f",
     ]);
-    const sandbox = await createSandbox({
+    sandbox = await createSandbox({
       cwd: root,
       branch: "stop",
       sandbox: seatbelt(),
     });
-    const agent = sandbox.exec(
-      privateHomeAgent(fake(command(seconds)), extra).buildPrintCommand({
-        prompt: "",
-        dangerouslySkipPermissions: true,
-      }).command,
-    );
-    for (let i = 0; i < 100 && !running(`sleep ${seconds}`); i++)
-      await sleep(50);
-    assert.ok(running(`sleep ${seconds}`), "fake agent did not start");
-    await check(sandbox, seconds, root);
-    await sandbox.close();
-    await agent.catch(() => {});
+    let ready!: (pid: number) => void;
+    let failed!: (error: Error) => void;
+    const readiness = new Promise<number>((resolve, reject) => {
+      ready = resolve;
+      failed = reject;
+      signal.addEventListener("abort", () => reject(signal.reason), {
+        once: true,
+      });
+    });
+    agent = sandbox
+      .exec(
+        privateHomeAgent(fake(command(seconds)), extra).buildPrintCommand({
+          prompt: "",
+          dangerouslySkipPermissions: true,
+        }).command,
+        {
+          onLine: (line) => {
+            const match = /^READY (\d+)$/.exec(line.trim());
+            if (match) ready(Number(match[1]));
+          },
+        },
+      )
+      .then(
+        (result) => {
+          failed(
+            new Error(
+              `fake agent exited before readiness: ${JSON.stringify(result)}`,
+            ),
+          );
+        },
+        (error) => {
+          failed(
+            new Error(`fake agent failed before readiness: ${String(error)}`),
+          );
+        },
+      );
+    child = await readiness;
+    await check(sandbox, child, seconds, root);
   } finally {
-    if (running(`sleep ${seconds}`))
-      execFileSync("pkill", ["-9", "-f", `sleep ${seconds}`]);
-    rmSync(root, { recursive: true, force: true });
+    try {
+      try {
+        if (child) {
+          try {
+            process.kill(child, "SIGKILL");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+        }
+        if (sandbox) {
+          await stopAgent(sandbox, "SIGKILL", 0);
+          await sweepSandbox(sandbox, 1);
+        }
+      } finally {
+        if (sandbox) await sandbox.close();
+      }
+      await agent;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 }
 
@@ -100,15 +160,16 @@ for (const [provider, handled, signal, extra] of [
   test(
     `cancel leaves no ${provider} shell command running`,
     { timeout: 30_000, skip },
-    () =>
+    (t) =>
       withAgent(
         extra,
         (seconds) =>
-          `bash -c 'set -m; sleep ${seconds} & child=$!; trap "kill -9 -- -$child; exit 1" ${handled}; wait'`,
-        async (sandbox, seconds) => {
+          `bash -c 'set -m; sleep ${seconds} & child=$!; trap "kill -9 -- -$child; exit 1" ${handled}; echo READY $child; wait'`,
+        t.signal,
+        async (sandbox, child) => {
           await stopAgent(sandbox, signal);
           await sweepSandbox(sandbox, 1);
-          assert.equal(running(`sleep ${seconds}`), "");
+          assert.equal(alive(child), false);
         },
       ),
   );
@@ -117,20 +178,23 @@ for (const [provider, handled, signal, extra] of [
 test(
   "the sweep kills a self-detached command that ignores INT and TERM",
   { timeout: 30_000, skip },
-  () =>
+  (t) =>
     withAgent(
       {},
       // macOS has no setsid(1); perl's POSIX::setsid does the same.
       (seconds) =>
-        `bash -c 'trap "" INT TERM; perl -MPOSIX -e "setsid; exec @ARGV" nohup sleep ${seconds} >/dev/null 2>&1 & trap "exit 1" INT; wait'`,
-      async (sandbox, seconds) => {
+        `bash -c 'trap "" INT TERM; perl -MPOSIX -e "setsid; exec @ARGV" nohup sleep ${seconds} >/dev/null 2>&1 & child=$!; trap "exit 1" INT; echo READY $child; wait'`,
+      t.signal,
+      async (sandbox, child) => {
         await stopAgent(sandbox, "SIGINT", 2_000);
-        assert.ok(running(`sleep ${seconds}`), "detached sleep died early");
+        assert.ok(alive(child), "detached sleep died early");
         const killed = await sweepSandbox(sandbox, 1);
         assert.ok(killed.length > 0);
-        for (let i = 0; i < 20 && running(`sleep ${seconds}`); i++)
-          await sleep(50);
-        assert.equal(running(`sleep ${seconds}`), "");
+        while (alive(child)) {
+          t.signal.throwIfAborted();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        assert.equal(alive(child), false);
       },
     ),
 );
@@ -138,23 +202,27 @@ test(
 test(
   "the sweep kills an agent that ignores its signal past the grace period and spares host processes",
   { timeout: 30_000, skip },
-  () =>
+  (t) =>
     withAgent(
       {},
-      (seconds) => `bash -c 'trap "" INT TERM; sleep ${seconds}'`,
-      async (sandbox, seconds, root) => {
+      (seconds) =>
+        `bash -c 'trap "" INT TERM; sleep ${seconds} & child=$!; echo READY $child; wait'`,
+      t.signal,
+      async (sandbox, child, seconds, root) => {
         const host = spawn("sleep", [String(seconds + 1)], {
           cwd: root,
           stdio: "ignore",
         });
         try {
           await stopAgent(sandbox, "SIGTERM", 300);
-          assert.ok(running(`sleep ${seconds}$`), "agent stopped on its own");
+          assert.ok(alive(child), "agent stopped on its own");
           const killed = await sweepSandbox(sandbox, 1);
           assert.ok(!killed.includes(host.pid!));
-          for (let i = 0; i < 20 && running(`sleep ${seconds}$`); i++)
-            await sleep(50);
-          assert.equal(running(`sleep ${seconds}$`), "");
+          while (alive(child)) {
+            t.signal.throwIfAborted();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+          assert.equal(alive(child), false);
           assert.ok(running(`sleep ${seconds + 1}`), "host sleep was killed");
         } finally {
           host.kill("SIGKILL");

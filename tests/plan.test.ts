@@ -161,8 +161,13 @@ test("--json shape", async () => {
 test("--json lists providers in the order their reads finished", async () => {
   const config = { ...defaults };
   assert.deepEqual(config.providers, ["codex", "claude"]);
+  let releaseCodex!: () => void;
+  const claudeRead = new Promise<void>((resolve) => {
+    releaseCodex = resolve;
+  });
   const read: ReadUsage = async (provider) => {
-    if (provider === "codex") await new Promise((r) => setTimeout(r, 20));
+    if (provider === "codex") await claudeRead;
+    else releaseCodex();
     return reading({ allowed: false });
   };
   const model = (provider: Provider) =>
