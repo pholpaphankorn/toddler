@@ -85,3 +85,24 @@ test("a forge call failing while the probe answers is not offline", async () => 
   assert.equal(outcome.offlineMs, 0);
   assert.equal(outcome.stop.kind, "host-error");
 });
+
+test("an offline failure escaping a stage pauses the run instead of parking the issue", async () => {
+  const { runner, state, net, restore } = setup();
+  const comments = runner.tracker.comments;
+  let calls = 0;
+  runner.tracker.comments = async (...args) => {
+    if (calls++ === 0) {
+      net.online = false;
+      const wait = runner.scheduler.clock.wait;
+      runner.scheduler.clock.wait = async (ms, signal) => {
+        await wait(ms, signal);
+        net.online = true;
+      };
+      throw new Error("gh: could not resolve host");
+    }
+    return comments(...args);
+  };
+  await runner.run("main").finally(restore);
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.equal(state.jobs[1].status, "landed");
+});

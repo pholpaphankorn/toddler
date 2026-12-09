@@ -571,6 +571,12 @@ export class Runner {
         this.scheduler.stop();
         throw error;
       }
+      // A network failure that escaped a stage: pause the run, keep the status, and fill picks the job up once back online.
+      if (
+        !(error instanceof AttentionError) &&
+        (await this.offlineAfter(error))
+      )
+        return;
       // Only host faults end the run; anything else (stage, forge, tracker) pauses this issue.
       if (error instanceof HostError) throw error;
       const message = String((error as Error).message);
