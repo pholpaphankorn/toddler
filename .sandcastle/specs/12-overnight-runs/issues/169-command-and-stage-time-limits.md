@@ -3,7 +3,7 @@ title: Command and stage time limits; interrupt kills sandbox commands
 labels: []
 blocked_by: [157]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
