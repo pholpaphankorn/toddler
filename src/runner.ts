@@ -221,7 +221,7 @@ export class Runner {
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
       verify: (job, sha, signal) => runner.stages.verify(job, sha, signal),
-      disk: () => runner.waitForDisk(),
+      disk: () => runner.waitUntilReady(),
       offlineAfter: (error) => runner.offlineAfter(error),
       online: async () => {
         await runner.waitOnline();
@@ -475,7 +475,7 @@ export class Runner {
   ): Promise<StageResult> {
     try {
       return await this.scheduler.run(reservation, async (signal) => {
-        if (!(await this.waitForDisk(signal))) throw new StageCancelled();
+        if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
         signal.throwIfAborted();
         return this.stages.run({
           job,
@@ -847,6 +847,7 @@ export class Runner {
           return resolve(path);
         }
       };
+      const managed = canonical(join(this.root, ".sandcastle", "worktrees"));
       const expected = canonical(
         join(
           this.root,
@@ -865,9 +866,9 @@ export class Runner {
           return (
             path !== temp &&
             !path.startsWith(temp + "/") &&
-            path === expected &&
             (attached
-              ? attached === `branch refs/heads/${branch}`
+              ? path.startsWith(managed + "/") &&
+                attached === `branch refs/heads/${branch}`
               : lines.includes("detached") && path === expected)
           );
         })?.[0]
@@ -885,7 +886,7 @@ export class Runner {
     try {
       heads = await git([
         "for-each-ref",
-        "--format=%(refname:short)",
+        "--format=%(refname)",
         "refs/heads/toddler/",
       ]);
     } catch (error) {
@@ -894,7 +895,10 @@ export class Runner {
       );
       return;
     }
-    const names = heads.split("\n").filter(Boolean);
+    const names = heads
+      .split("\n")
+      .filter((name) => name.startsWith("refs/heads/"))
+      .map((name) => name.slice("refs/heads/".length));
     const listing = await git(["worktree", "list", "--porcelain"]).catch(
       () => "",
     );
@@ -981,6 +985,16 @@ export class Runner {
     }
     return !this.interrupted && !signal.aborted && free >= 5_000_000_000;
   }
+  async waitUntilReady(
+    signal: AbortSignal = this.stopping.signal,
+  ): Promise<boolean> {
+    do {
+      await this.waitOnline();
+      if (this.offlineSince !== undefined && this.interrupted) return false;
+      if (!(await this.waitForDisk(signal))) return false;
+    } while (this.offlineSince !== undefined);
+    return true;
+  }
   // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
   async cleanLanded(): Promise<void> {
     for (const job of Object.values(this.state.jobs)) {
@@ -990,12 +1004,15 @@ export class Runner {
       const verifyPrefix = `toddler/verify-${job.number}-`;
       const heads = await git([
         "for-each-ref",
-        "--format=%(refname:short)",
+        "--format=%(refname)",
         "refs/heads/toddler/",
       ]).catch(() => "");
       const branches = [
         job.branch,
-        ...heads.split("\n").filter((name) => name.startsWith(verifyPrefix)),
+        ...heads
+          .split("\n")
+          .filter((name) => name.startsWith(`refs/heads/${verifyPrefix}`))
+          .map((name) => name.slice("refs/heads/".length)),
       ];
       for (const branch of branches) {
         const worktree = await this.worktreeOf(branch);
@@ -1083,6 +1100,7 @@ export class Runner {
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
+    if (!(await this.waitUntilReady())) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );

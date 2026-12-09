@@ -162,7 +162,11 @@ export class Landing {
       if (await is(head, sha)) return { state: "none" };
       // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
       if (await is(job.reviewedSha!, head)) {
+        await this.deps.disk?.();
+        if (signal.aborted) return { state: "waiting" };
         const { ref } = await this.base(job, signal);
+        await this.deps.disk?.();
+        if (signal.aborted) return { state: "waiting" };
         await this.prove(job, head, await this.deps.git(["rev-parse", ref]));
         sha = head;
         this.deps.store.persist(job, { deliveredSha: sha });

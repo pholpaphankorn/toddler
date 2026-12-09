@@ -21,6 +21,22 @@ test("a normal session sweeps once before looking up the base", async () => {
   assert.equal(sweeps, 1);
 });
 
+test("startup waits for disk before looking up the base", async () => {
+  let free = 0;
+  const h = setup(async () => {
+    assert.ok(free >= 5_000_000_000, "base lookup started with low disk");
+    return "main";
+  });
+  h.runner.freeSpace = async () => free;
+  const wait = h.runner.clock.wait;
+  h.runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000) free = 6_000_000_000;
+    await wait(ms, signal);
+  };
+  await h.start();
+  assert.equal(h.state.jobs[1].status, "approved");
+});
+
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
 function setup(baseBranch: () => Promise<string> = async () => "main") {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));

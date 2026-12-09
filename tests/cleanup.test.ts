@@ -4,6 +4,72 @@ import { fixture, issue, realStage, stub } from "./runner-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AttentionError } from "../src/jobs.ts";
+import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+
+test("startup removes a moved managed verify worktree even with a same-named tag", async () => {
+  const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "initial",
+    );
+    const branch = "toddler/verify-9-abc";
+    const managed = join(root, ".sandcastle", "worktrees");
+    mkdirSync(managed, { recursive: true });
+    git("branch", branch);
+    const moved = join(managed, "moved-verify");
+    git("worktree", "add", "-q", moved, branch);
+    git("tag", branch);
+    const { runner } = fixture({}, root);
+    runner.gitCommand = async (_file, args = []) => git(...args);
+    await runner.sweep();
+    assert.equal(existsSync(moved), false);
+    assert.equal(git("branch", "--list", branch), "");
+    assert.equal(git("tag", "--list", branch), branch);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stage waits for connectivity lost during a disk wait", async () => {
+  const { runner, state } = fixture();
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 6_000_000_000;
+  let online = false;
+  const run = runner.scheduler.run.bind(runner.scheduler);
+  runner.scheduler.run = async (reservation, action) =>
+    run(reservation, async (signal) => {
+      free = 0;
+      return action(signal);
+    });
+  runner.freeSpace = async () => free;
+  runner.probe = async () => online;
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000 && free === 0) {
+      runner.offlineSince = runner.clock.now();
+      free = 6_000_000_000;
+    } else if (ms === 300_000) online = true;
+    await wait(ms, signal);
+  };
+  const impl = stub(runner).impl;
+  stub(runner).impl = async (...args) => {
+    assert.equal(runner.offlineSince, undefined);
+    return impl(...args);
+  };
+  await runner.run("main");
+  assert.equal(state.jobs[1].status, "approved");
+});
 
 test("startup preserves a verify worktree belonging to another checkout", async () => {
   const { runner, events } = fixture();
@@ -11,7 +77,7 @@ test("startup preserves a verify worktree belonging to another checkout", async 
     "/another-checkout/.sandcastle/worktrees/toddler-verify-9-abc";
   const git = runner.gitCommand;
   runner.gitCommand = async (file, args = [], options) => {
-    if (args[0] === "for-each-ref") return "toddler/verify-9-abc";
+    if (args[0] === "for-each-ref") return "refs/heads/toddler/verify-9-abc";
     if (args.join(" ") === "worktree list --porcelain")
       return `worktree ${foreign}\nbranch refs/heads/toddler/verify-9-abc\n`;
     return git(file, args, options);
@@ -32,7 +98,7 @@ test("a failed startup backlog read is retried before scheduling exits", async (
   };
   const git = runner.gitCommand;
   runner.gitCommand = async (file, args = [], options) => {
-    if (args[0] === "for-each-ref") return "toddler/issue-9";
+    if (args[0] === "for-each-ref") return "refs/heads/toddler/issue-9";
     if (args.join(" ") === "worktree list --porcelain")
       return listing("toddler/issue-9");
     return git(file, args, options);
@@ -111,7 +177,8 @@ test("startup keeps a resumable branch checked out in a stale issue directory", 
   const base = runner.gitCommand;
   const path = worktree("toddler/issue-1");
   runner.gitCommand = async (file, args = [], options) => {
-    if (args[0] === "for-each-ref") return "toddler/issue-1\ntoddler/issue-2";
+    if (args[0] === "for-each-ref")
+      return "refs/heads/toddler/issue-1\nrefs/heads/toddler/issue-2";
     if (args.join(" ") === "worktree list --porcelain")
       return `worktree ${path}\nbranch refs/heads/toddler/issue-2\n`;
     return base(file, args, options);
@@ -291,7 +358,8 @@ test("startup removes detached managed verify worktrees and landed branches offl
   const detached = worktree("toddler/verify-2-abc");
   const temporary = join(tmpdir(), "elsewhere");
   runner.gitCommand = async (file, args = [], options) => {
-    if (args[0] === "for-each-ref") return "toddler/issue-1\ntoddler/issue-3";
+    if (args[0] === "for-each-ref")
+      return "refs/heads/toddler/issue-1\nrefs/heads/toddler/issue-3";
     if (args.join(" ") === "worktree list --porcelain")
       return `worktree ${detached}\nHEAD abc\ndetached\n\nworktree ${temporary}\nbranch refs/heads/toddler/issue-1\n`;
     return base(file, args, options);
@@ -327,8 +395,8 @@ test("startup sweeps stale issue and verify branches but keeps resumable and att
   runner.gitCommand = async (file, args = [], options) => {
     if (args[0] === "for-each-ref")
       return [1, 2, 3, 4]
-        .map((n) => `toddler/issue-${n}`)
-        .concat("toddler/verify-2-abc")
+        .map((n) => `refs/heads/toddler/issue-${n}`)
+        .concat("refs/heads/toddler/verify-2-abc")
         .join("\n");
     if (args.join(" ") === "worktree list --porcelain")
       return (
@@ -405,7 +473,7 @@ test("a landed issue's worktrees, branches, tracking ref and remote branch are d
     const text = args.join(" ");
     if (text === "worktree list --porcelain") return listing("toddler/issue-1");
     if (args[0] === "for-each-ref")
-      return "toddler/issue-1\ntoddler/verify-1-abc\ntoddler/verify-2-abc";
+      return "refs/heads/toddler/issue-1\nrefs/heads/toddler/verify-1-abc\nrefs/heads/toddler/verify-2-abc";
     if (text === "branch -D toddler/issue-1") throw new Error("busy");
     if (text.startsWith("push origin --delete")) {
       events.push(["git", ...args]);

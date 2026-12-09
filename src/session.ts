@@ -28,6 +28,7 @@ export interface SessionOptions {
     interrupted: boolean;
     pids: Pids;
     sweep?(): Promise<void>;
+    waitUntilReady(): Promise<boolean>;
     run(base: string, swept?: boolean): Promise<RunOutcome>;
   };
   quotas: { stop(): void };
@@ -148,11 +149,12 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
     );
     await o.runner.sweep?.();
-    const baseBranch = await o.baseBranch();
+    const ready = await o.runner.waitUntilReady();
+    const baseBranch = ready ? await o.baseBranch() : "";
     log.line(
       `toddler ${o.version} pid ${proc.pid} providers ${o.providers.join(",")} base ${baseBranch}`,
     );
-    await o.prepare?.();
+    if (ready) await o.prepare?.();
     const outcome = await o.runner.run(baseBranch, true);
     const { lines, exitCode } = summarize(outcome);
     const ended =
