@@ -1871,18 +1871,21 @@ test("regression: a commit smuggled in through a side branch off the base shows 
 test("a merge fix implementation that does not commit the pinned base's merge fails the stage", async () => {
   const repo = landingRepo();
   try {
-    const run = mergeFixRun(repo, (git) => {
-      git("merge", "--abort");
+    const run = mergeFixRun(repo, (git, attempt) => {
+      if (attempt === 1) return git("merge", "--abort");
+      writeFileSync(join(repo.top, "issue-worktree", "work"), "both");
+      git("commit", "-qam", "resolve");
     });
     await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
-    assert.equal(job.attention?.reason, "stage-failed");
-    assert.match(
-      job.attention!.detail,
-      new RegExp(`did not commit the merge of ${run.moved}`),
+    // The failed check starts another round, which finishes the merge.
+    assert.equal(job.attention, undefined);
+    assert.equal(job.status, "landed");
+    assert.deepEqual(
+      run.seen.map((stage) => stage.role),
+      ["implementation", "implementation", "review"],
     );
-    assert.ok(!run.seen.some((stage) => stage.role === "review"));
-    assert.equal(job.status, "implementation");
+    assert.equal(run.seen[1].mergeHead, run.moved);
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
   }
@@ -1919,21 +1922,29 @@ test("a merge fix implementation that drops approved work fails the stage", asyn
     const fixed = repo.commit("toddler/local-1", "backdoor", "removed");
     repo.git("checkout", "-q", "main");
     const dir = join(repo.top, "issue-worktree");
-    const run = mergeFixRun(repo, (git) => {
-      // Drop the approved commit, then merge the pinned base cleanly on top of the rest.
-      git("merge", "--abort");
-      git("reset", "-q", "--hard", "HEAD~1");
-      spawnSync("git", ["merge", "-q", run.moved], { cwd: dir });
+    const run = mergeFixRun(repo, (git, attempt) => {
+      if (attempt === 1) {
+        // Drop the approved commit, then merge the pinned base cleanly on top of the rest.
+        git("merge", "--abort");
+        git("reset", "-q", "--hard", "HEAD~1");
+        spawnSync("git", ["merge", "-q", run.moved], { cwd: dir });
+      }
       writeFileSync(join(dir, "work"), "both");
       git("commit", "-qam", "resolve");
     });
     run.state.jobs[1].reviewedSha = fixed;
     await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
-    assert.equal(job.attention?.reason, "stage-failed");
-    assert.match(job.attention!.detail, /dropped approved work/);
-    assert.ok(!run.seen.some((stage) => stage.role === "review"));
-    assert.equal(job.reviewedSha, fixed);
+    // The branch is reset to where the round began, so the second round keeps the approved work.
+    assert.equal(job.attention, undefined);
+    assert.equal(job.status, "landed");
+    assert.deepEqual(
+      run.seen.map((stage) => stage.role),
+      ["implementation", "implementation", "review"],
+    );
+    assert.ok(
+      repo.git("merge-base", "--is-ancestor", fixed, "toddler/local-1") === "",
+    );
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
   }
@@ -1942,7 +1953,11 @@ test("a merge fix implementation that makes an octopus merge fails the stage", a
   const repo = landingRepo();
   try {
     const dir = join(repo.top, "issue-worktree");
-    const run = mergeFixRun(repo, (git) => {
+    const run = mergeFixRun(repo, (git, attempt) => {
+      if (attempt > 1) {
+        writeFileSync(join(dir, "work"), "both");
+        return git("commit", "-qam", "resolve");
+      }
       // --remerge-diff would show nothing for this merge: any tree, pinned base among its parents.
       git("merge", "--abort");
       git("checkout", "-qb", "side", run.moved);
@@ -1970,10 +1985,17 @@ test("a merge fix implementation that makes an octopus merge fails the stage", a
     });
     await quiet(() => run.runner.run("main"));
     const job = run.state.jobs[1];
-    assert.equal(job.attention?.reason, "stage-failed");
-    assert.match(job.attention!.detail, /more than two parents/);
-    assert.ok(!run.seen.some((stage) => stage.role === "review"));
-    assert.equal(job.reviewedSha, repo.reviewed);
+    assert.equal(job.attention, undefined);
+    assert.equal(job.status, "landed");
+    assert.deepEqual(
+      run.seen.map((stage) => stage.role),
+      ["implementation", "implementation", "review"],
+    );
+    // The octopus never reached the branch.
+    assert.equal(
+      repo.git("rev-list", "--min-parents=3", "toddler/local-1"),
+      "",
+    );
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
   }

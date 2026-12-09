@@ -62,7 +62,12 @@ export interface StageResult {
 }
 export type StageJob = Pick<
   Job,
-  "number" | "branch" | "baseSha" | "mergeFix" | "reviewedSha"
+  | "number"
+  | "branch"
+  | "baseSha"
+  | "mergeFix"
+  | "reviewedSha"
+  | "implementationSha"
 >;
 export interface StageRequest {
   job: StageJob;
@@ -138,7 +143,15 @@ export class Stage implements StageRunner {
     } catch (error) {
       if (error instanceof HostError) throw error;
       const broken = error instanceof WorktreeBroken;
-      if (broken) await this.removeWorktree(error.path);
+      if (broken) {
+        await this.removeWorktree(error.path);
+        // Whatever a reviewer committed before breaking git stays off the branch.
+        if (request.role === "review" && request.job.implementationSha)
+          await this.git(
+            ["branch", "-f", request.job.branch, request.job.implementationSha],
+            this.root,
+          );
+      }
       throw new StageFailure(
         (error as Error).message,
         (error as StageFailure).log ?? seen.log,
@@ -262,6 +275,8 @@ export class Stage implements StageRunner {
       let after = await this.git(["rev-parse", "HEAD"], cwd);
       if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch) {
         await this.git(["checkout", "-f", job.branch], cwd);
+        // A reviewer's commits must not ride along on the branch.
+        if (role === "review") await this.git(["reset", "--hard", before], cwd);
         throw new StageFailure(
           "Agent changed the assigned branch",
           log,
@@ -293,6 +308,18 @@ export class Stage implements StageRunner {
         );
       // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
       if (role === "implementation" && job.mergeFix) {
+        // The round starts over from where it began, told which check failed.
+        const failedCheck = async (check: string) => {
+          await this.git(["reset", "--hard", before], cwd);
+          await this.git(["clean", "-fd"], cwd);
+          return new StageFailure(
+            check,
+            log,
+            undefined,
+            true,
+            `Your last merge fix round failed a host check: ${check}. The host reset the branch to where the round began; try again.`,
+          );
+        };
         const contains = (commit: string) =>
           this.git(["merge-base", "--is-ancestor", commit, after], cwd).then(
             () => true,
@@ -302,15 +329,15 @@ export class Stage implements StageRunner {
             },
           );
         if (!(await contains(job.reviewedSha!)))
-          throw new Error(
+          throw await failedCheck(
             `Merge fix round dropped approved work: ${job.reviewedSha} is not in the new head`,
           );
         if (job.mergeFix.base && !(await contains(job.mergeFix.base)))
-          throw new Error(
+          throw await failedCheck(
             `Merge fix round did not commit the merge of ${job.mergeFix.base}`,
           );
         if (job.mergeFix.from && !(await contains(job.mergeFix.from)))
-          throw new Error(
+          throw await failedCheck(
             `Merge fix round dropped the pushed head ${job.mergeFix.from}`,
           );
         // --remerge-diff skips octopus merges.
@@ -320,7 +347,7 @@ export class Stage implements StageRunner {
             cwd,
           )
         )
-          throw new Error(
+          throw await failedCheck(
             "Merge fix round made a merge with more than two parents; merge only the pinned base",
           );
       }

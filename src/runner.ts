@@ -419,6 +419,23 @@ export class Runner {
               );
               continue;
             }
+            // Only the implementation head that was reviewed may land.
+            if (
+              report.verdict === "approved" &&
+              job.implementationSha &&
+              result.sha !== job.implementationSha
+            ) {
+              retry(
+                new StageFailure(
+                  `Reviewed head ${result.sha} is not the implementation head ${job.implementationSha}`,
+                  result.log,
+                  undefined,
+                  true,
+                  "Do not commit; report findings only.",
+                ),
+              );
+              continue;
+            }
             note = "";
             if (report.verdict === "approved") {
               this.persist(job, {
