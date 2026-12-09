@@ -187,7 +187,7 @@ export class Runner {
       git: (args, cwd) => runner.git(args, cwd),
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
-      verify: (job, sha) => runner.stages.verify(job, sha),
+      verify: (job, sha, signal) => runner.stages.verify(job, sha, signal),
       offlineAfter: (error) => runner.offlineAfter(error),
       online: () => runner.waitOnline(),
     });
