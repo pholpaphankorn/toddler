@@ -653,9 +653,12 @@ export class Stage implements StageRunner {
       await this.sweep(sandbox, job.number);
       const closed = await sandbox.close();
       // Best effort, clean or dirty: a worktree sandcastle preserved is removed too, then the branch.
-      const path = closed?.preservedWorktreePath ?? sandbox.worktreePath;
+      // When nothing was left uncommitted, close() already removed the worktree.
+      const path = closed?.preservedWorktreePath;
       for (const step of [
-        () => this.git(["worktree", "remove", "--force", path], this.root),
+        ...(path
+          ? [() => this.git(["worktree", "remove", "--force", path], this.root)]
+          : []),
         () => this.git(["branch", "-D", branch], this.root),
       ])
         await step().catch((error) =>

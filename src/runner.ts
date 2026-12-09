@@ -796,12 +796,10 @@ export class Runner {
       return undefined;
     }
   }
-  // Landed jobs are cleaned once per run: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
-  private cleaned = new Set<number>();
+  // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
   async cleanLanded(): Promise<void> {
     for (const job of Object.values(this.state.jobs)) {
-      if (job.status !== "landed" || this.cleaned.has(job.number)) continue;
-      this.cleaned.add(job.number);
+      if (job.status !== "landed" || job.cleaned) continue;
       const git = (args: string[]) =>
         this.gitCommand("git", args, { cwd: this.root });
       const verifyPrefix = `toddler/verify-${job.number}-`;
@@ -840,13 +838,13 @@ export class Runner {
               throw error;
           }),
         );
-      if (job.verification !== undefined || job.mergeFix?.output !== undefined)
-        this.persist(job, {
-          verification: undefined,
-          ...(job.mergeFix && {
-            mergeFix: { ...job.mergeFix, output: undefined },
-          }),
-        });
+      this.persist(job, {
+        cleaned: true,
+        verification: undefined,
+        ...(job.mergeFix && {
+          mergeFix: { ...job.mergeFix, output: undefined },
+        }),
+      });
     }
   }
   // What a merge fix round hands the implementer; check tails and verify output are untrusted data.

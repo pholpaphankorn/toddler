@@ -38,6 +38,8 @@ export interface Job {
   implementer?: Provider;
   implementationSha?: string;
   verification?: string;
+  // Set once a landed job's worktrees, branches and refs have been deleted.
+  cleaned?: boolean;
   feedback?: string[];
   // What the last implementation stage got wrong (uncommitted paths, output tail).
   implementerNote?: string;
