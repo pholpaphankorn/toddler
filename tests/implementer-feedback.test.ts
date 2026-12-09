@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fixture, issue, realStage, report } from "./runner-fixture.ts";
+import type { Config } from "../src/config.ts";
+
+// The agent's own mistakes go back to the implementer with a note, then the issue lands.
+const mistakes: [string, Partial<Config>, string, RegExp][] = [
+  ["uncommitted files", {}, "status", /a\.ts\nb\.ts/],
+  ["no commits", {}, "head", /No implementation commits/],
+  [
+    "a failing formatter",
+    { format: "fmt" },
+    "fmt",
+    /Formatter failed: fmt[\s\S]*fmt broke/,
+  ],
+  [
+    "a failing verify",
+    { verify: "make check" },
+    "make check",
+    /verification failed: make check[\s\S]*assertion boom/,
+  ],
+];
+for (const [kind, overrides, breaks, expected] of mistakes)
+  test(`${kind} goes back to the implementer with a note and then lands`, async () => {
+    const { runner, state } = fixture(overrides);
+    runner.tracker.issues = async () => [issue(1)];
+    const git = runner.gitCommand;
+    let broken = true;
+    const commands: string[][] = [];
+    runner.gitCommand = async (file, args = [], options) => {
+      commands.push(args);
+      if (breaks === "status" && broken && args[0] === "status")
+        return " M a.ts\n?? b.ts".trim(); // the real command trims stdout
+      if (breaks === "head" && broken && args.join() === "rev-parse,HEAD")
+        return "base";
+      return git(file, args, options);
+    };
+    const prompts: string[] = [];
+    const agent = (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    });
+    realStage(runner, {
+      codex: agent,
+      claudeCode: agent,
+      createSandbox: async ({ branch }: { branch: string }) => ({
+        worktreePath: `/fixture/${branch}`,
+        close: async () => ({}),
+        exec: async (command: string) =>
+          broken && command === breaks
+            ? {
+                exitCode: 1,
+                stdout: "",
+                stderr: command === "fmt" ? "fmt broke" : "assertion boom",
+              }
+            : { exitCode: 0, stdout: "", stderr: "" },
+        run: async ({ name, prompt }: { name: string; prompt: string }) => {
+          if (!name.endsWith("review")) {
+            prompts.push(prompt);
+            // The next implementation stage fixes it.
+            if (prompts.length > 1) broken = false;
+          }
+          return { stdout: name.endsWith("review") ? report() : "done" };
+        },
+      }),
+    });
+    await runner.run("main");
+    assert.equal(prompts.length, 2);
+    assert.doesNotMatch(prompts[0], expected);
+    assert.match(prompts[1], expected);
+    assert.equal(state.jobs[1].status, "approved");
+    assert.equal(state.jobs[1].attention, undefined);
+    // A landed stage resets the budget; the failure was counted before that.
+    assert.equal(state.jobs[1].failedStages, 0);
+    // The host never staged what the agent left behind.
+    assert.ok(!commands.some((args) => args[0] === "add"));
+  });
+
+test("each agent mistake counts toward failedStages and the cap needs attention", async () => {
+  const { runner, state } = fixture();
+  runner.tracker.issues = async () => [issue(1)];
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) =>
+    args[0] === "status" ? " M a.ts" : git(file, args, options);
+  let runs = 0;
+  const agent = (model: string) => ({
+    model,
+    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+  });
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async ({ branch }: { branch: string }) => ({
+      worktreePath: `/fixture/${branch}`,
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async () => {
+        runs++;
+        return { stdout: "done" };
+      },
+    }),
+  });
+  await runner.run("main");
+  assert.equal(runs, runner.config.maxFailedStages);
+  assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
+  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
+});

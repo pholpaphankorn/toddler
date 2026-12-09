@@ -354,12 +354,13 @@ export class Runner {
                     ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
                     : "") +
                   this.mergeFixNote(job) +
-                  noted() +
+                  (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
               );
               note = "";
               this.persist(job, {
+                implementerNote: undefined,
                 status: "review",
                 implementer: provider,
                 implementationSha: result.sha,
@@ -367,6 +368,8 @@ export class Runner {
                 failedStages: 0,
               });
             } catch (error) {
+              const note = (error as StageFailure).note;
+              if (note) this.persist(job, { implementerNote: note });
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
               retry(error);
