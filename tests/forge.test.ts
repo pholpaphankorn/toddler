@@ -681,6 +681,20 @@ const deliverRows: {
     ],
   },
   {
+    name: "a network error enabling auto-merge is not refused; it is thrown to retry",
+    autoMerge: true,
+    requests: [{ url: "pr", state: "OPEN" }],
+    auto: new Error("connect ECONNREFUSED 127.0.0.1:443"),
+    expected: "PushFailed",
+    calls: [
+      "git push origin abc:refs/heads/branch",
+      "gh pr list --repo owner/repo --head branch --state all --json url,state",
+      "gh api repos/owner/repo",
+      "gh repo view owner/repo --json viewerDefaultMergeMethod",
+      "gh pr merge pr --auto --merge --match-head-commit abc",
+    ],
+  },
+  {
     name: "a clean PR GitHub refuses auto-merge on is merged at once, still waiting",
     autoMerge: true,
     requests: [{ url: "pr", state: "OPEN" }],

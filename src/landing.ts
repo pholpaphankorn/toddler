@@ -145,6 +145,7 @@ export class Landing {
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
+              sha = (await this.pushed(job)) ?? sha;
               break;
             }
             if (!(error instanceof MergeFixNeeded)) throw error;

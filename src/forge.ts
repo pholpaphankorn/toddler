@@ -110,6 +110,7 @@ async function deliverRequest(
     try {
       await forge.enableAutoMerge(url, input.sha);
     } catch (error) {
+      if (!isRejection((error as Error).message)) throw new PushFailed(error);
       return {
         state: "refused",
         reason: `Could not enable auto-merge on ${url}: ${(error as Error).message}`,
