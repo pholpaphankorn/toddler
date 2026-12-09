@@ -1,7 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PushFailed, type Delivered, type Polled } from "./forge.ts";
+import {
+  classifyForgeError,
+  PushFailed,
+  type Delivered,
+  type Polled,
+} from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
@@ -172,12 +177,19 @@ export class Landing {
             )
               break; // Offline: nothing counts; the loop top waits for the network.
             if (error instanceof PushFailed) {
-              if (++failures > 5) throw error.cause;
+              // A rate limit sleeps and is never counted; forgeFailed ends a run that fails for an hour.
+              const limited = classifyForgeError(error.cause) === "rate-limit";
+              if (!limited && ++failures > 5) throw error.cause;
               enableFailed = error.enable;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
               sha = (await this.pushed(job)) ?? sha;
+              const backoff = await this.deps.failed?.(
+                `deliver #${job.number}`,
+                error.cause,
+              );
+              if (backoff) await clock.wait(backoff, signal);
               break;
             }
             if (!(error instanceof MergeFixNeeded)) throw error;
@@ -186,6 +198,7 @@ export class Landing {
           if (!result) return;
           failures = 0;
           enableFailed = false;
+          this.deps.recovered?.(`deliver #${job.number}`);
           sha = result.sha;
           const { delivered } = result;
           if (delivered.state === "refused")

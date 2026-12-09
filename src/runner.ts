@@ -445,6 +445,22 @@ export class Runner {
       `Assigned branch: ${job.branch}\nBase SHA: ${job.baseSha}\nPR base branch: ${job.baseBranch}\n`
     );
   }
+  // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
+  private async base(number: number, branch: string) {
+    for (;;) {
+      try {
+        const base = await this.forge.base(branch);
+        this.failing.delete(`base #${number}`);
+        return base;
+      } catch (error) {
+        if (error instanceof HostError || (await this.offlineAfter(error)))
+          throw error;
+        const delay = await this.forgeFailed(`base #${number}`, error);
+        if (delay) await this.clock.wait(delay, this.stopping.signal);
+        if (this.stopping.signal.aborted) throw error;
+      }
+    }
+  }
   async work(
     issue: Issue,
     baseBranch: string,
@@ -460,7 +476,7 @@ export class Runner {
         baseBranch,
         baseSha: await this.git([
           "rev-parse",
-          baseRef ?? (await this.forge.base(baseBranch)).ref,
+          baseRef ?? (await this.base(issue.number, baseBranch)).ref,
         ]),
         status: "implementation",
         reviewRounds: 0,
@@ -672,7 +688,8 @@ export class Runner {
       // An expired forge login blocks everything: it ends the run at once.
       if (
         !(error instanceof AttentionError) &&
-        !(error instanceof StageFailure)
+        !(error instanceof StageFailure) &&
+        !(error instanceof HostError)
       ) {
         if (classifyForgeError(error) === "auth")
           await this.forgeFailed(`#${issue.number}`, error);

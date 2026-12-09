@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "./runner-fixture.ts";
+import { PushFailed } from "../src/forge.ts";
 import { summarize } from "../src/outcome.ts";
 
 // Silences the run log for the test.
@@ -126,4 +127,24 @@ test("an auth failure ends the run at once with the reason", async () => {
   assert.equal(calls, 1);
   assert.ok(runner.clock.now() - started < 1000);
   assert.equal(state.jobs[1], undefined);
+});
+
+test("a rate limit on opening the request sleeps and delivers, not stage-failed", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  const restore = quiet();
+  runner.tracker.issues = async () => [issue(1)];
+  runner.ghCommand = async () => {
+    throw new Error("gh: down");
+  };
+  const deliver = runner.forge.deliver.bind(runner.forge);
+  let calls = 0;
+  // deliverRequest wraps a failed findRequest/openRequest in PushFailed.
+  runner.forge.deliver = async (input) => {
+    if (calls++ === 0)
+      throw new PushFailed(new Error("gh: API rate limit exceeded (HTTP 403)"));
+    return deliver(input);
+  };
+  const outcome = await runner.run("main").finally(restore);
+  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(Math.round(outcome.rateLimitedMs / 60_000), 15);
 });
