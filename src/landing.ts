@@ -223,13 +223,20 @@ export class Landing {
       const started = clock.now();
       await clock.wait(config.landingPollSeconds * 1000, signal);
       if (signal.aborted) return;
-      waitedMs += clock.now() - started;
-      if (waitedMs >= config.landingTimeoutMinutes * 60_000)
+      // Cap per wait so host sleep time is not counted.
+      waitedMs += Math.min(
+        clock.now() - started,
+        config.landingPollSeconds * 1000,
+      );
+      polled = await poll();
+      if (
+        polled.state === "waiting" &&
+        waitedMs >= config.landingTimeoutMinutes * 60_000
+      )
         throw new AttentionError(
           "landing-stuck",
           `${job.pr ?? job.branch} has been waiting to land for ${config.landingTimeoutMinutes} min`,
         );
-      polled = await poll();
     }
   }
   // The host commits last handed to the forge on top of reviewedSha (host merges, close commit), if any.
