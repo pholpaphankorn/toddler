@@ -87,11 +87,14 @@ _Avoid_: host login
 **Planning kit**: the spec and issue templates and the short note in the repo's agent files, committed to the repo so that planning sessions run outside toddler write specs and issues toddler will pick up.
 _Avoid_: scaffold, starter files
 
-**Run**: one `toddler run` that phol starts and leaves alone. It works ready issues and lands approved ones, and ends only when nothing is ready, no agent is working and nothing is waiting to land. Every provider being stopped never ends it; it sleeps instead.
+**Run**: one `toddler run` that phol starts and leaves alone. It works ready issues and lands approved ones, and ends only when nothing is ready, no agent is working and nothing is waiting to land. Every provider being stopped never ends it; it sleeps instead. Losing the network never ends it either; it goes offline.
 _Avoid_: session, batch
 
 **Sleeping**: a run that can start nothing because every provider is stopped, waiting for a quota reset before it tries again. It sleeps for as long as that takes, until phol interrupts it.
 _Avoid_: paused, idle, waiting
+
+**Offline**: a run that can't reach its forge. It starts no agents and lands nothing, and toddler alone checks every few minutes until the network is back, however long that takes. Nothing is parked or counted against an issue while offline. Not sleeping, which waits on quota.
+_Avoid_: down, disconnected, idle
 
 **Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, the same issue failing 6 stages in a row (by default) after toddler sent each failure back to the agent). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota.
 _Avoid_: paused, stuck, failed
