@@ -22,6 +22,8 @@ export interface RunOutcome {
   landed: number[];
   // Jobs waiting on phol: the request URL, or the branch when the forge opens none.
   waiting: { number: number; ref: string }[];
+  // Jobs landing is holding back because phol has uncommitted edits to the same paths in the checked-out base.
+  uncommitted?: { number: number; paths: string[] }[];
   attention: { number: number; reason: string; detail: string; log?: string }[];
 }
 
@@ -70,6 +72,11 @@ export function summarize(outcome: RunOutcome): {
         : []),
       `Landed this run: ${list(outcome.landed.map((n) => `#${n}`))}`,
       `Waiting on you: ${list(outcome.waiting.map((job) => `#${job.number} ${job.ref}`))}`,
+      ...(outcome.uncommitted?.length
+        ? [
+            `Waiting on uncommitted base edits: ${list(outcome.uncommitted.map((job) => `#${job.number}${job.paths.length ? ` (${job.paths.join(", ")})` : ""}`))}`,
+          ]
+        : []),
       `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${job.detail}${job.log ? ` (${job.log})` : ""}`))}`,
     ],
     exitCode:

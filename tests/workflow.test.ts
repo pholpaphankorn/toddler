@@ -1430,14 +1430,18 @@ test("regression: a failed local fast-forward never ends in landed and keeps dep
       item.number === 2 && !landed!(1);
     // Any git error while moving the base: here another git process holds the index.
     writeFileSync(join(repo.root, ".git", "index.lock"), "");
+    runner.clock.wait = async (_ms, signal) => {
+      if (runner.landing.uncommitted.has(1)) runner.interrupted = true;
+      else await parked(signal);
+    };
     const outcome = await quiet(() => runner.run("main"));
     assert.equal(state.jobs[1].status, "approved");
-    assert.equal(state.jobs[1].attention?.reason, "refused");
-    assert.match(state.jobs[1].attention!.detail, /index\.lock/);
+    assert.equal(state.jobs[1].attention, undefined);
+    assert.deepEqual(outcome.uncommitted, [{ number: 1, paths: [] }]);
     assert.equal(state.jobs[2], undefined);
     assert.equal(repo.git("rev-parse", "main"), before);
     assert.deepEqual(outcome.landed, []);
-    assert.ok(outcome.attention.length);
+    assert.deepEqual(outcome.attention, []);
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
   }

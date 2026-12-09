@@ -22,6 +22,8 @@ export interface Spec {
 }
 export interface Tracker {
   issues(): Promise<Issue[]>;
+  // Read issues and specs from this git ref (the base ref new worktrees start from), never the working tree.
+  readFrom?(ref: string): void;
   blocked(issue: Issue, done?: (number: number) => boolean): Promise<boolean>;
   comments(issue: Issue): Promise<string[]>;
   spec(id: number): Promise<Spec>;
@@ -42,9 +44,46 @@ export class FilesTracker implements Tracker {
   private open = new Map<number, ReturnType<typeof localIssue>>();
   private root: string;
   private git: Command;
+  private ref?: string;
   constructor(root: string, git: Command = command) {
     this.root = root;
     this.git = git;
+  }
+  readFrom(ref: string) {
+    this.ref = ref;
+  }
+  // Issue and spec files as [path under .sandcastle/specs/, its text]: from the ref when set, else the working tree.
+  private async files(): Promise<[string, () => Promise<string>][]> {
+    const prefix = ".sandcastle/specs/";
+    const ref = this.ref;
+    if (ref) {
+      const tree = await this.git(
+        "git",
+        ["ls-tree", "-r", "-z", ref, "--", prefix],
+        { cwd: this.root },
+      );
+      return tree.split("\0").flatMap((entry) => {
+        const path = /^100(?:644|755) blob \w+\t(.*)$/s.exec(entry)?.[1];
+        return path?.startsWith(prefix)
+          ? [
+              [
+                path.slice(prefix.length),
+                () =>
+                  this.git("git", ["show", `${ref}:${path}`], {
+                    cwd: this.root,
+                  }),
+              ] as [string, () => Promise<string>],
+            ]
+          : [];
+      });
+    }
+    const files = existsSync(join(this.root, prefix))
+      ? await readdir(join(this.root, prefix), { recursive: true })
+      : [];
+    return files.map((file) => [
+      file,
+      () => readFile(join(this.root, prefix, file), "utf8"),
+    ]);
   }
   async issues(): Promise<Issue[]> {
     try {
@@ -54,15 +93,11 @@ export class FilesTracker implements Tracker {
     }
   }
   private async read(): Promise<Issue[]> {
-    const prefix = ".sandcastle/specs/";
-    let files = existsSync(join(this.root, prefix))
-      ? await readdir(join(this.root, prefix), { recursive: true })
-      : [];
-    files = files.filter((file) => /^[^/]+\/issues\/[^/]+\.md$/.test(file));
+    const files = (await this.files()).filter(([file]) =>
+      /^[^/]+\/issues\/[^/]+\.md$/.test(file),
+    );
     const parsed = await Promise.all(
-      files.map(async (file) =>
-        localIssue(file, await readFile(join(this.root, prefix, file), "utf8")),
-      ),
+      files.map(async ([file, text]) => localIssue(file, await text())),
     );
     const seen = new Set<number>();
     for (const issue of parsed) {
@@ -101,24 +136,30 @@ export class FilesTracker implements Tracker {
     return [];
   }
   async spec(id: number): Promise<Spec> {
-    const prefix = join(this.root, ".sandcastle/specs");
-    const folders = (await readdir(prefix)).filter((name) =>
-      name.startsWith(`${id}-`),
-    );
+    const all = await this.files();
+    const folders = [
+      ...new Set(
+        all
+          .map(([file]) => file.split("/")[0])
+          .filter((name) => name.startsWith(`${id}-`)),
+      ),
+    ];
     if (folders.length !== 1)
       throw new Error(`Expected one folder for spec ${id}`);
     const folder = folders[0];
-    const body = await readFile(join(prefix, folder, "spec.md"), "utf8");
-    const dir = join(prefix, folder, "issues");
-    const files = existsSync(dir) ? await readdir(dir) : [];
+    const spec = all.find(([file]) => file === `${folder}/spec.md`);
+    if (!spec) throw new Error(`Spec ${id} has no spec.md`);
+    const body = await spec[1]();
     const issues = await Promise.all(
-      files
-        .filter((file) => file.endsWith(".md"))
-        .map(async (file) => {
-          const issue = localIssue(
-            `${folder}/issues/${file}`,
-            await readFile(join(dir, file), "utf8"),
-          );
+      all
+        .filter(
+          ([file]) =>
+            file.startsWith(`${folder}/issues/`) &&
+            file.endsWith(".md") &&
+            !file.slice(folder.length + 8).includes("/"),
+        )
+        .map(async ([file, text]) => {
+          const issue = localIssue(file, await text());
           return {
             number: issue.number,
             title: issue.title,

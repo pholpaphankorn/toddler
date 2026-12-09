@@ -91,3 +91,11 @@ test("only attention jobs make the exit code 1", () => {
     0,
   );
 });
+
+test("the summary lists jobs waiting on uncommitted base edits", () => {
+  const { lines, exitCode } = summarize(
+    outcome({ uncommitted: [{ number: 7, paths: ["work"] }] }),
+  );
+  assert.ok(lines.includes("Waiting on uncommitted base edits: #7 (work)"));
+  assert.equal(exitCode, 0);
+});

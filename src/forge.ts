@@ -44,7 +44,9 @@ export interface Delivery {
 export type Delivered =
   | { state: "landed" | "moved" }
   | { state: "waiting"; url: string }
-  | { state: "refused"; reason: string };
+  | { state: "refused"; reason: string }
+  // Only NoneForge: the checked-out base has uncommitted edits the landing would touch; wait for phol to commit them.
+  | { state: "uncommitted"; paths: string[] };
 // `head`: the open request's head commit where the forge reports it; landing decides whether it is toddler's.
 export type Polled = (
   | {
@@ -1049,7 +1051,16 @@ export class NoneForge implements Forge {
     branch ??= await this.git(["branch", "--show-current"]);
     if (!branch)
       throw new Error("Check out a branch for local issues to start from");
-    return { branch, ref: branch };
+    return { branch, ref: `refs/heads/${branch}` };
+  }
+  // Dirty, staged and untracked paths of the checkout (ignored files left out).
+  private async edited(): Promise<Set<string>> {
+    const lists = await Promise.all([
+      this.git(["diff", "--name-only", "-z", "--no-renames"]),
+      this.git(["diff", "--cached", "--name-only", "-z", "--no-renames"]),
+      this.git(["ls-files", "-z", "--others", "--exclude-standard"]),
+    ]);
+    return new Set(lists.flatMap((list) => list.split("\0")).filter(Boolean));
   }
   async deliver(input: Delivery): Promise<Delivered> {
     const ref = `refs/heads/${input.base}`;
@@ -1058,12 +1069,29 @@ export class NoneForge implements Forge {
       current = await this.git(["rev-parse", ref]);
       if (!(await this.ancestor(current, input.sha))) return { state: "moved" };
       if ((await this.git(["branch", "--show-current"])) === input.base) {
-        if (await this.git(["status", "--porcelain"]))
-          return {
-            state: "refused",
-            reason: `${input.base} is checked out with uncommitted changes`,
-          };
-        await this.git(["merge", "--ff-only", input.sha]);
+        // phol's uncommitted edits are never touched: only a landing that overlaps them waits.
+        const edited = await this.edited();
+        const overlap = (
+          await this.git([
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            current,
+            input.sha,
+          ])
+        )
+          .split("\0")
+          .filter((path) => edited.has(path));
+        if (overlap.length) return { state: "uncommitted", paths: overlap };
+        try {
+          await this.git(["merge", "--ff-only", input.sha]);
+        } catch {
+          // Refused (say, an untracked file in the way): the base is unchanged, so wait like an overlap.
+          if ((await this.git(["rev-parse", ref])) === current)
+            return { state: "uncommitted", paths: [] };
+          throw new Error("base moved");
+        }
       } else await this.git(["update-ref", ref, input.sha, current]);
       return { state: "landed" };
     } catch (error) {

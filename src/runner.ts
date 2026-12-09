@@ -519,7 +519,9 @@ export class Runner {
   // The default branch a run starts from, found under the same retry policy as the run itself.
   async defaultBranch(): Promise<string> {
     this.retrying = this.config.forge !== "none";
-    return (await this.base("base")).branch;
+    const base = await this.base("base");
+    this.tracker.readFrom?.(base.ref);
+    return base.branch;
   }
   async work(
     issue: Issue,
@@ -837,6 +839,7 @@ export class Runner {
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
+    this.tracker.readFrom?.(base.ref);
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -1008,6 +1011,10 @@ export class Runner {
             (job.pr || !this.forge.request),
         )
         .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+      uncommitted: [...this.landing.uncommitted].map(([number, paths]) => ({
+        number,
+        paths,
+      })),
       attention: jobs
         .filter((job) => job.attention)
         .map((job) => ({
