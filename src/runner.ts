@@ -608,6 +608,10 @@ export class Runner {
                 implementer: provider,
                 implementationSha: result.sha,
                 verification: result.verification,
+                // The round has used the verify output.
+                ...(job.mergeFix && {
+                  mergeFix: { ...job.mergeFix, output: undefined },
+                }),
                 failedStages: 0,
               });
             } catch (error) {
@@ -781,6 +785,87 @@ export class Runner {
       console.error(
         `[issue #${issue.number}] paused: ${job.attention!.detail}`,
       );
+      // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
+      const worktree = await this.worktreeOf(job.branch);
+      if (worktree)
+        await this.bestEffort(`clean ignored files of #${issue.number}`, () =>
+          this.gitCommand("git", ["clean", "-fdX"], { cwd: worktree }),
+        );
+    }
+  }
+  // A cleanup step never stops an issue or the run: a failure is logged.
+  private async bestEffort(what: string, step: () => Promise<unknown>) {
+    try {
+      await step();
+    } catch (error) {
+      console.error(`[cleanup] could not ${what}: ${(error as Error).message}`);
+    }
+  }
+  private async worktreeOf(branch: string): Promise<string | undefined> {
+    try {
+      const listing = await this.gitCommand(
+        "git",
+        ["worktree", "list", "--porcelain"],
+        { cwd: this.root },
+      );
+      return listing
+        .split("\n\n")
+        .map((block) => block.split("\n"))
+        .find((lines) => lines.includes(`branch refs/heads/${branch}`))?.[0]
+        ?.slice("worktree ".length);
+    } catch {
+      return undefined;
+    }
+  }
+  // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
+  async cleanLanded(): Promise<void> {
+    for (const job of Object.values(this.state.jobs)) {
+      if (job.status !== "landed" || job.cleaned) continue;
+      const git = (args: string[]) =>
+        this.gitCommand("git", args, { cwd: this.root });
+      const verifyPrefix = `toddler/verify-${job.number}-`;
+      const heads = await git([
+        "for-each-ref",
+        "--format=%(refname:short)",
+        "refs/heads/toddler/",
+      ]).catch(() => "");
+      const branches = [
+        job.branch,
+        ...heads.split("\n").filter((name) => name.startsWith(verifyPrefix)),
+      ];
+      for (const branch of branches) {
+        const worktree = await this.worktreeOf(branch);
+        if (worktree)
+          await this.bestEffort(`remove worktree ${worktree}`, () =>
+            git(["worktree", "remove", "--force", worktree]),
+          );
+        await this.bestEffort(`delete branch ${branch}`, () =>
+          git(["branch", "-D", branch]),
+        );
+      }
+      const { remote } = this.config;
+      await this.bestEffort(`delete tracking ref ${remote}/${job.branch}`, () =>
+        git(["update-ref", "-d", `refs/remotes/${remote}/${job.branch}`]),
+      );
+      if (this.config.forge !== "none")
+        await this.bestEffort(`delete remote branch ${job.branch}`, () =>
+          git(["push", remote, "--delete", job.branch]).catch((error) => {
+            // Already gone is success.
+            if (
+              !/remote ref does not exist|unable to delete .*does not exist/i.test(
+                String((error as Error).message),
+              )
+            )
+              throw error;
+          }),
+        );
+      this.persist(job, {
+        cleaned: true,
+        verification: undefined,
+        ...(job.mergeFix && {
+          mergeFix: { ...job.mergeFix, output: undefined },
+        }),
+      });
     }
   }
   // What a merge fix round hands the implementer; check tails and verify output are untrusted data.
@@ -888,6 +973,7 @@ export class Runner {
         this.passStart = this.clock.now();
         // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
         await this.landing.recheck(this.stopping.signal);
+        await this.cleanLanded();
         const fillWaits = [...this.failing]
           .filter(([key]) => key.startsWith("fill "))
           .some(([, entry]) => this.passStart < entry.until);
