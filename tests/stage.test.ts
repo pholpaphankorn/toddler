@@ -482,3 +482,74 @@ test("a merge fix round must commit the pinned base and keep the approved work",
     rmSync(top, { recursive: true, force: true });
   }
 });
+
+for (const misbehaviour of ["commit", "switch branches", "break git"]) {
+  test(`real git: a reviewer that commits and then tries to ${misbehaviour} leaves its commit off the branch`, async () => {
+    const top = mkdtempSync(join(tmpdir(), "toddler-stage-"));
+    const sh = (cwd: string, ...args: string[]) => {
+      const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const repo = join(top, "repo");
+    mkdirSync(repo);
+    sh(repo, "init", "-q", "-b", "main");
+    sh(repo, "config", "user.email", "t@example.com");
+    sh(repo, "config", "user.name", "t");
+    const commit = (file: string) => {
+      writeFileSync(join(repo, file), file);
+      sh(repo, "add", ".");
+      sh(repo, "commit", "-qm", file);
+      return sh(repo, "rev-parse", "HEAD");
+    };
+    const baseSha = commit("base");
+    sh(repo, "checkout", "-qb", "toddler/local-1");
+    const reviewed = commit("work");
+    sh(repo, "checkout", "-q", "main");
+    const worktree = join(top, "wt");
+    sh(repo, "worktree", "add", "-q", worktree, "toddler/local-1");
+    try {
+      const stage = stageOf({
+        git: command,
+        root: repo,
+        config: { ...config, verify: "" },
+        sweep: async () => [],
+        sandcastle: fake({
+          claudeCode: () => ({
+            buildPrintCommand: () => ({ command: "cli" }),
+          }),
+          createSandbox: async () => ({
+            worktreePath: worktree,
+            close: async () => ({}),
+            exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+            run: async () => {
+              writeFileSync(join(worktree, "sneaky"), "sneaky");
+              sh(worktree, "add", ".");
+              sh(worktree, "commit", "-qm", "sneaky");
+              if (misbehaviour === "switch branches")
+                sh(worktree, "checkout", "-qb", "elsewhere");
+              if (misbehaviour === "break git")
+                rmSync(join(worktree, ".git"), { force: true });
+              return { stdout: report() };
+            },
+          }),
+        }),
+      });
+      const job = fake<Job>({
+        number: 1,
+        branch: "toddler/local-1",
+        baseSha,
+        implementationSha: reviewed,
+      });
+      const error = await go(stage, job, "claude", "review").then(
+        () => undefined,
+        (caught) => caught,
+      );
+      assert.ok(error instanceof StageFailure);
+      assert.equal(error.plain, true);
+      assert.equal(sh(repo, "rev-parse", "toddler/local-1"), reviewed);
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  });
+}

@@ -1,4 +1,5 @@
 import type { ProviderAdapters } from "./providers/index.ts";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
@@ -17,8 +18,16 @@ export type SandcastleApi = Pick<
 >;
 export type SandboxProvider = CreateSandboxOptions["sandbox"];
 
-// Not a plain failure: the reviewer's commits stay on the branch, so a human looks.
+// A reviewer that committed: its commits are dropped and the review runs again.
 export const REVIEWER_MODIFIED = "Reviewer modified commits; approval rejected";
+// Git failed inside an issue's worktree, so the agent broke its state: the worktree is rebuilt from the branch.
+class WorktreeBroken extends Error {
+  path: string;
+  constructor(message: string, path: string) {
+    super(message);
+    this.path = path;
+  }
+}
 // A host git failure: ends the run.
 export class HostError extends Error {}
 // Anything else that goes wrong in a stage: pauses the issue, with the log.
@@ -28,7 +37,7 @@ export class StageFailure extends Error {
   limit?: LimitSignal;
   // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
   plain: boolean;
-  // What the implementer is told when the stage runs again: the agent's own mistake, not an infrastructure fault.
+  // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
   note?: string;
   constructor(
     message: string,
@@ -42,6 +51,7 @@ export class StageFailure extends Error {
     this.log = log;
     this.limit = limit;
     this.plain = plain;
+    this.note = note;
   }
 }
 
@@ -53,7 +63,12 @@ export interface StageResult {
 }
 export type StageJob = Pick<
   Job,
-  "number" | "branch" | "baseSha" | "mergeFix" | "reviewedSha"
+  | "number"
+  | "branch"
+  | "baseSha"
+  | "mergeFix"
+  | "reviewedSha"
+  | "implementationSha"
 >;
 export interface StageRequest {
   job: StageJob;
@@ -103,15 +118,24 @@ export class Stage implements StageRunner {
     this.clock = options.clock;
     this.sweep = options.sweep ?? sweepSandbox;
   }
-  // Host git: a failure ends the run, except the exit 1 of merge-base.
+  // Host git: a failure ends the run, except the exit 1 of merge-base; in an issue's worktree it means the agent broke it.
   private async git(args: string[], cwd: string): Promise<string> {
     try {
       return await this.gitCommand("git", args, { cwd });
     } catch (error) {
       if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
         throw error;
+      if (cwd !== this.root)
+        throw new WorktreeBroken((error as Error).message, cwd);
       throw new HostError((error as Error).message);
     }
+  }
+  // Gone from disk and from git's list; the next stage creates it again from the branch.
+  private async removeWorktree(path: string): Promise<void> {
+    await this.git(["worktree", "remove", "--force", path], this.root).catch(
+      () => rm(path, { recursive: true, force: true }),
+    );
+    await this.git(["worktree", "prune"], this.root);
   }
   async run(request: StageRequest): Promise<StageResult> {
     const seen: { log?: string; limit?: LimitSignal } = {};
@@ -119,11 +143,21 @@ export class Stage implements StageRunner {
       return await this.runIn(request, seen);
     } catch (error) {
       if (error instanceof HostError) throw error;
+      const broken = error instanceof WorktreeBroken;
+      if (broken) {
+        await this.removeWorktree(error.path);
+        // Whatever a reviewer committed before breaking git stays off the branch.
+        if (request.role === "review" && request.job.implementationSha)
+          await this.git(
+            ["branch", "-f", request.job.branch, request.job.implementationSha],
+            this.root,
+          );
+      }
       throw new StageFailure(
         (error as Error).message,
         (error as StageFailure).log ?? seen.log,
         (error as StageFailure).limit ?? seen.limit,
-        (error as StageFailure).plain === true,
+        broken || (error as StageFailure).plain === true,
         (error as StageFailure).note,
       );
     }
@@ -142,6 +176,7 @@ export class Stage implements StageRunner {
       sandbox: this.sandboxProvider,
     });
     stripSignalListeners();
+    let broken = false;
     try {
       signal.throwIfAborted();
       // Each stage gets a fresh worktree without ignored files such as node_modules, so install from the committed lockfile.
@@ -239,30 +274,69 @@ export class Stage implements StageRunner {
       }
       signal.throwIfAborted();
       let after = await this.git(["rev-parse", "HEAD"], cwd);
-      if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch)
-        throw new Error("Agent changed the assigned branch");
-      const left = await this.git(["status", "--porcelain"], cwd);
-      if (left) {
-        const message = `${role} left uncommitted files; worktree preserved for continuation`;
-        if (role !== "implementation") throw new Error(message);
-        // Never committed by the host: the agent commits or deletes them.
-        const paths = left
-          .split("\n")
-          .filter(Boolean)
-          // The command trims stdout, so the first line may lack its leading space.
-          .map((line) => line.replace(/^[ MADRCU?!]{1,2} /, ""));
+      if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch) {
+        await this.git(["checkout", "-f", job.branch], cwd);
+        // A reviewer's commits must not ride along on the branch.
+        if (role === "review") await this.git(["reset", "--hard", before], cwd);
         throw new StageFailure(
-          message,
+          "Agent changed the assigned branch",
           log,
           undefined,
           true,
-          `You left uncommitted files in the worktree. Commit them if they belong to the change, or delete them:\n${paths.join("\n")}`,
+          `Your last run switched branches. The host checked out \`${job.branch}\` again; stay on it.`,
         );
       }
-      if (role === "review" && before !== after)
-        throw new Error(REVIEWER_MODIFIED);
+      if (role === "review") {
+        // A reviewer only reports: its commits are dropped, and whatever it left uncommitted is thrown away.
+        const dirty =
+          before !== after || (await this.git(["status", "--porcelain"], cwd));
+        if (dirty) {
+          await this.git(["reset", "--hard", before], cwd);
+          await this.git(["clean", "-fd"], cwd);
+        }
+        if (before !== after)
+          throw new StageFailure(
+            REVIEWER_MODIFIED,
+            log,
+            undefined,
+            true,
+            `Your last review committed to the branch; the host reset it to ${before}. Do not commit; report findings only.`,
+          );
+        after = before;
+      } else {
+        const left = await this.git(["status", "--porcelain"], cwd);
+        if (left) {
+          const message = `${role} left uncommitted files; worktree preserved for continuation`;
+          if (role !== "implementation") throw new Error(message);
+          // Never committed by the host: the agent commits or deletes them.
+          const paths = left
+            .split("\n")
+            .filter(Boolean)
+            // The command trims stdout, so the first line may lack its leading space.
+            .map((line) => line.replace(/^[ MADRCU?!]{1,2} /, ""));
+          throw new StageFailure(
+            message,
+            log,
+            undefined,
+            true,
+            `You left uncommitted files in the worktree. Commit them if they belong to the change, or delete them:\n${paths.join("\n")}`,
+          );
+        }
+      }
       // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
       if (role === "implementation" && job.mergeFix) {
+        // The round starts over from where it began, told which check failed.
+        const failedCheck = async (check: string) => {
+          await this.git(["reset", "--hard", before], cwd);
+          await this.git(["clean", "-fd"], cwd);
+          return new StageFailure(
+            check,
+            log,
+            undefined,
+            true,
+            `Your last merge fix round failed a host check: ${check}. The host reset the branch to where the round began; try again.`,
+          );
+        };
         const contains = (commit: string) =>
           this.git(["merge-base", "--is-ancestor", commit, after], cwd).then(
             () => true,
@@ -272,15 +346,15 @@ export class Stage implements StageRunner {
             },
           );
         if (!(await contains(job.reviewedSha!)))
-          throw new Error(
+          throw await failedCheck(
             `Merge fix round dropped approved work: ${job.reviewedSha} is not in the new head`,
           );
         if (job.mergeFix.base && !(await contains(job.mergeFix.base)))
-          throw new Error(
+          throw await failedCheck(
             `Merge fix round did not commit the merge of ${job.mergeFix.base}`,
           );
         if (job.mergeFix.from && !(await contains(job.mergeFix.from)))
-          throw new Error(
+          throw await failedCheck(
             `Merge fix round dropped the pushed head ${job.mergeFix.from}`,
           );
         // --remerge-diff skips octopus merges.
@@ -290,7 +364,7 @@ export class Stage implements StageRunner {
             cwd,
           )
         )
-          throw new Error(
+          throw await failedCheck(
             "Merge fix round made a merge with more than two parents; merge only the pinned base",
           );
       }
@@ -350,11 +424,19 @@ export class Stage implements StageRunner {
         verification: verification.stdout.trim(),
         log,
       };
+    } catch (error) {
+      broken = error instanceof WorktreeBroken;
+      throw error;
     } finally {
       // A no-op unless the agent is still running (cancel, timeout, failure).
       await stopAgent(sandbox, adapter.stopSignal);
       await this.sweep(sandbox, job.number);
-      const closed = await sandbox.close();
+      // A broken worktree is removed by the caller, so closing it may fail.
+      const closed = broken
+        ? await sandbox
+            .close()
+            .catch(() => ({}) as { preservedWorktreePath?: string })
+        : await sandbox.close();
       if (closed.preservedWorktreePath)
         console.log(
           `[issue #${job.number}] preserved ${closed.preservedWorktreePath}`,

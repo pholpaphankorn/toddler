@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
 import { GitHubForge, PushFailed } from "../src/forge.ts";
-import { StageFailure } from "../src/runner.ts";
-import { REVIEWER_MODIFIED } from "../src/stage.ts";
+import { StageFailure, type Job } from "../src/runner.ts";
 import { defaults, type Config } from "../src/config.ts";
 
 // The real GitHub deliver, with only the git push scripted: failures go through the real classification.
@@ -257,19 +256,178 @@ test("5 failures, a pass, then 5 more do not need attention", async () => {
   assert.equal(state.jobs[1].reviewRounds, 1);
 });
 
-test("a reviewer that modified commits is not re-run; the issue needs attention", async () => {
-  const { runner, state } = fixture();
+// The real Stage over a scripted worktree: `on` sees every host git call in an issue's worktree (and may throw), `answer` the agent's reply.
+const misbehaving = (
+  overrides: Partial<Config>,
+  on: (args: string[], cwd: string, n: number) => string | undefined,
+  answer: (role: string, n: number, prompt: string) => string,
+) => {
+  const harness = fixture(overrides);
+  const { runner, state } = harness;
   runner.tracker.issues = async () => [issue(1)];
-  let reviews = 0;
-  stub(runner).impl = async (_job, _provider, role) => {
-    if (role === "implementation")
-      return { sha: "head", verification: "ok", stdout: "" };
-    reviews++;
-    throw new StageFailure(REVIEWER_MODIFIED, "stage.log");
+  const base = runner.gitCommand;
+  const calls: string[] = [];
+  const counts: Record<string, number> = {};
+  const runs: Record<string, number> = {};
+  const prompts: string[] = [];
+  const failed: number[] = [];
+  runner.gitCommand = async (file, args = [], options) => {
+    const cwd = options?.cwd ?? "";
+    calls.push(`${cwd} ${args.join(" ")}`);
+    const key = `${cwd} ${args.join(" ")}`;
+    counts[key] = (counts[key] ?? 0) + 1;
+    return on(args, cwd, counts[key]) ?? base(file, args, options);
   };
+  const agent = (model: string) => ({
+    model,
+    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+  });
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async ({ branch }: { branch: string }) => ({
+      worktreePath: `/fixture/${branch}`,
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async ({ name, prompt }: { name: string; prompt: string }) => {
+        const role = name.endsWith("review") ? "review" : "implementation";
+        runs[role] = (runs[role] ?? 0) + 1;
+        prompts.push(prompt);
+        failed.push(state.jobs[1].failedStages ?? 0);
+        return { stdout: answer(role, runs[role], prompt) };
+      },
+    }),
+  });
+  return { ...harness, calls, runs, prompts, failed };
+};
+const clean = (role: string) => (role === "review" ? report() : "done");
+const landed = (state: Record<number, Job> | { jobs: Record<number, Job> }) =>
+  (state as { jobs: Record<number, Job> }).jobs[1];
+
+test("files a reviewer leaves uncommitted are discarded and its verdict is used", async () => {
+  let reviewing = false;
+  const { runner, state, calls, runs } = misbehaving(
+    {},
+    (args, cwd) => {
+      if (args[0] === "status") return reviewing && cwd ? " M stray.ts" : "";
+    },
+    (role) => {
+      reviewing = role === "review";
+      return clean(role);
+    },
+  );
   await runner.run("main");
-  assert.equal(reviews, 1);
-  assert.equal(state.jobs[1].attention?.detail, REVIEWER_MODIFIED);
+  assert.equal(runs.review, 1);
+  assert.ok(calls.includes("/fixture/toddler/issue-1 reset --hard reviewed"));
+  assert.ok(calls.includes("/fixture/toddler/issue-1 clean -fd"));
+  assert.equal(landed(state).status, "approved");
+  assert.equal(landed(state).attention, undefined);
+});
+
+test("a reviewer that moved commits is reset and the review re-runs without committing", async () => {
+  let heads = 0;
+  const { runner, state, calls, runs, prompts, failed } = misbehaving(
+    {},
+    (args, cwd) => {
+      // The first review ends one commit past where it began.
+      if (args.join(" ") === "rev-parse HEAD" && cwd) {
+        heads++;
+        return heads === 4 ? "moved" : "reviewed";
+      }
+    },
+    clean,
+  );
+  await runner.run("main");
+  assert.equal(runs.review, 2);
+  assert.ok(calls.includes("/fixture/toddler/issue-1 reset --hard reviewed"));
+  assert.match(prompts.at(-1)!, /Do not commit; report findings only/);
+  assert.equal(failed.at(-1), 1);
+  assert.equal(landed(state).status, "approved");
+  assert.equal(landed(state).reviewedSha, "reviewed");
+  assert.equal(landed(state).attention, undefined);
+});
+
+test("an unparseable review report re-runs the review with the format and the parse error", async () => {
+  const { runner, state, runs, prompts, failed } = misbehaving(
+    {},
+    () => undefined,
+    (role, n) => (role === "review" && n === 1 ? "looks fine" : clean(role)),
+  );
+  await runner.run("main");
+  assert.equal(runs.review, 2);
+  assert.match(prompts.at(-1)!, /exactly one structured verdict/);
+  assert.match(prompts.at(-1)!, /<sandcastle-review>/);
+  assert.equal(failed.at(-1), 1);
+  assert.equal(landed(state).status, "approved");
+});
+
+test("an agent that switched branches is put back and the stage re-runs with a note", async () => {
+  let switched = 0;
+  const { runner, state, calls, runs, prompts, failed } = misbehaving(
+    {},
+    (args, cwd) => {
+      if (args.join(" ") === "branch --show-current" && cwd && ++switched === 2)
+        return "other";
+    },
+    clean,
+  );
+  await runner.run("main");
+  assert.ok(
+    calls.includes("/fixture/toddler/issue-1 checkout -f toddler/issue-1"),
+  );
+  assert.equal(runs.implementation, 2);
+  assert.match(prompts.at(-2)!, /switched branches/);
+  assert.equal(failed.at(1), 1);
+  assert.equal(landed(state).status, "approved");
+});
+
+test("git broken in a worktree costs one stage failure; the worktree is recreated and the run carries on", async () => {
+  let broke = 0;
+  const { runner, state, calls, runs, failed } = misbehaving(
+    {},
+    (args, cwd) => {
+      if (args.join(" ") === "status --porcelain" && cwd && ++broke === 1)
+        throw new Error("fatal: not a git repository");
+    },
+    clean,
+  );
+  const outcome = await runner.run("main");
+  assert.ok(calls.includes("/fixture/toddler/issue-1 status --porcelain"));
+  assert.ok(
+    calls.some((call) =>
+      call.endsWith(" worktree remove --force /fixture/toddler/issue-1"),
+    ),
+  );
+  assert.equal(runs.implementation, 2);
+  assert.equal(failed.at(1), 1);
+  assert.equal(landed(state).status, "approved");
+  assert.equal(outcome.stop.kind, "no-available-issues");
+});
+
+test("a failing merge fix check starts another merge fix round with the check as the note", async () => {
+  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  runner.tracker.issues = async () => [issue(1)];
+  let behind = 2;
+  const base = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "merge-base" && args[2] === "base" && behind-- > 0)
+      throw Object.assign(new Error("not ancestor"), { code: 1 });
+    return base(file, args, options);
+  };
+  const prompts: string[] = [];
+  const impl = stub(runner).impl;
+  stub(runner).impl = async (job, provider, role, prompt) => {
+    if (role === "implementation") prompts.push(prompt);
+    return impl(job, provider, role, prompt);
+  };
+  let verifies = 0;
+  stub(runner).verify = async () =>
+    verifies++ ? { passed: true } : { passed: false, output: "check exploded" };
+  await runner.run("main");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /check exploded/);
+  assert.equal(state.jobs[1].mergeFixRounds, 1);
+  assert.equal(state.jobs[1].status, "landed");
 });
 
 test("re-entering a job within one run keeps its failedStages", async () => {
