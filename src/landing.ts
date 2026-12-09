@@ -123,9 +123,15 @@ export class Landing {
         `${job.pr ?? job.branch} head is ${head}, not ${sha}: someone else pushed; refusing to land it`,
       );
     };
+    // Retries of a failed push or auto-merge enable; a permanent error must not loop forever.
+    let failures = 0;
+    let enableFailed = false;
     // Resume re-checks the forge (or the local base) before acting.
     let polled = await poll();
     while (!signal.aborted) {
+      // Our own enable failed, so auto-merge is off by our doing: enable it again.
+      if (enableFailed && polled.state === "auto-merge-off")
+        polled = { state: "none" };
       switch (polled.state) {
         case "landed":
           this.deps.store.persist(job, { status: "landed" });
@@ -142,6 +148,8 @@ export class Landing {
             );
           } catch (error) {
             if (error instanceof PushFailed) {
+              if (++failures > 5) throw error.cause;
+              enableFailed = error.enable;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
@@ -152,6 +160,8 @@ export class Landing {
             return await this.mergeFix(job, error.fix);
           }
           if (!result) return;
+          failures = 0;
+          enableFailed = false;
           sha = result.sha;
           const { delivered } = result;
           if (delivered.state === "refused")

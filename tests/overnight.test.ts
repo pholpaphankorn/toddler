@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage } from "./runner-fixture.ts";
-import { GitHubForge } from "../src/forge.ts";
+import { GitHubForge, PushFailed } from "../src/forge.ts";
 import { defaults, type Config } from "../src/config.ts";
 
 // The real GitHub deliver, with only the git push scripted: failures go through the real classification.
@@ -92,6 +92,40 @@ test("a landing poll that fails twice then succeeds lands the request", async ()
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(failures, 2);
+});
+
+test("a network error enabling auto-merge retries the enable instead of parking", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  realStage(runner);
+  runner.tracker.issues = async () => [issue(1)];
+  const deliver = runner.forge.deliver;
+  const poll = runner.forge.poll;
+  let failed = false;
+  let retried = false;
+  runner.forge.deliver = async (input) => {
+    if (!failed) {
+      failed = true;
+      throw new PushFailed(new Error("connect ETIMEDOUT"), true);
+    }
+    retried = true;
+    return deliver(input);
+  };
+  runner.forge.poll = async (input) =>
+    failed && !retried ? { state: "auto-merge-off" } : poll(input);
+  await runner.run("main");
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.equal(state.jobs[1].status, "landed");
+});
+
+test("a permanent push error stops retrying and fails the stage", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  realStage(runner);
+  runner.tracker.issues = async () => [issue(1)];
+  runner.forge.deliver = async () => {
+    throw new PushFailed(new Error("fatal: Authentication failed"));
+  };
+  await runner.run("main");
+  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
 });
 
 for (const forge of ["github", "none"] as const)
