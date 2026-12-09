@@ -129,6 +129,75 @@ test("a hung landing verify fails as a verify with `ran past 1 h`, so a merge fi
   assert.match((result as { output: string }).output, /ran past 1 h/);
 });
 
+// Landing verifies hang in a sandbox on a `toddler/verify-` branch; stages never do.
+function landing(onHang: () => void, issues = [1]) {
+  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  runner.tracker.issues = async () => issues.map((n) => issue(n));
+  let behind = 1;
+  const base = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (
+      args[0] === "merge-base" &&
+      args[2] === "base" &&
+      options?.cwd === runner.root &&
+      behind-- > 0
+    )
+      throw Object.assign(new Error("not ancestor"), { code: 1 });
+    return base(file, args, options);
+  };
+  let hung = false;
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async ({ branch }: { branch: string }) => ({
+      worktreePath: `/fixture/${branch}`,
+      close: async () => ({}),
+      exec: async (command: string) => {
+        if (
+          command === "make check" &&
+          branch.startsWith("toddler/verify-") &&
+          !hung
+        ) {
+          hung = true;
+          setImmediate(onHang);
+          return never();
+        }
+        return ok;
+      },
+      run: async ({ name }: { name: string }) => ({
+        stdout: name.endsWith("review") ? report() : "done",
+      }),
+    }),
+  });
+  return { runner, state };
+}
+
+test("a hung landing verify becomes a merge fix round and the next landing proceeds", async (t) => {
+  const logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => logs.push(String(line)));
+  const { runner, state } = landing(() => elapse(60), [1, 2]);
+  await runner.run("main");
+  assert.equal(state.jobs[1].mergeFixRounds, 1);
+  assert.ok(logs.some((line) => line.includes("verify: merge fix round 1")));
+  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(state.jobs[2].status, "landed");
+});
+
+test("an interrupt during a landing verify ends the run without parking the issue", async () => {
+  const { runner, state } = landing(() => {
+    runner.interrupted = true;
+    runner.scheduler.stop();
+  });
+  await Promise.race([
+    runner.run("main"),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("run did not end")), 2000),
+    ),
+  ]);
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.notEqual(state.jobs[1].status, "landed");
+});
+
 test("the limits default to 60 and 180 minutes", () => {
   assert.equal(defaults.commandTimeoutMinutes, 60);
   assert.equal(defaults.stageTimeoutMinutes, 180);

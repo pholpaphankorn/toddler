@@ -147,6 +147,7 @@ export class Landing {
               this.deliver(issue, job, sha, signal),
             );
           } catch (error) {
+            if (signal.aborted) return; // an interrupt, not a failure
             if (error instanceof PushFailed) {
               if (++failures > 5) throw error.cause;
               enableFailed = error.enable;

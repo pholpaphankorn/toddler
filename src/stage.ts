@@ -570,11 +570,19 @@ export class Stage implements StageRunner {
     });
     stripSignalListeners();
     try {
-      if (
-        config.install.trim() &&
-        (await this.exec(sandbox, config.install, signal)).exitCode
-      )
-        throw new Error(`Sandbox install failed: ${config.install}`);
+      if (config.install.trim()) {
+        // A timed-out install is retried, like at the start of any stage.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            if ((await this.exec(sandbox, config.install, signal)).exitCode)
+              throw new Error(`Sandbox install failed: ${config.install}`);
+            break;
+          } catch (error) {
+            if (!(error instanceof CommandTimedOut) || attempt >= 3)
+              throw error;
+          }
+        }
+      }
       // A hung verify is a failed one: the landing queue behind it moves.
       const { exitCode, stdout, stderr } = await this.exec(
         sandbox,
