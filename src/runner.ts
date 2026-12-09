@@ -951,10 +951,10 @@ export class Runner {
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         await this.waitOnline();
-        await this.cleanLanded();
         this.passStart = this.clock.now();
         // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
         await this.landing.recheck(this.stopping.signal);
+        await this.cleanLanded();
         const fillWaits = [...this.failing]
           .filter(([key]) => key.startsWith("fill "))
           .some(([, entry]) => this.passStart < entry.until);

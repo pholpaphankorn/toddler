@@ -99,3 +99,34 @@ test("verify removes its worktree and branch, clean or dirty, and a failing dele
   assert.ok(calls.includes("worktree remove --force /kept"));
   assert.ok(calls.includes("branch -D toddler/verify-3-abcdef012345"));
 });
+
+test("a hand-merged request landed by recheck is cleaned in the same pass", async () => {
+  const { runner, events, state } = fixture({
+    autoMerge: false,
+    forge: "github",
+  });
+  const base = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args.join(" ") === "worktree list --porcelain")
+      return listing("toddler/issue-1");
+    return base(file, args, options);
+  };
+  state.jobs[1] = {
+    number: 1,
+    status: "approved",
+    pr: "https://github.com/example/repo/pull/1",
+    branch: "toddler/issue-1",
+    baseBranch: "main",
+    reviewedSha: "reviewed",
+    verification: "verify output",
+  } as never;
+  runner.forge.poll = async () => ({ state: "landed" });
+  runner.tracker.issues = async () => [];
+  await runner.run("main");
+  const git = events
+    .filter((e) => e[0] === "git")
+    .map((e) => e.slice(1).join(" "));
+  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(state.jobs[1].verification, undefined);
+  assert.ok(git.includes("worktree remove --force /wt/toddler/issue-1"));
+});
