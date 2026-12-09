@@ -162,7 +162,7 @@ export class Runner {
       git: (args, cwd) => runner.git(args, cwd),
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
-      verify: (job, sha) => runner.stages.verify(job, sha),
+      verify: (job, sha, signal) => runner.stages.verify(job, sha, signal),
     });
   }
   // Landing only throws; the attention handling is ours. Undefined when the run was interrupted.

@@ -51,6 +51,19 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
       [{ maxParallelIssues: 1.5, repository: "a/b" }, /maxParallelIssues/],
       [{ maxFailedStages: 0, repository: "a/b" }, /maxFailedStages/],
       [{ maxFailedStages: 2.5, repository: "a/b" }, /maxFailedStages/],
+      [
+        { commandTimeoutMinutes: 0, repository: "a/b" },
+        /commandTimeoutMinutes/,
+      ],
+      [
+        { commandTimeoutMinutes: 1.5, repository: "a/b" },
+        /commandTimeoutMinutes/,
+      ],
+      [{ stageTimeoutMinutes: 0, repository: "a/b" }, /stageTimeoutMinutes/],
+      [
+        { stageTimeoutMinutes: "180", repository: "a/b" },
+        /stageTimeoutMinutes/,
+      ],
       [{ landingPollSeconds: 9, repository: "a/b" }, /landingPollSeconds/],
       [{ landingPollSeconds: "60", repository: "a/b" }, /landingPollSeconds/],
       [
