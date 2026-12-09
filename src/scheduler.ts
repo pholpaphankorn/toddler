@@ -176,11 +176,14 @@ export class Scheduler {
       const held = this.limits.filter(
         (l) => l.provider === provider && l.model === model && l.until > now,
       );
-      const resets = held.length
-        ? held.map((l) => l.until)
-        : windows.flatMap((w) =>
-            w?.resetsAt && w.resetsAt * 1000 > now ? [w.resetsAt * 1000] : [],
-          );
+      const retry = model === undefined ? q.retryAt(provider) : undefined;
+      const resets = retry
+        ? [retry - SLACK_MS]
+        : held.length
+          ? held.map((l) => l.until)
+          : windows.flatMap((w) =>
+              w?.resetsAt && w.resetsAt * 1000 > now ? [w.resetsAt * 1000] : [],
+            );
       const reset = Math.min(...resets);
       earliest = Math.min(earliest, reset);
       const reason = unverified ? "usage could not be verified" : stop?.reason;

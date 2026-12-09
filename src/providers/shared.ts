@@ -30,3 +30,33 @@ export interface LimitSignal {
   type?: string;
   resetsAt?: number;
 }
+
+// A usage read answered 429: wait `retryAfterMs` (the Retry-After header, else 240 s) before reading again.
+export class RateLimitedError extends Error {
+  retryAfterMs: number;
+  headers: string;
+  constructor(retryAfterMs: number, headers: string) {
+    super(`rate limited, retry in ${Math.round(retryAfterMs / 1000)} s`);
+    this.retryAfterMs = retryAfterMs;
+    this.headers = headers;
+  }
+}
+export const RATE_LIMIT_DEFAULT_MS = 240_000;
+// Retry-After as seconds or an HTTP date; anything else gives the default.
+export function rateLimited(response: Response, now = Date.now()) {
+  const raw = response.headers.get("retry-after")?.trim();
+  const seconds = raw ? Number(raw) : NaN;
+  const date = raw ? Date.parse(raw) : NaN;
+  const ms = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Number.isFinite(date)
+      ? date - now
+      : RATE_LIMIT_DEFAULT_MS;
+  return new RateLimitedError(
+    Math.max(0, ms),
+    [...response.headers]
+      .filter(([name]) => /rate|retry|limit/i.test(name))
+      .map(([name, value]) => `${name}: ${value}`)
+      .join(", "),
+  );
+}

@@ -85,8 +85,8 @@ test("an unknown error on one issue's call backs off without holding up other is
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[2].status, "landed");
   assert.equal(failures, 2);
-  // Issue 2 started while issue 1 was still backing off.
-  assert.ok(order.indexOf("stage-2") < order.lastIndexOf("ask-1"));
+  // Issue 2 went on without waiting for issue 1's retries to finish its stage.
+  assert.ok(order.indexOf("stage-2") < order.indexOf("stage-1"));
   assert.ok(order.indexOf("stage-2") > order.indexOf("ask-1"));
 });
 

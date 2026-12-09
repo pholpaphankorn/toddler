@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateHomeAgent } from "../agents.ts";
 import {
+  rateLimited,
   skillPaths,
   type AgentRequest,
   type BuiltAgent,
@@ -101,6 +102,7 @@ export const claudeAdapter = (
       },
       signal: AbortSignal.timeout(config.quotaTimeoutMs),
     });
+    if (response.status === 429) throw rateLimited(response);
     if (!response.ok)
       throw new Error(
         `Claude usage query returned HTTP ${response.status}; run claude auth login for user:profile scope, or configure CLAUDE_USAGE_COMMAND`,

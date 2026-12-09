@@ -484,7 +484,7 @@ const HOUR = 3_600_000;
 test("fake forge: a request waiting 3 h online needs attention as landing-stuck with its link", async () => {
   await withRepo(async (repo) => {
     const { forge } = scripted(repo, ["none", ...Array(200).fill("waiting")]);
-    const h = build(repo, { forge });
+    const h = build(repo, { forge, config: { landingPollSeconds: 60 } });
     await assert.rejects(h.land(), attention("landing-stuck", /pull\/1/));
     assert.equal(h.waits.length, 180);
   });
@@ -501,7 +501,7 @@ test("fake forge: a failed poll at the landing limit is no verdict and does not 
       if (calls === 182) return { state: "landed" } as Polled;
       return scriptedPoll(input);
     };
-    const h = build(repo, { forge });
+    const h = build(repo, { forge, config: { landingPollSeconds: 60 } });
     await h.land();
     assert.equal(calls, 182);
     assert.equal(h.job.attention, undefined);
@@ -514,6 +514,7 @@ test("fake forge: offline time is not counted toward the landing limit", async (
     let away = false;
     const h = build(repo, {
       forge,
+      config: { landingPollSeconds: 60 },
       deps: {
         online: async () => {
           if (away || h.waits.length !== 100) return;
@@ -536,7 +537,7 @@ test("fake forge: a merge fix delivery restarts the landing clock", async () => 
       ...Array(150).fill("waiting"),
       "landed",
     ]);
-    const h = build(repo, { forge });
+    const h = build(repo, { forge, config: { landingPollSeconds: 60 } });
     assert.equal(await h.land(), "landed");
     assert.equal(delivered.length, 2);
     assert.equal(h.waits.length, 302);
