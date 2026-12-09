@@ -3,7 +3,7 @@ title: A job resumed after a dead run costs nothing
 labels: []
 blocked_by: [157]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

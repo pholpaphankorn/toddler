@@ -305,10 +305,11 @@ export class Runner {
     role: Role,
     prompt: string,
     reservation: Reservation,
+    resumed = false,
   ): Promise<StageResult> {
     try {
       return await this.scheduler.run(reservation, (signal) =>
-        this.stages.run({ job, provider, role, prompt, signal }),
+        this.stages.run({ job, provider, role, prompt, signal, resumed }),
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
@@ -361,6 +362,8 @@ export class Runner {
     first?: Reservation,
   ): Promise<void> {
     let job = this.state.jobs[issue.number];
+    // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
+    let resumed = !!job && !job.attention && !this.retried.has(issue.number);
     if (!job) {
       job = {
         number: issue.number,
@@ -379,6 +382,11 @@ export class Runner {
       this.store.save();
     }
     let held = first;
+    const takeResumed = () => {
+      const taken = resumed;
+      resumed = false;
+      return taken;
+    };
     // The first stage uses fill's reservation; later ones pick their own.
     const reserve = (role: Role) => {
       const taken = held;
@@ -423,6 +431,7 @@ export class Runner {
                   (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
+                takeResumed(),
               );
               note = "";
               this.persist(job, {
@@ -465,6 +474,7 @@ export class Runner {
                     : "") +
                   noted(),
                 reservation,
+                takeResumed(),
               );
             } catch (error) {
               if (!this.scheduler.available(provider, "review")) continue;

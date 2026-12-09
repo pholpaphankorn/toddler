@@ -1,6 +1,7 @@
 import type { ProviderAdapters } from "./providers/index.ts";
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import type { Config, Provider, Role } from "./config.ts";
@@ -76,6 +77,8 @@ export interface StageRequest {
   role: Role;
   prompt: string;
   signal: AbortSignal;
+  // First stage of a job a dead run left mid-stage: git operations it left half-done are aborted first.
+  resumed?: boolean;
 }
 export type Verified = { passed: true } | { passed: false; output: string };
 // What Runner and Landing need from a stage; tests give a fake.
@@ -265,8 +268,34 @@ export class Stage implements StageRunner {
       done.abort();
     }
   }
+  // A merge, rebase or cherry-pick a dead run left half-done; best effort, the step is redone after.
+  private async abortUnfinished(cwd: string): Promise<void> {
+    const ok = (args: string[]) =>
+      this.gitCommand("git", args, { cwd }).then(
+        () => true,
+        () => false,
+      );
+    const steps: [string, string[]][] = [];
+    if (await ok(["rev-parse", "-q", "--verify", "MERGE_HEAD"]))
+      steps.push(["merge", ["merge", "--abort"]]);
+    if (await ok(["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]))
+      steps.push(["cherry-pick", ["cherry-pick", "--abort"]]);
+    for (const dir of ["rebase-merge", "rebase-apply"]) {
+      const path = await this.gitCommand(
+        "git",
+        ["rev-parse", "--git-path", dir],
+        { cwd },
+      ).catch(() => "");
+      if (path && existsSync(resolve(cwd, path.trim())))
+        steps.push(["rebase", ["rebase", "--abort"]]);
+    }
+    for (const [name, args] of steps) {
+      console.log(`[stage] aborting ${name} left in progress by a dead run`);
+      await ok(args);
+    }
+  }
   private async runIn(
-    { job, provider, role, prompt, signal }: StageRequest,
+    { job, provider, role, prompt, signal, resumed }: StageRequest,
     seen: { log?: string; limit?: LimitSignal },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
@@ -314,9 +343,14 @@ export class Stage implements StageRunner {
         `[issue #${job.number}] ${role}: ${provider} (${model}${effort ? `, ${effort}` : ""})`,
       );
       const cwd = sandbox.worktreePath;
-      if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch)
-        throw new Error("Unexpected worktree branch");
-      // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept.
+      // Before anything reads the branch: a half-done rebase leaves HEAD detached. A retry after a failed first stage is no longer flagged resumed, so a detached HEAD triggers it too.
+      let current = await this.git(["branch", "--show-current"], cwd);
+      if (resumed || current !== job.branch) {
+        await this.abortUnfinished(cwd);
+        current = await this.git(["branch", "--show-current"], cwd);
+      }
+      if (current !== job.branch) throw new Error("Unexpected worktree branch");
+      // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept, unless the job was resumed from an earlier run (dead or cleanly stopped), whose first stage aborts it.
       if (role === "implementation" && job.mergeFix) {
         const merging = await this.gitCommand(
           "git",
