@@ -23,7 +23,6 @@ import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
   HostError,
-  REVIEWER_MODIFIED,
   StageFailure,
   type StageResult,
   type StageRunner,
@@ -54,7 +53,25 @@ const psPids: Pids = {
     ),
 };
 
+// One no-auth HTTPS request: any HTTP response, an error status included, means the host is reachable.
+export const httpsProbe = (host: string) => async (): Promise<boolean> => {
+  try {
+    await fetch(`https://${host}`, {
+      method: "HEAD",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const PROBE_EVERY_MS = 5 * 60_000;
+const HOUR_MS = 60 * 60_000;
+
 export interface RunnerOptions {
+  // Whether the forge's host answers; none for forge `none`, which has nothing to probe.
+  probe?: () => Promise<boolean>;
   root: string;
   config: Config;
   quotas: Quotas;
@@ -81,6 +98,11 @@ export class Runner {
   stages: StageRunner = unavailable;
   store: JobStore;
   pids: Pids;
+  probe?: () => Promise<boolean>;
+  // Set while the forge is unreachable; the time it went away.
+  offlineSince?: number;
+  offlineMs = 0;
+  private waiting?: Promise<void>;
   gitCommand: Command;
   ghCommand: Command;
   tracker: Tracker;
@@ -127,7 +149,9 @@ export class Runner {
     forge,
     clock,
     pids = psPids,
+    probe,
   }: RunnerOptions) {
+    this.probe = probe;
     this.pids = pids;
     this.root = root;
     this.config = config;
@@ -163,8 +187,47 @@ export class Runner {
       git: (args, cwd) => runner.git(args, cwd),
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
-      verify: (job, sha) => runner.stages.verify(job, sha),
+      verify: (job, sha, signal) => runner.stages.verify(job, sha, signal),
+      offlineAfter: (error) => runner.offlineAfter(error),
+      online: () => runner.waitOnline(),
     });
+  }
+  // After a failed network call or stage: true when the forge is unreachable, and the run goes offline.
+  async offlineAfter(error: unknown): Promise<boolean> {
+    if (this.offlineSince !== undefined) return true;
+    if (!this.probe || (await this.probe())) return false;
+    if (this.offlineSince === undefined) {
+      this.offlineSince = this.clock.now();
+      console.log(
+        `[run] offline: ${String((error as Error)?.message ?? error).slice(0, 500)}`,
+      );
+    }
+    return true;
+  }
+  // Resolves at once while online; offline, probes every 5 minutes until the forge answers (or the run is interrupted).
+  waitOnline(): Promise<void> {
+    if (this.offlineSince === undefined) return Promise.resolve();
+    return (this.waiting ??= (async () => {
+      const since = this.offlineSince!;
+      let hours = 1;
+      while (!this.interrupted) {
+        await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+        if (this.interrupted) return;
+        if (await this.probe!()) {
+          const away = this.clock.now() - since;
+          this.offlineMs += away;
+          this.offlineSince = undefined;
+          console.log(
+            `[run] back online after ${Math.round(away / 60_000)} min`,
+          );
+          return;
+        }
+        while (this.clock.now() - since >= hours * HOUR_MS) {
+          console.log(`[run] still offline after ${hours} h`);
+          hours++;
+        }
+      }
+    })().finally(() => (this.waiting = undefined)));
   }
   // Landing only throws; the attention handling is ours. Undefined when the run was interrupted.
   async land(issue: Issue): Promise<LandingEvent> {
@@ -334,10 +397,19 @@ export class Runner {
     try {
       await this.attend(issue, job, async () => {
         const context = await this.context(issue, job);
+        // What the host tells the re-run of a stage that failed fixably; it lasts until a stage passes.
+        let note = "";
+        const noted = () => (note ? `\n${note}\n` : "");
+        const retry = (error: unknown) => {
+          this.failStage(job, error);
+          note = (error as StageFailure).note ?? "";
+        };
         while (
           !this.interrupted &&
           (job.status === "implementation" || job.status === "review")
         ) {
+          await this.waitOnline();
+          if (this.interrupted) return;
           await this.scheduler.refresh();
           if (job.status === "implementation") {
             const reservation = reserve("implementation");
@@ -361,6 +433,7 @@ export class Runner {
                 reservation,
                 takeResumed(),
               );
+              note = "";
               this.persist(job, {
                 implementerNote: undefined,
                 status: "review",
@@ -374,7 +447,8 @@ export class Runner {
               if (note) this.persist(job, { implementerNote: note });
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
-              this.failStage(job, error);
+              if (await this.offlineAfter(error)) continue; // Not the stage's fault: re-run as it was.
+              retry(error);
               continue; // Re-run the same stage.
             } finally {
               reservation.release();
@@ -397,14 +471,15 @@ export class Runner {
                   // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
                   (job.mergeFix
                     ? `\nMerge fix round ${job.mergeFixRounds} (trigger: ${job.mergeFix.trigger}): the complete diff was approved at ${job.reviewedSha}; review only this delta to ${job.branch}, merges shown as remerge diffs:\n${fence(await this.git(["log", "-p", "--remerge-diff", `${job.reviewedSha}..${job.branch}`, ...[job.mergeFix.base, job.mergeFix.from].filter(Boolean).map((sha) => `^${sha}`)]))}\n`
-                    : ""),
+                    : "") +
+                  noted(),
                 reservation,
                 takeResumed(),
               );
             } catch (error) {
-              if ((error as Error).message === REVIEWER_MODIFIED) throw error;
               if (!this.scheduler.available(provider, "review")) continue;
-              this.failStage(job, error);
+              if (await this.offlineAfter(error)) continue;
+              retry(error);
               continue; // Re-run the same stage.
             } finally {
               reservation.release();
@@ -413,8 +488,36 @@ export class Runner {
             try {
               report = reviewReport(result.stdout);
             } catch (error) {
-              throw new StageFailure((error as Error).message, result.log);
+              const message = (error as Error).message;
+              retry(
+                new StageFailure(
+                  message,
+                  result.log,
+                  undefined,
+                  true,
+                  `Your last review report could not be parsed: ${message}. End your reply with exactly one <sandcastle-review>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</sandcastle-review> block; approved has no findings, changes_requested has at least one.`,
+                ),
+              );
+              continue;
             }
+            // Only the implementation head that was reviewed may land.
+            if (
+              report.verdict === "approved" &&
+              job.implementationSha &&
+              result.sha !== job.implementationSha
+            ) {
+              retry(
+                new StageFailure(
+                  `Reviewed head ${result.sha} is not the implementation head ${job.implementationSha}`,
+                  result.log,
+                  undefined,
+                  true,
+                  "Do not commit; report findings only.",
+                ),
+              );
+              continue;
+            }
+            note = "";
             if (report.verdict === "approved") {
               this.persist(job, {
                 status: "approved",
@@ -478,6 +581,12 @@ export class Runner {
         this.scheduler.stop();
         throw error;
       }
+      // A network failure that escaped a stage: pause the run, keep the status, and fill picks the job up once back online.
+      if (
+        !(error instanceof AttentionError) &&
+        (await this.offlineAfter(error))
+      )
+        return;
       // Only host faults end the run; anything else (stage, forge, tracker) pauses this issue.
       if (error instanceof HostError) throw error;
       const message = String((error as Error).message);
@@ -578,7 +687,19 @@ export class Runner {
       await this.landing.recheck();
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
-        if (!this.interrupted && !failure) await this.fill(baseBranch, track);
+        await this.waitOnline();
+        if (!this.interrupted && !failure) {
+          try {
+            await this.fill(baseBranch, track);
+          } catch (error) {
+            if (
+              error instanceof RankingError ||
+              !(await this.offlineAfter(error))
+            )
+              throw error;
+            continue;
+          }
+        }
         if (failure) throw failure.error;
         const busy = this.working.size + this.landingJobs.size;
         if (!busy) {
@@ -640,6 +761,11 @@ export class Runner {
     return {
       stop,
       sleptMs: slept,
+      offlineMs:
+        this.offlineMs +
+        (this.offlineSince === undefined
+          ? 0
+          : this.clock.now() - this.offlineSince),
       landed: [...this.landedThisRun],
       waiting: jobs
         .filter(

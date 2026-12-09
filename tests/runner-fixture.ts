@@ -89,6 +89,15 @@ export class FakeStage implements StageRunner {
   }
 }
 export const stub = (runner: Runner) => runner.stages as FakeStage;
+const limits = new Set<{ ms: number; resolve: () => void }>();
+// The fake clock passes `minutes` for the stage: every command or stage limit that short is hit.
+export const elapse = (minutes: number) => {
+  for (const due of limits)
+    if (due.ms <= minutes * 60_000) {
+      limits.delete(due);
+      due.resolve();
+    }
+};
 // The real Stage over a fake sandcastle, on whatever git the runner has now.
 export function realStage(
   runner: Runner,
@@ -115,6 +124,7 @@ export function realStage(
     claude: claudeAdapter(async () => ""),
   },
 ) {
+  limits.clear();
   const stage = new Stage({
     sandcastle: fake(sandcastle),
     sandboxProvider: fake({}),
@@ -125,7 +135,18 @@ export function realStage(
     sweep: async () => [],
     clock: {
       now: () => runner.clock.now(),
-      wait: (ms, signal) => runner.clock.wait(ms, signal),
+      // A command or stage limit only passes when a test says so, with elapse().
+      wait: (ms, signal) =>
+        ms >= runner.config.commandTimeoutMinutes * 60_000
+          ? new Promise<void>((resolve) => {
+              const due = { ms, resolve };
+              limits.add(due);
+              signal?.addEventListener("abort", () => {
+                limits.delete(due);
+                resolve();
+              });
+            })
+          : runner.clock.wait(ms, signal),
     },
   });
   runner.stages = stage;
@@ -185,9 +206,10 @@ export function fixture(
     // Waiting moves time on and yields a turn, so a due poll never starves the stage.
     clock: {
       now: () => Date.now() + skew,
-      wait: async (ms) => {
-        skew += ms;
+      // A cancelled wait (the signal fired meanwhile) leaves the time alone.
+      wait: async (ms, signal) => {
         await new Promise((resolve) => setImmediate(resolve));
+        if (!signal?.aborted) skew += ms;
       },
     },
     forge: {
