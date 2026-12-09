@@ -12,6 +12,8 @@ export interface RunOutcome {
   stop: StopReason;
   // Milliseconds spent sleeping across the run.
   sleptMs: number;
+  // Milliseconds the forge was unreachable across the run.
+  offlineMs: number;
   // Issue numbers in landing order.
   landed: number[];
   // Jobs waiting on phol: the request URL, or the branch when the forge opens none.
@@ -50,6 +52,9 @@ export function summarize(outcome: RunOutcome): {
       stopLine(outcome.stop),
       ...(outcome.sleptMs
         ? [`Slept: ${Math.round(outcome.sleptMs / 60_000)} min in total`]
+        : []),
+      ...(outcome.offlineMs
+        ? [`Offline: ${Math.round(outcome.offlineMs / 60_000)} min in total`]
         : []),
       `Landed this run: ${list(outcome.landed.map((n) => `#${n}`))}`,
       `Waiting on you: ${list(outcome.waiting.map((job) => `#${job.number} ${job.ref}`))}`,

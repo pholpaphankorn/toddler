@@ -5,6 +5,7 @@ import { summarize, type RunOutcome } from "../src/outcome.ts";
 const outcome = (over: Partial<RunOutcome> = {}): RunOutcome => ({
   stop: { kind: "no-available-issues" },
   sleptMs: 0,
+  offlineMs: 0,
   landed: [],
   waiting: [],
   attention: [],

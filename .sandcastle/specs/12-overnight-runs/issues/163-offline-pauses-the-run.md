@@ -3,7 +3,7 @@ title: Offline pauses the run instead of ending it
 labels: []
 blocked_by: [157, 161]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

@@ -10,7 +10,7 @@ import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { readUsage, Quotas, loadStopConditions, type Window } from "./quota.ts";
 import { RunLog, runSession } from "./session.ts";
-import { Runner } from "./runner.ts";
+import { Runner, httpsProbe } from "./runner.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
@@ -277,6 +277,16 @@ async function main() {
     stage:
       mode === "run" ? await sandboxedStage(config, root, clock) : undefined,
     clock,
+    probe:
+      config.forge === "none"
+        ? undefined
+        : httpsProbe(
+            config.forge === "github"
+              ? "github.com"
+              : spawnSync("glab", ["config", "get", "host"], {
+                  encoding: "utf8",
+                }).stdout?.trim() || "gitlab.com",
+          ),
     ranker,
     state,
     save: () => saveState(statePath, state),
