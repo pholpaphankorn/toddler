@@ -15,7 +15,12 @@ test("none forge doctor reports auto-merge setting", async () => {
   }
 });
 import { join } from "node:path";
-import { GitHubForge, GitLabForge, NoneForge } from "../src/forge.ts";
+import {
+  GitHubForge,
+  GitLabForge,
+  NoneForge,
+  PushFailed,
+} from "../src/forge.ts";
 import { ready } from "../src/policy.ts";
 import { FilesTracker } from "../src/tracker.ts";
 import { defaults, type Config } from "../src/config.ts";
@@ -588,7 +593,7 @@ const deliverRows: {
   requests: object[];
   push?: Error;
   auto?: Error;
-  expected: object;
+  expected: object | "PushFailed";
   calls: string[];
 }[] = [
   {
@@ -600,6 +605,28 @@ const deliverRows: {
       state: "refused",
       reason:
         "Push of abc to branch was rejected: ! [rejected] abc -> branch (non-fast-forward)",
+    },
+    calls: ["git push origin abc:refs/heads/branch"],
+  },
+  {
+    name: "a network error on push is not refused; it is thrown to retry",
+    autoMerge: true,
+    requests: [],
+    push: new Error("connect ECONNREFUSED 127.0.0.1:443"),
+    expected: "PushFailed",
+    calls: ["git push origin abc:refs/heads/branch"],
+  },
+  {
+    name: "a remote rejected push is refused",
+    autoMerge: true,
+    requests: [],
+    push: new Error(
+      "! [remote rejected] abc -> branch (protected branch hook declined)",
+    ),
+    expected: {
+      state: "refused",
+      reason:
+        "Push of abc to branch was rejected: ! [remote rejected] abc -> branch (protected branch hook declined)",
     },
     calls: ["git push origin abc:refs/heads/branch"],
   },
@@ -669,16 +696,16 @@ for (const row of deliverRows)
         return "";
       },
     );
-    assert.deepEqual(
-      await forge.deliver({
-        branch: "branch",
-        sha: "abc",
-        base: "main",
-        title: "t",
-        body: "b",
-      }),
-      row.expected,
-    );
+    const deliver = forge.deliver({
+      branch: "branch",
+      sha: "abc",
+      base: "main",
+      title: "t",
+      body: "b",
+    });
+    if (row.expected === "PushFailed")
+      await assert.rejects(deliver, PushFailed);
+    else assert.deepEqual(await deliver, row.expected);
     assert.deepEqual(calls, row.calls);
   });
 

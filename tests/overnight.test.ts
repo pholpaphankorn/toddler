@@ -1,32 +1,66 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage } from "./runner-fixture.ts";
-import { PushFailed } from "../src/forge.ts";
+import { GitHubForge } from "../src/forge.ts";
+import { defaults, type Config } from "../src/config.ts";
+
+// The real GitHub deliver, with only the git push scripted: failures go through the real classification.
+const realDeliver = (push: (n: number) => void) => {
+  let pushes = 0;
+  const forge = new GitHubForge(
+    "/repo",
+    {
+      ...defaults,
+      autoMerge: true,
+      repository: "owner/repo",
+      remote: "origin",
+    } as Config,
+    async () => {
+      push(pushes++);
+      return "";
+    },
+    async (_, args = []) => {
+      if (args[1] === "list") return "[]";
+      if (args[1] === "create") return "https://github.com/owner/repo/pull/1";
+      if (args[0] === "api")
+        return JSON.stringify({ allow_merge_commit: true });
+      if (args[0] === "repo")
+        return JSON.stringify({ viewerDefaultMergeMethod: "MERGE" });
+      return "";
+    },
+  );
+  return { deliver: forge.deliver.bind(forge), pushes: () => pushes };
+};
 
 test("a push failing with ECONNREFUSED does not park the issue and lands once it succeeds", async () => {
   const { runner, state } = fixture({ autoMerge: true });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
+  const real = realDeliver((n) => {
+    if (n < 2) throw new Error("connect ECONNREFUSED 127.0.0.1:443");
+  });
   const deliver = runner.forge.deliver;
-  let pushes = 0;
   runner.forge.deliver = async (input) => {
-    if (pushes++ < 2) throw new PushFailed(new Error("connect ECONNREFUSED"));
-    return deliver(input);
+    const delivered = await real.deliver(input);
+    await deliver(input);
+    return delivered;
   };
   await runner.run("main");
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(state.jobs[1].status, "landed");
-  assert.equal(pushes, 3);
+  assert.equal(real.pushes(), 3);
 });
 
 test("a real remote rejection of the push still needs attention as refused", async () => {
   const { runner, state } = fixture({ autoMerge: true });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
-  runner.forge.deliver = async () => ({
-    state: "refused",
-    reason: "Push was rejected: ! [remote rejected] main (protected branch)",
+  const real = realDeliver(() => {
+    throw new Error(
+      "! [remote rejected] abc -> main (protected branch hook declined)",
+    );
   });
+  runner.forge.deliver = real.deliver;
   await runner.run("main");
   assert.equal(state.jobs[1].attention?.reason, "refused");
 });
