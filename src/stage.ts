@@ -249,7 +249,8 @@ export class Stage implements StageRunner {
         const paths = left
           .split("\n")
           .filter(Boolean)
-          .map((line) => line.slice(3));
+          // The command trims stdout, so the first line may lack its leading space.
+          .map((line) => line.replace(/^[ MADRCU?!]{1,2} /, ""));
         throw new StageFailure(
           message,
           log,

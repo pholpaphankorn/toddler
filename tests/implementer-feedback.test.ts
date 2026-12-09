@@ -30,7 +30,7 @@ for (const [kind, overrides, breaks, expected] of mistakes)
     runner.gitCommand = async (file, args = [], options) => {
       commands.push(args);
       if (breaks === "status" && broken && args[0] === "status")
-        return " M a.ts\n?? b.ts";
+        return " M a.ts\n?? b.ts".trim(); // the real command trims stdout
       if (breaks === "head" && broken && args.join() === "rev-parse,HEAD")
         return "base";
       return git(file, args, options);

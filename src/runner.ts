@@ -316,8 +316,6 @@ export class Runner {
       this.store.save();
     }
     let held = first;
-    // What the last implementation stage got wrong, handed to the next one.
-    let note: string | undefined;
     // The first stage uses fill's reservation; later ones pick their own.
     const reserve = (role: Role) => {
       const taken = held;
@@ -350,12 +348,12 @@ export class Runner {
                     ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
                     : "") +
                   this.mergeFixNote(job) +
-                  (note ? `\n${note}\n` : "") +
+                  (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
               );
-              note = undefined;
               this.persist(job, {
+                implementerNote: undefined,
                 status: "review",
                 implementer: provider,
                 implementationSha: result.sha,
@@ -363,7 +361,8 @@ export class Runner {
                 failedStages: 0,
               });
             } catch (error) {
-              note = (error as StageFailure).note;
+              const note = (error as StageFailure).note;
+              if (note) this.persist(job, { implementerNote: note });
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
               this.failStage(job, error);
