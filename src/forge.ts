@@ -97,6 +97,8 @@ async function deliverRequest(
   try {
     await push();
   } catch (error) {
+    // Only a real rejection is refused; a network error is the caller's to retry.
+    if (!isRejection((error as Error).message)) throw new PushFailed(error);
     return {
       state: "refused",
       reason: `Push of ${input.sha} to ${input.branch} was rejected: ${(error as Error).message}`,
@@ -108,6 +110,8 @@ async function deliverRequest(
     try {
       await forge.enableAutoMerge(url, input.sha);
     } catch (error) {
+      if (!isRejection((error as Error).message))
+        throw new PushFailed(error, true);
       return {
         state: "refused",
         reason: `Could not enable auto-merge on ${url}: ${(error as Error).message}`,
@@ -116,6 +120,20 @@ async function deliverRequest(
   }
   return { state: "waiting", url };
 }
+// A push that failed without the forge rejecting it (network, timeout): try again later.
+export class PushFailed extends Error {
+  // `enable`: the push and request went through, only turning on auto-merge failed.
+  enable: boolean;
+  constructor(cause: unknown, enable = false) {
+    super((cause as Error).message, { cause });
+    this.enable = enable;
+  }
+}
+// What a forge says when it turns a push or merge down.
+export const isRejection = (message: string) =>
+  /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|\bHTTP 406\b|cannot be merged|permission denied|permission to .* denied|not allowed to push/i.test(
+    message,
+  );
 interface GitHubRequest {
   url: string;
   state: "OPEN" | "MERGED" | "CLOSED";

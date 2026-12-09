@@ -14,6 +14,7 @@ import {
 } from "./runner-fixture.ts";
 import { GitHubForge, NoneForge, type Polled } from "../src/forge.ts";
 import { CloseRefused, FilesTracker } from "../src/tracker.ts";
+import { AttentionError } from "../src/jobs.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -434,7 +435,7 @@ test("forge and tracker failures pause only their issue and the run continues", 
   runner.tracker.issues = async () => [issue(1), issue(2), issue(3)];
   runner.forge.deliver = async (input) => {
     if (input.branch.endsWith("-1"))
-      throw new Error("! [remote rejected] push declined");
+      throw new AttentionError("refused", "! [remote rejected] push declined");
     if (input.branch.endsWith("-2")) throw new Error("fetch failed");
     return { state: "waiting", url: "https://github.com/example/repo/pull/3" };
   };
