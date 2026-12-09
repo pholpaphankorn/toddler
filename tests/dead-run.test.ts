@@ -55,7 +55,12 @@ const halfDone = (kind: "merge" | "rebase") => {
   inWorktree("config", "user.email", "t@example.com");
   inWorktree("config", "user.name", "t");
   const base = git("rev-parse", "main");
-  if (kind === "merge") inWorktree("merge", "--no-ff", "--no-commit", base);
+  if (kind === "merge") {
+    inWorktree("merge", "--no-ff", "--no-commit", base);
+    // A partial resolution that only an abort throws away.
+    writeFileSync(join(worktree, "partial"), "half");
+    inWorktree("add", "partial");
+  }
   else inWorktree("rebase", base);
   return { repo, root, worktree, base, inWorktree };
 };
@@ -86,6 +91,7 @@ for (const kind of ["merge", "rebase"] as const)
       mergeFix: { trigger: "conflict", base },
     } as Job;
     let sawMerge = false;
+    let leftover = kind === "merge";
     realStage(runner, {
       codex: (model: string) => ({
         model,
@@ -109,6 +115,7 @@ for (const kind of ["merge", "rebase"] as const)
               "--verify",
               "MERGE_HEAD",
             ).stdout.trim().length > 0;
+          leftover = existsSync(join(worktree, "partial"));
           writeFileSync(join(worktree, "clash"), "resolved");
           inWorktree("add", ".");
           inWorktree("commit", "-qm", "resolve");
@@ -123,6 +130,7 @@ for (const kind of ["merge", "rebase"] as const)
       JSON.stringify(outcome.stop),
     );
     assert.ok(sawMerge, "the merge was redone before the agent ran");
+    assert.equal(leftover, false, "the partial resolution was discarded");
     assert.equal(state.jobs[1].attention, undefined);
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(

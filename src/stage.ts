@@ -203,11 +203,15 @@ export class Stage implements StageRunner {
         `[issue #${job.number}] ${role}: ${provider} (${model}${effort ? `, ${effort}` : ""})`,
       );
       const cwd = sandbox.worktreePath;
-      // Before anything reads the branch: a half-done rebase leaves HEAD detached.
-      if (resumed) await this.abortUnfinished(cwd);
+      // Before anything reads the branch: a half-done rebase leaves HEAD detached. A retry after a failed first stage is no longer flagged resumed, so a detached HEAD triggers it too.
+      if (
+        resumed ||
+        (await this.git(["branch", "--show-current"], cwd)) !== job.branch
+      )
+        await this.abortUnfinished(cwd);
       if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch)
         throw new Error("Unexpected worktree branch");
-      // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept.
+      // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept, unless the job was resumed from an earlier run (dead or cleanly stopped), whose first stage aborts it.
       if (role === "implementation" && job.mergeFix) {
         const merging = await this.gitCommand(
           "git",
