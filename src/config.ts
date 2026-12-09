@@ -40,7 +40,7 @@ export const defaults = {
   maxFailedStages: 6,
   commandTimeoutMinutes: 60,
   stageTimeoutMinutes: 180,
-  landingPollSeconds: 60,
+  landingPollSeconds: 120,
   landingTimeoutMinutes: 180,
   roles: {
     implementation: {
@@ -181,11 +181,11 @@ export function loadConfig(
     config.forge !== "none" &&
     !(
       typeof config.landingPollSeconds === "number" &&
-      config.landingPollSeconds >= 10
+      config.landingPollSeconds >= 30
     )
   )
     throw new Error(
-      `${path}: landingPollSeconds must be a number, at least 10`,
+      `${path}: landingPollSeconds must be a number, at least 30`,
     );
   if (
     !Number.isInteger(config.maxParallelIssues) ||

@@ -6,6 +6,7 @@ const outcome = (over: Partial<RunOutcome> = {}): RunOutcome => ({
   stop: { kind: "no-available-issues" },
   sleptMs: 0,
   offlineMs: 0,
+  quotaUnverified: [],
   landed: [],
   waiting: [],
   attention: [],

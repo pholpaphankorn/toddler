@@ -14,6 +14,8 @@ export interface RunOutcome {
   sleptMs: number;
   // Milliseconds the forge was unreachable across the run.
   offlineMs: number;
+  // Providers whose quota could not be read when the run ended.
+  quotaUnverified: string[];
   // Issue numbers in landing order.
   landed: number[];
   // Jobs waiting on phol: the request URL, or the branch when the forge opens none.
@@ -55,6 +57,9 @@ export function summarize(outcome: RunOutcome): {
         : []),
       ...(outcome.offlineMs
         ? [`Offline: ${Math.round(outcome.offlineMs / 60_000)} min in total`]
+        : []),
+      ...(outcome.quotaUnverified.length
+        ? [`Quota unverified: ${outcome.quotaUnverified.join(", ")}`]
         : []),
       `Landed this run: ${list(outcome.landed.map((n) => `#${n}`))}`,
       `Waiting on you: ${list(outcome.waiting.map((job) => `#${job.number} ${job.ref}`))}`,

@@ -115,6 +115,8 @@ export class Runner {
   // Issues this run has already taken up, so their failure budget resets once per run.
   retried = new Set<number>();
   started = new Date().toISOString();
+  // hasRequest answers, asked once per issue per run.
+  private requested = new Map<number, boolean>();
   get clock(): Clock {
     return this.scheduler.clock;
   }
@@ -283,11 +285,14 @@ export class Runner {
       )
         continue;
       // No job yet: skip an issue that already has a request, a closed one included.
-      if (
-        !this.state.jobs[issue.number] &&
-        (await this.forge.hasRequest(this.branch(issue.number)))
-      )
-        continue;
+      if (!this.state.jobs[issue.number]) {
+        let has = this.requested.get(issue.number);
+        if (has === undefined) {
+          has = await this.forge.hasRequest(this.branch(issue.number));
+          this.requested.set(issue.number, has);
+        }
+        if (has) continue;
+      }
       if (
         !(await this.tracker.blocked(
           issue,
@@ -767,6 +772,11 @@ export class Runner {
           ? 0
           : this.clock.now() - this.offlineSince),
       landed: [...this.landedThisRun],
+      quotaUnverified: this.config.providers.filter((provider) =>
+        this.scheduler.quotas
+          .stops(provider)
+          .some((stop) => stop.kind === "unverified"),
+      ),
       waiting: jobs
         .filter(
           (job) =>
