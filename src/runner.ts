@@ -74,6 +74,8 @@ export class Runner {
   landing: Landing;
   // Issues in landing right now, so they are neither started again nor counted as idle.
   landingJobs = new Set<number>();
+  // Issues this run has already taken up, so their failure budget resets once per run.
+  retried = new Set<number>();
   started = new Date().toISOString();
   get clock(): Clock {
     return this.scheduler.clock;
@@ -423,10 +425,13 @@ export class Runner {
     action: () => Promise<void>,
   ): Promise<void> {
     try {
-      if (job.attention || job.failedStages) {
+      // The budget resets when a run first takes the job up, not each time quota lets work() start again.
+      const freshRun = !this.retried.has(issue.number);
+      this.retried.add(issue.number);
+      if (job.attention || (freshRun && job.failedStages)) {
         const changes: Partial<Job> = {
           attention: undefined,
-          failedStages: 0,
+          ...((freshRun || job.attention) && { failedStages: 0 }),
         };
         if (job.attention?.reason === "review-cap") changes.reviewRounds = 0;
         if (job.attention?.reason === "merge-fix-cap")
@@ -532,6 +537,7 @@ export class Runner {
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
+    this.retried.clear();
     let failure: { error: unknown } | undefined;
     const inflight = new Set<Promise<void>>();
     const track = (promise: Promise<void>) => {

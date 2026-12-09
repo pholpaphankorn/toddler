@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, realStage, stub } from "./runner-fixture.ts";
+import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
 import { StageFailure } from "../src/runner.ts";
+import type { Config } from "../src/config.ts";
 
 // A stage that fails with each message in turn, then passes.
 const failing = (messages: (string | undefined)[]) => {
@@ -13,25 +14,58 @@ const failing = (messages: (string | undefined)[]) => {
   };
 };
 
-for (const message of [
-  "Sandbox install failed: npm ci",
-  "Sandbox setup failed",
-  "Idle timeout: no output for 600s",
-  "Agent error: exploded",
-])
-  test(`a stage failure (${message}) re-runs the stage and the issue lands`, async () => {
-    const { runner, state } = fixture();
+type Sandbox = Record<string, any>;
+// Each kind comes from the real Stage over a fake sandcastle that fails once in the matching place.
+const failExec = (match: (command: string) => boolean) => (s: Sandbox) => {
+  let failed = false;
+  s.exec = async (command: string) => {
+    const bad = match(command) && !failed;
+    if (bad) failed = true;
+    return { exitCode: bad ? 1 : 0, stdout: "", stderr: "" };
+  };
+};
+const failRun = (message: string) => (s: Sandbox) => {
+  let failed = false;
+  const run = s.run;
+  s.run = async (options: { name: string }) => {
+    if (!failed && !options.name.endsWith("review")) {
+      failed = true;
+      throw new Error(message);
+    }
+    return run(options);
+  };
+};
+const kinds: [string, Partial<Config>, (s: Sandbox) => void][] = [
+  ["install failure", { install: "npm ci" }, failExec((c) => c === "npm ci")],
+  ["setup failure", {}, failExec((c) => c.startsWith("umask"))],
+  ["idle timeout", {}, failRun("Idle timeout: no output for 600s")],
+  ["non-limit agent error", {}, failRun("Agent error: exploded")],
+];
+
+for (const [kind, overrides, arrange] of kinds)
+  test(`a real stage ${kind} re-runs the stage and the issue lands`, async () => {
+    const { runner, state } = fixture(overrides);
     runner.tracker.issues = async () => [issue(1)];
-    const stage = stub(runner);
-    const impl = failing([message]);
-    stage.impl = async (_job, _provider, role) =>
-      role === "review"
-        ? {
-            sha: "reviewed",
-            verification: "ok",
-            stdout: (await import("./runner-fixture.ts")).report(),
-          }
-        : impl();
+    const sandbox: Sandbox = {
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async ({ name }: { name: string }) => ({
+        stdout: name.endsWith("review") ? report() : "done",
+      }),
+    };
+    arrange(sandbox);
+    const agent = (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    });
+    realStage(runner, {
+      codex: agent,
+      claudeCode: agent,
+      createSandbox: async ({ branch }: { branch: string }) => ({
+        ...sandbox,
+        worktreePath: `/fixture/${branch}`,
+      }),
+    });
     const outcome = await runner.run("main");
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(state.jobs[1].attention, undefined);
@@ -81,6 +115,21 @@ test("5 failures, a pass, then 5 more do not need attention", async () => {
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].reviewRounds, 1);
+});
+
+test("re-entering a job within one run keeps its failedStages", async () => {
+  const { runner, state } = fixture();
+  const target = issue(1);
+  runner.tracker.issues = async () => [target];
+  await runner.run("main");
+  const job = state.jobs[1];
+  job.failedStages = 2;
+  runner.retried.clear(); // a new run
+  await runner.attend(target, job, async () => {});
+  assert.equal(job.failedStages, 0);
+  job.failedStages = 2;
+  await runner.attend(target, job, async () => {}); // same run, e.g. after quota returns
+  assert.equal(job.failedStages, 2);
 });
 
 for (const forge of ["github", "none"] as const)
