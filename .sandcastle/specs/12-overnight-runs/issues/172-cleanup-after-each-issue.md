@@ -3,7 +3,7 @@ title: Cleanup after each issue
 labels: []
 blocked_by: [154]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
