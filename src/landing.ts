@@ -1,7 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PushFailed, type Delivered, type Polled } from "./forge.ts";
+import {
+  BaseFailed,
+  PushFailed,
+  type Delivered,
+  type Polled,
+} from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
@@ -39,6 +44,12 @@ export interface LandingDeps {
   verify: (job: Job, sha: string, signal: AbortSignal) => Promise<Verified>;
   // True when a failure was the forge being unreachable: landing pauses instead of failing.
   offlineAfter?: (error: unknown) => Promise<boolean>;
+  // A failed online forge call: sleeps a rate limit, throws on an expired login, else returns the backoff to wait.
+  failed?: (key: string, error: unknown) => Promise<number>;
+  // The call under that key worked again.
+  recovered?: (key: string) => void;
+  // True while that call is waiting out its backoff.
+  backingOff?: (key: string) => boolean;
   // Resolves once the run is online.
   online?: () => Promise<void>;
 }
@@ -58,29 +69,51 @@ export class Landing {
       signal,
     );
   }
-  // Once per run: a request left to phol (no auto-merge) that was merged by hand becomes landed.
-  async recheck(): Promise<void> {
+  // Manual-merge rechecks already settled this run.
+  private rechecked = new Set<number>();
+  // A request left to phol (no auto-merge) that was merged by hand becomes landed. Each job is checked until it
+  // settles; one backing off is skipped, so the run goes on with other work and asks again when its retry is due.
+  async recheck(signal?: AbortSignal): Promise<void> {
     const { config, forge, store } = this.deps;
     if (config.autoMerge || !forge.request) return;
     for (const job of Object.values(store.state.jobs)) {
-      if (job.status !== "approved" || !job.pr) continue;
-      try {
-        const { state: polled } = await forge.poll({
-          branch: job.branch,
-          sha: job.deliveredSha ?? job.reviewedSha!,
-          base: job.baseBranch,
-        });
-        if (polled !== "landed") continue;
-        this.deps.store.persist(job, {
-          status: "landed",
-          attention: undefined,
-        });
-        this.deps.store.landedThisRun.add(job.number);
-        console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
-      } catch (error) {
-        console.error(
-          `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
-        );
+      if (
+        job.status !== "approved" ||
+        !job.pr ||
+        this.rechecked.has(job.number)
+      )
+        continue;
+      const key = `recheck #${job.number}`;
+      while (!signal?.aborted && !this.deps.backingOff?.(key)) {
+        try {
+          await this.deps.online?.();
+          const { state: polled } = await forge.poll({
+            branch: job.branch,
+            sha: job.deliveredSha ?? job.reviewedSha!,
+            base: job.baseBranch,
+          });
+          this.deps.recovered?.(key);
+          this.rechecked.add(job.number);
+          if (polled !== "landed") break;
+          this.deps.store.persist(job, {
+            status: "landed",
+            attention: undefined,
+          });
+          this.deps.store.landedThisRun.add(job.number);
+          console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
+          break;
+        } catch (error) {
+          console.error(
+            `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
+          );
+          if (await this.deps.offlineAfter?.(error)) continue;
+          // An expired login ends the run, a rate limit sleeps and asks again; anything else backs off, noted for the run loop.
+          if (!this.deps.failed) {
+            this.rechecked.add(job.number);
+            break;
+          }
+          if (await this.deps.failed(key, error)) break;
+        }
       }
     }
   }
@@ -97,6 +130,7 @@ export class Landing {
       pollFailed = false;
       let polled;
       try {
+        await this.deps.online?.();
         polled = await forge.poll({
           branch: job.branch,
           sha,
@@ -104,13 +138,20 @@ export class Landing {
         });
       } catch (error) {
         // A failed poll is no verdict: ask again next time.
-        await this.deps.offlineAfter?.(error);
+        if (!(await this.deps.offlineAfter?.(error))) {
+          const backoff = await this.deps.failed?.(
+            `poll #${job.number}`,
+            error,
+          );
+          if (backoff) await clock.wait(backoff, signal);
+        }
         console.error(
           `[issue #${job.number}] could not poll ${job.pr ?? job.branch}: ${(error as Error).message}`,
         );
         pollFailed = true;
         return { state: "waiting" };
       }
+      this.deps.recovered?.(`poll #${job.number}`);
       const head = polled.head;
       if (!head || head === sha) return polled;
       // A head object missing locally is no push of ours.
@@ -120,7 +161,7 @@ export class Landing {
       if (await is(head, sha)) return { state: "none" };
       // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
       if (await is(job.reviewedSha!, head)) {
-        const { ref } = await forge.base(job.baseBranch);
+        const { ref } = await this.base(job, signal);
         await this.prove(job, head, await this.deps.git(["rev-parse", ref]));
         sha = head;
         this.deps.store.persist(job, { deliveredSha: sha });
@@ -141,7 +182,8 @@ export class Landing {
     while (!signal.aborted) {
       await this.deps.online?.();
       if (signal.aborted) return;
-      // Our own enable failed, so auto-merge is off by our doing: enable it again.
+      // A delivery that got no answer (its push, request or enable failed) may have opened the request without auto-merge:
+      // that is our doing, not a human's, so deliver again, which reuses the request and enables it.
       if (enableFailed && polled.state === "auto-merge-off")
         polled = { state: "none" };
       switch (polled.state) {
@@ -167,12 +209,20 @@ export class Landing {
             )
               break; // Offline: nothing counts; the loop top waits for the network.
             if (error instanceof PushFailed) {
-              if (++failures > 5) throw error.cause;
-              enableFailed = error.enable;
+              // Online, forgeFailed ends a run whose call fails for an hour; without it, six failures end the landing.
+              if (!this.deps.failed && ++failures > 5) throw error.cause;
+              // A failed base read says nothing about the push or a pending auto-merge enable.
+              const base = error instanceof BaseFailed;
+              if (!base) enableFailed = true;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
               sha = (await this.pushed(job)) ?? sha;
+              const backoff = await this.deps.failed?.(
+                `${base ? "base" : "deliver"} #${job.number}`,
+                error.cause,
+              );
+              if (backoff) await clock.wait(backoff, signal);
               break;
             }
             if (!(error instanceof MergeFixNeeded)) throw error;
@@ -181,6 +231,7 @@ export class Landing {
           if (!result) return;
           failures = 0;
           enableFailed = false;
+          this.deps.recovered?.(`deliver #${job.number}`);
           waitedMs = 0;
           sha = result.sha;
           const { delivered } = result;
@@ -290,6 +341,31 @@ export class Landing {
       release();
     }
   }
+  // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
+  // Under the landing lock (`locked`) it never waits: a failure throws BaseFailed so the caller backs off after the lock is released.
+  private async base(job: Job, signal: AbortSignal, locked = false) {
+    for (;;) {
+      try {
+        await this.deps.online?.();
+        const base = await this.deps.forge.base(job.baseBranch);
+        this.deps.recovered?.(`base #${job.number}`);
+        return base;
+      } catch (error) {
+        if (
+          signal.aborted ||
+          !this.deps.failed ||
+          error instanceof AttentionError ||
+          error instanceof HostError ||
+          (await this.deps.offlineAfter?.(error))
+        )
+          throw error;
+        if (locked) throw new BaseFailed(error);
+        const delay = await this.deps.failed(`base #${job.number}`, error);
+        if (delay) await this.deps.clock.wait(delay, signal);
+        if (signal.aborted) throw error;
+      }
+    }
+  }
   // Holds the landing turn: merge the base in when it moved, verify, hand the exact SHA to the forge.
   private async deliver(
     issue: Issue,
@@ -305,7 +381,7 @@ export class Landing {
       );
     if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
     while (!signal.aborted) {
-      const { ref } = await forge.base(job.baseBranch);
+      const { ref } = await this.base(job, signal, true);
       const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
         sha = await this.merge(job, sha, base);
@@ -313,6 +389,8 @@ export class Landing {
         if (signal.aborted) return;
       }
       await this.prove(job, sha, base);
+      // Last: a sleep another call started while this one worked holds the push too.
+      await this.deps.online?.();
       // Recorded before the push: on resume the next round or delivery builds on it either way.
       if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
       const delivered = await forge.deliver({

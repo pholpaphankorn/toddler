@@ -128,6 +128,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       sleptMs: 0,
       offlineMs: 0,
       quotaUnverified: [],
+      rateLimitedMs: 0,
       landed: [],
       waiting: [],
       attention: [],

@@ -7,6 +7,7 @@ const outcome = (over: Partial<RunOutcome> = {}): RunOutcome => ({
   sleptMs: 0,
   offlineMs: 0,
   quotaUnverified: [],
+  rateLimitedMs: 0,
   landed: [],
   waiting: [],
   attention: [],

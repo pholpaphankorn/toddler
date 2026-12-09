@@ -385,6 +385,29 @@ test("GitLab blockers fail closed and log unresolvable lines", async () => {
   }
 });
 
+test("a GitLab blocker lookup that fails for any reason but not-found is an error, not a blocked result", async () => {
+  const tracker = new GitLabForge(
+    ".",
+    config,
+    async () => "",
+    async (_, args = []) => {
+      if (args[1].includes("/links")) return "[]";
+      throw Object.assign(new Error("glab api failed"), {
+        stderr: "HTTP 429: too many requests",
+      });
+    },
+  ).tracker;
+  await assert.rejects(
+    tracker.blocked({
+      number: 3,
+      title: "",
+      labels: [],
+      body: "Blocked by: #99",
+    }),
+    /glab api failed/,
+  );
+});
+
 test("GitLab fetches, finds and opens merge requests", async () => {
   let requests = [
     { state: "closed", web_url: "closed" },
