@@ -60,8 +60,7 @@ const halfDone = (kind: "merge" | "rebase") => {
     // A partial resolution that only an abort throws away.
     writeFileSync(join(worktree, "partial"), "half");
     inWorktree("add", "partial");
-  }
-  else inWorktree("rebase", base);
+  } else inWorktree("rebase", base);
   return { repo, root, worktree, base, inWorktree };
 };
 
