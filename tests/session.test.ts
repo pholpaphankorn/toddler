@@ -4,7 +4,8 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, issue, stub } from "./runner-fixture.ts";
+import { Quotas } from "../src/quota.ts";
+import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
@@ -84,6 +85,36 @@ test("SIGHUP stops the run like the first Ctrl+C: state kept, lock gone", async 
   assert.match(log, /signal received: SIGHUP/);
   assert.match(log, /stopped: terminal closed/);
   assert.match(log, /run ended: terminal closed\n$/);
+});
+
+test("SIGHUP during a quota sleep still logs terminal closed", async () => {
+  const { start, proc, runner, logPath, lockPath } = setup();
+  runner.scheduler.quotas = new Quotas(config, async () => usage(0));
+  runner.scheduler.clock = {
+    now: () => Date.now(),
+    wait: async () => void proc.emit("SIGHUP", "SIGHUP"),
+  };
+  const outcome = await start();
+  assert.deepEqual(outcome.stop, { kind: "interrupted-while-sleeping" });
+  assert.equal(existsSync(lockPath), false);
+  const log = readFileSync(logPath, "utf8");
+  assert.match(log, /stopped: terminal closed/);
+  assert.match(log, /run ended: terminal closed\n$/);
+});
+
+test("a second Ctrl+C logs a forced end before exiting 130", async () => {
+  const { start, proc, runner, logPath } = setup();
+  stub(runner).impl = async () => {
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGINT", "SIGINT");
+    return { sha: "reviewed", stdout: "done", verification: "" };
+  };
+  await start();
+  assert.deepEqual(proc.exits, [130]);
+  assert.match(
+    readFileSync(logPath, "utf8"),
+    /run ended: interrupted \(forced\)/,
+  );
 });
 
 for (const event of ["uncaughtException", "unhandledRejection"])

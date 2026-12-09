@@ -65,6 +65,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     log.line(`signal received: ${signal}`);
     if (stopping) {
       if (signal === "SIGHUP") return;
+      log.line("run ended: interrupted (forced)");
       cleanup();
       return proc.exit(130);
     }
@@ -77,10 +78,17 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   const offStop = onStopSignal(stop, proc);
   const crash = (error: unknown) => {
     const err = error instanceof Error ? error : new Error(String(error));
+    const outcome: RunOutcome = {
+      stop: { kind: "crashed", error: err },
+      sleptMs: 0,
+      landed: [],
+      waiting: [],
+      attention: [],
+    };
     log.line(`crash: ${err.stack ?? err.message}`);
-    log.line("run ended: crashed: toddler bug");
+    log.line(`run ended: ${endReason(outcome.stop)}`);
     console.error(err.stack ?? err.message);
-    console.log("Stopped: crashed: toddler bug.");
+    console.log(summarize(outcome).lines[0]);
     cleanup();
     proc.exit(1);
   };
@@ -96,7 +104,9 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     const outcome = await o.runner.run(baseBranch);
     const { lines, exitCode } = summarize(outcome);
     const ended =
-      outcome.stop.kind === "interrupted" && reason
+      (outcome.stop.kind === "interrupted" ||
+        outcome.stop.kind === "interrupted-while-sleeping") &&
+      reason
         ? reason
         : endReason(outcome.stop);
     log.line(`stopped: ${ended}`);
