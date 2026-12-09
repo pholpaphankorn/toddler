@@ -137,7 +137,7 @@ export class Runner {
   retried = new Set<number>();
   started = new Date().toISOString();
   // hasRequest answers, asked once per issue per run.
-  private requested = new Map<number, boolean>();
+  private requested = new Map<number, boolean | undefined>();
   get clock(): Clock {
     return this.scheduler.clock;
   }
@@ -259,7 +259,12 @@ export class Runner {
   }
   // Runs one call for one issue; a failure skips just that issue until its backoff ends.
   // With `wait`, a transient failure waits out its backoff here and asks again instead of skipping.
-  private async guarded<T>(key: string, call: () => Promise<T>, wait = false) {
+  private async guarded<T>(
+    key: string,
+    call: () => Promise<T>,
+    wait = false,
+    once = false,
+  ) {
     if (!this.retrying) return await call();
     const entry = this.failing.get(key);
     if (!wait && entry && this.clock.now() < entry.until) return undefined;
@@ -278,10 +283,27 @@ export class Runner {
         // A rate limit sleeps to the reset; then the same call is asked again.
         const delay = await this.forgeFailed(key, error);
         if (wait) {
-          if (delay) await this.clock.wait(delay, this.stopping.signal);
+          if (delay) await this.waitPolling(delay);
           if (this.stopping.signal.aborted) throw error;
-        } else if (delay || this.stopping.signal.aborted) return undefined;
+        } else if (once || delay || this.stopping.signal.aborted)
+          return undefined;
       }
+    }
+  }
+  // Sleeps `ms` inside a forge cooldown while quota polling carries on at its fixed interval.
+  private async waitPolling(ms: number): Promise<void> {
+    const deadline = this.clock.now() + ms;
+    for (;;) {
+      const due = this.interrupted ? undefined : this.scheduler.nextPollAt();
+      const until = due === undefined ? deadline : Math.min(deadline, due);
+      await this.clock.wait(
+        Math.max(0, until - this.clock.now()),
+        this.stopping.signal,
+      );
+      if (this.stopping.signal.aborted) return;
+      if (due !== undefined && this.clock.now() >= due)
+        await this.scheduler.poll();
+      if (this.clock.now() >= deadline) return;
     }
   }
   // Resolves once no rate-limit sleep is running: no new forge call starts while the forge is limited.
@@ -310,7 +332,7 @@ export class Runner {
       console.log(
         `[run] forge rate limited (${message}); sleeping until ${new Date(reset).toISOString()}`,
       );
-      await this.clock.wait(Math.max(1000, reset - from), this.stopping.signal);
+      await this.waitPolling(Math.max(1000, reset - from));
       this.rateLimitedMs += this.clock.now() - from;
     })().finally(() => (this.limited = undefined)));
   }
@@ -417,16 +439,17 @@ export class Runner {
         continue;
       // No job yet: skip an issue that already has a request, a closed one included.
       if (!this.state.jobs[issue.number]) {
-        let has = this.requested.get(issue.number);
-        if (has === undefined) {
-          const asked = await this.guarded(`hasRequest #${issue.number}`, () =>
-            this.forge.hasRequest(this.branch(issue.number)),
+        if (!this.requested.has(issue.number)) {
+          // Asked once per run: a failed answer stays unknown and the issue waits for the next run.
+          const asked = await this.guarded(
+            `hasRequest #${issue.number}`,
+            () => this.forge.hasRequest(this.branch(issue.number)),
+            false,
+            true,
           );
-          if (asked === undefined) continue;
-          has = asked;
-          this.requested.set(issue.number, has);
+          this.requested.set(issue.number, asked);
         }
-        if (has) continue;
+        if (this.requested.get(issue.number) !== false) continue;
       }
       const blocked = await this.guarded(`blocked #${issue.number}`, () =>
         this.tracker.blocked(
@@ -894,8 +917,13 @@ export class Runner {
           // A skipped issue or poll is waiting out its backoff: the run is not done.
           const retry = this.retryAt();
           if (retry !== undefined) {
+            // Wake at the earlier of the forge retry and a quota hold's end.
+            const quotaAt = this.scheduler.sleepPlan(
+              busy,
+              this.heldByQuota,
+            )?.at;
             await this.clock.wait(
-              Math.max(0, retry - this.clock.now()),
+              Math.max(0, Math.min(retry, quotaAt ?? retry) - this.clock.now()),
               this.stopping.signal,
             );
             continue;

@@ -82,11 +82,11 @@ test("an unknown error on one issue's call backs off without holding up other is
   };
   const outcome = await runner.run("main").finally(restore);
   assert.equal(outcome.stop.kind, "no-available-issues");
-  assert.equal(state.jobs[1].status, "landed");
+  // Issue 1's answer stays unknown for the run and is not asked again; issue 2 goes on.
+  assert.equal(state.jobs[1], undefined);
   assert.equal(state.jobs[2].status, "landed");
-  assert.equal(failures, 2);
-  // Issue 2 started before issue 1, whose hasRequest was still failing.
-  assert.ok(order.indexOf("stage-2") < order.indexOf("stage-1"));
+  assert.equal(failures, 1);
+  assert.equal(order.filter((o) => o === "ask-1").length, 1);
   assert.ok(order.indexOf("stage-2") > order.indexOf("ask-1"));
 });
 
@@ -159,7 +159,7 @@ test("a rate limit on opening the request sleeps and delivers, not stage-failed"
   assert.equal(Math.round(outcome.rateLimitedMs / 60_000), 15);
 });
 
-test("a rate limit on hasRequest sleeps, then the issue is asked again and lands", async () => {
+test("a rate limit on hasRequest sleeps, and the issue is not asked again this run", async () => {
   const { runner, state } = fixture({ autoMerge: true });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
@@ -173,8 +173,9 @@ test("a rate limit on hasRequest sleeps, then the issue is asked again and lands
     return hasRequest(branch);
   };
   const outcome = await runner.run("main").finally(restore);
-  assert.deepEqual(outcome.landed, [1]);
-  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(calls, 1);
+  assert.deepEqual(outcome.landed, []);
+  assert.equal(state.jobs[1], undefined);
 });
 
 // Whether issue 1 is in landing right now.
@@ -325,7 +326,7 @@ test("a retry that falls due during the same fill pass is not lost", async () =>
     return false;
   };
   await runner.run("main").finally(restore);
-  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(state.jobs[1], undefined);
   assert.equal(state.jobs[2].status, "landed");
 });
 
