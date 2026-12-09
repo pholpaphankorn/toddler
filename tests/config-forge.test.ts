@@ -64,6 +64,14 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
         { stageTimeoutMinutes: "180", repository: "a/b" },
         /stageTimeoutMinutes/,
       ],
+      [
+        { landingTimeoutMinutes: 0, repository: "a/b" },
+        /landingTimeoutMinutes/,
+      ],
+      [
+        { landingTimeoutMinutes: "180", repository: "a/b" },
+        /landingTimeoutMinutes/,
+      ],
       [{ landingPollSeconds: 9, repository: "a/b" }, /landingPollSeconds/],
       [{ landingPollSeconds: "60", repository: "a/b" }, /landingPollSeconds/],
       [
