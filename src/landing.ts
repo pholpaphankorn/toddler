@@ -395,9 +395,13 @@ export class Landing {
         await this.verify(job, sha, base, signal);
         if (signal.aborted) return;
       }
+      await this.deps.disk?.();
+      if (signal.aborted) return;
       await this.prove(job, sha, base);
       // Last: a sleep another call started while this one worked holds the push too.
       await this.deps.online?.();
+      await this.deps.disk?.();
+      if (signal.aborted) return;
       // Recorded before the push: on resume the next round or delivery builds on it either way.
       if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
       const delivered = await forge.deliver({

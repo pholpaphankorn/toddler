@@ -5,6 +5,104 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AttentionError } from "../src/jobs.ts";
 
+test("startup preserves a verify worktree belonging to another checkout", async () => {
+  const { runner, events } = fixture();
+  const foreign =
+    "/another-checkout/.sandcastle/worktrees/toddler-verify-9-abc";
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "for-each-ref") return "toddler/verify-9-abc";
+    if (args.join(" ") === "worktree list --porcelain")
+      return `worktree ${foreign}\nbranch refs/heads/toddler/verify-9-abc\n`;
+    return git(file, args, options);
+  };
+  await runner.sweep();
+  assert.ok(!events.some((e) => e.includes(foreign)));
+  assert.ok(
+    !events.some((e) => e.join(" ") === "git branch -D toddler/verify-9-abc"),
+  );
+});
+
+test("a failed startup backlog read is retried before scheduling exits", async () => {
+  const { runner, events } = fixture();
+  let reads = 0;
+  runner.tracker.issues = async () => {
+    if (++reads === 1) throw new Error("temporary failure");
+    return [];
+  };
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "for-each-ref") return "toddler/issue-9";
+    if (args.join(" ") === "worktree list --porcelain")
+      return listing("toddler/issue-9");
+    return git(file, args, options);
+  };
+  await runner.run("main");
+  assert.ok(
+    events.some((e) => e.join(" ") === "git branch -D toddler/issue-9"),
+  );
+});
+
+test("interrupting the final disk wait leaves the unstarted job resumable", async () => {
+  const { runner, state, events } = fixture();
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 6_000_000_000;
+  runner.freeSpace = async () => free;
+  const run = runner.scheduler.run.bind(runner.scheduler);
+  runner.scheduler.run = async (reservation, action) =>
+    run(reservation, async (signal) => {
+      free = 0;
+      return action(signal);
+    });
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000) runner.interrupted = true;
+    await wait(ms, signal);
+  };
+  await runner.run("main");
+  assert.equal(events.filter((e) => e[0] === "stage").length, 0);
+  assert.equal(state.jobs[1].status, "implementation");
+  assert.equal(state.jobs[1].attention, undefined);
+});
+
+test("landing waits again after base lookup before delivery", async () => {
+  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    baseBranch: "main",
+    status: "approved",
+    reviewedSha: "reviewed",
+    reviewer: "codex",
+    report: { summary: "done", validation: "passed" },
+  } as never;
+  let free = 6_000_000_000;
+  runner.freeSpace = async () => free;
+  const base = runner.forge.base;
+  runner.forge.base = async (...args) => {
+    const result = await base(...args);
+    free = 0;
+    return result;
+  };
+  let waited = false;
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000) {
+      waited = true;
+      free = 6_000_000_000;
+    }
+    await wait(ms, signal);
+  };
+  const deliver = runner.forge.deliver;
+  runner.forge.deliver = async (...args) => {
+    assert.ok(waited);
+    assert.ok(free >= 5_000_000_000);
+    return deliver(...args);
+  };
+  await runner.land(issue(1));
+  assert.equal(state.jobs[1].status, "landed");
+});
+
 test("startup keeps a resumable branch checked out in a stale issue directory", async () => {
   const { runner, events, state } = fixture();
   state.jobs[1] = { number: 1, status: "landed" } as never;
@@ -201,7 +299,7 @@ test("startup removes detached managed verify worktrees and landed branches offl
   await runner.sweep();
   const calls = events.map((e) => e.slice(1).join(" "));
   assert.ok(calls.includes(`worktree remove --force ${detached}`));
-  assert.ok(calls.includes("branch -D toddler/issue-1"));
+  assert.ok(!calls.includes("branch -D toddler/issue-1"));
   assert.ok(!calls.includes(`worktree remove --force ${temporary}`));
   assert.ok(!calls.includes("branch -D toddler/issue-3"));
 });

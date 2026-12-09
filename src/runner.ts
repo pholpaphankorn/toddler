@@ -104,6 +104,7 @@ class FillReadFailed extends Error {
 }
 // An expired forge login: it ends the run, and active stages are cancelled rather than left to finish.
 class ForgeAuthError extends HostError {}
+class StageCancelled extends Error {}
 export class Runner {
   root: string;
   config: Config;
@@ -428,6 +429,7 @@ export class Runner {
     const issues = await this.forgeRead("fill issues", () =>
       this.tracker.issues(),
     );
+    if (this.sweepPending) await this.sweep(issues);
     const result: Issue[] = [];
     for (const issue of issues) {
       const attention = this.state.jobs[issue.number]?.attention;
@@ -473,7 +475,7 @@ export class Runner {
   ): Promise<StageResult> {
     try {
       return await this.scheduler.run(reservation, async (signal) => {
-        await this.waitForDisk();
+        if (!(await this.waitForDisk(signal))) throw new StageCancelled();
         signal.throwIfAborted();
         return this.stages.run({
           job,
@@ -485,6 +487,7 @@ export class Runner {
         });
       });
     } catch (error) {
+      if (error instanceof StageCancelled) throw error;
       if (error instanceof HostError) throw error;
       const { limit, log, plain, note } = error as StageFailure;
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
@@ -641,6 +644,7 @@ export class Runner {
                 failedStages: 0,
               });
             } catch (error) {
+              if (error instanceof StageCancelled || this.interrupted) return;
               const note = (error as StageFailure).note;
               if (note) this.persist(job, { implementerNote: note });
               if (!this.scheduler.available(provider, "implementation"))
@@ -676,6 +680,7 @@ export class Runner {
                 takeResumed(),
               );
             } catch (error) {
+              if (error instanceof StageCancelled || this.interrupted) return;
               if (!this.scheduler.available(provider, "review")) continue;
               if (await this.offlineAfter(error)) continue;
               retry(error);
@@ -860,6 +865,7 @@ export class Runner {
           return (
             path !== temp &&
             !path.startsWith(temp + "/") &&
+            path === expected &&
             (attached
               ? attached === `branch refs/heads/${branch}`
               : lines.includes("detached") && path === expected)
@@ -871,7 +877,8 @@ export class Runner {
     }
   }
   // Only toddler's named branches are eligible; unknown worktrees and the checkout are left alone.
-  async sweep(): Promise<void> {
+  private sweepPending = false;
+  async sweep(issues?: Issue[]): Promise<void> {
     const git = (args: string[]) =>
       this.gitCommand("git", args, { cwd: this.root });
     let heads: string;
@@ -897,15 +904,24 @@ export class Runner {
       const name = lines[0].match(
         /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
       )?.[1];
-      if (name) names.push(name.replace("toddler-", "toddler/"));
+      if (
+        name &&
+        resolve(lines[0].slice("worktree ".length)) ===
+          resolve(this.root, ".sandcastle/worktrees", name)
+      )
+        names.push(name.replace("toddler-", "toddler/"));
     }
     let backlog: Set<number> | undefined;
     if (names.some((name) => /^toddler\/(?:issue|local)-\d+$/.test(name))) {
       try {
         backlog = new Set(
-          (await this.tracker.issues()).map((issue) => issue.number),
+          (issues ?? (await this.tracker.issues())).map(
+            (issue) => issue.number,
+          ),
         );
+        this.sweepPending = false;
       } catch (error) {
+        this.sweepPending = true;
         console.error(
           `[cleanup] could not read backlog: ${(error as Error).message}`,
         );
@@ -929,6 +945,12 @@ export class Runner {
       )
         continue;
       const worktree = await this.worktreeOf(branch);
+      const checkedOut = listing
+        .split("\n\n")
+        .some((block) =>
+          block.split("\n").includes(`branch refs/heads/${branch}`),
+        );
+      if (checkedOut && !worktree) continue;
       if (worktree)
         await this.bestEffort(`remove worktree ${worktree}`, () =>
           git(["worktree", "remove", "--force", worktree]),
@@ -939,19 +961,25 @@ export class Runner {
     }
     await this.bestEffort("prune worktrees", () => git(["worktree", "prune"]));
   }
-  private async waitForDisk(): Promise<boolean> {
+  private async waitForDisk(
+    signal: AbortSignal = this.stopping.signal,
+  ): Promise<boolean> {
     let free = await this.freeSpace(this.root);
     if (free >= 5_000_000_000) return true;
     await this.sweep();
     free = await this.freeSpace(this.root);
-    while (free < 5_000_000_000 && !this.interrupted) {
+    while (free < 5_000_000_000 && !this.interrupted && !signal.aborted) {
       console.log(
         `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
       );
-      await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
-      if (!this.interrupted) free = await this.freeSpace(this.root);
+      await this.clock.wait(
+        PROBE_EVERY_MS,
+        AbortSignal.any([this.stopping.signal, signal]),
+      );
+      if (!this.interrupted && !signal.aborted)
+        free = await this.freeSpace(this.root);
     }
-    return free >= 5_000_000_000;
+    return !this.interrupted && !signal.aborted && free >= 5_000_000_000;
   }
   // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
   async cleanLanded(): Promise<void> {
