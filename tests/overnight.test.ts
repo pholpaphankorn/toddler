@@ -10,7 +10,7 @@ const failing = (messages: (string | undefined)[]) => {
   let calls = 0;
   return async () => {
     const message = messages[calls++];
-    if (message) throw new StageFailure(message, "stage.log");
+    if (message) throw new StageFailure(message, "stage.log", undefined, true);
     return { sha: "reviewed", verification: "ok", stdout: "" };
   };
 };
@@ -80,7 +80,7 @@ test("6 failures in a row need attention as stage-failed with the last failure",
   runner.tracker.issues = async () => [issue(1)];
   let calls = 0;
   stub(runner).impl = async () => {
-    throw new StageFailure(`failure ${++calls}`, "stage.log");
+    throw new StageFailure(`failure ${++calls}`, "stage.log", undefined, true);
   };
   await runner.run("main");
   assert.equal(calls, 6);
@@ -93,10 +93,24 @@ test("6 failures in a row need attention as stage-failed with the last failure",
   assert.equal(calls, 12);
 });
 
+test("a non-plain failure such as a failed verify pauses at once with its log", async () => {
+  const { runner, state } = fixture();
+  runner.tracker.issues = async () => [issue(1)];
+  let calls = 0;
+  stub(runner).impl = async () => {
+    calls++;
+    throw new StageFailure("Verification failed", "test log");
+  };
+  await runner.run("main");
+  assert.equal(calls, 1);
+  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
+  assert.equal(state.jobs[1].attention?.detail, "Verification failed");
+  assert.equal(state.jobs[1].failedStages ?? 0, 0);
+});
+
 test("5 failures, a pass, then 5 more do not need attention", async () => {
   const { runner, state } = fixture();
   runner.tracker.issues = async () => [issue(1)];
-  const { report } = await import("./runner-fixture.ts");
   const impl = failing([
     ...Array(5).fill("boom"),
     undefined,

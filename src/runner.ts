@@ -232,11 +232,11 @@ export class Runner {
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
-      const { limit, log } = error as StageFailure;
+      const { limit, log, plain } = error as StageFailure;
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
       if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
       else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit);
+      throw new StageFailure((error as Error).message, log, limit, plain);
     }
   }
   // Role prompt followed by the workflow rules.
@@ -414,9 +414,9 @@ export class Runner {
       held?.release();
     }
   }
-  // Counts a stage failure against the budget; at the cap it is rethrown and the issue needs attention.
+  // Counts a plain stage failure against the budget; at the cap, and for every other kind, it is rethrown and the issue needs attention.
   failStage(job: Job, error: unknown): void {
-    if (!(error instanceof StageFailure)) throw error;
+    if (!(error instanceof StageFailure) || !error.plain) throw error;
     this.persist(job, { failedStages: (job.failedStages ?? 0) + 1 });
     if (job.failedStages! >= this.config.maxFailedStages) throw error;
   }
