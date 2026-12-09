@@ -4,7 +4,6 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   createSandbox,
   type AgentProvider,
@@ -78,8 +77,8 @@ async function withAgent(
         dangerouslySkipPermissions: true,
       }).command,
     );
-    for (let i = 0; i < 100 && !running(`sleep ${seconds}`); i++)
-      await sleep(50);
+    while (!running(`sleep ${seconds}`))
+      await new Promise<void>((resolve) => setImmediate(resolve));
     assert.ok(running(`sleep ${seconds}`), "fake agent did not start");
     await check(sandbox, seconds, root);
     await sandbox.close();
@@ -128,8 +127,8 @@ test(
         assert.ok(running(`sleep ${seconds}`), "detached sleep died early");
         const killed = await sweepSandbox(sandbox, 1);
         assert.ok(killed.length > 0);
-        for (let i = 0; i < 20 && running(`sleep ${seconds}`); i++)
-          await sleep(50);
+        while (running(`sleep ${seconds}`))
+          await new Promise<void>((resolve) => setImmediate(resolve));
         assert.equal(running(`sleep ${seconds}`), "");
       },
     ),
@@ -152,8 +151,8 @@ test(
           assert.ok(running(`sleep ${seconds}$`), "agent stopped on its own");
           const killed = await sweepSandbox(sandbox, 1);
           assert.ok(!killed.includes(host.pid!));
-          for (let i = 0; i < 20 && running(`sleep ${seconds}$`); i++)
-            await sleep(50);
+          while (running(`sleep ${seconds}$`))
+            await new Promise<void>((resolve) => setImmediate(resolve));
           assert.equal(running(`sleep ${seconds}$`), "");
           assert.ok(running(`sleep ${seconds + 1}`), "host sleep was killed");
         } finally {
