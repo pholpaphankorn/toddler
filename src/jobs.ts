@@ -9,6 +9,8 @@ export interface Job {
   baseSha: string;
   status: "implementation" | "review" | "approved" | "landing" | "landed";
   reviewRounds: number;
+  // Stage failures since a stage last passed or a run retried the issue.
+  failedStages?: number;
   mergeFixRounds: number;
   mergeFix?: {
     trigger: "conflict" | "ci-failed" | "verify";
