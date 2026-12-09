@@ -1,6 +1,8 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { appendFileSync, rmSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import type { Pids } from "./runner.ts";
 import { onStopSignal } from "./agents.ts";
 import { endReason, summarize, type RunOutcome } from "./outcome.ts";
 
@@ -22,7 +24,11 @@ export type Proc = Pick<
 >;
 
 export interface SessionOptions {
-  runner: { interrupted: boolean; run(base: string): Promise<RunOutcome> };
+  runner: {
+    interrupted: boolean;
+    pids: Pids;
+    run(base: string): Promise<RunOutcome>;
+  };
   quotas: { stop(): void };
   lockPath: string;
   log: RunLog;
@@ -35,18 +41,57 @@ export interface SessionOptions {
   spawn?: typeof nodeSpawn;
 }
 
+// Takes the lock. A lock whose pid is alive with the recorded start time refuses;
+// a dead pid, or one reused by another process, is cleared as stale.
+async function takeLock(path: string, pids: Pids, log: RunLog) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await open(path, "wx", 0o600);
+    } catch (error) {
+      if (attempt) throw error;
+    }
+    const [first = "", started] = readFileSync(path, "utf8").split("\n");
+    const pid = Number(first);
+    const now =
+      Number.isInteger(pid) && pid > 0 ? await pids.startTime(pid) : "";
+    if (now === "" || (now !== undefined && (!started || now === started)))
+      throw new Error(
+        `Runner lock held by run ${first.trim() || "unknown"} (.sandcastle/runner.lock)`,
+      );
+    rmSync(path, { force: true });
+    log.line(`cleared stale lock left by run ${pid}`);
+  }
+}
+
+// A previous run that left no "run ended:" line died silently: say so, with its last line.
+function reportSilentDeath(log: RunLog) {
+  const dir = dirname(log.path);
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter(
+      (n) => /^run-.*\.log$/.test(n) && n !== basename(log.path),
+    );
+  } catch {
+    return;
+  }
+  const last = names.sort().at(-1);
+  if (!last) return;
+  const lines = readFileSync(join(dir, last), "utf8")
+    .split("\n")
+    .filter(Boolean);
+  if (lines.some((l) => / run ended: /.test(l))) return;
+  const pid = lines.join("\n").match(/ pid (\d+) /)?.[1] ?? "unknown";
+  const message = `previous run ${pid} ended without a final line (${last}); last line: ${lines.at(-1) ?? "(empty log)"}`;
+  log.line(message);
+  console.log(message);
+}
+
 // Everything around one run: lock, log, caffeinate, and the signals and crashes that end it.
 export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   const proc = o.proc ?? process;
   const { log } = o;
-  let lock;
-  try {
-    lock = await open(o.lockPath, "wx", 0o600);
-  } catch {
-    throw new Error(
-      "Runner lock exists. Check the PID in .sandcastle/runner.lock before removing a stale lock",
-    );
-  }
+  const lock = await takeLock(o.lockPath, o.runner.pids, log);
+  reportSilentDeath(log);
   const caffeinate = (o.spawn ?? nodeSpawn)(
     "caffeinate",
     ["-is", "-w", String(proc.pid)],
@@ -95,7 +140,9 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
   try {
-    await lock.writeFile(`${proc.pid}\n`);
+    await lock.writeFile(
+      `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
+    );
     const baseBranch = await o.baseBranch();
     log.line(
       `toddler ${o.version} pid ${proc.pid} providers ${o.providers.join(",")} base ${baseBranch}`,

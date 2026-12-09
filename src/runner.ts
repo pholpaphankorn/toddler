@@ -1,4 +1,5 @@
 import { providerAdapters } from "./providers/index.ts";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,6 +41,18 @@ const unavailable: StageRunner = {
   },
 };
 
+// Process liveness: the start time of a pid, or undefined when no such process runs.
+export type Pids = { startTime(pid: number): Promise<string | undefined> };
+
+const psPids: Pids = {
+  startTime: (pid) =>
+    new Promise((resolve) =>
+      execFile("ps", ["-o", "lstart=", "-p", String(pid)], (error, out) =>
+        resolve(error || !out.trim() ? undefined : out.trim()),
+      ),
+    ),
+};
+
 export interface RunnerOptions {
   root: string;
   config: Config;
@@ -53,6 +66,7 @@ export interface RunnerOptions {
   tracker?: Tracker;
   forge?: Forge;
   clock?: Clock;
+  pids?: Pids;
 }
 
 // Workflow files ship next to this module; runtime files live under root.
@@ -65,6 +79,7 @@ export class Runner {
   scheduler: Scheduler;
   stages: StageRunner = unavailable;
   store: JobStore;
+  pids: Pids;
   gitCommand: Command;
   ghCommand: Command;
   tracker: Tracker;
@@ -108,7 +123,9 @@ export class Runner {
     tracker,
     forge,
     clock,
+    pids = psPids,
   }: RunnerOptions) {
+    this.pids = pids;
     this.root = root;
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });

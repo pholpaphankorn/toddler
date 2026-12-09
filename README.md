@@ -347,8 +347,8 @@ PR URL and last error. Dirty worktrees are preserved under `.sandcastle/worktree
 clean worktrees can be removed by Sandcastle while their named branches remain.
 Logs are in `.sandcastle/logs/`. Inspect preserved changes before retrying a task.
 
-Only one coordinator may run in this checkout. A crash can leave
-`.sandcastle/runner.lock`; check its PID is no longer running before removing it.
+Only one coordinator may run in this checkout. `.sandcastle/runner.lock` holds the PID and start time; a lock left by a dead run (or a reused PID)
+is cleared at the next start and logged, and a previous log with no `run ended:` line is reported.
 A crash (or a second Ctrl-C) can also leave a stage's processes running;
 `lsof +D .sandcastle/worktrees` lists them.
 To retry a deliberately closed PR, stop the runner and remove only that issue's job

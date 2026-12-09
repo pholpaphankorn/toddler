@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Quotas } from "../src/quota.ts";
@@ -28,6 +28,7 @@ function setup() {
   const spawned: { args: string[] }[] = [];
   const f = fixture();
   f.runner.tracker.issues = async () => [issue(1)];
+  f.runner.pids = { startTime: async () => undefined }; // no process is alive
   const lockPath = join(dir, "runner.lock");
   const logPath = join(dir, "run.log");
   const start = () =>
@@ -143,3 +144,65 @@ for (const event of ["uncaughtException", "unhandledRejection"])
     assert.match(log as string, /crash: Error: boom\n\s+at /);
     assert.match(log as string, /run ended: crashed: toddler bug\n$/);
   });
+
+const lockedBy = (s: ReturnType<typeof setup>, alive: string | undefined) => {
+  writeFileSync(s.lockPath, "999\nMon Jan 1 00:00:00 2026\n");
+  s.runner.pids = {
+    startTime: async (pid) => (pid === 999 ? alive : undefined),
+  };
+};
+
+test("a live pid with the same start time refuses the run", async () => {
+  const s = setup();
+  lockedBy(s, "Mon Jan 1 00:00:00 2026");
+  await assert.rejects(s.start(), /lock held by run 999/);
+  assert.ok(existsSync(s.lockPath));
+});
+
+test("a dead pid lock is cleared and logged", async () => {
+  const s = setup();
+  lockedBy(s, undefined);
+  await s.start();
+  assert.match(
+    readFileSync(s.logPath, "utf8"),
+    /cleared stale lock left by run 999\n/,
+  );
+});
+
+test("a reused pid (different start time) is cleared", async () => {
+  const s = setup();
+  lockedBy(s, "Tue Feb 2 00:00:00 2026");
+  await s.start();
+  assert.match(
+    readFileSync(s.logPath, "utf8"),
+    /cleared stale lock left by run 999\n/,
+  );
+});
+
+test("a previous log with no run ended line is reported; a finished one is not", async () => {
+  const s = setup();
+  writeFileSync(
+    join(s.dir, "run-2020-01-01.log"),
+    "t toddler 1 pid 77 providers x base main\nt working on #3\n",
+  );
+  const out: string[] = [];
+  const orig = console.log;
+  console.log = (m: string) => out.push(String(m));
+  try {
+    await s.start();
+  } finally {
+    console.log = orig;
+  }
+  const expected =
+    /previous run 77 ended without a final line.*last line: t working on #3/;
+  assert.match(readFileSync(s.logPath, "utf8"), expected);
+  assert.ok(out.some((l) => expected.test(l)));
+
+  const t = setup();
+  writeFileSync(
+    join(t.dir, "run-2020-01-01.log"),
+    "t pid 77 x\nt run ended: no available issues\n",
+  );
+  await t.start();
+  assert.doesNotMatch(readFileSync(t.logPath, "utf8"), /previous run/);
+});
