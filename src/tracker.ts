@@ -32,6 +32,12 @@ export interface Tracker {
   // Throws CloseRefused when the issue file is not a real file in the repository.
   close(number: number, reviewedSha: string): Promise<string | undefined>;
 }
+// A problem in the local issue files: no retry fixes it.
+export class LocalInputError extends Error {
+  constructor(cause: unknown) {
+    super((cause as Error).message, { cause });
+  }
+}
 export class FilesTracker implements Tracker {
   private open = new Map<number, ReturnType<typeof localIssue>>();
   private root: string;
@@ -41,6 +47,13 @@ export class FilesTracker implements Tracker {
     this.git = git;
   }
   async issues(): Promise<Issue[]> {
+    try {
+      return await this.read();
+    } catch (error) {
+      throw new LocalInputError(error);
+    }
+  }
+  private async read(): Promise<Issue[]> {
     const prefix = ".sandcastle/specs/";
     let files = existsSync(join(this.root, prefix))
       ? await readdir(join(this.root, prefix), { recursive: true })

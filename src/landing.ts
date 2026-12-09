@@ -2,7 +2,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  classifyForgeError,
   BaseFailed,
   PushFailed,
   type Delivered,
@@ -69,28 +68,41 @@ export class Landing {
     );
   }
   // Once per run: a request left to phol (no auto-merge) that was merged by hand becomes landed.
-  async recheck(): Promise<void> {
+  async recheck(signal?: AbortSignal): Promise<void> {
     const { config, forge, store } = this.deps;
     if (config.autoMerge || !forge.request) return;
     for (const job of Object.values(store.state.jobs)) {
       if (job.status !== "approved" || !job.pr) continue;
-      try {
-        const { state: polled } = await forge.poll({
-          branch: job.branch,
-          sha: job.deliveredSha ?? job.reviewedSha!,
-          base: job.baseBranch,
-        });
-        if (polled !== "landed") continue;
-        this.deps.store.persist(job, {
-          status: "landed",
-          attention: undefined,
-        });
-        this.deps.store.landedThisRun.add(job.number);
-        console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
-      } catch (error) {
-        console.error(
-          `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
-        );
+      while (!signal?.aborted) {
+        try {
+          await this.deps.online?.();
+          const { state: polled } = await forge.poll({
+            branch: job.branch,
+            sha: job.deliveredSha ?? job.reviewedSha!,
+            base: job.baseBranch,
+          });
+          this.deps.recovered?.(`recheck #${job.number}`);
+          if (polled !== "landed") break;
+          this.deps.store.persist(job, {
+            status: "landed",
+            attention: undefined,
+          });
+          this.deps.store.landedThisRun.add(job.number);
+          console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
+          break;
+        } catch (error) {
+          console.error(
+            `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
+          );
+          if (await this.deps.offlineAfter?.(error)) continue;
+          // An expired login ends the run, a rate limit sleeps; anything else backs off and asks again.
+          const backoff = await this.deps.failed?.(
+            `recheck #${job.number}`,
+            error,
+          );
+          if (backoff) await this.deps.clock.wait(backoff, signal);
+          if (!this.deps.failed) break;
+        }
       }
     }
   }
@@ -105,6 +117,7 @@ export class Landing {
     const poll = async (): Promise<Polled> => {
       let polled;
       try {
+        await this.deps.online?.();
         polled = await forge.poll({
           branch: job.branch,
           sha,
@@ -178,17 +191,17 @@ export class Landing {
             )
               break; // Offline: nothing counts; the loop top waits for the network.
             if (error instanceof PushFailed) {
-              // A rate limit sleeps and is never counted; forgeFailed ends a run that fails for an hour.
-              const limited = classifyForgeError(error.cause) === "rate-limit";
-              if (!limited && !(error instanceof BaseFailed) && ++failures > 5)
-                throw error.cause;
-              enableFailed = error.enable;
+              // Online, forgeFailed ends a run whose call fails for an hour; without it, six failures end the landing.
+              if (!this.deps.failed && ++failures > 5) throw error.cause;
+              // A failed base read says nothing about the push or a pending auto-merge enable.
+              const base = error instanceof BaseFailed;
+              if (!base) enableFailed = error.enable;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
               sha = (await this.pushed(job)) ?? sha;
               const backoff = await this.deps.failed?.(
-                `deliver #${job.number}`,
+                `${base ? "base" : "deliver"} #${job.number}`,
                 error.cause,
               );
               if (backoff) await clock.wait(backoff, signal);
@@ -299,6 +312,7 @@ export class Landing {
   private async base(job: Job, signal: AbortSignal, locked = false) {
     for (;;) {
       try {
+        await this.deps.online?.();
         const base = await this.deps.forge.base(job.baseBranch);
         this.deps.recovered?.(`base #${job.number}`);
         return base;

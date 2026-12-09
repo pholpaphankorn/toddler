@@ -327,7 +327,7 @@ async function main() {
     log: new RunLog(join(root, ".sandcastle/logs", `run-${stamp}.log`)),
     version,
     providers: config.providers,
-    baseBranch: async () => (await runner.forge.base()).branch,
+    baseBranch: () => runner.defaultBranch(),
     // Disable unavailable logins without taking the other provider down.
     prepare: async () => {
       for (const provider of config.providers) {

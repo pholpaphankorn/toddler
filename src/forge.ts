@@ -132,15 +132,22 @@ async function deliverRequest(
   }
   return { state: "waiting", url };
 }
+// What a failed command says for itself: its stderr, never its message, which repeats the arguments (a title like "bad credentials").
+export const errorText = (error: unknown): string => {
+  const stderr = (error as { stderr?: unknown })?.stderr;
+  return typeof stderr === "string"
+    ? stderr
+    : String((error as Error)?.message ?? error);
+};
 // What a failed forge call means for the run: a rate limit sleeps, an expired login ends it, anything else (5xx, timeout, unknown) backs off.
 export const classifyForgeError = (
   error: unknown,
 ): "rate-limit" | "auth" | "transient" => {
-  const text = String((error as Error)?.message ?? error);
+  const text = errorText(error);
   if (/rate limit|HTTP 429|too many requests|abuse detection/i.test(text))
     return "rate-limit";
   if (
-    /gh auth login|glab auth login|not logged in|HTTP 401|401 unauthorized|bad credentials|authentication required|token.*(expired|invalid)/i.test(
+    /gh auth login|glab auth login|not logged in|HTTP 401|401 unauthorized|bad credentials|authentication (required|failed)|token.*(expired|invalid)/i.test(
       text,
     )
   )
@@ -719,6 +726,8 @@ export class GitLabForge implements Forge {
             try {
               blocker = await this.api(`${this.project}/issues/${ref[1]}`);
             } catch (error) {
+              // Only a blocker that does not exist is an ordinary blocked result; rate limits, logins and outages are the caller's.
+              if (!/\b404\b|not found/i.test(errorText(error))) throw error;
               console.error(
                 `[issue #${issue.number}] unresolvable blocker: ${line} (${(error as Error).message})`,
               );
