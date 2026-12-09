@@ -66,6 +66,9 @@ _Avoid_: remote, host, tracker
 **Request**: a pull request (GitHub) or merge request (GitLab) that the forge opens for one issue's branch. A forge of none opens none.
 _Avoid_: PR, MR
 
+**Base branch**: the branch issues land on and new work starts from, as the forge has it. For a remote forge that is the forge's copy, not the local one; with a forge of none it is the local branch.
+_Avoid_: main, default branch, target branch
+
 **Landing**: getting an approved issue's work into the base branch, through a pull or merge request or a local fast-forward, including the fixes needed along the way when it cannot merge.
 _Avoid_: shipping, publishing
 
