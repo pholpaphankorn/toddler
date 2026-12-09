@@ -651,9 +651,18 @@ export class Stage implements StageRunner {
         : { passed: true };
     } finally {
       await this.sweep(sandbox, job.number);
-      await sandbox.close();
-      // Best effort: a preserved worktree keeps its branch.
-      await this.git(["branch", "-D", branch], this.root).catch(() => {});
+      const closed = await sandbox.close();
+      // Best effort, clean or dirty: a worktree sandcastle preserved is removed too, then the branch.
+      const path = closed?.preservedWorktreePath ?? sandbox.worktreePath;
+      for (const step of [
+        () => this.git(["worktree", "remove", "--force", path], this.root),
+        () => this.git(["branch", "-D", branch], this.root),
+      ])
+        await step().catch((error) =>
+          console.error(
+            `[cleanup] verify ${branch}: ${(error as Error).message}`,
+          ),
+        );
     }
   }
 }
