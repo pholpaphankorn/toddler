@@ -210,6 +210,7 @@ export class Landing {
       mergeFix: fix,
       mergeFixRounds: job.mergeFixRounds + 1,
       reviewRounds: 0,
+      failedStages: 0,
       feedback: undefined,
     });
     console.log(

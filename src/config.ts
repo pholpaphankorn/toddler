@@ -37,6 +37,7 @@ export const defaults = {
   quotaTimeoutMs: 12_000,
   maxReviewRounds: 10,
   maxMergeFixRounds: 10,
+  maxFailedStages: 6,
   landingPollSeconds: 60,
   roles: {
     implementation: {
@@ -189,6 +190,10 @@ export function loadConfig(
   )
     throw new Error(
       `${path}: maxParallelIssues must be a whole number, at least 1`,
+    );
+  if (!Number.isInteger(config.maxFailedStages) || config.maxFailedStages < 1)
+    throw new Error(
+      `${path}: maxFailedStages must be a whole number, at least 1`,
     );
   if (config.forge === "none" && config.issues === "forge")
     throw new Error(`${path}: issues: forge requires a forge other than none`);

@@ -289,6 +289,7 @@ export class Runner {
         ]),
         status: "implementation",
         reviewRounds: 0,
+        failedStages: 0,
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
@@ -335,11 +336,13 @@ export class Runner {
                 implementer: provider,
                 implementationSha: result.sha,
                 verification: result.verification,
+                failedStages: 0,
               });
             } catch (error) {
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
-              throw error;
+              this.failStage(job, error);
+              continue; // Re-run the same stage.
             } finally {
               reservation.release();
             }
@@ -366,7 +369,8 @@ export class Runner {
               );
             } catch (error) {
               if (!this.scheduler.available(provider, "review")) continue;
-              throw error;
+              this.failStage(job, error);
+              continue; // Re-run the same stage.
             } finally {
               reservation.release();
             }
@@ -383,6 +387,7 @@ export class Runner {
                 mergeFix: undefined,
                 reviewer: provider,
                 report,
+                failedStages: 0,
                 verification: result.verification,
               });
             } else {
@@ -390,6 +395,7 @@ export class Runner {
                 status: "implementation",
                 reviewRounds: job.reviewRounds + 1,
                 feedback: report.findings,
+                failedStages: 0,
               });
               if (job.reviewRounds >= this.config.maxReviewRounds)
                 throw new AttentionError(
@@ -404,6 +410,12 @@ export class Runner {
       held?.release();
     }
   }
+  // Counts a stage failure against the budget; at the cap it is rethrown and the issue needs attention.
+  failStage(job: Job, error: unknown): void {
+    if (!(error instanceof StageFailure)) throw error;
+    this.persist(job, { failedStages: (job.failedStages ?? 0) + 1 });
+    if (job.failedStages! >= this.config.maxFailedStages) throw error;
+  }
   // Retrying clears an earlier attention; a failure sets it and the run goes on.
   async attend(
     issue: Issue,
@@ -411,10 +423,13 @@ export class Runner {
     action: () => Promise<void>,
   ): Promise<void> {
     try {
-      if (job.attention) {
-        const changes: Partial<Job> = { attention: undefined };
-        if (job.attention.reason === "review-cap") changes.reviewRounds = 0;
-        if (job.attention.reason === "merge-fix-cap")
+      if (job.attention || job.failedStages) {
+        const changes: Partial<Job> = {
+          attention: undefined,
+          failedStages: 0,
+        };
+        if (job.attention?.reason === "review-cap") changes.reviewRounds = 0;
+        if (job.attention?.reason === "merge-fix-cap")
           changes.mergeFixRounds = 0;
         this.persist(job, changes);
       }
