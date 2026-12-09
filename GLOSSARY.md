@@ -96,5 +96,5 @@ _Avoid_: paused, idle, waiting
 **Offline**: a run that can't reach its forge. It starts no agents and lands nothing, and toddler alone checks every few minutes until the network is back, however long that takes. Nothing is parked or counted against an issue while offline. Not sleeping, which waits on quota.
 _Avoid_: down, disconnected, idle
 
-**Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, the same issue failing 6 stages in a row (by default) after toddler sent each failure back to the agent). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota.
+**Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, the same issue failing 6 stages in a row (by default) after toddler sent each failure back to the agent). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota or losing its local login.
 _Avoid_: paused, stuck, failed
