@@ -148,3 +148,36 @@ test("a rate limit on opening the request sleeps and delivers, not stage-failed"
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(Math.round(outcome.rateLimitedMs / 60_000), 15);
 });
+
+test("a rate limit on hasRequest sleeps, then the issue is asked again and lands", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  const restore = quiet();
+  runner.tracker.issues = async () => [issue(1)];
+  runner.ghCommand = async () => {
+    throw new Error("gh: down");
+  };
+  const hasRequest = runner.forge.hasRequest;
+  let calls = 0;
+  runner.forge.hasRequest = async (branch) => {
+    if (calls++ === 0) throw new Error("API rate limit exceeded");
+    return hasRequest(branch);
+  };
+  const outcome = await runner.run("main").finally(restore);
+  assert.deepEqual(outcome.landed, [1]);
+  assert.equal(state.jobs[1].status, "landed");
+});
+
+test("a transient error on the landing turn's base lookup backs off, not stage-failed", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  const restore = quiet();
+  runner.tracker.issues = async () => [issue(1)];
+  const base = runner.forge.base;
+  let calls = 0;
+  runner.forge.base = async (branch) => {
+    if (calls++ === 0) throw new Error("gh: HTTP 502");
+    return base(branch);
+  };
+  const outcome = await runner.run("main").finally(restore);
+  assert.deepEqual(outcome.landed, [1]);
+  assert.equal(state.jobs[1].attention, undefined);
+});

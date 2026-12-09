@@ -133,7 +133,7 @@ export class Landing {
       if (await is(head, sha)) return { state: "none" };
       // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
       if (await is(job.reviewedSha!, head)) {
-        const { ref } = await forge.base(job.baseBranch);
+        const { ref } = await this.base(job, signal);
         await this.prove(job, head, await this.deps.git(["rev-parse", ref]));
         sha = head;
         this.deps.store.persist(job, { deliveredSha: sha });
@@ -292,6 +292,28 @@ export class Landing {
       release();
     }
   }
+  // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
+  private async base(job: Job, signal: AbortSignal) {
+    for (;;) {
+      try {
+        const base = await this.deps.forge.base(job.baseBranch);
+        this.deps.recovered?.(`base #${job.number}`);
+        return base;
+      } catch (error) {
+        if (
+          signal.aborted ||
+          !this.deps.failed ||
+          error instanceof AttentionError ||
+          error instanceof HostError ||
+          (await this.deps.offlineAfter?.(error))
+        )
+          throw error;
+        const delay = await this.deps.failed(`base #${job.number}`, error);
+        if (delay) await this.deps.clock.wait(delay, signal);
+        if (signal.aborted) throw error;
+      }
+    }
+  }
   // Holds the landing turn: merge the base in when it moved, verify, hand the exact SHA to the forge.
   private async deliver(
     issue: Issue,
@@ -307,7 +329,7 @@ export class Landing {
       );
     if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
     while (!signal.aborted) {
-      const { ref } = await forge.base(job.baseBranch);
+      const { ref } = await this.base(job, signal);
       const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
         sha = await this.merge(job, sha, base);

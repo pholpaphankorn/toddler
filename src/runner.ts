@@ -233,19 +233,22 @@ export class Runner {
   private async guarded<T>(key: string, call: () => Promise<T>) {
     const entry = this.failing.get(key);
     if (entry && this.clock.now() < entry.until) return undefined;
-    try {
-      const value = await call();
-      this.failing.delete(key);
-      return value;
-    } catch (error) {
-      if (
-        error instanceof HostError ||
-        error instanceof RankingError ||
-        (await this.offlineAfter(error))
-      )
-        throw error;
-      await this.forgeFailed(key, error);
-      return undefined;
+    for (;;) {
+      try {
+        const value = await call();
+        this.failing.delete(key);
+        return value;
+      } catch (error) {
+        if (
+          error instanceof HostError ||
+          error instanceof RankingError ||
+          (await this.offlineAfter(error))
+        )
+          throw error;
+        // A rate limit sleeps to the reset; then the same call is asked again.
+        const delay = await this.forgeFailed(key, error);
+        if (delay || this.stopping.signal.aborted) return undefined;
+      }
     }
   }
   // Sleeps until the forge's rate limit resets (from `gh api rate_limit`), or 15 min when that can't be read.
