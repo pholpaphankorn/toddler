@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 import { defaults, modelsForProvider, providers } from "./config.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
-import { mkdir, open, rm, writeFile, type FileHandle } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { onStopSignal } from "./agents.ts";
 import { readUsage, Quotas, loadStopConditions, type Window } from "./quota.ts";
-import { summarize } from "./outcome.ts";
+import { RunLog, runSession } from "./session.ts";
 import { Runner } from "./runner.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
@@ -303,51 +302,33 @@ async function main() {
     );
   await runner.forge.validatePushRemote?.(command);
   await mkdir(join(root, ".sandcastle/logs"), { recursive: true });
-  const lockPath = join(root, ".sandcastle/runner.lock");
-  let lock: FileHandle;
-  try {
-    lock = await open(lockPath, "wx", 0o600);
-  } catch {
-    throw new Error(
-      "Runner lock exists. Check the PID in .sandcastle/runner.lock before removing a stale lock",
-    );
-  }
-  // A second Ctrl+C exits at once, which skips the finally below.
-  const unlock = () => rmSync(lockPath, { force: true });
-  process.on("exit", unlock);
-  let stopping = false;
-  const stop = () => {
-    if (stopping) process.exit(130);
-    stopping = true;
-    runner.interrupted = true;
-    quotas.stop();
-    process.exitCode = 130;
-  };
-  const offStop = onStopSignal(stop);
-  try {
-    await lock.writeFile(`${process.pid}\n`);
-    const { branch: baseBranch } = await runner.forge.base();
+  const version: string =
+    JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL("../package.json", import.meta.url)),
+        "utf8",
+      ),
+    ).version ?? "unversioned";
+  const stamp = new Date().toISOString().replaceAll(":", "-");
+  await runSession({
+    runner,
+    quotas,
+    lockPath: join(root, ".sandcastle/runner.lock"),
+    log: new RunLog(join(root, ".sandcastle/logs", `run-${stamp}.log`)),
+    version,
+    providers: config.providers,
+    baseBranch: async () => (await runner.forge.base()).branch,
     // Disable unavailable logins without taking the other provider down.
-    for (const provider of config.providers) {
-      try {
-        await providerAdapters[provider].login();
-      } catch {
-        quotas.lock(provider, "subscription login unavailable");
+    prepare: async () => {
+      for (const provider of config.providers) {
+        try {
+          await providerAdapters[provider].login();
+        } catch {
+          quotas.lock(provider, "subscription login unavailable");
+        }
       }
-    }
-    const outcome = await runner.run(baseBranch);
-    const { lines, exitCode } = summarize(outcome);
-    for (const line of lines) console.log(line);
-    if (outcome.stop.kind === "host-error") {
-      console.error(outcome.stop.error.message);
-      process.exitCode = 1;
-    } else if (exitCode) process.exitCode = exitCode;
-  } finally {
-    offStop();
-    process.removeListener("exit", unlock);
-    await lock.close();
-    await rm(lockPath, { force: true });
-  }
+    },
+  });
 }
 main().catch((error: Error) => {
   console.error(error.message);

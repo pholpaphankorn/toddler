@@ -63,14 +63,17 @@ export async function stopAgent(
 const ownSignalListeners = new Set<NodeJS.SignalsListener>();
 
 // Toddler's SIGINT/SIGTERM listener; stripSignalListeners keeps only these.
-export function onStopSignal(listener: NodeJS.SignalsListener): () => void {
+// SIGHUP (the terminal closed) is a stop like the first Ctrl+C.
+const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+export function onStopSignal(
+  listener: NodeJS.SignalsListener,
+  target: Pick<NodeJS.Process, "on" | "removeListener"> = process,
+): () => void {
   ownSignalListeners.add(listener);
-  process.on("SIGINT", listener);
-  process.on("SIGTERM", listener);
+  for (const name of stopSignals) target.on(name, listener);
   return () => {
     ownSignalListeners.delete(listener);
-    process.removeListener("SIGINT", listener);
-    process.removeListener("SIGTERM", listener);
+    for (const name of stopSignals) target.removeListener(name, listener);
   };
 }
 
@@ -81,7 +84,7 @@ export function onStopSignal(listener: NodeJS.SignalsListener): () => void {
 // shortcut: relies on sandcastle's internal listener behaviour (a flag that keeps them gone until every teardown unregisters); switch to an upstream option if sandcastle adds one.
 export function stripSignalListeners(): void {
   if (!ownSignalListeners.size) return;
-  for (const name of ["SIGINT", "SIGTERM"] as const)
+  for (const name of stopSignals)
     for (const listener of process.listeners(name))
       if (!ownSignalListeners.has(listener))
         process.removeListener(name, listener);

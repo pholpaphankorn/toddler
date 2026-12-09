@@ -4,7 +4,9 @@ export type StopReason =
   | { kind: "no-provider-quota" }
   | { kind: "interrupted" }
   | { kind: "interrupted-while-sleeping" }
-  | { kind: "host-error"; error: Error };
+  | { kind: "host-error"; error: Error }
+  // Toddler itself threw where nothing catches it: a bug, never a normal way to end.
+  | { kind: "crashed"; error: Error };
 
 export interface RunOutcome {
   stop: StopReason;
@@ -17,16 +19,26 @@ export interface RunOutcome {
   attention: { number: number; reason: string; detail: string; log?: string }[];
 }
 
+// The short reason a run's log ends with.
+export const endReason = (stop: StopReason) =>
+  stop.kind === "crashed"
+    ? "crashed: toddler bug"
+    : stop.kind === "host-error"
+      ? stop.error.message
+      : stop.kind.replaceAll("-", " ");
+
 const stopLine = (stop: StopReason) =>
-  stop.kind === "no-available-issues"
-    ? "Stopped: no available issues."
-    : stop.kind === "no-provider-quota"
-      ? "Stopped: no provider has verified quota above its stop thresholds."
-      : stop.kind === "interrupted"
-        ? "Stopped: run interrupted."
-        : stop.kind === "interrupted-while-sleeping"
-          ? "Stopped: run interrupted while sleeping."
-          : `Stopped: ${stop.error.message}`;
+  stop.kind === "crashed"
+    ? "Stopped: crashed: toddler bug."
+    : stop.kind === "no-available-issues"
+      ? "Stopped: no available issues."
+      : stop.kind === "no-provider-quota"
+        ? "Stopped: no provider has verified quota above its stop thresholds."
+        : stop.kind === "interrupted"
+          ? "Stopped: run interrupted."
+          : stop.kind === "interrupted-while-sleeping"
+            ? "Stopped: run interrupted while sleeping."
+            : `Stopped: ${stop.error.message}`;
 
 export function summarize(outcome: RunOutcome): {
   lines: string[];
@@ -43,6 +55,7 @@ export function summarize(outcome: RunOutcome): {
       `Waiting on you: ${list(outcome.waiting.map((job) => `#${job.number} ${job.ref}`))}`,
       `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${job.detail}${job.log ? ` (${job.log})` : ""}`))}`,
     ],
-    exitCode: outcome.attention.length ? 1 : 0,
+    exitCode:
+      outcome.attention.length || outcome.stop.kind === "crashed" ? 1 : 0,
   };
 }
