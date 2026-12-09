@@ -259,12 +259,7 @@ export class Runner {
   }
   // Runs one call for one issue; a failure skips just that issue until its backoff ends.
   // With `wait`, a transient failure waits out its backoff here and asks again instead of skipping.
-  private async guarded<T>(
-    key: string,
-    call: () => Promise<T>,
-    wait = false,
-    once = false,
-  ) {
+  private async guarded<T>(key: string, call: () => Promise<T>, wait = false) {
     if (!this.retrying) return await call();
     const entry = this.failing.get(key);
     if (!wait && entry && this.clock.now() < entry.until) return undefined;
@@ -285,8 +280,7 @@ export class Runner {
         if (wait) {
           if (delay) await this.waitPolling(delay);
           if (this.stopping.signal.aborted) throw error;
-        } else if (once || delay || this.stopping.signal.aborted)
-          return undefined;
+        } else if (delay || this.stopping.signal.aborted) return undefined;
       }
     }
   }
@@ -440,14 +434,11 @@ export class Runner {
       // No job yet: skip an issue that already has a request, a closed one included.
       if (!this.state.jobs[issue.number]) {
         if (!this.requested.has(issue.number)) {
-          // Asked once per run: a failed answer stays unknown and the issue waits for the next run.
-          const asked = await this.guarded(
-            `hasRequest #${issue.number}`,
-            () => this.forge.hasRequest(this.branch(issue.number)),
-            false,
-            true,
+          // Only an answer is remembered; a failed ask backs off and is asked again.
+          const asked = await this.guarded(`hasRequest #${issue.number}`, () =>
+            this.forge.hasRequest(this.branch(issue.number)),
           );
-          this.requested.set(issue.number, asked);
+          if (asked !== undefined) this.requested.set(issue.number, asked);
         }
         if (this.requested.get(issue.number) !== false) continue;
       }

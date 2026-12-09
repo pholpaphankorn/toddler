@@ -54,8 +54,13 @@ test("quota polling keeps its 120 s interval while a forge rate limit sleeps", a
   let listed = 0;
   runner.tracker.issues = async () =>
     listed++ === 0 ? [issue(1)] : [issue(1), issue(2)];
+  let limited = false;
   runner.forge.hasRequest = async (branch) => {
-    if (branch.endsWith("-2")) throw new Error("HTTP 429");
+    if (branch.endsWith("-2")) {
+      // One rate limit, then an answer: the issue is asked again after the reset.
+      if (!limited) throw ((limited = true), new Error("HTTP 429"));
+      return true;
+    }
     return false;
   };
   const stageStart = now;
