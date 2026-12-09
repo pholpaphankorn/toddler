@@ -3,8 +3,90 @@ import assert from "node:assert/strict";
 import { fixture, issue, realStage, stub } from "./runner-fixture.ts";
 import { AttentionError } from "../src/jobs.ts";
 
+test("startup sweeps stale issue and verify branches but keeps resumable and attention work", async () => {
+  const { runner, events, state } = fixture();
+  state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    status: "landed",
+  } as never;
+  state.jobs[2] = {
+    number: 2,
+    branch: "toddler/issue-2",
+    status: "review",
+  } as never;
+  state.jobs[3] = {
+    number: 3,
+    branch: "toddler/issue-3",
+    status: "review",
+    attention: { at: new Date().toISOString() },
+  } as never;
+  runner.tracker.issues = async () => [issue(2), issue(3)];
+  const base = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "for-each-ref")
+      return [1, 2, 3, 4]
+        .map((n) => `toddler/issue-${n}`)
+        .concat("toddler/verify-2-abc")
+        .join("\n");
+    if (args.join(" ") === "worktree list --porcelain")
+      return (
+        [1, 2, 3, 4].map((n) => listing(`toddler/issue-${n}`)).join("\n") +
+        listing("toddler/verify-2-abc")
+      );
+    return base(file, args, options);
+  };
+  runner.interrupted = true;
+  await runner.run("main");
+  const calls = events.map((e) => e.slice(1).join(" "));
+  for (const branch of [
+    "toddler/issue-1",
+    "toddler/issue-4",
+    "toddler/verify-2-abc",
+  ]) {
+    assert.ok(calls.includes(`worktree remove --force /wt/${branch}`));
+    assert.ok(calls.includes(`branch -D ${branch}`));
+  }
+  assert.ok(!calls.includes("branch -D toddler/issue-2"));
+  assert.ok(!calls.includes("branch -D toddler/issue-3"));
+  assert.ok(calls.includes("worktree prune"));
+});
+
 const listing = (branch: string) =>
   `worktree /repo\nbranch refs/heads/main\n\nworktree /wt/${branch}\nbranch refs/heads/${branch}\n`;
+
+test("low disk sweeps and waits five minutes without starting or parking a stage, then resumes", async () => {
+  const { runner, events, state } = fixture({ autoMerge: true });
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 3_000_000_000;
+  runner.freeSpace = async () => free;
+  const wait = runner.clock.wait;
+  let waits = 0;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 5 * 60_000 && !signal?.aborted) {
+      assert.equal(events.filter((e) => e[0] === "stage").length, 0);
+      assert.equal(state.jobs[1]?.attention, undefined);
+      if (++waits === 2) free = 6_000_000_000;
+    }
+    await wait(ms, signal);
+  };
+  const log: string[] = [];
+  const original = console.log;
+  console.log = (...args) => void log.push(args.join(" "));
+  try {
+    await runner.run("main");
+  } finally {
+    console.log = original;
+  }
+  assert.equal(waits, 2);
+  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.equal(events.filter((e) => e[0] === "stage").length, 2);
+  assert.ok(log.some((line) => line.includes("waiting: low disk (3 GB free)")));
+  assert.ok(
+    events.filter((e) => e.slice(1).join(" ") === "worktree prune").length >= 2,
+  );
+});
 
 test("a landed issue's worktrees, branches, tracking ref and remote branch are deleted; a failing delete is only logged", async () => {
   const { runner, events, state } = fixture({
@@ -32,7 +114,7 @@ test("a landed issue's worktrees, branches, tracking ref and remote branch are d
   assert.equal(state.jobs[1].status, "landed");
   assert.ok(git.includes("worktree remove --force /wt/toddler/issue-1"));
   assert.ok(git.includes("branch -D toddler/verify-1-abc"));
-  assert.ok(!git.includes("branch -D toddler/verify-2-abc"));
+  assert.ok(git.includes("branch -D toddler/verify-2-abc"));
   assert.ok(git.includes("update-ref -d refs/remotes/origin/toddler/issue-1"));
   assert.ok(git.includes("push origin --delete toddler/issue-1"));
 });

@@ -1,6 +1,6 @@
 import { providerAdapters } from "./providers/index.ts";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "./config.ts";
@@ -85,6 +85,7 @@ export interface RunnerOptions {
   forge?: Forge;
   clock?: Clock;
   pids?: Pids;
+  freeSpace?: (root: string) => Promise<number>;
 }
 
 // Workflow files ship next to this module; runtime files live under root.
@@ -108,6 +109,7 @@ export class Runner {
   stages: StageRunner = unavailable;
   store: JobStore;
   pids: Pids;
+  freeSpace: (root: string) => Promise<number>;
   probe?: () => Promise<boolean>;
   // Set while the forge is unreachable; the time it went away.
   offlineSince?: number;
@@ -173,7 +175,12 @@ export class Runner {
     clock,
     pids = psPids,
     probe,
+    freeSpace = async (path) => {
+      const disk = await statfs(path);
+      return disk.bavail * disk.bsize;
+    },
   }: RunnerOptions) {
+    this.freeSpace = freeSpace;
     this.probe = probe;
     this.pids = pids;
     this.root = root;
@@ -578,6 +585,19 @@ export class Runner {
         ) {
           await this.waitOnline();
           if (this.interrupted) return;
+          let free = await this.freeSpace(this.root);
+          if (free < 5_000_000_000) {
+            await this.sweep();
+            free = await this.freeSpace(this.root);
+            while (free < 5_000_000_000 && !this.interrupted) {
+              console.log(
+                `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+              );
+              await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+              if (!this.interrupted) free = await this.freeSpace(this.root);
+            }
+          }
+          if (this.interrupted) return;
           await this.scheduler.refresh();
           if (job.status === "implementation") {
             const reservation = reserve("implementation");
@@ -817,6 +837,65 @@ export class Runner {
       return undefined;
     }
   }
+  // Only toddler's named branches are eligible; unknown worktrees and the checkout are left alone.
+  private async sweep(): Promise<void> {
+    const git = (args: string[]) =>
+      this.gitCommand("git", args, { cwd: this.root });
+    let heads: string;
+    try {
+      heads = await git([
+        "for-each-ref",
+        "--format=%(refname:short)",
+        "refs/heads/toddler/",
+      ]);
+    } catch (error) {
+      console.error(
+        `[cleanup] could not list branches: ${(error as Error).message}`,
+      );
+      return;
+    }
+    const names = heads.split("\n").filter(Boolean);
+    let backlog: Set<number> | undefined;
+    if (names.some((name) => /^toddler\/(?:issue|local)-\d+$/.test(name))) {
+      try {
+        backlog = new Set(
+          (await this.tracker.issues()).map((issue) => issue.number),
+        );
+      } catch (error) {
+        console.error(
+          `[cleanup] could not read backlog: ${(error as Error).message}`,
+        );
+      }
+    }
+    for (const branch of names) {
+      const verify = /^toddler\/verify-(\d+)-/.exec(branch);
+      const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
+      const number = Number((verify ?? issue)?.[1]);
+      const job = this.state.jobs[number];
+      if (
+        (!verify && !issue) ||
+        this.working.has(number) ||
+        this.landingJobs.has(number)
+      )
+        continue;
+      if (
+        issue &&
+        (!backlog ||
+          job?.attention ||
+          (backlog.has(number) && job?.status !== "landed"))
+      )
+        continue;
+      const worktree = await this.worktreeOf(branch);
+      if (worktree)
+        await this.bestEffort(`remove worktree ${worktree}`, () =>
+          git(["worktree", "remove", "--force", worktree]),
+        );
+      await this.bestEffort(`delete branch ${branch}`, () =>
+        git(["branch", "-D", branch]),
+      );
+    }
+    await this.bestEffort("prune worktrees", () => git(["worktree", "prune"]));
+  }
   // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
   async cleanLanded(): Promise<void> {
     for (const job of Object.values(this.state.jobs)) {
@@ -967,6 +1046,7 @@ export class Runner {
       inflight.add(tracked);
     };
     try {
+      await this.sweep();
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         await this.waitOnline();
