@@ -180,7 +180,8 @@ export class Landing {
             if (error instanceof PushFailed) {
               // A rate limit sleeps and is never counted; forgeFailed ends a run that fails for an hour.
               const limited = classifyForgeError(error.cause) === "rate-limit";
-              if (!limited && !(error instanceof BaseFailed) && ++failures > 5) throw error.cause;
+              if (!limited && !(error instanceof BaseFailed) && ++failures > 5)
+                throw error.cause;
               enableFailed = error.enable;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
