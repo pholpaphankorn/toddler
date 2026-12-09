@@ -126,6 +126,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     const outcome: RunOutcome = {
       stop: { kind: "crashed", error: err },
       sleptMs: 0,
+      offlineMs: 0,
       landed: [],
       waiting: [],
       attention: [],

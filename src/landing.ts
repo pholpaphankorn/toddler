@@ -37,6 +37,10 @@ export interface LandingDeps {
   // The raw git command, for the host merge: a conflict is a merge fix round, any other failure pauses the issue.
   gitCommand: Command;
   verify: (job: Job, sha: string) => Promise<Verified>;
+  // True when a failure was the forge being unreachable: landing pauses instead of failing.
+  offlineAfter?: (error: unknown) => Promise<boolean>;
+  // Resolves once the run is online.
+  online?: () => Promise<void>;
 }
 
 // Gets approved jobs into the base: host merge + verify + deliver one job at a time, then polls until landed.
@@ -98,6 +102,7 @@ export class Landing {
         });
       } catch (error) {
         // A failed poll is no verdict: ask again next time.
+        await this.deps.offlineAfter?.(error);
         console.error(
           `[issue #${job.number}] could not poll ${job.pr ?? job.branch}: ${(error as Error).message}`,
         );
@@ -129,6 +134,8 @@ export class Landing {
     // Resume re-checks the forge (or the local base) before acting.
     let polled = await poll();
     while (!signal.aborted) {
+      await this.deps.online?.();
+      if (signal.aborted) return;
       // Our own enable failed, so auto-merge is off by our doing: enable it again.
       if (enableFailed && polled.state === "auto-merge-off")
         polled = { state: "none" };
@@ -147,6 +154,12 @@ export class Landing {
               this.deliver(issue, job, sha, signal),
             );
           } catch (error) {
+            if (
+              !(error instanceof MergeFixNeeded) &&
+              !(error instanceof AttentionError) &&
+              (await this.deps.offlineAfter?.(error))
+            )
+              break; // Offline: nothing counts; the loop top waits for the network.
             if (error instanceof PushFailed) {
               if (++failures > 5) throw error.cause;
               enableFailed = error.enable;
