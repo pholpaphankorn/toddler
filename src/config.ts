@@ -38,6 +38,8 @@ export const defaults = {
   maxReviewRounds: 10,
   maxMergeFixRounds: 10,
   maxFailedStages: 6,
+  commandTimeoutMinutes: 60,
+  stageTimeoutMinutes: 180,
   landingPollSeconds: 60,
   roles: {
     implementation: {
@@ -195,6 +197,9 @@ export function loadConfig(
     throw new Error(
       `${path}: maxFailedStages must be a whole number, at least 1`,
     );
+  for (const name of ["commandTimeoutMinutes", "stageTimeoutMinutes"] as const)
+    if (!Number.isInteger(config[name]) || config[name] < 1)
+      throw new Error(`${path}: ${name} must be a whole number, at least 1`);
   if (config.forge === "none" && config.issues === "forge")
     throw new Error(`${path}: issues: forge requires a forge other than none`);
   if (

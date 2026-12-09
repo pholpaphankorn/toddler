@@ -176,7 +176,7 @@ A run ends only when the backlog is done or something truly needs phol. Anything
 **Uncommitted changes on the base** ([153](issues/153-uncommitted-changes-on-base.md))
 - Local landing drops its `git status --porcelain` refusal. It compares the landed paths (`git diff --name-only <base> <sha>`) against dirty, staged and untracked paths, leaving out ignored files. No overlap: `git merge --ff-only`. An overlap, or `--ff-only` refusing: the job waits on the landing loop. It is not `refused`, has no landing-stuck clock, logs once and is listed in the summary. Once phol commits the edits, the existing `moved` flow takes over.
 - The start-up "commit or stash" check is removed for every forge.
-- The files tracker reads issues from the base branch's commit, not the working tree.
+- The files tracker reads issues and specs from the base ref new worktrees start from (`origin/<base>` for a remote forge, `refs/heads/<base>` for `forge: none`), not the working tree, reusing fill's base fetch.
 
 **Never**: a stash of phol's files, toddler committing agent leftovers, a watchdog, shrinking production waits for tests.
 

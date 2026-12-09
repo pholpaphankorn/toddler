@@ -343,7 +343,8 @@ test("a rate limit on reading the comments sleeps, then the issue goes on", asyn
   };
   const outcome = await runner.run("main").finally(restore);
   assert.equal(state.jobs[1].status, "landed");
-  assert.equal(Math.round(outcome.rateLimitedMs / 60_000), 15);
+  // The fake clock is shared: a concurrent wait (the poll interval) also moves it, so at least the 15 min.
+  assert.ok(outcome.rateLimitedMs >= 15 * 60_000);
 });
 
 test("the startup default-branch lookup sleeps on a rate limit instead of ending the session", async () => {

@@ -43,7 +43,13 @@ const stageOf = (options: Partial<StageOptions>) =>
     root,
     git: async () => "",
     providers: adapters(),
-    clock: { now: () => 1, wait: async () => {} },
+    clock: {
+      now: () => 1,
+      wait: (_ms, signal) =>
+        new Promise((resolve) =>
+          signal?.addEventListener("abort", () => resolve()),
+        ),
+    },
     ...options,
   });
 const go = (

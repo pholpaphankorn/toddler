@@ -41,7 +41,7 @@ export interface LandingDeps {
   git: (args: string[], cwd?: string) => Promise<string>;
   // The raw git command, for the host merge: a conflict is a merge fix round, any other failure pauses the issue.
   gitCommand: Command;
-  verify: (job: Job, sha: string) => Promise<Verified>;
+  verify: (job: Job, sha: string, signal: AbortSignal) => Promise<Verified>;
   // True when a failure was the forge being unreachable: landing pauses instead of failing.
   offlineAfter?: (error: unknown) => Promise<boolean>;
   // A failed online forge call: sleeps a rate limit, throws on an expired login, else returns the backoff to wait.
@@ -196,6 +196,7 @@ export class Landing {
               this.deliver(issue, job, sha, signal),
             );
           } catch (error) {
+            if (signal.aborted) return; // an interrupt, not a failure
             if (
               !(error instanceof MergeFixNeeded) &&
               !(error instanceof AttentionError) &&
@@ -363,7 +364,7 @@ export class Landing {
       const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
         sha = await this.merge(job, sha, base);
-        await this.verify(job, sha, base);
+        await this.verify(job, sha, base, signal);
         if (signal.aborted) return;
       }
       await this.prove(job, sha, base);
@@ -464,8 +465,13 @@ export class Landing {
     }
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
-  private async verify(job: Job, sha: string, base: string): Promise<void> {
-    const result = await this.deps.verify(job, sha);
+  private async verify(
+    job: Job,
+    sha: string,
+    base: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const result = await this.deps.verify(job, sha, signal);
     // The failure is in the merged result, so the round starts from the same merge.
     if (!result.passed)
       throw new MergeFixNeeded({
