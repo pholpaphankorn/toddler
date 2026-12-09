@@ -28,6 +28,7 @@ export interface Job {
       | "review-required"
       | "request-closed"
       | "auto-merge-off"
+      | "landing-stuck"
       | "refused";
     detail: string;
     log?: string;

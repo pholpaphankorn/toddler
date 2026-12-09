@@ -41,6 +41,7 @@ export const defaults = {
   commandTimeoutMinutes: 60,
   stageTimeoutMinutes: 180,
   landingPollSeconds: 60,
+  landingTimeoutMinutes: 180,
   roles: {
     implementation: {
       skills: ["tdd", "diagnosing-bugs", "codebase-design", "ponytail"],
@@ -197,7 +198,11 @@ export function loadConfig(
     throw new Error(
       `${path}: maxFailedStages must be a whole number, at least 1`,
     );
-  for (const name of ["commandTimeoutMinutes", "stageTimeoutMinutes"] as const)
+  for (const name of [
+    "commandTimeoutMinutes",
+    "stageTimeoutMinutes",
+    "landingTimeoutMinutes",
+  ] as const)
     if (!Number.isInteger(config[name]) || config[name] < 1)
       throw new Error(`${path}: ${name} must be a whole number, at least 1`);
   if (config.forge === "none" && config.issues === "forge")

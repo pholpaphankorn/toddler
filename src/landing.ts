@@ -131,6 +131,8 @@ export class Landing {
     // Retries of a failed push or auto-merge enable; a permanent error must not loop forever.
     let failures = 0;
     let enableFailed = false;
+    // Online time spent waiting on the request since the last delivery; offline time never gets here.
+    let waitedMs = 0;
     // Resume re-checks the forge (or the local base) before acting.
     let polled = await poll();
     while (!signal.aborted) {
@@ -176,6 +178,7 @@ export class Landing {
           if (!result) return;
           failures = 0;
           enableFailed = false;
+          waitedMs = 0;
           sha = result.sha;
           const { delivered } = result;
           if (delivered.state === "refused")
@@ -217,8 +220,15 @@ export class Landing {
             checks: polled.checks,
           });
       }
+      const started = clock.now();
       await clock.wait(config.landingPollSeconds * 1000, signal);
       if (signal.aborted) return;
+      waitedMs += clock.now() - started;
+      if (waitedMs >= config.landingTimeoutMinutes * 60_000)
+        throw new AttentionError(
+          "landing-stuck",
+          `${job.pr ?? job.branch} has been waiting to land for ${config.landingTimeoutMinutes} min`,
+        );
       polled = await poll();
     }
   }
