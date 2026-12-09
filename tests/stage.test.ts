@@ -351,6 +351,48 @@ test("the model and effort reach the adapter, and a limit line it recognises com
   }
 });
 
+test("verify checks readiness before every sandbox after an install timeout", async () => {
+  let attempts = 0;
+  let checks = 0;
+  const stage = stageOf({
+    config: { ...config, install: "npm ci" },
+    sweep: async () => [],
+    clock: {
+      now: () => 0,
+      wait: async (_ms, signal) => {
+        if (attempts === 1) return;
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve()),
+        );
+      },
+    },
+    sandcastle: fake({
+      createSandbox: async () => {
+        attempts++;
+        assert.equal(checks, attempts);
+        return {
+          close: async () => ({}),
+          exec: async () =>
+            attempts === 1
+              ? await new Promise(() => {})
+              : { exitCode: 0, stdout: "", stderr: "" },
+        };
+      },
+    }),
+  });
+  const result = await stage.verify(
+    { number: 7 },
+    "abc",
+    undefined,
+    async () => {
+      checks++;
+      return true;
+    },
+  );
+  assert.deepEqual(result, { passed: true });
+  assert.equal(attempts, 2);
+});
+
 test("verify runs the command in a fresh sandbox: pass, fail with its output, install failure", async () => {
   const seen: string[] = [];
   let exitCode = 0;

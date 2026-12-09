@@ -6,14 +6,21 @@ import type { Pids } from "./runner.ts";
 import { onStopSignal } from "./agents.ts";
 import { endReason, summarize, type RunOutcome } from "./outcome.ts";
 
-// A run's own log: one synchronous append per line, so a crash loses nothing.
+// Keep lines in memory while the disk is full, then append them when it recovers.
 export class RunLog {
   path: string;
+  private pending = "";
   constructor(path: string) {
     this.path = path;
   }
   line(text: string) {
-    appendFileSync(this.path, `${new Date().toISOString()} ${text}\n`);
+    this.pending += `${new Date().toISOString()} ${text}\n`;
+    try {
+      appendFileSync(this.path, this.pending);
+      this.pending = "";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
+    }
   }
 }
 
@@ -29,6 +36,7 @@ export interface SessionOptions {
     pids: Pids;
     sweep?(): Promise<void>;
     waitUntilReady(): Promise<boolean>;
+    retryDisk<T>(action: () => Promise<T>): Promise<T>;
     run(base: string, swept?: boolean): Promise<RunOutcome>;
   };
   quotas: { stop(): void };
@@ -50,7 +58,8 @@ async function takeLock(path: string, pids: Pids, log: RunLog) {
     try {
       return await open(path, "wx", 0o600);
     } catch (error) {
-      if (attempt) throw error;
+      if (attempt || (error as NodeJS.ErrnoException).code !== "EEXIST")
+        throw error;
     }
     const [first = "", started] = readFileSync(path, "utf8").split("\n");
     const pid = Number(first);
@@ -92,7 +101,16 @@ function reportSilentDeath(log: RunLog) {
 export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   const proc = o.proc ?? process;
   const { log } = o;
-  const lock = await takeLock(o.lockPath, o.runner.pids, log);
+  let lock: Awaited<ReturnType<typeof takeLock>>;
+  for (;;) {
+    try {
+      lock = await takeLock(o.lockPath, o.runner.pids, log);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
+      if (!(await o.runner.waitUntilReady())) throw error;
+    }
+  }
   reportSilentDeath(log);
   const caffeinate = (o.spawn ?? nodeSpawn)(
     "caffeinate",
@@ -145,16 +163,27 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
   try {
-    await lock.writeFile(
-      `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
-    );
+    for (;;) {
+      try {
+        await lock.truncate(0);
+        await lock.write(
+          `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
+          0,
+          "utf8",
+        );
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
+        if (!(await o.runner.waitUntilReady())) throw error;
+      }
+    }
     await o.runner.sweep?.();
     const ready = await o.runner.waitUntilReady();
-    const baseBranch = ready ? await o.baseBranch() : "";
+    const baseBranch = ready ? await o.runner.retryDisk(o.baseBranch) : "";
     log.line(
       `toddler ${o.version} pid ${proc.pid} providers ${o.providers.join(",")} base ${baseBranch}`,
     );
-    if (ready) await o.prepare?.();
+    if (ready && o.prepare) await o.runner.retryDisk(o.prepare);
     const outcome = await o.runner.run(baseBranch, true);
     const { lines, exitCode } = summarize(outcome);
     const ended =

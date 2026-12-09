@@ -88,6 +88,7 @@ export interface StageRunner {
     job: { number: number },
     sha: string,
     signal?: AbortSignal,
+    ready?: () => Promise<boolean>,
   ): Promise<Verified>;
 }
 
@@ -599,11 +600,13 @@ export class Stage implements StageRunner {
     job: { number: number },
     sha: string,
     signal: AbortSignal = new AbortController().signal,
+    ready: () => Promise<boolean> = async () => true,
   ): Promise<Verified> {
     const { config } = this;
     if (!config.verify.trim()) return { passed: true };
     // A timed-out install is retried in a fresh sandbox: the hung one is closed first, so two installs never share a worktree.
     for (let attempt = 1; ; attempt++) {
+      if (!(await ready())) throw new Error("Verification cancelled");
       try {
         return await this.verifyOnce(job, sha, signal);
       } catch (error) {

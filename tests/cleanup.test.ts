@@ -4,8 +4,167 @@ import { fixture, issue, realStage, stub } from "./runner-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AttentionError } from "../src/jobs.ts";
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  existsSync,
+  symlinkSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
+
+test("sweep removes both moved and detached verify worktrees", async () => {
+  const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "initial",
+    );
+    const managed = join(root, ".sandcastle", "worktrees");
+    mkdirSync(managed, { recursive: true });
+    const branch = "toddler/verify-9-abc";
+    const moved = join(managed, "moved");
+    const detached = join(managed, "toddler-verify-9-abc");
+    git("branch", branch);
+    git("worktree", "add", "-q", moved, branch);
+    git("worktree", "add", "-q", "--detach", detached, "HEAD");
+    const { runner } = fixture({}, root);
+    runner.gitCommand = async (_file, args = []) => git(...args);
+    await runner.sweep();
+    assert.equal(existsSync(moved), false);
+    assert.equal(existsSync(detached), false);
+    assert.equal(git("branch", "--list", branch), "");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("sweep rejects a symlink alias to an outside worktree", async () => {
+  const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "initial",
+    );
+    const managed = join(root, ".sandcastle", "worktrees");
+    mkdirSync(managed, { recursive: true });
+    const outside = join(root, "outside");
+    git("worktree", "add", "-q", "--detach", outside, "HEAD");
+    symlinkSync(outside, join(managed, "toddler-verify-9-abc"));
+    const { runner } = fixture({}, root);
+    runner.gitCommand = async (_file, args = []) =>
+      args.join(" ") === "worktree list --porcelain -z"
+        ? `worktree ${join(managed, "toddler-verify-9-abc")}\0detached\0\0`
+        : git(...args);
+    await runner.sweep();
+    assert.equal(existsSync(outside), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("disk exhaustion during a stage waits and retries without charging the issue", async () => {
+  const { runner, state } = fixture({ maxFailedStages: 1 });
+  let free = 6_000_000_000;
+  let attempts = 0;
+  runner.freeSpace = async () => free;
+  runner.clock.wait = async () => {
+    free = 6_000_000_000;
+  };
+  stub(runner).impl = async (_job, _provider, role) => {
+    if (role === "implementation" && ++attempts === 1) {
+      free = 0;
+      throw new Error("ENOSPC: no space left on device");
+    }
+    return {
+      sha: "reviewed",
+      stdout:
+        role === "review"
+          ? '<sandcastle-review>{"verdict":"approved","findings":[],"summary":"ok","validation":"ok"}</sandcastle-review>'
+          : "done",
+      verification: "",
+    };
+  };
+  await runner.work(issue(1), "main", "main");
+  assert.equal(attempts, 2);
+  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].attention, undefined);
+});
+
+test("concurrent sweeps share a backlog read after local verify cleanup", async () => {
+  const { runner, events } = fixture();
+  let finish!: (issues: ReturnType<typeof issue>[]) => void;
+  let reads = 0;
+  runner.tracker.issues = () => {
+    reads++;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  };
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "for-each-ref")
+      return "refs/heads/toddler/verify-9-abc\nrefs/heads/toddler/issue-8";
+    return git(file, args, options);
+  };
+  const first = runner.sweep();
+  const second = runner.sweep();
+  while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 1);
+  assert.ok(
+    events.some((e) => e.join(" ") === "git branch -D toddler/verify-9-abc"),
+  );
+  finish([]);
+  await Promise.all([first, second]);
+});
+
+test("a disk-full initial state save retries the job after space returns", async () => {
+  const { runner, state } = fixture();
+  let free = 6_000_000_000;
+  let writes = 0;
+  runner.freeSpace = async () => free;
+  runner.store.save = () => {
+    if (++writes === 1) {
+      free = 0;
+      throw Object.assign(new Error("no space left on device"), {
+        code: "ENOSPC",
+      });
+    }
+  };
+  runner.clock.wait = async () => {
+    free = 6_000_000_000;
+  };
+  stub(runner).impl = async (_job, _provider, role) => ({
+    sha: "reviewed",
+    stdout:
+      role === "review"
+        ? '<sandcastle-review>{"verdict":"approved","findings":[],"summary":"ok","validation":"ok"}</sandcastle-review>'
+        : "done",
+    verification: "",
+  });
+  await runner.work(issue(1), "main", "main");
+  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.ok(writes > 1);
+});
 
 test("startup removes a moved managed verify worktree even with a same-named tag", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));

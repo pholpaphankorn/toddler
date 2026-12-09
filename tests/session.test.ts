@@ -37,6 +37,29 @@ test("startup waits for disk before looking up the base", async () => {
   assert.equal(h.state.jobs[1].status, "approved");
 });
 
+test("startup retries a disk-full base lookup after space returns", async () => {
+  let free = 6_000_000_000;
+  let calls = 0;
+  const h = setup(async () => {
+    if (++calls === 1) {
+      free = 0;
+      throw Object.assign(new Error("no space left on device"), {
+        code: "ENOSPC",
+      });
+    }
+    return "main";
+  });
+  h.runner.freeSpace = async () => free;
+  const wait = h.runner.clock.wait;
+  h.runner.clock.wait = async (ms, signal) => {
+    free = 6_000_000_000;
+    await wait(ms, signal);
+  };
+  await h.start();
+  assert.equal(calls, 2);
+  assert.equal(h.state.jobs[1].status, "approved");
+});
+
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
 function setup(baseBranch: () => Promise<string> = async () => "main") {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
