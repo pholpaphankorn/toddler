@@ -1694,6 +1694,8 @@ function mergeFixRun(
   const worktree = join(repo.top, "issue-worktree");
   const { runner, state, stage } = landing(repo, pass, {
     forge: "github",
+    // The scripted implementers act once; a failed stage must pause rather than re-run.
+    maxFailedStages: 1,
     ...overrides,
   });
   state.jobs[1].baseSha = repo.git("rev-parse", "main");
