@@ -490,6 +490,24 @@ test("fake forge: a request waiting 3 h online needs attention as landing-stuck 
   });
 });
 
+test("fake forge: a failed poll at the landing limit is no verdict and does not flag landing-stuck", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", ...Array(179).fill("waiting")]);
+    const scriptedPoll = forge.poll;
+    let calls = 0;
+    forge.poll = async (input) => {
+      calls++;
+      if (calls === 181) throw new Error("network down");
+      if (calls === 182) return { state: "landed" } as Polled;
+      return scriptedPoll(input);
+    };
+    const h = build(repo, { forge });
+    await h.land();
+    assert.equal(calls, 182);
+    assert.equal(h.job.attention, undefined);
+  });
+});
+
 test("fake forge: offline time is not counted toward the landing limit", async () => {
   await withRepo(async (repo) => {
     const { forge } = scripted(repo, ["none", ...Array(200).fill("waiting")]);

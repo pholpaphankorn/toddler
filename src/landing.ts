@@ -92,7 +92,9 @@ export class Landing {
     const { forge, config, clock } = this.deps;
     // Build on what was already pushed, so the next plain push fast-forwards it.
     let sha = (await this.pushed(job)) ?? job.reviewedSha!;
+    let pollFailed = false;
     const poll = async (): Promise<Polled> => {
+      pollFailed = false;
       let polled;
       try {
         polled = await forge.poll({
@@ -106,6 +108,7 @@ export class Landing {
         console.error(
           `[issue #${job.number}] could not poll ${job.pr ?? job.branch}: ${(error as Error).message}`,
         );
+        pollFailed = true;
         return { state: "waiting" };
       }
       const head = polled.head;
@@ -230,6 +233,7 @@ export class Landing {
       );
       polled = await poll();
       if (
+        !pollFailed &&
         polled.state === "waiting" &&
         waitedMs >= config.landingTimeoutMinutes * 60_000
       )
