@@ -118,15 +118,19 @@ test("a network error enabling auto-merge retries the enable instead of parking"
   assert.equal(state.jobs[1].status, "landed");
 });
 
-test("a permanent push error stops retrying and fails the stage", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+test("a push that fails on authentication ends the run at once with the reason", async () => {
+  const { runner } = fixture({ autoMerge: true });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   runner.forge.deliver = async () => {
     throw new PushFailed(new Error("fatal: Authentication failed"));
   };
-  await runner.run("main");
-  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
+  const outcome = await runner.run("main");
+  assert.equal(outcome.stop.kind, "host-error");
+  assert.match(
+    (outcome.stop as { error: Error }).error.message,
+    /login expired.*Authentication failed/,
+  );
 });
 
 // A stage that fails with each message in turn, then passes.

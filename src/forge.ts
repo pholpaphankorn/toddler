@@ -97,20 +97,32 @@ async function deliverRequest(
   try {
     await push();
   } catch (error) {
-    // Only a real rejection is refused; a network error is the caller's to retry.
-    if (!isRejection((error as Error).message)) throw new PushFailed(error);
+    // Only a real rejection is refused; a rate limit or network error is the caller's to retry.
+    if (
+      classifyForgeError(error) === "rate-limit" ||
+      !isRejection((error as Error).message)
+    )
+      throw new PushFailed(error);
     return {
       state: "refused",
       reason: `Push of ${input.sha} to ${input.branch} was rejected: ${(error as Error).message}`,
     };
   }
-  const existing = await forge.findRequest(input.branch);
-  const url = existing?.open ? existing.url : await forge.openRequest(input);
+  let url: string;
+  try {
+    const existing = await forge.findRequest(input.branch);
+    url = existing?.open ? existing.url : await forge.openRequest(input);
+  } catch (error) {
+    throw new PushFailed(error);
+  }
   if (autoMerge) {
     try {
       await forge.enableAutoMerge(url, input.sha);
     } catch (error) {
-      if (!isRejection((error as Error).message))
+      if (
+        classifyForgeError(error) === "rate-limit" ||
+        !isRejection((error as Error).message)
+      )
         throw new PushFailed(error, true);
       return {
         state: "refused",
@@ -120,6 +132,29 @@ async function deliverRequest(
   }
   return { state: "waiting", url };
 }
+// What a failed command says for itself: its stderr, never its message, which repeats the arguments (a title like "bad credentials").
+export const errorText = (error: unknown): string => {
+  const stderr = (error as { stderr?: unknown })?.stderr;
+  return typeof stderr === "string"
+    ? stderr
+    : String((error as Error)?.message ?? error);
+};
+// What a failed forge call means for the run: a rate limit sleeps, an expired login ends it, anything else (5xx, timeout, unknown) backs off.
+export const classifyForgeError = (
+  error: unknown,
+): "rate-limit" | "auth" | "transient" => {
+  const text = errorText(error);
+  if (/rate limit|HTTP 429|too many requests|abuse detection/i.test(text))
+    return "rate-limit";
+  if (
+    /gh auth login|glab auth login|not logged in|HTTP 401|401 unauthorized|bad credentials|authentication (required|failed)|token.*(expired|invalid)/i.test(
+      text,
+    )
+  )
+    return "auth";
+  return "transient";
+};
+
 // A push that failed without the forge rejecting it (network, timeout): try again later.
 export class PushFailed extends Error {
   // `enable`: the push and request went through, only turning on auto-merge failed.
@@ -129,6 +164,8 @@ export class PushFailed extends Error {
     this.enable = enable;
   }
 }
+// A forge read (the base branch) failed inside the landing lock: backed off outside it, never counted as a push failure.
+export class BaseFailed extends PushFailed {}
 // What a forge says when it turns a push or merge down.
 export const isRejection = (message: string) =>
   /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|\bHTTP 406\b|cannot be merged|permission denied|permission to .* denied|not allowed to push/i.test(
@@ -689,6 +726,8 @@ export class GitLabForge implements Forge {
             try {
               blocker = await this.api(`${this.project}/issues/${ref[1]}`);
             } catch (error) {
+              // Only a blocker that does not exist is an ordinary blocked result; rate limits, logins and outages are the caller's.
+              if (!/\b404\b|not found/i.test(errorText(error))) throw error;
               console.error(
                 `[issue #${issue.number}] unresolvable blocker: ${line} (${(error as Error).message})`,
               );
