@@ -1,7 +1,9 @@
 import { providerAdapters } from "./providers/index.ts";
 import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "./config.ts";
 import {
@@ -218,6 +220,7 @@ export class Runner {
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
       verify: (job, sha, signal) => runner.stages.verify(job, sha, signal),
+      disk: () => runner.waitForDisk(),
       offlineAfter: (error) => runner.offlineAfter(error),
       online: async () => {
         await runner.waitOnline();
@@ -535,6 +538,11 @@ export class Runner {
     // The reservation fill made for the first stage; released when unused.
     first?: Reservation,
   ): Promise<void> {
+    await this.waitForDisk();
+    if (this.interrupted) {
+      first?.release();
+      return;
+    }
     let job = this.state.jobs[issue.number];
     // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
     let resumed = !!job && !job.attention && !this.retried.has(issue.number);
@@ -585,18 +593,7 @@ export class Runner {
         ) {
           await this.waitOnline();
           if (this.interrupted) return;
-          let free = await this.freeSpace(this.root);
-          if (free < 5_000_000_000) {
-            await this.sweep();
-            free = await this.freeSpace(this.root);
-            while (free < 5_000_000_000 && !this.interrupted) {
-              console.log(
-                `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
-              );
-              await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
-              if (!this.interrupted) free = await this.freeSpace(this.root);
-            }
-          }
+          await this.waitForDisk();
           if (this.interrupted) return;
           await this.scheduler.refresh();
           if (job.status === "implementation") {
@@ -647,6 +644,7 @@ export class Runner {
             }
           }
           if (job.status === "review") {
+            if (!(await this.waitForDisk())) return;
             const reservation = reserve("review");
             if (!reservation) return;
             const provider = reservation.provider;
@@ -828,17 +826,38 @@ export class Runner {
         ["worktree", "list", "--porcelain"],
         { cwd: this.root },
       );
+      const canonical = (path: string) => {
+        try {
+          return realpathSync(path);
+        } catch {
+          return resolve(path);
+        }
+      };
+      const expected = canonical(
+        join(
+          this.root,
+          ".sandcastle",
+          "worktrees",
+          branch.replaceAll("/", "-"),
+        ),
+      );
+      const temp = canonical(tmpdir());
       return listing
         .split("\n\n")
         .map((block) => block.split("\n"))
-        .find((lines) => lines.includes(`branch refs/heads/${branch}`))?.[0]
+        .find((lines) => {
+          const path = canonical(lines[0]?.slice("worktree ".length) ?? "");
+          return (
+            path === expected && path !== temp && !path.startsWith(temp + "/")
+          );
+        })?.[0]
         ?.slice("worktree ".length);
     } catch {
       return undefined;
     }
   }
   // Only toddler's named branches are eligible; unknown worktrees and the checkout are left alone.
-  private async sweep(): Promise<void> {
+  async sweep(): Promise<void> {
     const git = (args: string[]) =>
       this.gitCommand("git", args, { cwd: this.root });
     let heads: string;
@@ -855,6 +874,15 @@ export class Runner {
       return;
     }
     const names = heads.split("\n").filter(Boolean);
+    const listing = await git(["worktree", "list", "--porcelain"]).catch(
+      () => "",
+    );
+    for (const line of listing.split("\n")) {
+      const name = line.match(
+        /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
+      )?.[1];
+      if (name) names.push(name.replace("toddler-", "toddler/"));
+    }
     let backlog: Set<number> | undefined;
     if (names.some((name) => /^toddler\/(?:issue|local)-\d+$/.test(name))) {
       try {
@@ -867,7 +895,7 @@ export class Runner {
         );
       }
     }
-    for (const branch of names) {
+    for (const branch of new Set(names)) {
       const verify = /^toddler\/verify-(\d+)-/.exec(branch);
       const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
       const number = Number((verify ?? issue)?.[1]);
@@ -880,9 +908,8 @@ export class Runner {
         continue;
       if (
         issue &&
-        (!backlog ||
-          job?.attention ||
-          (backlog.has(number) && job?.status !== "landed"))
+        job?.status !== "landed" &&
+        (!backlog || job?.attention || backlog.has(number))
       )
         continue;
       const worktree = await this.worktreeOf(branch);
@@ -895,6 +922,20 @@ export class Runner {
       );
     }
     await this.bestEffort("prune worktrees", () => git(["worktree", "prune"]));
+  }
+  private async waitForDisk(): Promise<boolean> {
+    let free = await this.freeSpace(this.root);
+    if (free >= 5_000_000_000) return true;
+    await this.sweep();
+    free = await this.freeSpace(this.root);
+    while (free < 5_000_000_000 && !this.interrupted) {
+      console.log(
+        `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+      );
+      await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+      if (!this.interrupted) free = await this.freeSpace(this.root);
+    }
+    return free >= 5_000_000_000;
   }
   // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
   async cleanLanded(): Promise<void> {

@@ -9,7 +9,7 @@ import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
-function setup() {
+function setup(baseBranch: () => Promise<string> = async () => "main") {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
     pid: 4242,
@@ -39,7 +39,7 @@ function setup() {
       log: new RunLog(logPath),
       version: "1.2.3",
       providers: ["codex", "claude"],
-      baseBranch: async () => "main",
+      baseBranch,
       proc: proc as unknown as Proc,
       spawn: ((_cmd: string, args: string[]) => {
         spawned.push({ args });
@@ -48,6 +48,19 @@ function setup() {
     });
   return { ...f, proc, caffeinate, spawned, lockPath, logPath, start, dir };
 }
+
+test("startup sweeps after locking even when the base lookup fails", async () => {
+  const h = setup(async () => {
+    throw new Error("base unavailable");
+  });
+  let swept = false;
+  h.runner.sweep = async () => {
+    assert.ok(existsSync(h.lockPath));
+    swept = true;
+  };
+  await assert.rejects(h.start(), /base unavailable/);
+  assert.ok(swept);
+});
 
 test("a run logs its start line and ends with run ended, holding caffeinate -is -w <pid> only while it runs", async () => {
   const { start, logPath, spawned, caffeinate, lockPath, runner } = setup();

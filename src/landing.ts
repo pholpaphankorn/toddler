@@ -52,6 +52,7 @@ export interface LandingDeps {
   backingOff?: (key: string) => boolean;
   // Resolves once the run is online.
   online?: () => Promise<void>;
+  disk?: () => Promise<unknown>;
 }
 
 // Gets approved jobs into the base: host merge + verify + deliver one job at a time, then polls until landed.
@@ -384,7 +385,11 @@ export class Landing {
       const { ref } = await this.base(job, signal, true);
       const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
+        await this.deps.disk?.();
+        if (signal.aborted) return;
         sha = await this.merge(job, sha, base);
+        await this.deps.disk?.();
+        if (signal.aborted) return;
         await this.verify(job, sha, base, signal);
         if (signal.aborted) return;
       }

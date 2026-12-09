@@ -1,7 +1,135 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage, stub } from "./runner-fixture.ts";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { AttentionError } from "../src/jobs.ts";
+
+test("disk is checked again between implementation and review", async () => {
+  const { runner, state, events } = fixture({ autoMerge: true });
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 6_000_000_000;
+  runner.freeSpace = async () => free;
+  const original = stub(runner).impl;
+  stub(runner).impl = async (...args) => {
+    const result = await original(...args);
+    if (args[2] === "implementation") free = 3_000_000_000;
+    return result;
+  };
+  const wait = runner.clock.wait;
+  let waited = false;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000 && !signal?.aborted && free < 5_000_000_000) {
+      assert.deepEqual(
+        events.filter((e) => e[0] === "stage").map((e) => e[2]),
+        ["implementation"],
+      );
+      waited = true;
+      free = 6_000_000_000;
+    }
+    await wait(ms, signal);
+  };
+  await runner.run("main");
+  assert.ok(waited);
+  assert.equal(state.jobs[1].status, "landed");
+});
+
+test("low disk waits before saving a new job", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 0;
+  runner.freeSpace = async () => free;
+  const save = runner.store.save;
+  runner.store.save = () => {
+    assert.ok(free >= 5_000_000_000, "state saved while disk is full");
+    save();
+  };
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000 && !signal?.aborted) {
+      assert.equal(state.jobs[1], undefined);
+      free = 6_000_000_000;
+    }
+    await wait(ms, signal);
+  };
+  await runner.run("main");
+  assert.equal(state.jobs[1].status, "landed");
+});
+
+test("landing waits for disk before preparing its verification", async () => {
+  const { runner, state, events } = fixture({ forge: "none", autoMerge: true });
+  state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    baseBranch: "main",
+    status: "approved",
+    reviewedSha: "reviewed",
+    reviewer: "codex",
+    report: { summary: "done", validation: "passed" },
+  } as never;
+  let free = 0;
+  runner.freeSpace = async () => free;
+  const git = runner.gitCommand;
+  let behind = true;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "merge-base" && behind) {
+      behind = false;
+      throw Object.assign(new Error("not ancestor"), { code: 1 });
+    }
+    if (args[0] === "merge") free = 0;
+    return git(file, args, options);
+  };
+  const wait = runner.clock.wait;
+  let waits = 0;
+  let verified = false;
+  stub(runner).verify = async () => {
+    verified = true;
+    return { passed: true };
+  };
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000 && !signal?.aborted) {
+      if (!waits)
+        assert.ok(!events.some((e) => e[1] === "worktree" && e[2] === "add"));
+      assert.equal(verified, false);
+      waits++;
+      free = 6_000_000_000;
+    }
+    await wait(ms, signal);
+  };
+  await runner.land(issue(1));
+  assert.equal(waits, 2);
+  assert.ok(verified);
+  assert.ok(events.some((e) => e[1] === "worktree" && e[2] === "add"));
+  assert.equal(state.jobs[1].status, "landed");
+});
+
+test("startup removes detached managed verify worktrees and landed branches offline, leaving temporary worktrees alone", async () => {
+  const { runner, events, state } = fixture();
+  state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    status: "landed",
+    cleaned: true,
+  } as never;
+  runner.tracker.issues = async () => {
+    throw new Error("offline");
+  };
+  const base = runner.gitCommand;
+  const detached = worktree("toddler/verify-2-abc");
+  const temporary = join(tmpdir(), "elsewhere");
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "for-each-ref") return "toddler/issue-1\ntoddler/issue-3";
+    if (args.join(" ") === "worktree list --porcelain")
+      return `worktree ${detached}\nHEAD abc\ndetached\n\nworktree ${temporary}\nbranch refs/heads/toddler/issue-1\n`;
+    return base(file, args, options);
+  };
+  await runner.sweep();
+  const calls = events.map((e) => e.slice(1).join(" "));
+  assert.ok(calls.includes(`worktree remove --force ${detached}`));
+  assert.ok(calls.includes("branch -D toddler/issue-1"));
+  assert.ok(!calls.includes(`worktree remove --force ${temporary}`));
+  assert.ok(!calls.includes("branch -D toddler/issue-3"));
+});
 
 test("startup sweeps stale issue and verify branches but keeps resumable and attention work", async () => {
   const { runner, events, state } = fixture();
@@ -44,7 +172,7 @@ test("startup sweeps stale issue and verify branches but keeps resumable and att
     "toddler/issue-4",
     "toddler/verify-2-abc",
   ]) {
-    assert.ok(calls.includes(`worktree remove --force /wt/${branch}`));
+    assert.ok(calls.includes(`worktree remove --force ${worktree(branch)}`));
     assert.ok(calls.includes(`branch -D ${branch}`));
   }
   assert.ok(!calls.includes("branch -D toddler/issue-2"));
@@ -52,8 +180,14 @@ test("startup sweeps stale issue and verify branches but keeps resumable and att
   assert.ok(calls.includes("worktree prune"));
 });
 
+const worktree = (branch: string) =>
+  join(
+    fixture().runner.root,
+    ".sandcastle/worktrees",
+    branch.replaceAll("/", "-"),
+  );
 const listing = (branch: string) =>
-  `worktree /repo\nbranch refs/heads/main\n\nworktree /wt/${branch}\nbranch refs/heads/${branch}\n`;
+  `worktree /repo\nbranch refs/heads/main\n\nworktree ${worktree(branch)}\nbranch refs/heads/${branch}\n`;
 
 test("low disk sweeps and waits five minutes without starting or parking a stage, then resumes", async () => {
   const { runner, events, state } = fixture({ autoMerge: true });
@@ -112,7 +246,9 @@ test("a landed issue's worktrees, branches, tracking ref and remote branch are d
     .filter((e) => e[0] === "git")
     .map((e) => e.slice(1).join(" "));
   assert.equal(state.jobs[1].status, "landed");
-  assert.ok(git.includes("worktree remove --force /wt/toddler/issue-1"));
+  assert.ok(
+    git.includes(`worktree remove --force ${worktree("toddler/issue-1")}`),
+  );
   assert.ok(git.includes("branch -D toddler/verify-1-abc"));
   assert.ok(git.includes("branch -D toddler/verify-2-abc"));
   assert.ok(git.includes("update-ref -d refs/remotes/origin/toddler/issue-1"));
@@ -154,7 +290,7 @@ test("an issue needing attention keeps its worktree and branches but loses ignor
   runner.tracker.issues = async () => [issue(1)];
   await runner.run("main");
   assert.ok(state.jobs[1].attention);
-  assert.deepEqual(cleaned, ["/wt/toddler/issue-1"]);
+  assert.deepEqual(cleaned, [worktree("toddler/issue-1")]);
   assert.ok(
     !events.some((e) => e[1] === "worktree" && e[2] === "remove") &&
       !events.some((e) => e[1] === "branch" && e[2] === "-D"),
@@ -210,5 +346,7 @@ test("a hand-merged request landed by recheck is cleaned in the same pass", asyn
     .map((e) => e.slice(1).join(" "));
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[1].verification, undefined);
-  assert.ok(git.includes("worktree remove --force /wt/toddler/issue-1"));
+  assert.ok(
+    git.includes(`worktree remove --force ${worktree("toddler/issue-1")}`),
+  );
 });
