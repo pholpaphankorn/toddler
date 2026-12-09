@@ -10,7 +10,7 @@ import {
   type Polled,
 } from "../src/forge.ts";
 import { AttentionError, JobStore, type Job } from "../src/jobs.ts";
-import { Landing } from "../src/landing.ts";
+import { Landing, type LandingDeps } from "../src/landing.ts";
 import { command } from "../src/process.ts";
 import { HostError, type Verified } from "../src/stage.ts";
 import { CloseRefused, FilesTracker, type Tracker } from "../src/tracker.ts";
@@ -54,6 +54,7 @@ function build(
     verify?: (sha: string) => Verified;
     job?: Partial<Job>;
     wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    deps?: Partial<LandingDeps>;
   } = {},
 ) {
   const cfg = { ...config, ...options.config };
@@ -92,11 +93,13 @@ function build(
     } as unknown as Tracker);
   const abort = new AbortController();
   const waits: number[] = [];
+  // Virtual time: waits move it on, and so can a test.
+  const time = { skew: 0 };
   const landing = new Landing({
     store,
     config: cfg,
     clock: {
-      now: () => Date.now(),
+      now: () => Date.now() + time.skew,
       wait: options.wait
         ? (ms, signal) => {
             waits.push(ms);
@@ -104,6 +107,7 @@ function build(
           }
         : async (ms) => {
             waits.push(ms);
+            time.skew += ms;
           },
     },
     forge: options.forge ?? new NoneForge(repo.root),
@@ -126,6 +130,7 @@ function build(
       verified.push(sha);
       return options.verify?.(sha) ?? { passed: true };
     },
+    ...options.deps,
   });
   return {
     landing,
@@ -134,6 +139,7 @@ function build(
     verified,
     abort,
     waits,
+    time,
     land: () => landing.land(issue(1), abort.signal),
   };
 }
@@ -471,6 +477,69 @@ test("fake forge: landing polls every landingPollSeconds and an interrupt ends t
     assert.deepEqual(h.waits, [15_000]);
     assert.equal(h.job.status, "landing");
     assert.equal(h.job.attention, undefined);
+  });
+});
+
+const HOUR = 3_600_000;
+test("fake forge: a request waiting 3 h online needs attention as landing-stuck with its link", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", ...Array(200).fill("waiting")]);
+    const h = build(repo, { forge });
+    await assert.rejects(h.land(), attention("landing-stuck", /pull\/1/));
+    assert.equal(h.waits.length, 180);
+  });
+});
+
+test("fake forge: a failed poll at the landing limit is no verdict and does not flag landing-stuck", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", ...Array(179).fill("waiting")]);
+    const scriptedPoll = forge.poll;
+    let calls = 0;
+    forge.poll = async (input) => {
+      calls++;
+      if (calls === 181) throw new Error("network down");
+      if (calls === 182) return { state: "landed" } as Polled;
+      return scriptedPoll(input);
+    };
+    const h = build(repo, { forge });
+    await h.land();
+    assert.equal(calls, 182);
+    assert.equal(h.job.attention, undefined);
+  });
+});
+
+test("fake forge: offline time is not counted toward the landing limit", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", ...Array(200).fill("waiting")]);
+    let away = false;
+    const h = build(repo, {
+      forge,
+      deps: {
+        online: async () => {
+          if (away || h.waits.length !== 100) return;
+          away = true;
+          h.time.skew += 5 * HOUR; // the network was away
+        },
+      },
+    });
+    await assert.rejects(h.land(), attention("landing-stuck"));
+    assert.equal(h.waits.length, 180); // 100 + 80 online polls, not cut short by the 5 h away
+  });
+});
+
+test("fake forge: a merge fix delivery restarts the landing clock", async () => {
+  await withRepo(async (repo) => {
+    const { forge, delivered } = scripted(repo, [
+      "none",
+      ...Array(150).fill("waiting"),
+      "behind",
+      ...Array(150).fill("waiting"),
+      "landed",
+    ]);
+    const h = build(repo, { forge });
+    assert.equal(await h.land(), "landed");
+    assert.equal(delivered.length, 2);
+    assert.equal(h.waits.length, 302);
   });
 });
 
