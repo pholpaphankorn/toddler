@@ -23,7 +23,6 @@ import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
   HostError,
-  REVIEWER_MODIFIED,
   StageFailure,
   type StageResult,
   type StageRunner,
@@ -249,11 +248,11 @@ export class Runner {
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
-      const { limit, log, plain } = error as StageFailure;
+      const { limit, log, plain, note } = error as StageFailure;
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
       if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
       else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit, plain);
+      throw new StageFailure((error as Error).message, log, limit, plain, note);
     }
   }
   // Role prompt followed by the workflow rules.
@@ -326,6 +325,13 @@ export class Runner {
     try {
       await this.attend(issue, job, async () => {
         const context = await this.context(issue, job);
+        // What the host tells the re-run of a stage that failed fixably; it lasts until a stage passes.
+        let note = "";
+        const noted = () => (note ? `\n${note}\n` : "");
+        const retry = (error: unknown) => {
+          this.failStage(job, error);
+          note = (error as StageFailure).note ?? "";
+        };
         while (
           !this.interrupted &&
           (job.status === "implementation" || job.status === "review")
@@ -348,9 +354,11 @@ export class Runner {
                     ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
                     : "") +
                   this.mergeFixNote(job) +
+                  noted() +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
               );
+              note = "";
               this.persist(job, {
                 status: "review",
                 implementer: provider,
@@ -361,7 +369,7 @@ export class Runner {
             } catch (error) {
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
-              this.failStage(job, error);
+              retry(error);
               continue; // Re-run the same stage.
             } finally {
               reservation.release();
@@ -384,13 +392,13 @@ export class Runner {
                   // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
                   (job.mergeFix
                     ? `\nMerge fix round ${job.mergeFixRounds} (trigger: ${job.mergeFix.trigger}): the complete diff was approved at ${job.reviewedSha}; review only this delta to ${job.branch}, merges shown as remerge diffs:\n${fence(await this.git(["log", "-p", "--remerge-diff", `${job.reviewedSha}..${job.branch}`, ...[job.mergeFix.base, job.mergeFix.from].filter(Boolean).map((sha) => `^${sha}`)]))}\n`
-                    : ""),
+                    : "") +
+                  noted(),
                 reservation,
               );
             } catch (error) {
-              if ((error as Error).message === REVIEWER_MODIFIED) throw error;
               if (!this.scheduler.available(provider, "review")) continue;
-              this.failStage(job, error);
+              retry(error);
               continue; // Re-run the same stage.
             } finally {
               reservation.release();
@@ -399,8 +407,19 @@ export class Runner {
             try {
               report = reviewReport(result.stdout);
             } catch (error) {
-              throw new StageFailure((error as Error).message, result.log);
+              const message = (error as Error).message;
+              retry(
+                new StageFailure(
+                  message,
+                  result.log,
+                  undefined,
+                  true,
+                  `Your last review report could not be parsed: ${message}. End your reply with exactly one <sandcastle-review>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</sandcastle-review> block; approved has no findings, changes_requested has at least one.`,
+                ),
+              );
+              continue;
             }
+            note = "";
             if (report.verdict === "approved") {
               this.persist(job, {
                 status: "approved",
