@@ -296,16 +296,19 @@ export class Runner {
     }
   }
   // Sleeps `ms` inside a forge cooldown while quota polling carries on at its fixed interval.
-  private async waitPolling(ms: number): Promise<void> {
+  private async waitPolling(
+    ms: number,
+    signal: AbortSignal = this.stopping.signal,
+  ): Promise<void> {
     const deadline = this.clock.now() + ms;
     for (;;) {
       const due = this.interrupted ? undefined : this.scheduler.nextPollAt();
       const until = due === undefined ? deadline : Math.min(deadline, due);
       await this.clock.wait(
         Math.max(0, until - this.clock.now()),
-        this.stopping.signal,
+        AbortSignal.any([this.stopping.signal, signal]),
       );
-      if (this.stopping.signal.aborted) return;
+      if (this.stopping.signal.aborted || signal.aborted) return;
       if (due !== undefined && this.clock.now() >= due)
         await this.scheduler.poll();
       if (this.clock.now() >= deadline) return;
@@ -833,11 +836,14 @@ export class Runner {
       console.error(`[cleanup] could not ${what}: ${(error as Error).message}`);
     }
   }
+  private parseWorktrees(listing: string): string[][] {
+    return listing.split("\0\0").map((block) => block.split("\0"));
+  }
   private async worktreeOf(branch: string): Promise<string | undefined> {
     try {
       const listing = await this.gitCommand(
         "git",
-        ["worktree", "list", "--porcelain"],
+        ["worktree", "list", "--porcelain", "-z"],
         { cwd: this.root },
       );
       const canonical = (path: string) => {
@@ -857,9 +863,7 @@ export class Runner {
         ),
       );
       const temp = canonical(tmpdir());
-      return listing
-        .split("\n\n")
-        .map((block) => block.split("\n"))
+      return this.parseWorktrees(listing)
         .find((lines) => {
           const path = canonical(lines[0]?.slice("worktree ".length) ?? "");
           const attached = lines.find((line) => line.startsWith("branch "));
@@ -899,11 +903,10 @@ export class Runner {
       .split("\n")
       .filter((name) => name.startsWith("refs/heads/"))
       .map((name) => name.slice("refs/heads/".length));
-    const listing = await git(["worktree", "list", "--porcelain"]).catch(
+    const listing = await git(["worktree", "list", "--porcelain", "-z"]).catch(
       () => "",
     );
-    for (const block of listing.split("\n\n")) {
-      const lines = block.split("\n");
+    for (const lines of this.parseWorktrees(listing)) {
       if (!lines.includes("detached")) continue;
       const name = lines[0].match(
         /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
@@ -949,11 +952,9 @@ export class Runner {
       )
         continue;
       const worktree = await this.worktreeOf(branch);
-      const checkedOut = listing
-        .split("\n\n")
-        .some((block) =>
-          block.split("\n").includes(`branch refs/heads/${branch}`),
-        );
+      const checkedOut = this.parseWorktrees(listing).some((lines) =>
+        lines.includes(`branch refs/heads/${branch}`),
+      );
       if (checkedOut && !worktree) continue;
       if (worktree)
         await this.bestEffort(`remove worktree ${worktree}`, () =>
@@ -967,6 +968,7 @@ export class Runner {
   }
   private async waitForDisk(
     signal: AbortSignal = this.stopping.signal,
+    poll = false,
   ): Promise<boolean> {
     let free = await this.freeSpace(this.root);
     if (free >= 5_000_000_000) return true;
@@ -976,22 +978,27 @@ export class Runner {
       console.log(
         `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
       );
-      await this.clock.wait(
-        PROBE_EVERY_MS,
-        AbortSignal.any([this.stopping.signal, signal]),
-      );
-      if (!this.interrupted && !signal.aborted)
+      if (poll) await this.waitPolling(PROBE_EVERY_MS, signal);
+      else
+        await this.clock.wait(
+          PROBE_EVERY_MS,
+          AbortSignal.any([this.stopping.signal, signal]),
+        );
+      if (!this.interrupted && !signal.aborted) {
+        if (this.sweepPending) await this.sweep();
         free = await this.freeSpace(this.root);
+      }
     }
     return !this.interrupted && !signal.aborted && free >= 5_000_000_000;
   }
   async waitUntilReady(
     signal: AbortSignal = this.stopping.signal,
+    poll = false,
   ): Promise<boolean> {
     do {
       await this.waitOnline();
       if (this.offlineSince !== undefined && this.interrupted) return false;
-      if (!(await this.waitForDisk(signal))) return false;
+      if (!(await this.waitForDisk(signal, poll))) return false;
     } while (this.offlineSince !== undefined);
     return true;
   }
@@ -1100,7 +1107,7 @@ export class Runner {
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
-    if (!(await this.waitUntilReady())) return;
+    if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
