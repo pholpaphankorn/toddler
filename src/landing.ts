@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Delivered, type Polled } from "./forge.ts";
+import { PushFailed, type Delivered, type Polled } from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
@@ -89,11 +89,20 @@ export class Landing {
     // Build on what was already pushed, so the next plain push fast-forwards it.
     let sha = (await this.pushed(job)) ?? job.reviewedSha!;
     const poll = async (): Promise<Polled> => {
-      const polled = await forge.poll({
-        branch: job.branch,
-        sha,
-        base: job.baseBranch,
-      });
+      let polled;
+      try {
+        polled = await forge.poll({
+          branch: job.branch,
+          sha,
+          base: job.baseBranch,
+        });
+      } catch (error) {
+        // A failed poll is no verdict: ask again next time.
+        console.error(
+          `[issue #${job.number}] could not poll ${job.pr ?? job.branch}: ${(error as Error).message}`,
+        );
+        return { state: "waiting" };
+      }
       const head = polled.head;
       if (!head || head === sha) return polled;
       // A head object missing locally is no push of ours.
@@ -132,6 +141,12 @@ export class Landing {
               this.deliver(issue, job, sha, signal),
             );
           } catch (error) {
+            if (error instanceof PushFailed) {
+              console.error(
+                `[issue #${job.number}] push failed, will retry: ${error.message}`,
+              );
+              break;
+            }
             if (!(error instanceof MergeFixNeeded)) throw error;
             return await this.mergeFix(job, error.fix);
           }

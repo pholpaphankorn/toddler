@@ -97,6 +97,8 @@ async function deliverRequest(
   try {
     await push();
   } catch (error) {
+    // Only a real rejection is refused; a network error is the caller's to retry.
+    if (!isRejection((error as Error).message)) throw new PushFailed(error);
     return {
       state: "refused",
       reason: `Push of ${input.sha} to ${input.branch} was rejected: ${(error as Error).message}`,
@@ -116,6 +118,17 @@ async function deliverRequest(
   }
   return { state: "waiting", url };
 }
+// A push that failed without the forge rejecting it (network, timeout): try again later.
+export class PushFailed extends Error {
+  constructor(cause: unknown) {
+    super((cause as Error).message, { cause });
+  }
+}
+// What a forge says when it turns a push or merge down.
+export const isRejection = (message: string) =>
+  /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|permission denied/i.test(
+    message,
+  );
 interface GitHubRequest {
   url: string;
   state: "OPEN" | "MERGED" | "CLOSED";
