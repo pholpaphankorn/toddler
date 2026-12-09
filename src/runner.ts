@@ -249,11 +249,11 @@ export class Runner {
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
-      const { limit, log, plain } = error as StageFailure;
+      const { limit, log, plain, note } = error as StageFailure;
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
       if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
       else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit, plain);
+      throw new StageFailure((error as Error).message, log, limit, plain, note);
     }
   }
   // Role prompt followed by the workflow rules.
@@ -316,6 +316,8 @@ export class Runner {
       this.store.save();
     }
     let held = first;
+    // What the last implementation stage got wrong, handed to the next one.
+    let note: string | undefined;
     // The first stage uses fill's reservation; later ones pick their own.
     const reserve = (role: Role) => {
       const taken = held;
@@ -348,9 +350,11 @@ export class Runner {
                     ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
                     : "") +
                   this.mergeFixNote(job) +
+                  (note ? `\n${note}\n` : "") +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
               );
+              note = undefined;
               this.persist(job, {
                 status: "review",
                 implementer: provider,
@@ -359,6 +363,7 @@ export class Runner {
                 failedStages: 0,
               });
             } catch (error) {
+              note = (error as StageFailure).note;
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
               this.failStage(job, error);
