@@ -92,7 +92,24 @@ export const stub = (runner: Runner) => runner.stages as FakeStage;
 // The real Stage over a fake sandcastle, on whatever git the runner has now.
 export function realStage(
   runner: Runner,
-  sandcastle: unknown,
+  sandcastle: unknown = {
+    codex: (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    }),
+    claudeCode: (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    }),
+    createSandbox: async ({ branch }: { branch: string }) => ({
+      worktreePath: `/fixture/${branch}`,
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async ({ name }: { name: string }) => ({
+        stdout: name.endsWith("review") ? report() : "done",
+      }),
+    }),
+  },
   providers = {
     codex: codexAdapter(async () => ""),
     claude: claudeAdapter(async () => ""),
@@ -137,8 +154,12 @@ export function fixture(
     quotas: fake(quotas),
     state,
     save: () => {},
-    git: async (_file, args = []) => {
+    git: async (_file, args = [], options) => {
       events.push(["git", ...args]);
+      if (args[0] === "branch" && args[1] === "--show-current")
+        return options?.cwd?.startsWith("/fixture/")
+          ? options.cwd.slice("/fixture/".length)
+          : "";
       if (args[0] === "rev-parse")
         return args[1] === "origin/main" ? "base" : "reviewed";
       return "";

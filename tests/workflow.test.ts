@@ -1769,7 +1769,8 @@ function mergeFixRun(
   });
   return out;
 }
-test("fake forge: behind → conflict → a merge fix round on MERGE_HEAD of the pinned SHA, a delta review, then landing again", async () => {
+test("fake forge: behind → conflict → a merge fix round on MERGE_HEAD of the pinned SHA, a delta review, then landing again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const repo = landingRepo();
   try {
     const run = mergeFixRun(repo, (git, attempt) => {
@@ -1789,7 +1790,7 @@ test("fake forge: behind → conflict → a merge fix round on MERGE_HEAD of the
       trigger: "conflict",
       base: moved,
     });
-    state.jobs[1].attention!.at = "2000-01-01";
+    t.mock.timers.tick(1);
     await quiet(() => runner.run("main"));
     const job = state.jobs[1];
     const reviewPrompt = run.reviewPrompt;
