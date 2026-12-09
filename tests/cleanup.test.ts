@@ -5,6 +5,81 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AttentionError } from "../src/jobs.ts";
 
+test("startup keeps a resumable branch checked out in a stale issue directory", async () => {
+  const { runner, events, state } = fixture();
+  state.jobs[1] = { number: 1, status: "landed" } as never;
+  state.jobs[2] = { number: 2, status: "review" } as never;
+  runner.tracker.issues = async () => [issue(2)];
+  const base = runner.gitCommand;
+  const path = worktree("toddler/issue-1");
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "for-each-ref") return "toddler/issue-1\ntoddler/issue-2";
+    if (args.join(" ") === "worktree list --porcelain")
+      return `worktree ${path}\nbranch refs/heads/toddler/issue-2\n`;
+    return base(file, args, options);
+  };
+  await runner.sweep();
+  assert.ok(
+    !events.some(
+      (e) => e.slice(1).join(" ") === `worktree remove --force ${path}`,
+    ),
+  );
+});
+
+test("landing waits before closing an approved local issue with a current base", async () => {
+  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    baseBranch: "main",
+    status: "approved",
+    reviewedSha: "reviewed",
+    reviewer: "codex",
+    report: { summary: "done", validation: "passed" },
+  } as never;
+  let free = 0;
+  runner.freeSpace = async () => free;
+  const close = runner.tracker.close;
+  let closed = false;
+  runner.tracker.close = async (...args) => {
+    assert.ok(free >= 5_000_000_000);
+    closed = true;
+    return close(...args);
+  };
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000 && !signal?.aborted) free = 6_000_000_000;
+    await wait(ms, signal);
+  };
+  await runner.land(issue(1));
+  assert.ok(closed);
+});
+
+test("a disk drop during the final quota refresh delays the stage", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 6_000_000_000;
+  runner.freeSpace = async () => free;
+  const run = runner.scheduler.run.bind(runner.scheduler);
+  runner.scheduler.run = async (reservation, action) =>
+    run(reservation, async (signal) => {
+      free = 0;
+      return action(signal);
+    });
+  const original = stub(runner).impl;
+  stub(runner).impl = async (...args) => {
+    assert.ok(free >= 5_000_000_000, "stage started with low disk");
+    return original(...args);
+  };
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000 && !signal?.aborted) free = 6_000_000_000;
+    await wait(ms, signal);
+  };
+  await runner.run("main");
+  assert.equal(state.jobs[1].status, "landed");
+});
+
 test("disk is checked again between implementation and review", async () => {
   const { runner, state, events } = fixture({ autoMerge: true });
   runner.tracker.issues = async () => [issue(1)];

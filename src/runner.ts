@@ -472,9 +472,18 @@ export class Runner {
     resumed = false,
   ): Promise<StageResult> {
     try {
-      return await this.scheduler.run(reservation, (signal) =>
-        this.stages.run({ job, provider, role, prompt, signal, resumed }),
-      );
+      return await this.scheduler.run(reservation, async (signal) => {
+        await this.waitForDisk();
+        signal.throwIfAborted();
+        return this.stages.run({
+          job,
+          provider,
+          role,
+          prompt,
+          signal,
+          resumed,
+        });
+      });
     } catch (error) {
       if (error instanceof HostError) throw error;
       const { limit, log, plain, note } = error as StageFailure;
@@ -847,8 +856,13 @@ export class Runner {
         .map((block) => block.split("\n"))
         .find((lines) => {
           const path = canonical(lines[0]?.slice("worktree ".length) ?? "");
+          const attached = lines.find((line) => line.startsWith("branch "));
           return (
-            path === expected && path !== temp && !path.startsWith(temp + "/")
+            path !== temp &&
+            !path.startsWith(temp + "/") &&
+            (attached
+              ? attached === `branch refs/heads/${branch}`
+              : lines.includes("detached") && path === expected)
           );
         })?.[0]
         ?.slice("worktree ".length);
@@ -877,8 +891,10 @@ export class Runner {
     const listing = await git(["worktree", "list", "--porcelain"]).catch(
       () => "",
     );
-    for (const line of listing.split("\n")) {
-      const name = line.match(
+    for (const block of listing.split("\n\n")) {
+      const lines = block.split("\n");
+      if (!lines.includes("detached")) continue;
+      const name = lines[0].match(
         /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
       )?.[1];
       if (name) names.push(name.replace("toddler-", "toddler/"));
@@ -1070,7 +1086,7 @@ export class Runner {
       );
     }
   }
-  async run(baseBranch: string): Promise<RunOutcome> {
+  async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
@@ -1087,7 +1103,7 @@ export class Runner {
       inflight.add(tracked);
     };
     try {
-      await this.sweep();
+      if (!swept) await this.sweep();
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         await this.waitOnline();

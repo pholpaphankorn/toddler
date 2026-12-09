@@ -8,6 +8,19 @@ import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 
+test("a normal session sweeps once before looking up the base", async () => {
+  let sweeps = 0;
+  const h = setup(async () => {
+    assert.equal(sweeps, 1);
+    return "main";
+  });
+  h.runner.sweep = async () => {
+    sweeps++;
+  };
+  await h.start();
+  assert.equal(sweeps, 1);
+});
+
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
 function setup(baseBranch: () => Promise<string> = async () => "main") {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));

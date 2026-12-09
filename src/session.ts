@@ -28,7 +28,7 @@ export interface SessionOptions {
     interrupted: boolean;
     pids: Pids;
     sweep?(): Promise<void>;
-    run(base: string): Promise<RunOutcome>;
+    run(base: string, swept?: boolean): Promise<RunOutcome>;
   };
   quotas: { stop(): void };
   lockPath: string;
@@ -153,7 +153,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       `toddler ${o.version} pid ${proc.pid} providers ${o.providers.join(",")} base ${baseBranch}`,
     );
     await o.prepare?.();
-    const outcome = await o.runner.run(baseBranch);
+    const outcome = await o.runner.run(baseBranch, true);
     const { lines, exitCode } = summarize(outcome);
     const ended =
       (outcome.stop.kind === "interrupted" ||

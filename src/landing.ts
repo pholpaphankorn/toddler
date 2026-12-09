@@ -380,6 +380,8 @@ export class Landing {
         "refused",
         "Branch changed after review; refusing to publish",
       );
+    await this.deps.disk?.();
+    if (signal.aborted) return;
     if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
     while (!signal.aborted) {
       const { ref } = await this.base(job, signal, true);
