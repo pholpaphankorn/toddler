@@ -1484,7 +1484,7 @@ test("fake forge: deliver, waiting until auto-merge lands it, and only then do d
   };
   const outcome = await runner.run("main");
   assert.deepEqual(delivered, ["reviewed", "reviewed"]);
-  assert.deepEqual(waits, Array(5).fill(60_000));
+  assert.deepEqual(waits, Array(5).fill(config.landingPollSeconds * 1000));
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[1].pr, "https://github.com/example/repo/pull/1");
   const landedAt = events.findIndex(

@@ -14,6 +14,8 @@ export interface RunOutcome {
   sleptMs: number;
   // Milliseconds the forge was unreachable across the run.
   offlineMs: number;
+  // Providers whose quota could not be read when the run ended.
+  quotaUnverified: string[];
   // Milliseconds slept on forge rate limits across the run.
   rateLimitedMs: number;
   // Issue numbers in landing order.
@@ -57,6 +59,9 @@ export function summarize(outcome: RunOutcome): {
         : []),
       ...(outcome.offlineMs
         ? [`Offline: ${Math.round(outcome.offlineMs / 60_000)} min in total`]
+        : []),
+      ...(outcome.quotaUnverified.length
+        ? [`Quota unverified: ${outcome.quotaUnverified.join(", ")}`]
         : []),
       ...(outcome.rateLimitedMs
         ? [

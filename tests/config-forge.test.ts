@@ -22,10 +22,10 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
     assert.equal(load({ forge: "none" }).issues, "files");
     assert.equal(load({ repository: "owner/name" }).autoMerge, true);
     assert.equal(load({ forge: "none", autoMerge: false }).autoMerge, false);
-    assert.equal(load({ repository: "a/b" }).landingPollSeconds, 60);
+    assert.equal(load({ repository: "a/b" }).landingPollSeconds, 120);
     assert.equal(
-      load({ repository: "a/b", landingPollSeconds: 10 }).landingPollSeconds,
-      10,
+      load({ repository: "a/b", landingPollSeconds: 30 }).landingPollSeconds,
+      30,
     );
     assert.equal(load({ repository: "a/b" }).maxParallelIssues, 10);
     assert.equal(
@@ -72,7 +72,7 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
         { landingTimeoutMinutes: "180", repository: "a/b" },
         /landingTimeoutMinutes/,
       ],
-      [{ landingPollSeconds: 9, repository: "a/b" }, /landingPollSeconds/],
+      [{ landingPollSeconds: 29, repository: "a/b" }, /landingPollSeconds/],
       [{ landingPollSeconds: "60", repository: "a/b" }, /landingPollSeconds/],
       [
         { forge: "none", repository: "a/b" },

@@ -2,6 +2,9 @@ import { modelsForProvider } from "./config.ts";
 import { providers, type Defaults, type Provider } from "./config.ts";
 import { adapter } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
+import { RateLimitedError } from "./providers/shared.ts";
+
+const HOUR_MS = 3_600_000;
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -216,6 +219,11 @@ export class Quotas {
   private permanent = new Set<Provider>();
   // Providers whose current provider-wide stop is a failed read; a good read replaces it.
   private unverified = new Set<Provider>();
+  // Reads that keep failing: since when, and when `unverified since` was last logged.
+  private unverifiedSince = new Map<Provider, { at: number; logged: number }>();
+  // 429 holds: no read of the provider before this time.
+  private rateLimitedUntil = new Map<Provider, number>();
+  now: () => number = Date.now;
   // Run-level interrupt: starts nothing new, outside the stop map, never lifts.
   interrupted = false;
   // Told of every stop; the scheduler aborts the reservations it covers.
@@ -243,6 +251,11 @@ export class Quotas {
   // The provider's last good reading; undefined before the first one.
   reading(provider: Provider): Reading | undefined {
     return this.values.get(provider);
+  }
+  // When a 429 hold on the provider ends (ms epoch), if one is running.
+  retryAt(provider: Provider): number | undefined {
+    const until = this.rateLimitedUntil.get(provider);
+    return until !== undefined && until > this.now() ? until : undefined;
   }
   // Providers with a reading, a provider-wide stop or a per-model stop, in the order they first got one.
   providers(of: "reading" | "stop" | "modelStop"): Provider[] {
@@ -306,6 +319,31 @@ export class Quotas {
   }
   // Lifts on the next good read; live sessions carry on.
   private failRead(provider: Provider, error: unknown): void {
+    const now = this.now();
+    if (!this.unverifiedSince.has(provider))
+      this.unverifiedSince.set(provider, { at: now, logged: -Infinity });
+    const since = this.unverifiedSince.get(provider)!;
+    if (now - since.logged >= HOUR_MS) {
+      since.logged = now;
+      console.log(
+        `[quota] ${provider} unverified since ${new Date(since.at).toTimeString().slice(0, 5)}`,
+      );
+    }
+    if (error instanceof RateLimitedError) {
+      this.rateLimitedUntil.set(provider, now + error.retryAfterMs);
+      console.log(
+        `[quota] ${provider} rate limited; headers: ${error.headers || "none"}`,
+      );
+      // Replaces an earlier failed-read stop, so the message says why.
+      if (this.unverified.has(provider)) this.disabled.delete(provider);
+      if (!this.disabled.has(provider)) this.unverified.add(provider);
+      this.disable(
+        provider,
+        `rate limited reading subscription usage, retrying at ${new Date(now + error.retryAfterMs).toTimeString().slice(0, 5)}`,
+        false,
+      );
+      return;
+    }
     if (!this.disabled.has(provider)) this.unverified.add(provider);
     this.disable(
       provider,
@@ -318,6 +356,9 @@ export class Quotas {
     this.refreshing = Promise.all(
       this.config.providers.map(async (provider) => {
         if (this.permanent.has(provider)) return;
+        // A 429 holds the provider until Retry-After has passed; no read meanwhile.
+        if ((this.rateLimitedUntil.get(provider) ?? 0) > this.now()) return;
+        this.rateLimitedUntil.delete(provider);
         let usage: Reading;
         try {
           usage = validateUsage(
@@ -346,6 +387,7 @@ export class Quotas {
           return;
         }
         this.values.set(provider, usage);
+        this.unverifiedSince.delete(provider);
         const wide = this.disabled.get(provider);
         // A failed-read stop is replaced by whatever the checks say now, so a real stop fires onStop.
         if (
