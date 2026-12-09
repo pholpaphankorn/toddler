@@ -122,6 +122,7 @@ export function realStage(
     root: runner.root,
     git: (file, args, options) => runner.gitCommand(file, args, options),
     providers,
+    sweep: async () => [],
     clock: {
       now: () => runner.clock.now(),
       wait: (ms, signal) => runner.clock.wait(ms, signal),
@@ -161,7 +162,9 @@ export function fixture(
           ? options.cwd.slice("/fixture/".length)
           : "";
       if (args[0] === "rev-parse")
-        return args[1] === "origin/main" ? "base" : "reviewed";
+        return args[1] === "origin/main" || args[1] === "main"
+          ? "base"
+          : "reviewed";
       return "";
     },
     tracker: {

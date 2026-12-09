@@ -1271,7 +1271,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
     assert.ok(!prompts[0].includes("For code-review:"));
     assert.ok(
       prompts[1].includes(
-        "For code-review: the fixed point is `reviewed`; the spec is the issue text in this prompt. Do not look up an issue tracker.",
+        "For code-review: the fixed point is `base`; the spec is the issue text in this prompt. Do not look up an issue tracker.",
       ),
     );
   }

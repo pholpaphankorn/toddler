@@ -63,6 +63,7 @@ export interface StageOptions {
   git: Command;
   providers: ProviderAdapters;
   clock: Clock;
+  sweep?: typeof sweepSandbox;
 }
 
 const joined = (stdout: string, stderr: string) =>
@@ -77,6 +78,7 @@ export class Stage implements StageRunner {
   gitCommand: Command;
   providers: ProviderAdapters;
   clock: Clock;
+  sweep: typeof sweepSandbox;
   constructor(options: StageOptions) {
     this.sandcastle = options.sandcastle;
     this.sandboxProvider = options.sandboxProvider;
@@ -85,6 +87,7 @@ export class Stage implements StageRunner {
     this.gitCommand = options.git;
     this.providers = options.providers;
     this.clock = options.clock;
+    this.sweep = options.sweep ?? sweepSandbox;
   }
   // Host git: a failure ends the run, except the exit 1 of merge-base.
   private async git(args: string[], cwd: string): Promise<string> {
@@ -284,7 +287,7 @@ export class Stage implements StageRunner {
     } finally {
       // A no-op unless the agent is still running (cancel, timeout, failure).
       await stopAgent(sandbox, adapter.stopSignal);
-      await sweepSandbox(sandbox, job.number);
+      await this.sweep(sandbox, job.number);
       const closed = await sandbox.close();
       if (closed.preservedWorktreePath)
         console.log(
@@ -315,7 +318,7 @@ export class Stage implements StageRunner {
         ? { passed: false, output: logTail(joined(stdout, stderr)) }
         : { passed: true };
     } finally {
-      await sweepSandbox(sandbox, job.number);
+      await this.sweep(sandbox, job.number);
       await sandbox.close();
       // Best effort: a preserved worktree keeps its branch.
       await this.git(["branch", "-D", branch], this.root).catch(() => {});
