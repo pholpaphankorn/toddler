@@ -48,6 +48,8 @@ export interface LandingDeps {
   failed?: (key: string, error: unknown) => Promise<number>;
   // The call under that key worked again.
   recovered?: (key: string) => void;
+  // True while that call is waiting out its backoff.
+  backingOff?: (key: string) => boolean;
   // Resolves once the run is online.
   online?: () => Promise<void>;
 }
@@ -67,13 +69,22 @@ export class Landing {
       signal,
     );
   }
-  // Once per run: a request left to phol (no auto-merge) that was merged by hand becomes landed.
+  // Manual-merge rechecks already settled this run.
+  private rechecked = new Set<number>();
+  // A request left to phol (no auto-merge) that was merged by hand becomes landed. Each job is checked until it
+  // settles; one backing off is skipped, so the run goes on with other work and asks again when its retry is due.
   async recheck(signal?: AbortSignal): Promise<void> {
     const { config, forge, store } = this.deps;
     if (config.autoMerge || !forge.request) return;
     for (const job of Object.values(store.state.jobs)) {
-      if (job.status !== "approved" || !job.pr) continue;
-      while (!signal?.aborted) {
+      if (
+        job.status !== "approved" ||
+        !job.pr ||
+        this.rechecked.has(job.number)
+      )
+        continue;
+      const key = `recheck #${job.number}`;
+      while (!signal?.aborted && !this.deps.backingOff?.(key)) {
         try {
           await this.deps.online?.();
           const { state: polled } = await forge.poll({
@@ -81,7 +92,8 @@ export class Landing {
             sha: job.deliveredSha ?? job.reviewedSha!,
             base: job.baseBranch,
           });
-          this.deps.recovered?.(`recheck #${job.number}`);
+          this.deps.recovered?.(key);
+          this.rechecked.add(job.number);
           if (polled !== "landed") break;
           this.deps.store.persist(job, {
             status: "landed",
@@ -95,13 +107,12 @@ export class Landing {
             `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
           );
           if (await this.deps.offlineAfter?.(error)) continue;
-          // An expired login ends the run, a rate limit sleeps; anything else backs off and asks again.
-          const backoff = await this.deps.failed?.(
-            `recheck #${job.number}`,
-            error,
-          );
-          if (backoff) await this.deps.clock.wait(backoff, signal);
-          if (!this.deps.failed) break;
+          // An expired login ends the run, a rate limit sleeps and asks again; anything else backs off, noted for the run loop.
+          if (!this.deps.failed) {
+            this.rechecked.add(job.number);
+            break;
+          }
+          if (await this.deps.failed(key, error)) break;
         }
       }
     }
@@ -166,7 +177,8 @@ export class Landing {
     while (!signal.aborted) {
       await this.deps.online?.();
       if (signal.aborted) return;
-      // Our own enable failed, so auto-merge is off by our doing: enable it again.
+      // A delivery that got no answer (its push, request or enable failed) may have opened the request without auto-merge:
+      // that is our doing, not a human's, so deliver again, which reuses the request and enables it.
       if (enableFailed && polled.state === "auto-merge-off")
         polled = { state: "none" };
       switch (polled.state) {
@@ -195,7 +207,7 @@ export class Landing {
               if (!this.deps.failed && ++failures > 5) throw error.cause;
               // A failed base read says nothing about the push or a pending auto-merge enable.
               const base = error instanceof BaseFailed;
-              if (!base) enableFailed = error.enable;
+              if (!base) enableFailed = true;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
@@ -355,6 +367,8 @@ export class Landing {
         if (signal.aborted) return;
       }
       await this.prove(job, sha, base);
+      // Last: a sleep another call started while this one worked holds the push too.
+      await this.deps.online?.();
       // Recorded before the push: on resume the next round or delivery builds on it either way.
       if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
       const delivered = await forge.deliver({
