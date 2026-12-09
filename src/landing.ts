@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   classifyForgeError,
+  BaseFailed,
   PushFailed,
   type Delivered,
   type Polled,
@@ -179,7 +180,7 @@ export class Landing {
             if (error instanceof PushFailed) {
               // A rate limit sleeps and is never counted; forgeFailed ends a run that fails for an hour.
               const limited = classifyForgeError(error.cause) === "rate-limit";
-              if (!limited && ++failures > 5) throw error.cause;
+              if (!limited && !(error instanceof BaseFailed) && ++failures > 5) throw error.cause;
               enableFailed = error.enable;
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
@@ -293,7 +294,8 @@ export class Landing {
     }
   }
   // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
-  private async base(job: Job, signal: AbortSignal) {
+  // Under the landing lock (`locked`) it never waits: a failure throws BaseFailed so the caller backs off after the lock is released.
+  private async base(job: Job, signal: AbortSignal, locked = false) {
     for (;;) {
       try {
         const base = await this.deps.forge.base(job.baseBranch);
@@ -308,6 +310,7 @@ export class Landing {
           (await this.deps.offlineAfter?.(error))
         )
           throw error;
+        if (locked) throw new BaseFailed(error);
         const delay = await this.deps.failed(`base #${job.number}`, error);
         if (delay) await this.deps.clock.wait(delay, signal);
         if (signal.aborted) throw error;
@@ -329,7 +332,7 @@ export class Landing {
       );
     if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
     while (!signal.aborted) {
-      const { ref } = await this.base(job, signal);
+      const { ref } = await this.base(job, signal, true);
       const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
         sha = await this.merge(job, sha, base);

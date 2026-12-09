@@ -157,6 +157,8 @@ export class PushFailed extends Error {
     this.enable = enable;
   }
 }
+// A forge read (the base branch) failed inside the landing lock: backed off outside it, never counted as a push failure.
+export class BaseFailed extends PushFailed {}
 // What a forge says when it turns a push or merge down.
 export const isRejection = (message: string) =>
   /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|\bHTTP 406\b|cannot be merged|permission denied|permission to .* denied|not allowed to push/i.test(

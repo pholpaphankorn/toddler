@@ -91,6 +91,12 @@ export interface RunnerOptions {
 const own = (name: string) =>
   fileURLToPath(new URL(`../prompts/${name}`, import.meta.url));
 
+// A forge or tracker read failed while filling; `cause` is the original error.
+class FillReadFailed extends Error {
+  constructor(cause: unknown) {
+    super(String((cause as Error)?.message ?? cause), { cause });
+  }
+}
 export class Runner {
   root: string;
   config: Config;
@@ -230,9 +236,10 @@ export class Runner {
     return delay;
   }
   // Runs one call for one issue; a failure skips just that issue until its backoff ends.
-  private async guarded<T>(key: string, call: () => Promise<T>) {
+  // With `wait`, a transient failure waits out its backoff here and asks again instead of skipping.
+  private async guarded<T>(key: string, call: () => Promise<T>, wait = false) {
     const entry = this.failing.get(key);
-    if (entry && this.clock.now() < entry.until) return undefined;
+    if (!wait && entry && this.clock.now() < entry.until) return undefined;
     for (;;) {
       try {
         const value = await call();
@@ -247,7 +254,10 @@ export class Runner {
           throw error;
         // A rate limit sleeps to the reset; then the same call is asked again.
         const delay = await this.forgeFailed(key, error);
-        if (delay || this.stopping.signal.aborted) return undefined;
+        if (wait) {
+          if (delay) await this.clock.wait(delay, this.stopping.signal);
+          if (this.stopping.signal.aborted) throw error;
+        } else if (delay || this.stopping.signal.aborted) return undefined;
       }
     }
   }
@@ -450,19 +460,11 @@ export class Runner {
   }
   // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
   private async base(number: number, branch: string) {
-    for (;;) {
-      try {
-        const base = await this.forge.base(branch);
-        this.failing.delete(`base #${number}`);
-        return base;
-      } catch (error) {
-        if (error instanceof HostError || (await this.offlineAfter(error)))
-          throw error;
-        const delay = await this.forgeFailed(`base #${number}`, error);
-        if (delay) await this.clock.wait(delay, this.stopping.signal);
-        if (this.stopping.signal.aborted) throw error;
-      }
-    }
+    return (await this.guarded(
+      `base #${number}`,
+      () => this.forge.base(branch),
+      true,
+    ))!;
   }
   async work(
     issue: Issue,
@@ -744,18 +746,28 @@ export class Runner {
         .join("")
     );
   }
+  // Marks a failure of a forge or tracker read, so only those back off; anything else in fill ends the run.
+  private async forgeRead<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof RankingError || error instanceof HostError)
+        throw error;
+      throw new FillReadFailed(error);
+    }
+  }
   // Start what can start: approved and resumed landing jobs go to landing, others take free slots.
   async fill(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
-    const base = await this.forge.base(baseBranch);
+    const base = await this.forgeRead(() => this.forge.base(baseBranch));
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
     const pass = fillPass(
       this.scheduler,
-      await this.candidates(),
+      await this.forgeRead(() => this.candidates()),
       this.state.jobs,
       [...this.working.values()].map((slot) => slot.issue),
     );
@@ -798,17 +810,20 @@ export class Runner {
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         await this.waitOnline();
-        if (!this.interrupted && !failure) {
+        const fillWait = this.failing.get("fill");
+        if (
+          !this.interrupted &&
+          !failure &&
+          !(fillWait && this.clock.now() < fillWait.until)
+        ) {
           try {
             await this.fill(baseBranch, track);
             this.failing.delete("fill");
           } catch (error) {
-            if (error instanceof RankingError || error instanceof HostError)
-              throw error;
-            if (await this.offlineAfter(error)) continue;
-            const backoff = await this.forgeFailed("fill", error);
-            if (backoff) await this.clock.wait(backoff, this.stopping.signal);
-            continue;
+            if (!(error instanceof FillReadFailed)) throw error;
+            if (await this.offlineAfter(error.cause)) continue;
+            // The backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
+            if (!(await this.forgeFailed("fill", error.cause))) continue;
           }
         }
         if (failure) throw failure.error;
