@@ -311,7 +311,6 @@ async function main() {
       "Commit or stash repository changes before starting Sandcastle",
     );
   await runner.forge.validatePushRemote?.(command);
-  await mkdir(join(root, ".sandcastle/logs"), { recursive: true });
   const version: string =
     JSON.parse(
       readFileSync(

@@ -861,3 +861,32 @@ test("a hand-merged request landed by recheck is cleaned in the same pass", asyn
     git.includes(`worktree remove --force ${worktree("toddler/issue-1")}`),
   );
 });
+
+test("disk recovery does not retry an ENOSPC message when disk is healthy", async () => {
+  const { runner } = fixture();
+  runner.freeSpace = async () => 6_000_000_000;
+  let attempts = 0;
+  await assert.rejects(
+    runner.retryDisk(async () => {
+      attempts++;
+      throw new Error("expected ENOSPC");
+    }),
+    /expected ENOSPC/,
+  );
+  assert.equal(attempts, 1);
+});
+
+test("a typed disk-full error waits before retrying even when repository disk is healthy", async () => {
+  const { runner } = fixture();
+  runner.freeSpace = async () => 6_000_000_000;
+  let waits = 0;
+  runner.clock.wait = async () => {
+    waits++;
+  };
+  let attempts = 0;
+  await runner.retryDisk(async () => {
+    if (++attempts === 1)
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+  });
+  assert.equal(waits, 1);
+});

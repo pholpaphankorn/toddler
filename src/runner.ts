@@ -228,10 +228,14 @@ export class Runner {
           !result.passed &&
           (await runner.diskFailure(new Error(result.output)))
         )
-          throw new Error(`ENOSPC during verification: ${result.output}`);
+          throw Object.assign(
+            new Error(`ENOSPC during verification: ${result.output}`),
+            { code: "ENOSPC" },
+          );
         return result;
       },
       disk: () => runner.waitUntilReady(),
+      diskFailure: (error) => runner.diskFailure(error),
       offlineAfter: (error) => runner.offlineAfter(error),
       online: async () => {
         await runner.waitOnline();
@@ -412,7 +416,7 @@ export class Runner {
           break;
         } catch (error) {
           if (!(await this.diskFailure(error))) throw error;
-          if (!(await this.waitUntilReady())) return undefined;
+          if (!(await this.recoverDisk(error))) return undefined;
         }
       }
       return event;
@@ -424,6 +428,7 @@ export class Runner {
     try {
       return await this.gitCommand("git", args, { cwd });
     } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
       if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
         throw error;
       throw new HostError((error as Error).message);
@@ -576,7 +581,7 @@ export class Runner {
     } catch (error) {
       if (!(await this.diskFailure(error))) throw error;
       first?.release();
-      if (await this.waitUntilReady())
+      if (await this.recoverDisk(error))
         await this.work(issue, baseBranch, baseRef);
     }
   }
@@ -687,7 +692,7 @@ export class Runner {
             } catch (error) {
               if (error instanceof StageCancelled || this.interrupted) return;
               if (await this.diskFailure(error)) {
-                await this.waitUntilReady();
+                await this.recoverDisk(error);
                 continue;
               }
               const note = (error as StageFailure).note;
@@ -727,7 +732,7 @@ export class Runner {
             } catch (error) {
               if (error instanceof StageCancelled || this.interrupted) return;
               if (await this.diskFailure(error)) {
-                await this.waitUntilReady();
+                await this.recoverDisk(error);
                 continue;
               }
               if (!this.scheduler.available(provider, "review")) continue;
@@ -829,7 +834,8 @@ export class Runner {
       }
       await action();
     } catch (error) {
-      if (await this.diskFailure(error)) throw error;
+      if (!(error instanceof AttentionError) && (await this.diskFailure(error)))
+        throw error;
       if (error instanceof RankingError) {
         this.interrupted = true;
         this.scheduler.stop();
@@ -854,16 +860,18 @@ export class Runner {
       if (error instanceof HostError) throw error;
       const message = String((error as Error).message);
       const log = (error as StageFailure).log;
-      this.persist(job, {
-        attention: {
-          reason:
-            error instanceof AttentionError ? error.reason : "stage-failed",
-          // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
-          detail: message.slice(-20_000),
-          ...(log && { log }),
-          at: new Date().toISOString(),
-        },
-      });
+      await this.retryDisk(async () =>
+        this.persist(job, {
+          attention: {
+            reason:
+              error instanceof AttentionError ? error.reason : "stage-failed",
+            // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
+            detail: message.slice(-20_000),
+            ...(log && { log }),
+            at: new Date().toISOString(),
+          },
+        }),
+      );
       console.error(
         `[issue #${issue.number}] paused: ${job.attention!.detail}`,
       );
@@ -1055,9 +1063,6 @@ export class Runner {
   private async diskFailure(error: unknown): Promise<boolean> {
     return (
       (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
-      /ENOSPC|no space left on device/i.test(
-        String((error as Error)?.message ?? error),
-      ) ||
       (await this.freeSpace(this.root)) < 5_000_000_000
     );
   }
@@ -1067,9 +1072,30 @@ export class Runner {
         return await action();
       } catch (error) {
         if (!(await this.diskFailure(error))) throw error;
-        if (!(await this.waitUntilReady())) throw error;
+        if (!(await this.recoverDisk(error))) throw error;
       }
     }
+  }
+  async recoverDisk(error: unknown): Promise<boolean> {
+    if (
+      (error as NodeJS.ErrnoException)?.code === "ENOSPC" &&
+      (await this.freeSpace(this.root)) >= 5_000_000_000
+    ) {
+      await this.sweep();
+      console.log(
+        `[run] waiting: low disk (${((await this.freeSpace(this.root)) / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+      );
+      await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+    }
+    return await this.waitUntilReady();
+  }
+  async waitForLockDisk(): Promise<boolean> {
+    const free = await this.freeSpace(this.root);
+    console.log(
+      `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+    );
+    await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+    return !this.interrupted;
   }
   private async waitForDisk(
     signal: AbortSignal = this.stopping.signal,
@@ -1364,7 +1390,10 @@ export class Runner {
         } catch (error) {
           if (!(await this.diskFailure(error))) throw error;
           failure = undefined;
-          if (!(await this.waitUntilReady())) break;
+          if (!(await this.recoverDisk(error))) {
+            while (inflight.size) await Promise.all(inflight);
+            break;
+          }
         }
       }
     } catch (error) {

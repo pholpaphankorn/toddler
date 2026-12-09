@@ -152,6 +152,13 @@ export class Stage implements StageRunner {
     try {
       return await this.gitCommand("git", args, { cwd });
     } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
+        /ENOSPC|no space left on device/i.test(
+          String((error as Error)?.message),
+        )
+      )
+        throw error;
       if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
         throw error;
       if (cwd !== this.root)
@@ -235,6 +242,13 @@ export class Stage implements StageRunner {
       );
     } catch (caught) {
       let error = caught;
+      if (
+        (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
+        /ENOSPC|no space left on device/i.test(
+          String((error as Error)?.message),
+        )
+      )
+        throw error;
       if (error instanceof HostError) throw error;
       if (over.signal.aborted && !request.signal.aborted) {
         const limit = span(this.config.stageTimeoutMinutes);

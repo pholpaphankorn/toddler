@@ -53,6 +53,7 @@ export interface LandingDeps {
   // Resolves once the run is online.
   online?: () => Promise<void>;
   disk?: () => Promise<unknown>;
+  diskFailure?: (error: unknown) => Promise<boolean>;
 }
 
 // Gets approved jobs into the base: host merge + verify + deliver one job at a time, then polls until landed.
@@ -94,16 +95,20 @@ export class Landing {
             base: job.baseBranch,
           });
           this.deps.recovered?.(key);
-          this.rechecked.add(job.number);
-          if (polled !== "landed") break;
+          if (polled !== "landed") {
+            this.rechecked.add(job.number);
+            break;
+          }
           this.deps.store.persist(job, {
             status: "landed",
             attention: undefined,
           });
           this.deps.store.landedThisRun.add(job.number);
+          this.rechecked.add(job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           break;
         } catch (error) {
+          if (await this.deps.diskFailure?.(error)) throw error;
           console.error(
             `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
           );

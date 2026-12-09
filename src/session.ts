@@ -1,6 +1,12 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { appendFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Pids } from "./runner.ts";
 import { onStopSignal } from "./agents.ts";
@@ -16,6 +22,7 @@ export class RunLog {
   line(text: string) {
     this.pending += `${new Date().toISOString()} ${text}\n`;
     try {
+      mkdirSync(dirname(this.path), { recursive: true });
       appendFileSync(this.path, this.pending);
       this.pending = "";
     } catch (error) {
@@ -36,6 +43,8 @@ export interface SessionOptions {
     pids: Pids;
     sweep?(): Promise<void>;
     waitUntilReady(): Promise<boolean>;
+    waitForLockDisk(): Promise<boolean>;
+    recoverDisk(error: unknown): Promise<boolean>;
     retryDisk<T>(action: () => Promise<T>): Promise<T>;
     run(base: string, swept?: boolean): Promise<RunOutcome>;
   };
@@ -108,7 +117,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
-      if (!(await o.runner.waitUntilReady())) throw error;
+      if (!(await o.runner.waitForLockDisk())) throw error;
     }
   }
   reportSilentDeath(log);
@@ -163,6 +172,9 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
   try {
+    await o.runner.retryDisk(() =>
+      mkdir(dirname(log.path), { recursive: true }).then(() => {}),
+    );
     for (;;) {
       try {
         await lock.truncate(0);
@@ -174,7 +186,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
-        if (!(await o.runner.waitUntilReady())) throw error;
+        if (!(await o.runner.recoverDisk(error))) throw error;
       }
     }
     await o.runner.sweep?.();
