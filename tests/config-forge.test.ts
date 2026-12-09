@@ -49,6 +49,8 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
       [{ autoMerge: "true", repository: "a/b" }, /autoMerge/],
       [{ maxParallelIssues: 0, repository: "a/b" }, /maxParallelIssues/],
       [{ maxParallelIssues: 1.5, repository: "a/b" }, /maxParallelIssues/],
+      [{ maxFailedStages: 0, repository: "a/b" }, /maxFailedStages/],
+      [{ maxFailedStages: 2.5, repository: "a/b" }, /maxFailedStages/],
       [{ landingPollSeconds: 9, repository: "a/b" }, /landingPollSeconds/],
       [{ landingPollSeconds: "60", repository: "a/b" }, /landingPollSeconds/],
       [

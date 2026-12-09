@@ -1773,15 +1773,20 @@ test("fake forge: behind → conflict → a merge fix round on MERGE_HEAD of the
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const repo = landingRepo();
   try {
-    const run = mergeFixRun(repo, (git, attempt) => {
-      // The first attempt stops half way; the retry finishes the same merge.
-      writeFileSync(
-        join(repo.top, "issue-worktree", "work"),
-        attempt === 1 ? "partial" : "both",
-      );
-      if (attempt === 1) throw new Error("agent stopped");
-      git("commit", "-qam", "resolve");
-    });
+    const run = mergeFixRun(
+      repo,
+      (git, attempt) => {
+        // The first attempt stops half way; the retry finishes the same merge.
+        writeFileSync(
+          join(repo.top, "issue-worktree", "work"),
+          attempt === 1 ? "partial" : "both",
+        );
+        if (attempt === 1) throw new Error("agent stopped");
+        git("commit", "-qam", "resolve");
+        // The agent error is a plain failure; a budget of one makes it pause so the retry run is the second attempt.
+      },
+      { issues: "forge", maxFailedStages: 1 },
+    );
     const { runner, state, seen, moved, delivered } = run;
     const first = await quiet(() => runner.run("main"));
     assert.ok(first.attention.length);

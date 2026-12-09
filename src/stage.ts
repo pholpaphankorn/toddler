@@ -17,6 +17,8 @@ export type SandcastleApi = Pick<
 >;
 export type SandboxProvider = CreateSandboxOptions["sandbox"];
 
+// Not a plain failure: the reviewer's commits stay on the branch, so a human looks.
+export const REVIEWER_MODIFIED = "Reviewer modified commits; approval rejected";
 // A host git failure: ends the run.
 export class HostError extends Error {}
 // Anything else that goes wrong in a stage: pauses the issue, with the log.
@@ -24,10 +26,18 @@ export class StageFailure extends Error {
   log?: string;
   // Set when the provider refused the session for its own usage limit.
   limit?: LimitSignal;
-  constructor(message: string, log?: string, limit?: LimitSignal) {
+  // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
+  plain: boolean;
+  constructor(
+    message: string,
+    log?: string,
+    limit?: LimitSignal,
+    plain = false,
+  ) {
     super(message);
     this.log = log;
     this.limit = limit;
+    this.plain = plain;
   }
 }
 
@@ -109,6 +119,7 @@ export class Stage implements StageRunner {
         (error as Error).message,
         (error as StageFailure).log ?? seen.log,
         (error as StageFailure).limit ?? seen.limit,
+        (error as StageFailure).plain === true,
       );
     }
   }
@@ -133,7 +144,12 @@ export class Stage implements StageRunner {
         config.install.trim() &&
         (await sandbox.exec(config.install)).exitCode
       )
-        throw new Error(`Sandbox install failed: ${config.install}`);
+        throw new StageFailure(
+          `Sandbox install failed: ${config.install}`,
+          undefined,
+          undefined,
+          true,
+        );
       const model = config.roles[role].models[provider];
       const effort = config.roles[role].efforts[provider];
       const built = await adapter.buildAgent({ sandcastle, model, effort });
@@ -143,7 +159,12 @@ export class Stage implements StageRunner {
         built.setupStdin === undefined ? {} : { stdin: built.setupStdin },
       );
       if (setup.exitCode)
-        throw new Error("Could not initialize isolated skills and login");
+        throw new StageFailure(
+          "Could not initialize isolated skills and login",
+          undefined,
+          undefined,
+          true,
+        );
       console.log(
         `[issue #${job.number}] ${role}: ${provider} (${model}${effort ? `, ${effort}` : ""})`,
       );
@@ -209,7 +230,7 @@ export class Stage implements StageRunner {
           },
         });
       } catch (error) {
-        throw new StageFailure((error as Error).message, log, seen.limit);
+        throw new StageFailure((error as Error).message, log, seen.limit, true);
       }
       signal.throwIfAborted();
       let after = await this.git(["rev-parse", "HEAD"], cwd);
@@ -220,7 +241,7 @@ export class Stage implements StageRunner {
           `${role} left uncommitted files; worktree preserved for continuation`,
         );
       if (role === "review" && before !== after)
-        throw new Error("Reviewer modified commits; approval rejected");
+        throw new Error(REVIEWER_MODIFIED);
       // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
       if (role === "implementation" && job.mergeFix) {
         const contains = (commit: string) =>

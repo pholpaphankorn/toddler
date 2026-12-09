@@ -3,7 +3,7 @@ title: Stage failure budget: failedStages and plain re-runs
 labels: []
 blocked_by: [154]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

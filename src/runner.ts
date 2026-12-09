@@ -23,6 +23,7 @@ import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
   HostError,
+  REVIEWER_MODIFIED,
   StageFailure,
   type StageResult,
   type StageRunner,
@@ -89,6 +90,8 @@ export class Runner {
   landing: Landing;
   // Issues in landing right now, so they are neither started again nor counted as idle.
   landingJobs = new Set<number>();
+  // Issues this run has already taken up, so their failure budget resets once per run.
+  retried = new Set<number>();
   started = new Date().toISOString();
   get clock(): Clock {
     return this.scheduler.clock;
@@ -246,11 +249,11 @@ export class Runner {
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
-      const { limit, log } = error as StageFailure;
+      const { limit, log, plain } = error as StageFailure;
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
       if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
       else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit);
+      throw new StageFailure((error as Error).message, log, limit, plain);
     }
   }
   // Role prompt followed by the workflow rules.
@@ -306,6 +309,7 @@ export class Runner {
         ]),
         status: "implementation",
         reviewRounds: 0,
+        failedStages: 0,
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
@@ -352,11 +356,13 @@ export class Runner {
                 implementer: provider,
                 implementationSha: result.sha,
                 verification: result.verification,
+                failedStages: 0,
               });
             } catch (error) {
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
-              throw error;
+              this.failStage(job, error);
+              continue; // Re-run the same stage.
             } finally {
               reservation.release();
             }
@@ -382,8 +388,10 @@ export class Runner {
                 reservation,
               );
             } catch (error) {
+              if ((error as Error).message === REVIEWER_MODIFIED) throw error;
               if (!this.scheduler.available(provider, "review")) continue;
-              throw error;
+              this.failStage(job, error);
+              continue; // Re-run the same stage.
             } finally {
               reservation.release();
             }
@@ -400,6 +408,7 @@ export class Runner {
                 mergeFix: undefined,
                 reviewer: provider,
                 report,
+                failedStages: 0,
                 verification: result.verification,
               });
             } else {
@@ -407,6 +416,7 @@ export class Runner {
                 status: "implementation",
                 reviewRounds: job.reviewRounds + 1,
                 feedback: report.findings,
+                failedStages: 0,
               });
               if (job.reviewRounds >= this.config.maxReviewRounds)
                 throw new AttentionError(
@@ -421,6 +431,12 @@ export class Runner {
       held?.release();
     }
   }
+  // Counts a plain stage failure against the budget; at the cap, and for every other kind, it is rethrown and the issue needs attention.
+  failStage(job: Job, error: unknown): void {
+    if (!(error instanceof StageFailure) || !error.plain) throw error;
+    this.persist(job, { failedStages: (job.failedStages ?? 0) + 1 });
+    if (job.failedStages! >= this.config.maxFailedStages) throw error;
+  }
   // Retrying clears an earlier attention; a failure sets it and the run goes on.
   async attend(
     issue: Issue,
@@ -428,10 +444,16 @@ export class Runner {
     action: () => Promise<void>,
   ): Promise<void> {
     try {
-      if (job.attention) {
-        const changes: Partial<Job> = { attention: undefined };
-        if (job.attention.reason === "review-cap") changes.reviewRounds = 0;
-        if (job.attention.reason === "merge-fix-cap")
+      // The budget resets when a run first takes the job up, not each time quota lets work() start again.
+      const freshRun = !this.retried.has(issue.number);
+      this.retried.add(issue.number);
+      if (job.attention || (freshRun && job.failedStages)) {
+        const changes: Partial<Job> = {
+          attention: undefined,
+          ...((freshRun || job.attention) && { failedStages: 0 }),
+        };
+        if (job.attention?.reason === "review-cap") changes.reviewRounds = 0;
+        if (job.attention?.reason === "merge-fix-cap")
           changes.mergeFixRounds = 0;
         this.persist(job, changes);
       }
@@ -534,6 +556,7 @@ export class Runner {
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
+    this.retried.clear();
     let failure: { error: unknown } | undefined;
     const inflight = new Set<Promise<void>>();
     const track = (promise: Promise<void>) => {
