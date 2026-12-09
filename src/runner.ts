@@ -14,7 +14,7 @@ import { fence } from "./logtail.ts";
 import { command, type Command } from "./process.ts";
 import type { Quotas } from "./quota.ts";
 import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
-import { connect, isRejection, type Forge } from "./forge.ts";
+import { connect, type Forge } from "./forge.ts";
 import { type Tracker } from "./tracker.ts";
 import { fillPass } from "./fill.ts";
 import type { RunOutcome, StopReason } from "./outcome.ts";
@@ -432,11 +432,7 @@ export class Runner {
       this.persist(job, {
         attention: {
           reason:
-            error instanceof AttentionError
-              ? error.reason
-              : !(error instanceof StageFailure) && isRejection(message)
-                ? "refused"
-                : "stage-failed",
+            error instanceof AttentionError ? error.reason : "stage-failed",
           // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
           detail: message.slice(-20_000),
           ...(log && { log }),

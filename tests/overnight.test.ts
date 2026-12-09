@@ -65,6 +65,17 @@ test("a real remote rejection of the push still needs attention as refused", asy
   assert.equal(state.jobs[1].attention?.reason, "refused");
 });
 
+test("a 403 outside a push or merge is not refused", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  realStage(runner);
+  runner.tracker.issues = async () => [issue(1)];
+  runner.forge.deliver = async () => {
+    throw new Error("gh: HTTP 403 secondary rate limit");
+  };
+  await runner.run("main");
+  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
+});
+
 test("a landing poll that fails twice then succeeds lands the request", async () => {
   const { runner, state } = fixture({ autoMerge: true });
   realStage(runner);

@@ -126,7 +126,7 @@ export class PushFailed extends Error {
 }
 // What a forge says when it turns a push or merge down.
 export const isRejection = (message: string) =>
-  /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|permission denied/i.test(
+  /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|permission denied|permission to .* denied|not allowed to push/i.test(
     message,
   );
 interface GitHubRequest {

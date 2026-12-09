@@ -631,6 +631,32 @@ const deliverRows: {
     calls: ["git push origin abc:refs/heads/branch"],
   },
   {
+    name: "an SSH permission denial is refused",
+    autoMerge: true,
+    requests: [],
+    push: new Error("ERROR: Permission to owner/repo.git denied to user."),
+    expected: {
+      state: "refused",
+      reason:
+        "Push of abc to branch was rejected: ERROR: Permission to owner/repo.git denied to user.",
+    },
+    calls: ["git push origin abc:refs/heads/branch"],
+  },
+  {
+    name: "a GitLab push denial is refused",
+    autoMerge: true,
+    requests: [],
+    push: new Error(
+      "GitLab: You are not allowed to push code to this project.",
+    ),
+    expected: {
+      state: "refused",
+      reason:
+        "Push of abc to branch was rejected: GitLab: You are not allowed to push code to this project.",
+    },
+    calls: ["git push origin abc:refs/heads/branch"],
+  },
+  {
     name: "an open request is reused and auto-merge enabled again",
     autoMerge: true,
     requests: [{ url: "pr", state: "OPEN" }],
