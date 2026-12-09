@@ -3,7 +3,7 @@ title: Implementer failures go back to the agent with a note
 labels: []
 blocked_by: [157]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

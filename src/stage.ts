@@ -5,7 +5,7 @@ import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import type { Config, Provider, Role } from "./config.ts";
 import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
 import type { LimitSignal } from "./providers/shared.ts";
-import { logTail } from "./logtail.ts";
+import { fence, logTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
@@ -28,13 +28,17 @@ export class StageFailure extends Error {
   limit?: LimitSignal;
   // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
   plain: boolean;
+  // What the implementer is told when the stage runs again: the agent's own mistake, not an infrastructure fault.
+  note?: string;
   constructor(
     message: string,
     log?: string,
     limit?: LimitSignal,
     plain = false,
+    note?: string,
   ) {
     super(message);
+    this.note = note;
     this.log = log;
     this.limit = limit;
     this.plain = plain;
@@ -120,6 +124,7 @@ export class Stage implements StageRunner {
         (error as StageFailure).log ?? seen.log,
         (error as StageFailure).limit ?? seen.limit,
         (error as StageFailure).plain === true,
+        (error as StageFailure).note,
       );
     }
   }
@@ -236,10 +241,24 @@ export class Stage implements StageRunner {
       let after = await this.git(["rev-parse", "HEAD"], cwd);
       if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch)
         throw new Error("Agent changed the assigned branch");
-      if (await this.git(["status", "--porcelain"], cwd))
-        throw new Error(
-          `${role} left uncommitted files; worktree preserved for continuation`,
+      const left = await this.git(["status", "--porcelain"], cwd);
+      if (left) {
+        const message = `${role} left uncommitted files; worktree preserved for continuation`;
+        if (role !== "implementation") throw new Error(message);
+        // Never committed by the host: the agent commits or deletes them.
+        const paths = left
+          .split("\n")
+          .filter(Boolean)
+          // The command trims stdout, so the first line may lack its leading space.
+          .map((line) => line.replace(/^[ MADRCU?!]{1,2} /, ""));
+        throw new StageFailure(
+          message,
+          log,
+          undefined,
+          true,
+          `You left uncommitted files in the worktree. Commit them if they belong to the change, or delete them:\n${paths.join("\n")}`,
         );
+      }
       if (role === "review" && before !== after)
         throw new Error(REVIEWER_MODIFIED);
       // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
@@ -276,12 +295,30 @@ export class Stage implements StageRunner {
           );
       }
       await this.git(["merge-base", "--is-ancestor", job.baseSha, after], cwd);
-      if (after === job.baseSha)
-        throw new Error("No implementation commits were produced");
+      if (after === job.baseSha) {
+        const message = "No implementation commits were produced";
+        if (role !== "implementation") throw new Error(message);
+        throw new StageFailure(
+          message,
+          log,
+          undefined,
+          true,
+          `${message}. Implement the issue and commit your work.`,
+        );
+      }
       // Format deterministically before verify and review instead of trusting the agent to remember.
       if (role === "implementation" && config.format.trim()) {
-        if ((await sandbox.exec(config.format)).exitCode)
-          throw new Error(`Formatter failed: ${config.format}`);
+        const formatted = await sandbox.exec(config.format);
+        if (formatted.exitCode) {
+          const message = `Formatter failed: ${config.format}`;
+          throw new StageFailure(
+            message,
+            log,
+            undefined,
+            true,
+            `${message}\n${fence(logTail(joined(formatted.stdout, formatted.stderr)))}`,
+          );
+        }
         if (await this.git(["status", "--porcelain"], cwd)) {
           await this.git(["add", "-A"], cwd);
           await this.git(
@@ -295,10 +332,18 @@ export class Stage implements StageRunner {
       if (!config.verify.trim())
         return { stdout: result.stdout, sha: after, verification: "", log };
       const verification = await sandbox.exec(config.verify);
-      if (verification.exitCode)
-        throw new Error(
-          `Host-required verification failed: ${config.verify}\n${logTail(joined(verification.stdout, verification.stderr))}`,
+      if (verification.exitCode) {
+        const tail = logTail(joined(verification.stdout, verification.stderr));
+        const message = `Host-required verification failed: ${config.verify}\n${tail}`;
+        if (role !== "implementation") throw new Error(message);
+        throw new StageFailure(
+          message,
+          log,
+          undefined,
+          true,
+          `Host-required verification failed: ${config.verify}\n${fence(tail)}`,
         );
+      }
       return {
         stdout: result.stdout,
         sha: after,

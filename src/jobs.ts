@@ -38,6 +38,8 @@ export interface Job {
   implementationSha?: string;
   verification?: string;
   feedback?: string[];
+  // What the last implementation stage got wrong (uncommitted paths, output tail).
+  implementerNote?: string;
   reviewedSha?: string;
   // Last SHA handed to a forge's deliver (reviewedSha or proven host commits on it).
   deliveredSha?: string;

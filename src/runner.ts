@@ -249,11 +249,11 @@ export class Runner {
       );
     } catch (error) {
       if (error instanceof HostError) throw error;
-      const { limit, log, plain } = error as StageFailure;
+      const { limit, log, plain, note } = error as StageFailure;
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
       if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
       else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit, plain);
+      throw new StageFailure((error as Error).message, log, limit, plain, note);
     }
   }
   // Role prompt followed by the workflow rules.
@@ -348,10 +348,12 @@ export class Runner {
                     ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
                     : "") +
                   this.mergeFixNote(job) +
+                  (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
                   "\nContinue any existing changes on this branch; do not discard prior progress.",
                 reservation,
               );
               this.persist(job, {
+                implementerNote: undefined,
                 status: "review",
                 implementer: provider,
                 implementationSha: result.sha,
@@ -359,6 +361,8 @@ export class Runner {
                 failedStages: 0,
               });
             } catch (error) {
+              const note = (error as StageFailure).note;
+              if (note) this.persist(job, { implementerNote: note });
               if (!this.scheduler.available(provider, "implementation"))
                 continue; // Resume with the remaining provider.
               this.failStage(job, error);
