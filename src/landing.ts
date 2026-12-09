@@ -39,6 +39,10 @@ export interface LandingDeps {
   verify: (job: Job, sha: string) => Promise<Verified>;
   // True when a failure was the forge being unreachable: landing pauses instead of failing.
   offlineAfter?: (error: unknown) => Promise<boolean>;
+  // A failed online forge call: sleeps a rate limit, throws on an expired login, else returns the backoff to wait.
+  failed?: (key: string, error: unknown) => Promise<number>;
+  // The call under that key worked again.
+  recovered?: (key: string) => void;
   // Resolves once the run is online.
   online?: () => Promise<void>;
 }
@@ -102,12 +106,19 @@ export class Landing {
         });
       } catch (error) {
         // A failed poll is no verdict: ask again next time.
-        await this.deps.offlineAfter?.(error);
+        if (!(await this.deps.offlineAfter?.(error))) {
+          const backoff = await this.deps.failed?.(
+            `poll #${job.number}`,
+            error,
+          );
+          if (backoff) await clock.wait(backoff, signal);
+        }
         console.error(
           `[issue #${job.number}] could not poll ${job.pr ?? job.branch}: ${(error as Error).message}`,
         );
         return { state: "waiting" };
       }
+      this.deps.recovered?.(`poll #${job.number}`);
       const head = polled.head;
       if (!head || head === sha) return polled;
       // A head object missing locally is no push of ours.

@@ -121,6 +121,22 @@ async function deliverRequest(
   return { state: "waiting", url };
 }
 // A push that failed without the forge rejecting it (network, timeout): try again later.
+// What a failed forge call means for the run: a rate limit sleeps, an expired login ends it, anything else (5xx, timeout, unknown) backs off.
+export const classifyForgeError = (
+  error: unknown,
+): "rate-limit" | "auth" | "transient" => {
+  const text = String((error as Error)?.message ?? error);
+  if (/rate limit|HTTP 429|too many requests|abuse detection/i.test(text))
+    return "rate-limit";
+  if (
+    /gh auth login|glab auth login|not logged in|HTTP 401|401 unauthorized|bad credentials|authentication required|token.*(expired|invalid)/i.test(
+      text,
+    )
+  )
+    return "auth";
+  return "transient";
+};
+
 export class PushFailed extends Error {
   // `enable`: the push and request went through, only turning on auto-merge failed.
   enable: boolean;
