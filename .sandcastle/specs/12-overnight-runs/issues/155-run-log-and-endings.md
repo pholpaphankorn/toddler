@@ -3,7 +3,7 @@ title: Every run writes its own log and says how it ended
 labels: []
 blocked_by: [154]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

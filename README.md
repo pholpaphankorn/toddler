@@ -161,6 +161,20 @@ fails the `Spec children` row when an open spec's open children lack it, naming 
 A spec child is an open issue whose GitHub parent (sub-issue, any nesting) or GitLab
 `Spec: #N` issue is open; children labelled `adultLabel` or a `blockedLabels` label are skipped.
 
+## Run logs and overnight runs
+
+Each `toddler run` appends to its own `.sandcastle/logs/run-<time>.log`, one
+synchronous write per line. It starts with the toddler version, PID, providers and
+base branch, records every stop (with any signal received and the summary), and ends
+with `run ended: <reason>`. A run keeps the Mac awake with `caffeinate -is -w <toddler pid>`
+for as long as it runs. `caffeinate -s` holds only on AC power: a closed lid with no
+external display still sleeps.
+
+Ctrl+C (or SIGTERM) and closing the terminal (SIGHUP, logged as `stopped: terminal closed`)
+are clean stops: state is saved to resume and the lock is removed. A run meant to outlive
+its terminal should run under `nohup toddler run &` or inside tmux. If toddler itself throws
+uncaught, the run ends as `crashed: toddler bug` with exit 1, the stack in the log.
+
 ## Planning kit
 
 `toddler setup` writes the planning kit, so planning sessions run outside toddler
@@ -334,8 +348,8 @@ PR URL and last error. Dirty worktrees are preserved under `.sandcastle/worktree
 clean worktrees can be removed by Sandcastle while their named branches remain.
 Logs are in `.sandcastle/logs/`. Inspect preserved changes before retrying a task.
 
-Only one coordinator may run in this checkout. A crash can leave
-`.sandcastle/runner.lock`; check its PID is no longer running before removing it.
+Only one coordinator may run in this checkout. `.sandcastle/runner.lock` holds the PID and start time; a lock left by a dead run (or a reused PID)
+is cleared at the next start and logged, and a previous log with no `run ended:` line is reported.
 A crash (or a second Ctrl-C) can also leave a stage's processes running;
 `lsof +D .sandcastle/worktrees` lists them.
 To retry a deliberately closed PR, stop the runner and remove only that issue's job
