@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
 import { StageFailure } from "../src/runner.ts";
+import { REVIEWER_MODIFIED } from "../src/stage.ts";
 import type { Config } from "../src/config.ts";
 
 // A stage that fails with each message in turn, then passes.
@@ -115,6 +116,21 @@ test("5 failures, a pass, then 5 more do not need attention", async () => {
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].reviewRounds, 1);
+});
+
+test("a reviewer that modified commits is not re-run; the issue needs attention", async () => {
+  const { runner, state } = fixture();
+  runner.tracker.issues = async () => [issue(1)];
+  let reviews = 0;
+  stub(runner).impl = async (_job, _provider, role) => {
+    if (role === "implementation")
+      return { sha: "head", verification: "ok", stdout: "" };
+    reviews++;
+    throw new StageFailure(REVIEWER_MODIFIED, "stage.log");
+  };
+  await runner.run("main");
+  assert.equal(reviews, 1);
+  assert.equal(state.jobs[1].attention?.detail, REVIEWER_MODIFIED);
 });
 
 test("re-entering a job within one run keeps its failedStages", async () => {

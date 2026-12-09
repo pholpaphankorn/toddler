@@ -17,6 +17,8 @@ export type SandcastleApi = Pick<
 >;
 export type SandboxProvider = CreateSandboxOptions["sandbox"];
 
+// Not a plain failure: the reviewer's commits stay on the branch, so a human looks.
+export const REVIEWER_MODIFIED = "Reviewer modified commits; approval rejected";
 // A host git failure: ends the run.
 export class HostError extends Error {}
 // Anything else that goes wrong in a stage: pauses the issue, with the log.
@@ -220,7 +222,7 @@ export class Stage implements StageRunner {
           `${role} left uncommitted files; worktree preserved for continuation`,
         );
       if (role === "review" && before !== after)
-        throw new Error("Reviewer modified commits; approval rejected");
+        throw new Error(REVIEWER_MODIFIED);
       // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
       if (role === "implementation" && job.mergeFix) {
         const contains = (commit: string) =>

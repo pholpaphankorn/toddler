@@ -22,6 +22,7 @@ import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
   HostError,
+  REVIEWER_MODIFIED,
   StageFailure,
   type StageResult,
   type StageRunner,
@@ -370,6 +371,7 @@ export class Runner {
                 reservation,
               );
             } catch (error) {
+              if ((error as Error).message === REVIEWER_MODIFIED) throw error;
               if (!this.scheduler.available(provider, "review")) continue;
               this.failStage(job, error);
               continue; // Re-run the same stage.
