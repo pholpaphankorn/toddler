@@ -471,14 +471,7 @@ export class Runner {
       this.persist(job, {
         attention: {
           reason:
-            error instanceof AttentionError
-              ? error.reason
-              : !(error instanceof StageFailure) &&
-                  /rejected|denied|refused|permission|access needed/i.test(
-                    message,
-                  )
-                ? "refused"
-                : "stage-failed",
+            error instanceof AttentionError ? error.reason : "stage-failed",
           // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
           detail: message.slice(-20_000),
           ...(log && { log }),

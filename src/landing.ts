@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Delivered, type Polled } from "./forge.ts";
+import { PushFailed, type Delivered, type Polled } from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./policy.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
@@ -89,11 +89,20 @@ export class Landing {
     // Build on what was already pushed, so the next plain push fast-forwards it.
     let sha = (await this.pushed(job)) ?? job.reviewedSha!;
     const poll = async (): Promise<Polled> => {
-      const polled = await forge.poll({
-        branch: job.branch,
-        sha,
-        base: job.baseBranch,
-      });
+      let polled;
+      try {
+        polled = await forge.poll({
+          branch: job.branch,
+          sha,
+          base: job.baseBranch,
+        });
+      } catch (error) {
+        // A failed poll is no verdict: ask again next time.
+        console.error(
+          `[issue #${job.number}] could not poll ${job.pr ?? job.branch}: ${(error as Error).message}`,
+        );
+        return { state: "waiting" };
+      }
       const head = polled.head;
       if (!head || head === sha) return polled;
       // A head object missing locally is no push of ours.
@@ -114,9 +123,15 @@ export class Landing {
         `${job.pr ?? job.branch} head is ${head}, not ${sha}: someone else pushed; refusing to land it`,
       );
     };
+    // Retries of a failed push or auto-merge enable; a permanent error must not loop forever.
+    let failures = 0;
+    let enableFailed = false;
     // Resume re-checks the forge (or the local base) before acting.
     let polled = await poll();
     while (!signal.aborted) {
+      // Our own enable failed, so auto-merge is off by our doing: enable it again.
+      if (enableFailed && polled.state === "auto-merge-off")
+        polled = { state: "none" };
       switch (polled.state) {
         case "landed":
           this.deps.store.persist(job, { status: "landed" });
@@ -132,10 +147,21 @@ export class Landing {
               this.deliver(issue, job, sha, signal),
             );
           } catch (error) {
+            if (error instanceof PushFailed) {
+              if (++failures > 5) throw error.cause;
+              enableFailed = error.enable;
+              console.error(
+                `[issue #${job.number}] push failed, will retry: ${error.message}`,
+              );
+              sha = (await this.pushed(job)) ?? sha;
+              break;
+            }
             if (!(error instanceof MergeFixNeeded)) throw error;
             return await this.mergeFix(job, error.fix);
           }
           if (!result) return;
+          failures = 0;
+          enableFailed = false;
           sha = result.sha;
           const { delivered } = result;
           if (delivered.state === "refused")

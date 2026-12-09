@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GitLabForge } from "../src/forge.ts";
+import { GitLabForge, PushFailed } from "../src/forge.ts";
 import { FilesTracker } from "../src/tracker.ts";
 import { defaults, type Config } from "../src/config.ts";
 import { Runner, type Job } from "../src/runner.ts";
@@ -289,7 +289,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
         calls.push(args);
         if (args.includes("POST")) return JSON.stringify({ web_url: url });
         if (args.includes("PUT")) {
-          if (refused) throw new Error("merge refused");
+          if (refused) throw new Error("HTTP 403: merge refused");
           requests = JSON.stringify([{ state: "merged", web_url: url }]);
           return "{}";
         }
@@ -335,7 +335,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
       assert.equal(job.attention?.reason, "refused");
       assert.match(
         job.attention!.detail,
-        /Could not enable auto-merge on .*merge_requests\/42: merge refused/,
+        /Could not enable auto-merge on .*merge_requests\/42: HTTP 403: merge refused/,
       );
     } else assert.equal(job.status, "landed");
     assert.ok(
@@ -710,7 +710,7 @@ const deliverRows: {
   requests: object[];
   push?: Error;
   auto?: Error;
-  expected: object;
+  expected: object | "PushFailed";
   calls: string[];
 }[] = [
   {
@@ -722,6 +722,28 @@ const deliverRows: {
       state: "refused",
       reason:
         "Push of abc to branch was rejected: ! [rejected] abc -> branch (non-fast-forward)",
+    },
+    calls: ["git push origin abc:refs/heads/branch"],
+  },
+  {
+    name: "a network error on push is not refused; it is thrown to retry",
+    autoMerge: true,
+    requests: [],
+    push: new Error("connect ECONNREFUSED 127.0.0.1:443"),
+    expected: "PushFailed",
+    calls: ["git push origin abc:refs/heads/branch"],
+  },
+  {
+    name: "a remote rejected push is refused",
+    autoMerge: true,
+    requests: [],
+    push: new Error(
+      "! [remote rejected] abc -> branch (protected branch hook declined)",
+    ),
+    expected: {
+      state: "refused",
+      reason:
+        "Push of abc to branch was rejected: ! [remote rejected] abc -> branch (protected branch hook declined)",
     },
     calls: ["git push origin abc:refs/heads/branch"],
   },
@@ -791,16 +813,16 @@ for (const row of deliverRows)
         return JSON.stringify(row.requests);
       },
     );
-    assert.deepEqual(
-      await forge.deliver({
-        branch: "branch",
-        sha: "abc",
-        base: "main",
-        title: "t",
-        body: "b",
-      }),
-      row.expected,
-    );
+    const deliver = forge.deliver({
+      branch: "branch",
+      sha: "abc",
+      base: "main",
+      title: "t",
+      body: "b",
+    });
+    if (row.expected === "PushFailed")
+      await assert.rejects(deliver, PushFailed);
+    else assert.deepEqual(await deliver, row.expected);
     assert.deepEqual(calls, row.calls);
   });
 
