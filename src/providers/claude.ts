@@ -100,6 +100,11 @@ export async function claudeRenew(
   const after = await expiresAt();
   return after !== undefined && (before === undefined || after > before);
 }
+// Milliseconds the stored login has left, or undefined when unknown.
+export async function claudeLoginLeft(): Promise<number | undefined> {
+  const at = (await claudeCredentials())?.expiresAt;
+  return at === undefined ? undefined : at - Date.now();
+}
 async function claudeUsageToken(): Promise<string> {
   if (process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
     const token = (
@@ -137,6 +142,7 @@ export const claudeAdapter = (
   login: readLogin,
   checkLogin: async (): Promise<void> => void (await checkLogin()),
   renewLogin,
+  loginLeft: claudeLoginLeft,
   // Claude kills its shell commands on SIGTERM.
   stopSignal: "SIGTERM" as NodeJS.Signals,
   async buildAgent({
