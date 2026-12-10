@@ -3,7 +3,7 @@ title: Only issues labelled toddler are picked, with labels matched exactly
 labels: [toddler]
 blocked_by: []
 parent: 13
-status: open
+status: closed
 ---
 ## Parent
 
