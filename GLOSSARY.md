@@ -54,6 +54,9 @@ _Avoid_: map, epic
 
 **Blocker**: an open issue that must close before another issue can be picked. On every tracker it counts while open, whatever its labels.
 
+**Toddler issue**: an open issue labelled with the project's issue label, which toddler may pick once nothing holds it back. Any other issue isn't toddler's until a person labels it. An adult issue is never a toddler issue, even with the label.
+_Avoid_: ready-for-agent, AFK issue
+
 **Adult issue**: an issue only a grown-up person works. Toddler never picks it on any tracker, whatever its other labels. Unlike an issue on hold, it never becomes toddler's work.
 _Avoid_: human issue, HITL issue, on-hold issue
 

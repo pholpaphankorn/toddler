@@ -4,9 +4,13 @@
 
 The toddler block that `toddler setup` writes into a repo's AGENTS.md / CLAUDE.md names the to-spec and to-tickets skills (from github.com/mattpocock/skills), but toddler gives the planning agent no way to read them. The person planning has to install those skills themselves, and an agent without them can only follow the templates' short usage notes. toddler already bundles some of these skills in `vendor/skills`, but only links them into the sandbox's private home for toddler's own agents. The planning session on the host never sees them.
 
+On the files tracker, toddler also picks every open issue file the moment it is written, so a person can't keep a draft issue or a person's ticket out of its way except with `adult` or `blocked`. On GitHub and GitLab, toddler already picks only issues labelled `toddler`.
+
 ## Solution
 
 toddler bundles to-spec and to-tickets with its other vendored skills and adds `toddler skill <name>`, which prints a bundled skill's SKILL.md. The toddler block tells the planning agent: when you write a spec or break one into issues and the to-spec / to-tickets skill isn't already loaded, run `toddler skill to-spec` or `toddler skill to-tickets` and follow what it prints. The block still says the templates override every skill's tracker steps, so what gets printed is read through toddler's templates. A person who already has the skills installed and types `/to-spec` keeps using their own copy.
+
+On the files tracker, toddler picks only open issue files labelled `toddler`, as it already does on the forge trackers. The issue template starts with that label, so planned issues are still picked by default; removing it keeps an issue a draft, and `adult` still means toddler never picks it.
 
 ## User Stories
 
@@ -14,6 +18,8 @@ toddler bundles to-spec and to-tickets with its other vendored skills and adds `
 2. As a person who has the skills installed, I want my own `/to-spec` to win, so that the agent doesn't load two copies.
 3. As a teammate cloning the repo, I want the committed block to point to a command, not a path on someone else's machine, so that it works for me too.
 4. As a toddler user, I want `toddler skill <name>` to print any bundled skill, so that I can read what toddler's agents are told.
+5. As a person planning with the files tracker, I want toddler to pick only issue files labelled `toddler`, so that I can write a draft issue without toddler starting on it.
+6. As a person on both kinds of tracker, I want the same label rule everywhere, so that I don't have to remember which tracker needs it.
 
 ## Implementation Decisions
 
@@ -24,18 +30,22 @@ toddler bundles to-spec and to-tickets with its other vendored skills and adds `
   "When you write a spec or break one into issues and the to-spec / to-tickets skill (github.com/mattpocock/skills) isn't already loaded, run `toddler skill to-spec` or `toddler skill to-tickets` and follow what it prints."
   The rest of the block is unchanged. wayfinder and triage stay named in its "any skill" list and are not bundled: wayfinder loads four other skills, and triage needs extra files, so printing SKILL.md alone would give half a skill.
 - No install check in `setup` or `doctor`, and no install command in the block.
+- The files tracker picks an open issue file only when its `labels` include the configured `issueLabel` (default `toddler`), matched without regard to case like the other files labels. `adultLabel` still wins over it, and `blockedLabels` still hold it back. Forge trackers are unchanged.
+- An open issue file without the label still counts as a blocker for the issues that list it in `blocked_by`.
+- The files issue template starts with `labels: [toddler]`, and its note says: only files labelled `toddler` are picked up; remove it to keep the issue a draft; replace it with `adult` when a person must do it, and toddler never picks it; add `parallel-safe` if it can run beside other issues; `blocked` or `on-hold` holds it back.
+- `toddler init`'s next steps for the files tracker say to label issues `toddler`. The README `issues` row says files need the label too; that row is the only upgrade notice. No `doctor` row or run-time warning for unlabelled files.
 
 ## Testing Decisions
 
 - `toddler skill to-spec` prints the bundled to-spec SKILL.md; an unknown name exits 1 and names the bundled skills. Prior art: `tests/skills.test.ts`, `tests/vendor-skills.test.ts`.
 - The block that `setup` writes contains the `toddler skill to-spec` sentence and the repo URL. Prior art: `tests/kit.test.ts`.
+- On the files tracker, a labelled open issue is picked, an unlabelled one isn't, and one labelled both `toddler` and `adult` isn't. The written issue template starts with `labels: [toddler]`.
 
 ## Out of Scope
 
 - Bundling wayfinder, triage, grilling, domain-modeling or any other planning skill.
 - Detecting whether the user has the skills installed.
-- Making toddler pick up only issues labelled `toddler` (a separate spec).
 
 ## Further Notes
 
-Decided in a grilling session on 2026-12-10. This repo's own AGENTS.md block is refreshed by the next `toddler setup` after the block issue lands.
+Decided in grilling sessions on 2026-12-10; the `toddler` label for the files tracker was added to this spec in the second one. This repo's open issue files that toddler should build get the label in the same planning commit. This repo's own AGENTS.md block is refreshed by the next `toddler setup` after the block issue lands.
