@@ -729,6 +729,30 @@ test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and de
   });
 });
 
+test("merge fix cap includes the failing verify output in attention detail", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    repo.git("checkout", "-qb", "other", "main");
+    repo.commit("other", "other", "theirs");
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge", maxMergeFixRounds: 1 },
+      job: { mergeFixRounds: 1 },
+      verify: () => ({
+        passed: false,
+        output: "not ok 1 - merge failure\n# fail 1",
+      }),
+    });
+    await assert.rejects(
+      h.land(),
+      attention("merge-fix-cap", /not ok 1 - merge failure[\s\S]*# fail 1/),
+    );
+  });
+});
+
 // Real git with a scripted GitHubForge.poll over raw `gh` JSON; deliver is recorded and moves the PR head,
 // and the first poll wait lets auto-merge land it.
 function githubLanding(

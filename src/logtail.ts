@@ -49,6 +49,13 @@ function tailBytes(line: string, limit: number): string {
   return buffer.subarray(start).toString();
 }
 
+function headBytes(line: string, limit: number): string {
+  const buffer = Buffer.from(line);
+  let end = Math.min(buffer.length, Math.max(0, limit));
+  while (end < buffer.length && (buffer[end]! & 0xc0) === 0x80) end--;
+  return buffer.subarray(0, end).toString();
+}
+
 export function logTail(text: string): string {
   const all = clean(text);
   while (all.length && all[all.length - 1] === "") all.pop();
@@ -77,10 +84,7 @@ export function verifyTail(text: string): string {
       i++;
       while (i + 1 < all.length && all[i]!.trimEnd() !== `${opener[1]}...`) {
         const next = all[i + 1]!;
-        if (
-          /^\s*(?:not ok\b|# )/.test(next) ||
-          (next.trim() && /^\s*/.exec(next)![0].length < opener[1]!.length)
-        )
+        if (next.trim() && /^\s*/.exec(next)![0].length < opener[1]!.length)
           break;
         i++;
       }
@@ -97,6 +101,7 @@ export function verifyTail(text: string): string {
   const summary = remaining.findLastIndex((line) =>
     /^\s*# fail\s+\d+\s*$/.test(line),
   );
+  if (summary >= 0) remaining[summary] = headBytes(remaining[summary]!, 1024);
   const required = summary >= 0 ? remaining[summary]! : remaining.at(-1);
   const cutNotice =
     remaining.length > 1
@@ -134,7 +139,13 @@ export function verifyTail(text: string): string {
       ...(required ? [summary >= 0 ? required : tailBytes(required, 1)] : []),
     ];
     for (const line of all.slice(blocks[0]!.start, blocks[0]!.end)) {
-      if (!fits([...selected, line, ...reserve])) break;
+      if (!fits([...selected, line, ...reserve])) {
+        if (!selected.length) {
+          const available = MAX_BYTES - bytes([...reserve, ""].join("\n"));
+          selected.push(headBytes(line, available));
+        }
+        break;
+      }
       selected.push(line);
     }
   }
@@ -162,12 +173,23 @@ export function verifyTail(text: string): string {
       tail.unshift(remaining[--start]!);
     }
     if (start > summary + 1) {
-      return [
-        ...prefix,
-        remaining[summary]!,
-        `[… ${start - 1} earlier lines cut]`,
-        ...tail,
-      ].join("\n");
+      if (!tail.length) {
+        const notice = `[… ${start - 1} earlier lines cut]`;
+        const available =
+          MAX_BYTES -
+          bytes([...prefix, remaining[summary]!, notice, ""].join("\n"));
+        if (available > 0)
+          tail.push(tailBytes(remaining[start - 1]!, available));
+      }
+      return headBytes(
+        [
+          ...prefix,
+          remaining[summary]!,
+          `[… ${start - 1} earlier lines cut]`,
+          ...tail,
+        ].join("\n"),
+        MAX_BYTES,
+      );
     }
     tail.unshift(remaining[summary]!);
     start = summary;
@@ -192,11 +214,12 @@ export function verifyTail(text: string): string {
     start--;
   }
   const cut = start;
-  return [
-    ...prefix,
-    ...(cut ? [`[… ${cut} earlier lines cut]`] : []),
-    ...tail,
-  ].join("\n");
+  return headBytes(
+    [...prefix, ...(cut ? [`[… ${cut} earlier lines cut]`] : []), ...tail].join(
+      "\n",
+    ),
+    MAX_BYTES,
+  );
 }
 
 export interface FailingCheck {

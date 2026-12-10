@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { logTail, logTails, fence, verifyTail } from "../src/logtail.ts";
 
 const lines = (n: number) =>
@@ -291,4 +295,59 @@ test("logTails: 48 KB total, then names only", () => {
 test("fence is longer than any backtick run inside", () => {
   assert.equal(fence("plain"), "```\nplain\n```");
   assert.equal(fence("a ```` b ``"), "`````\na ```` b ``\n`````");
+});
+
+test("verify preserves Node-generated multiline diagnostics with TAP-like text", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-tap-"));
+  try {
+    const file = join(dir, "failure.cjs");
+    writeFileSync(
+      file,
+      `require("node:test")("multiline failure", () => { throw new Error("before\\n# diagnostic marker\\nnot ok 90 - diagnostic text\\nafter"); });`,
+    );
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const run = spawnSync(process.execPath, ["--test", file], {
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(run.status, 1);
+    const result = verifyTail(`${run.stdout}\n${lines(3000)}\n# fail 1`);
+    assert.match(
+      result,
+      /# diagnostic marker[\s\S]*not ok 90 - diagnostic text[\s\S]*after[\s\S]*stack:/,
+    );
+    assert.doesNotMatch(result, /more failure blocks cut/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify preserves a UTF-8 safe final stderr suffix after a summary", () => {
+  const result = verifyTail(
+    `not ok 1 - failed\n# fail 1\n${"é".repeat(9000)} FINAL`,
+  );
+  assert.match(result, /# fail 1/);
+  assert.ok(result.endsWith(" FINAL"));
+  assert.ok(!result.includes("�"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify bounds an oversized summary and retains the failure name", () => {
+  const result = verifyTail(
+    `not ok 1 - failure name\n# fail ${"1".repeat(17000)}`,
+  );
+  assert.match(result, /^not ok 1 - failure name/);
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify retains a prefix of an oversized failure name", () => {
+  const result = verifyTail(
+    `not ok 1 - distinctive ${"é".repeat(9000)}\n  ---\n  error: boom\n  ...\n# fail 1`,
+  );
+  assert.match(result, /^not ok 1 - distinctive /);
+  assert.match(result, /failure block truncated/);
+  assert.match(result, /# fail 1/);
+  assert.ok(!result.includes("�"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
 });
