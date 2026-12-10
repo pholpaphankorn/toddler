@@ -293,6 +293,7 @@ async function main() {
   });
   if (mode === "plan") {
     await quotas.refresh();
+    if (runner.tracker.readFrom) await runner.defaultBranch(true);
     const pass = previewFill(
       runner.scheduler,
       await runner.candidates(),
@@ -305,11 +306,6 @@ async function main() {
     );
     return;
   }
-  const dirty = await command("git", ["status", "--porcelain"]);
-  if (dirty)
-    throw new Error(
-      "Commit or stash repository changes before starting Sandcastle",
-    );
   await runner.forge.validatePushRemote?.(command);
   const version: string =
     JSON.parse(
@@ -327,13 +323,13 @@ async function main() {
     version,
     providers: config.providers,
     baseBranch: () => runner.defaultBranch(),
-    // Disable unavailable logins without taking the other provider down.
+    // A provider with no login is stopped until a host login check passes; the other carries on.
     prepare: async () => {
       for (const provider of config.providers) {
         try {
           await providerAdapters[provider].login();
         } catch {
-          quotas.lock(provider, "subscription login unavailable");
+          quotas.loginStop(provider, "no login");
         }
       }
     },

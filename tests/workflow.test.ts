@@ -1374,8 +1374,53 @@ test("a long verify failure keeps its last lines in attention.detail", async () 
   await runner.work(issue(1), "main");
   const error = state.jobs[1].attention!.detail;
   assert.ok(error.length > 1000);
-  assert.match(error, /some test name here\nnot ok 61/);
+  assert.match(
+    error,
+    /not ok 61 - the actual failure[\s\S]*some test name here/,
+  );
   assert.ok(error.endsWith("AssertionError: expected 1 to equal 2"));
+});
+test("attention detail names an early failure in a long verify", async () => {
+  const { runner, state } = fixture({ verify: "npm test" });
+  const agent = (model: string) => ({
+    model,
+    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+  });
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async () => ({
+      worktreePath: "/fixture",
+      close: async () => ({}),
+      run: async () => ({ stdout: "done" }),
+      exec: async (cmd: string) =>
+        cmd === "npm test"
+          ? {
+              exitCode: 1,
+              stdout: [
+                "not ok 1 - early failure",
+                "  ---",
+                "  error: boom",
+                "  ...",
+                ...Array.from(
+                  { length: 3000 },
+                  (_, i) => `ok ${i + 2} - passed`,
+                ),
+                "# fail 1",
+              ].join("\n"),
+              stderr: "",
+            }
+          : { exitCode: 0, stdout: "", stderr: "" },
+    }),
+  });
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) =>
+    args[0] === "branch" ? runner.branch(1) : git(file, args, options);
+  await runner.work(issue(1), "main");
+  assert.match(
+    state.jobs[1].attention!.detail,
+    /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
+  );
 });
 // Landing on real git: the real NoneForge unless a test scripts the forge; verify runs through a fake sandbox.
 function landing(
@@ -1430,14 +1475,18 @@ test("regression: a failed local fast-forward never ends in landed and keeps dep
       item.number === 2 && !landed!(1);
     // Any git error while moving the base: here another git process holds the index.
     writeFileSync(join(repo.root, ".git", "index.lock"), "");
+    runner.clock.wait = async (_ms, signal) => {
+      if (runner.landing.uncommitted.has(1)) runner.interrupted = true;
+      else await parked(signal);
+    };
     const outcome = await quiet(() => runner.run("main"));
     assert.equal(state.jobs[1].status, "approved");
-    assert.equal(state.jobs[1].attention?.reason, "refused");
-    assert.match(state.jobs[1].attention!.detail, /index\.lock/);
+    assert.equal(state.jobs[1].attention, undefined);
+    assert.deepEqual(outcome.uncommitted, [{ number: 1, paths: [] }]);
     assert.equal(state.jobs[2], undefined);
     assert.equal(repo.git("rev-parse", "main"), before);
     assert.deepEqual(outcome.landed, []);
-    assert.ok(outcome.attention.length);
+    assert.deepEqual(outcome.attention, []);
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
   }

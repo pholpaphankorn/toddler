@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +44,9 @@ export interface Delivery {
 export type Delivered =
   | { state: "landed" | "moved" }
   | { state: "waiting"; url: string }
-  | { state: "refused"; reason: string };
+  | { state: "refused"; reason: string }
+  // Only NoneForge: the checked-out base has uncommitted edits the landing would touch; wait for phol to commit them.
+  | { state: "uncommitted"; paths: string[] };
 // `head`: the open request's head commit where the forge reports it; landing decides whether it is toddler's.
 export type Polled = (
   | {
@@ -155,6 +157,56 @@ export const classifyForgeError = (
   return "transient";
 };
 
+// One base fetch at a time per repo and branch: a caller asking while one is in flight shares its result.
+const fetching = new Map<string, Promise<void>>();
+export const fetchTiming = {
+  retryMs: 3_000,
+  giveUpMs: 60_000,
+  staleLockMs: 10 * 60_000,
+  sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+// A ref lock held by someone else (an IDE fetch) is waited out for up to 1 min; one over 10 min old is a killed git's, and deleted. Any other failure is thrown for the run's own retry policy.
+async function fetchLocked(run: () => Promise<string>): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    try {
+      await run();
+      return;
+    } catch (error) {
+      const text = errorText(error);
+      if (!/cannot lock ref/i.test(text)) throw error;
+      const lock = text.match(/Unable to create '([^']+\.lock)'/)?.[1];
+      if (lock) {
+        const age = await stat(lock).then(
+          (info) => Date.now() - info.mtimeMs,
+          () => undefined,
+        );
+        if (age !== undefined && age > fetchTiming.staleLockMs) {
+          await rm(lock, { force: true });
+          continue;
+        }
+      }
+      if (Date.now() - started >= fetchTiming.giveUpMs) throw error;
+      await fetchTiming.sleep(fetchTiming.retryMs);
+    }
+  }
+}
+function fetchBase(
+  root: string,
+  remote: string,
+  branch: string,
+  run: Command,
+): Promise<void> {
+  const key = `${root}\0${remote}\0${branch}`;
+  let pending = fetching.get(key);
+  if (!pending) {
+    pending = fetchLocked(() =>
+      run("git", ["fetch", remote, branch], { cwd: root }),
+    ).finally(() => fetching.delete(key));
+    fetching.set(key, pending);
+  }
+  return pending;
+}
 // A push that failed without the forge rejecting it (network, timeout): try again later.
 export class PushFailed extends Error {
   // `enable`: the push and request went through, only turning on auto-merge failed.
@@ -368,7 +420,7 @@ export class GitHubForge implements Forge {
         "defaultBranchRef",
       ]),
     ).defaultBranchRef.name;
-    await this.git(["fetch", this.config.remote, branch!]);
+    await fetchBase(this.root, this.config.remote, branch!, this.gitCommand);
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
   deliver(input: Delivery) {
@@ -803,9 +855,7 @@ export class GitLabForge implements Forge {
   }
   async base(branch?: string) {
     branch ??= (await this.api(this.project)).default_branch;
-    await this.gitCommand("git", ["fetch", this.config.remote, branch!], {
-      cwd: this.root,
-    });
+    await fetchBase(this.root, this.config.remote, branch!, this.gitCommand);
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
   deliver(input: Delivery) {
@@ -1033,8 +1083,8 @@ export class NoneForge implements Forge {
     this.root = root;
     this.gitCommand = gitCommand;
   }
-  private git(args: string[]) {
-    return this.gitCommand("git", args, { cwd: this.root });
+  private git(args: string[], raw = false) {
+    return this.gitCommand("git", args, { cwd: this.root, raw });
   }
   private async ancestor(older: string, newer: string) {
     try {
@@ -1049,7 +1099,16 @@ export class NoneForge implements Forge {
     branch ??= await this.git(["branch", "--show-current"]);
     if (!branch)
       throw new Error("Check out a branch for local issues to start from");
-    return { branch, ref: branch };
+    return { branch, ref: `refs/heads/${branch}` };
+  }
+  // Dirty, staged and untracked paths of the checkout (ignored files left out).
+  private async edited(): Promise<Set<string>> {
+    const lists = await Promise.all([
+      this.git(["diff", "--name-only", "-z", "--no-renames"], true),
+      this.git(["diff", "--cached", "--name-only", "-z", "--no-renames"], true),
+      this.git(["ls-files", "-z", "--others", "--exclude-standard"], true),
+    ]);
+    return new Set(lists.flatMap((list) => list.split("\0")).filter(Boolean));
   }
   async deliver(input: Delivery): Promise<Delivered> {
     const ref = `refs/heads/${input.base}`;
@@ -1058,13 +1117,36 @@ export class NoneForge implements Forge {
       current = await this.git(["rev-parse", ref]);
       if (!(await this.ancestor(current, input.sha))) return { state: "moved" };
       if ((await this.git(["branch", "--show-current"])) === input.base) {
-        if (await this.git(["status", "--porcelain"]))
-          return {
-            state: "refused",
-            reason: `${input.base} is checked out with uncommitted changes`,
-          };
-        await this.git(["merge", "--ff-only", input.sha]);
+        // phol's uncommitted edits are never touched: only a landing that overlaps them waits.
+        const edited = await this.edited();
+        const overlap = (
+          await this.git(
+            ["diff", "--name-only", "-z", "--no-renames", current, input.sha],
+            true,
+          )
+        )
+          .split("\0")
+          .filter((path) => edited.has(path));
+        if (overlap.length) return { state: "uncommitted", paths: overlap };
+        if ((await this.git(["branch", "--show-current"])) !== input.base)
+          return { state: "uncommitted", paths: [] };
+        try {
+          await this.git([
+            "merge",
+            "--ff-only",
+            "--no-overwrite-ignore",
+            "--no-autostash",
+            input.sha,
+          ]);
+        } catch {
+          // Refused (say, an untracked file in the way): the base is unchanged, so wait like an overlap.
+          if ((await this.git(["rev-parse", ref])) === current)
+            return { state: "uncommitted", paths: [] };
+          throw new Error("base moved");
+        }
       } else await this.git(["update-ref", ref, input.sha, current]);
+      if ((await this.git(["rev-parse", ref])) !== input.sha)
+        return { state: "moved" };
       return { state: "landed" };
     } catch (error) {
       // Compare-and-swap lost: the base moved since it was read.

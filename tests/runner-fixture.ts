@@ -17,10 +17,34 @@ import type { Reading } from "../src/quota.ts";
 import type { Polled } from "../src/forge.ts";
 import { codexAdapter } from "../src/providers/codex.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
-import "../src/providers/index.ts";
+import { providerAdapters } from "../src/providers/index.ts";
 
 // Test doubles implement only what each test exercises.
 export const fake = <T>(value: unknown) => value as T;
+
+// Stage runs every sandbox command as `exec 2>&1; <command>`; fakes see the bare command.
+export function bareExec<T>(sandcastle: unknown): T {
+  const sc = sandcastle as {
+    createSandbox?: (options: never) => Promise<{
+      exec: (c: string, o?: unknown) => unknown;
+    }>;
+  };
+  const create = sc.createSandbox;
+  if (!create || (sc as { raw?: boolean }).raw) return sc as T;
+  return {
+    ...sc,
+    createSandbox: async (options: never) => {
+      const sandbox = await create(options);
+      return new Proxy(sandbox, {
+        get: (target, key) =>
+          key === "exec"
+            ? (c: string, o?: unknown) =>
+                target.exec(c.replace(/^exec 2>&1; /, ""), o)
+            : Reflect.get(target, key, target),
+      });
+    },
+  } as T;
+}
 export const config: Config = {
   ...defaults,
   autoMerge: false,
@@ -126,7 +150,7 @@ export function realStage(
 ) {
   limits.clear();
   const stage = new Stage({
-    sandcastle: fake(sandcastle),
+    sandcastle: bareExec(sandcastle),
     sandboxProvider: fake({}),
     config: runner.config,
     root: runner.root,
@@ -168,7 +192,11 @@ export function fixture(
     reading: (_name: Provider) => usage(50),
     stops: (_name: Provider) => [],
     retryAt: (_name: Provider) => undefined,
+    loginStops: () => [],
   };
+  // Runner scenarios never read the host's real login.
+  for (const adapter of Object.values(providerAdapters))
+    adapter.loginLeft = async () => undefined;
   let skew = 0;
   const runner = new Runner({
     root,
@@ -185,7 +213,9 @@ export function fixture(
           ? options.cwd.slice("/fixture/".length)
           : "";
       if (args[0] === "rev-parse")
-        return args[1] === "origin/main" || args[1] === "main"
+        return args[1] === "origin/main" ||
+          args[1] === "main" ||
+          args[1] === "base"
           ? "base"
           : "reviewed";
       return "";

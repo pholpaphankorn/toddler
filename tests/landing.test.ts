@@ -246,15 +246,86 @@ test("NoneForge: a base moved during verify is moved, then landing merges again 
   });
 });
 
-test("NoneForge: a dirty checked-out base is refused and the checkout is untouched", async () => {
+test("NoneForge: landing succeeds past unrelated uncommitted edits, which are untouched", async () => {
   await withRepo(async (repo) => {
+    writeFileSync(join(repo.root, ".gitignore"), "ignored\n");
+    repo.git("add", ".gitignore");
+    repo.git("commit", "-qm", "ignore");
+    repo.git("branch", "-f", "toddler/local-1", "main");
+    const reviewed = repo.commit("toddler/local-1", "work");
+    repo.git("checkout", "-q", "main");
     writeFileSync(join(repo.root, "base"), "dirty");
-    const before = repo.git("rev-parse", "main");
-    const h = build(repo);
-    await assert.rejects(h.land(), attention("refused", /uncommitted changes/));
-    assert.equal(h.job.status, "approved");
-    assert.equal(repo.git("rev-parse", "main"), before);
+    writeFileSync(join(repo.root, "untracked"), "mine");
+    writeFileSync(join(repo.root, "ignored"), "x");
+    writeFileSync(join(repo.root, "staged"), "s");
+    repo.git("add", "staged");
+    const status = repo.git("status", "--porcelain");
+    const h = build(repo, { job: { reviewedSha: reviewed } });
+    assert.equal(await h.land(), "landed");
+    assert.equal(repo.git("rev-parse", "main"), reviewed);
+    assert.equal(repo.git("status", "--porcelain"), status);
     assert.equal(readFileSync(join(repo.root, "base"), "utf8"), "dirty");
+    assert.equal(readFileSync(join(repo.root, "untracked"), "utf8"), "mine");
+  });
+});
+
+test("NoneForge preserves ignored files that an incoming commit tracks", async () => {
+  await withRepo(async (repo) => {
+    repo.git("config", "core.excludesfile", join(repo.top, "excludes"));
+    writeFileSync(join(repo.top, "excludes"), "work\n");
+    writeFileSync(join(repo.root, "work"), "mine");
+    const result = await new NoneForge(repo.root).deliver({
+      base: "main",
+      sha: repo.reviewed,
+      branch: "toddler/local-1",
+      title: "",
+      body: "",
+    });
+    assert.equal(result.state, "uncommitted");
+    assert.equal(readFileSync(join(repo.root, "work"), "utf8"), "mine");
+  });
+});
+
+test("NoneForge detects staged paths with leading spaces", async () => {
+  await withRepo(async (repo) => {
+    repo.git("checkout", "-q", "toddler/local-1");
+    writeFileSync(join(repo.root, " a"), "incoming a");
+    writeFileSync(join(repo.root, " b"), "incoming b");
+    repo.git("add", " a", " b");
+    repo.git("commit", "-qm", "spaced paths");
+    const sha = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "-q", "main");
+    writeFileSync(join(repo.root, " b"), "incoming b");
+    repo.git("add", " b");
+    const result = await new NoneForge(repo.root).deliver({
+      base: "main",
+      sha,
+      branch: "toddler/local-1",
+      title: "",
+      body: "",
+    });
+    assert.deepEqual(result, { state: "uncommitted", paths: [" b"] });
+    assert.equal(repo.git("diff", "--cached", "--name-only"), "b");
+  });
+});
+
+test("NoneForge: an overlapping edit makes the job wait, and it lands once the edit is discarded", async () => {
+  await withRepo(async (repo) => {
+    writeFileSync(join(repo.root, "work"), "mine"); // untracked, but the landing adds `work`
+    const before = repo.git("rev-parse", "main");
+    let seen: Map<number, string[]> | undefined;
+    const h = build(repo, {
+      wait: async (_ms, _signal) => {
+        seen = new Map(h.landing.uncommitted);
+        assert.equal(repo.git("rev-parse", "main"), before);
+        assert.equal(readFileSync(join(repo.root, "work"), "utf8"), "mine");
+        rmSync(join(repo.root, "work"));
+      },
+    });
+    assert.equal(await h.land(), "landed");
+    assert.deepEqual([...seen!], [[1, ["work"]]]);
+    assert.equal(h.landing.uncommitted.size, 0);
+    assert.equal(repo.git("rev-parse", "main"), repo.reviewed);
   });
 });
 
@@ -627,6 +698,22 @@ test("a long verify failure keeps its last lines in the merge fix output", async
   assert.ok(kept.endsWith("AssertionError: expected 1 to equal 2"));
 });
 
+test("a merge fix keeps an early verify failure and the summary", async () => {
+  const output = [
+    "not ok 1 - early failure",
+    "  ---",
+    "  error: boom",
+    "  ...",
+    ...Array.from({ length: 3000 }, (_, i) => `ok ${i + 2} - passed`),
+    "# fail 1",
+  ].join("\n");
+  const { h } = await behind("verify fails", output);
+  assert.match(
+    h.job.mergeFix!.output!,
+    /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
+  );
+});
+
 test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and delivers nothing more", async () => {
   await withRepo(async (repo) => {
     const { forge, delivered } = scripted(repo, ["ci-failed"]);
@@ -639,6 +726,54 @@ test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and de
     assert.equal(h.job.status, "approved");
     assert.equal(h.job.mergeFixRounds, 2);
     assert.deepEqual(delivered, []);
+  });
+});
+
+test("merge fix cap includes the failing verify output in attention detail", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    repo.git("checkout", "-qb", "other", "main");
+    repo.commit("other", "other", "theirs");
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge", maxMergeFixRounds: 1 },
+      job: { mergeFixRounds: 1 },
+      verify: () => ({
+        passed: false,
+        output: "not ok 1 - merge failure\n# fail 1",
+      }),
+    });
+    await assert.rejects(
+      h.land(),
+      attention("merge-fix-cap", /not ok 1 - merge failure[\s\S]*# fail 1/),
+    );
+  });
+});
+
+test("merge fix cap preserves the attention detail for non-TAP verify failures", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    repo.git("checkout", "-qb", "other", "main");
+    repo.commit("other", "other", "theirs");
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge", maxMergeFixRounds: 1 },
+      job: { mergeFixRounds: 1 },
+      verify: () => ({ passed: false, output: "sh: make: command not found" }),
+    });
+    await assert.rejects(
+      h.land(),
+      (error: unknown) =>
+        attention("merge-fix-cap")(error) &&
+        (error as Error).message ===
+          "Merge fix round limit reached (verify); needs human attention",
+    );
   });
 });
 

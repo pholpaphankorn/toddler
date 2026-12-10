@@ -7,7 +7,7 @@
     "toddler": "src/main.ts"
   },
   "scripts": {
-    "test": "node --test tests/*.test.ts",
+    "test": "node --import ./tests/quiet-console.ts --test tests/*.test.ts",
     "typecheck": "tsc",
     "smoke:seatbelt": "node scripts/smoke-seatbelt.ts",
     "format": "prettier --write .",

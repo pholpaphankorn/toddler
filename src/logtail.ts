@@ -49,6 +49,13 @@ function tailBytes(line: string, limit: number): string {
   return buffer.subarray(start).toString();
 }
 
+function headBytes(line: string, limit: number): string {
+  const buffer = Buffer.from(line);
+  let end = Math.min(buffer.length, Math.max(0, limit));
+  while (end < buffer.length && (buffer[end]! & 0xc0) === 0x80) end--;
+  return buffer.subarray(0, end).toString();
+}
+
 export function logTail(text: string): string {
   const all = clean(text);
   while (all.length && all[all.length - 1] === "") all.pop();
@@ -62,6 +69,157 @@ export function logTail(text: string): string {
   if (!kept.length && all.length) kept = [tailBytes(all.at(-1)!, MAX_BYTES)];
   const cut = all.length - kept.length;
   return (cut ? [`[… ${cut} earlier lines cut]`, ...kept] : kept).join("\n");
+}
+
+// Verify notes keep TAP failure diagnostics before the remaining output tail.
+export function verifyTail(text: string): string {
+  const all = clean(text);
+  while (all.length && all.at(-1) === "") all.pop();
+  const blocks: { start: number; end: number }[] = [];
+  for (let i = 0; i < all.length; i++) {
+    if (!/^\s*not ok\b/.test(all[i]!)) continue;
+    const start = i;
+    const opener = /^(\s*)---\s*$/.exec(all[i + 1] ?? "");
+    if (opener) {
+      i++;
+      while (i + 1 < all.length && all[i]!.trimEnd() !== `${opener[1]}...`) {
+        const next = all[i + 1]!;
+        if (next.trim() && /^\s*/.exec(next)![0].length < opener[1]!.length)
+          break;
+        i++;
+      }
+    }
+    blocks.push({ start, end: i + 1 });
+  }
+  if (!blocks.length) return logTail(text);
+
+  const selected: string[] = [];
+  const failureLines = new Set<number>();
+  for (const block of blocks)
+    for (let i = block.start; i < block.end; i++) failureLines.add(i);
+  const remaining = all.filter((_, i) => !failureLines.has(i));
+  const summary = remaining.findLastIndex((line) =>
+    /^\s*# fail\s+\d+\s*$/.test(line),
+  );
+  if (summary >= 0) remaining[summary] = headBytes(remaining[summary]!, 1024);
+  const required = summary >= 0 ? remaining[summary]! : remaining.at(-1);
+  const cutNotice =
+    remaining.length > 1
+      ? `[… ${remaining.length - 1} earlier lines cut]`
+      : undefined;
+  const fits = (lines: string[]) =>
+    lines.length <= MAX_LINES && bytes(lines.join("\n")) <= MAX_BYTES;
+  let count = 0;
+  for (const block of blocks) {
+    const lines = all.slice(block.start, block.end);
+    const more = blocks.length - count - 1;
+    const reserve = [
+      ...(more ? [`[… ${more} more failure blocks cut]`] : []),
+      ...(cutNotice ? [cutNotice] : []),
+      ...(required
+        ? [
+            summary >= 0
+              ? required
+              : tailBytes(required, Math.min(bytes(required), 1)),
+          ]
+        : []),
+    ];
+    if (!fits([...selected, ...lines, ...reserve])) break;
+    selected.push(...lines);
+    count++;
+  }
+  if (!count) {
+    const notice = "[… failure block truncated]";
+    const reserve = [
+      notice,
+      ...(blocks.length > 1
+        ? [`[… ${blocks.length - 1} more failure blocks cut]`]
+        : []),
+      ...(cutNotice ? [cutNotice] : []),
+      ...(required ? [summary >= 0 ? required : tailBytes(required, 1)] : []),
+    ];
+    for (const line of all.slice(blocks[0]!.start, blocks[0]!.end)) {
+      if (!fits([...selected, line, ...reserve])) {
+        if (!selected.length) {
+          const available = MAX_BYTES - bytes([...reserve, ""].join("\n"));
+          selected.push(headBytes(line, available));
+        }
+        break;
+      }
+      selected.push(line);
+    }
+  }
+  const more = blocks.length - count - (count ? 0 : 1);
+  const prefix = [
+    ...selected,
+    ...(!count ? ["[… failure block truncated]"] : []),
+    ...(more ? [`[… ${more} more failure blocks cut]`] : []),
+  ];
+  const tail: string[] = [];
+  let start = remaining.length;
+  if (summary >= 0) {
+    while (start > summary + 1) {
+      const cut = start - 2;
+      if (
+        !fits([
+          ...prefix,
+          remaining[summary]!,
+          ...(cut ? [`[… ${cut} earlier lines cut]`] : []),
+          remaining[start - 1]!,
+          ...tail,
+        ])
+      )
+        break;
+      tail.unshift(remaining[--start]!);
+    }
+    if (start > summary + 1) {
+      if (!tail.length) {
+        const notice = `[… ${start - 1} earlier lines cut]`;
+        const available =
+          MAX_BYTES -
+          bytes([...prefix, remaining[summary]!, notice, ""].join("\n"));
+        if (available > 0 && prefix.length + 3 <= MAX_LINES)
+          tail.push(tailBytes(remaining[start - 1]!, available));
+      }
+      return headBytes(
+        [
+          ...prefix,
+          remaining[summary]!,
+          `[… ${start - 1} earlier lines cut]`,
+          ...tail,
+        ].join("\n"),
+        MAX_BYTES,
+      );
+    }
+    tail.unshift(remaining[summary]!);
+    start = summary;
+  } else if (required) {
+    const notice =
+      remaining.length > 1
+        ? [`[… ${remaining.length - 1} earlier lines cut]`]
+        : [];
+    const available = MAX_BYTES - bytes([...prefix, ...notice, ""].join("\n"));
+    tail.push(
+      bytes(required) <= available
+        ? required
+        : tailBytes(required, Math.max(0, available)),
+    );
+    start--;
+  }
+  while (start > 0) {
+    const line = remaining[start - 1]!;
+    const notice = start > 1 ? [`[… ${start - 1} earlier lines cut]`] : [];
+    if (!fits([...prefix, ...notice, line, ...tail])) break;
+    tail.unshift(line);
+    start--;
+  }
+  const cut = start;
+  return headBytes(
+    [...prefix, ...(cut ? [`[… ${cut} earlier lines cut]`] : []), ...tail].join(
+      "\n",
+    ),
+    MAX_BYTES,
+  );
 }
 
 export interface FailingCheck {

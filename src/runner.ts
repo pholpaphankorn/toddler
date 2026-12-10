@@ -20,7 +20,11 @@ import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
 import { classifyForgeError, connect, type Forge } from "./forge.ts";
 import { LocalInputError, type Tracker } from "./tracker.ts";
 import { fillPass } from "./fill.ts";
-import type { RunOutcome, StopReason } from "./outcome.ts";
+import {
+  attentionSummary,
+  type RunOutcome,
+  type StopReason,
+} from "./outcome.ts";
 import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
@@ -499,32 +503,88 @@ export class Runner {
     reservation: Reservation,
     resumed = false,
   ): Promise<StageResult> {
-    try {
-      return await this.scheduler.run(reservation, async (signal) => {
-        if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
-        if (this.stopping.signal.aborted) throw new StageCancelled();
-        signal.throwIfAborted();
-        return this.stages.run({
-          job,
-          provider,
-          role,
-          prompt,
-          signal,
-          resumed,
+    let renewed = false;
+    // A login with under 2 h left is renewed first; a renewal that fails or changes nothing still lets the stage start.
+    const left = await providerAdapters[provider]
+      .loginLeft()
+      .catch(() => undefined);
+    if (left !== undefined && left < 2 * 3_600_000)
+      await this.renew(provider, this.renewals.get(provider)?.generation ?? 0);
+    while (true) {
+      const seen = this.renewals.get(provider)?.generation ?? 0;
+      try {
+        return await this.scheduler.run(reservation, async (signal) => {
+          if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
+          if (this.stopping.signal.aborted) throw new StageCancelled();
+          signal.throwIfAborted();
+          return this.stages.run({
+            job,
+            provider,
+            role,
+            prompt,
+            signal,
+            resumed,
+          });
         });
-      });
-    } catch (error) {
-      if (error instanceof StageCancelled) throw error;
-      if (error instanceof HostError) throw error;
-      const { limit, log, plain, note } = error as StageFailure;
-      // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
-      if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
-      else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw Object.assign(
-        new StageFailure((error as Error).message, log, limit, plain, note),
-        { code: (error as NodeJS.ErrnoException).code },
-      );
+      } catch (error) {
+        if (error instanceof StageCancelled || error instanceof HostError)
+          throw error;
+        // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure stops the provider.
+        if ((error as StageFailure).login && !reservation.signal.aborted) {
+          if (!renewed && (await this.renew(provider, seen))) {
+            renewed = true;
+            continue;
+          }
+          this.scheduler.quotas.loginStop(provider, "login expired");
+        }
+        throw await this.failed(error, provider, reservation);
+      }
     }
+  }
+  // Per provider: the renewal in flight and how many have succeeded, so parallel stages share one renewal.
+  private renewals = new Map<
+    Provider,
+    { running?: Promise<boolean>; generation: number }
+  >();
+  // One host renewal at a time, shared by every stage waiting on it. A stage that started before a renewal finished already has its answer and retries without renewing again.
+  private async renew(provider: Provider, seen: number): Promise<boolean> {
+    const state = this.renewals.get(provider) ?? { generation: 0 };
+    this.renewals.set(provider, state);
+    if (state.generation > seen) return true;
+    state.running ??= providerAdapters[provider]
+      .renewLogin()
+      .catch(() => false)
+      .then((ok) => {
+        state.running = undefined;
+        if (ok) {
+          state.generation++;
+          console.log(`[login] ${provider} renewed`);
+        }
+        return ok;
+      });
+    return state.running;
+  }
+  private async failed(
+    error: unknown,
+    provider: Provider,
+    reservation: Reservation,
+  ): Promise<StageFailure> {
+    const { limit, log, plain, note } = error as StageFailure;
+    // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
+    if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
+    else if (!reservation.signal.aborted) await this.scheduler.refresh();
+    const failure = new StageFailure(
+      (error as Error).message,
+      log,
+      limit,
+      plain,
+      note,
+    );
+    failure.reviewStdout = (error as StageFailure).reviewStdout;
+    (failure as NodeJS.ErrnoException).code = (
+      error as NodeJS.ErrnoException
+    ).code;
+    return failure;
   }
   // Role prompt followed by the workflow rules.
   async prompt(role: Role): Promise<string> {
@@ -569,9 +629,11 @@ export class Runner {
     return (await this.guarded(key, () => this.forge.base(branch), true))!;
   }
   // The default branch a run starts from, found under the same retry policy as the run itself.
-  async defaultBranch(): Promise<string> {
-    this.retrying = this.config.forge !== "none";
-    return (await this.base("base")).branch;
+  async defaultBranch(plan = false): Promise<string> {
+    this.retrying = !plan && this.config.forge !== "none";
+    const base = await this.base("base");
+    this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
+    return base.branch;
   }
   async work(
     issue: Issue,
@@ -691,7 +753,6 @@ export class Runner {
                 ...(job.mergeFix && {
                   mergeFix: { ...job.mergeFix, output: undefined },
                 }),
-                failedStages: 0,
               });
             } catch (error) {
               if (error instanceof StageCancelled || this.interrupted) return;
@@ -741,6 +802,21 @@ export class Runner {
               }
               if (!this.scheduler.available(provider, "review")) continue;
               if (await this.offlineAfter(error)) continue;
+              const failure = error as StageFailure;
+              if (failure.reviewStdout !== undefined) {
+                // Verify failed after review: no verdict, so it counts a stage failure and goes back to the implementer.
+                this.failStage(job, error);
+                let findings: string[] | undefined;
+                try {
+                  findings = reviewReport(failure.reviewStdout).findings;
+                } catch {}
+                this.persist(job, {
+                  status: "implementation",
+                  feedback: findings?.length ? findings : undefined,
+                  implementerNote: failure.note,
+                });
+                continue;
+              }
               retry(error);
               continue; // Re-run the same stage.
             } finally {
@@ -877,7 +953,7 @@ export class Runner {
         }),
       );
       console.error(
-        `[issue #${issue.number}] paused: ${job.attention!.detail}`,
+        `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${attentionSummary(job.attention!.detail, job.attention!.log)}`,
       );
       // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
       const worktree = await this.worktreeOf(job.branch);
@@ -1254,6 +1330,8 @@ export class Runner {
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
+    const baseSha = await this.git(["rev-parse", base.ref]);
+    this.tracker.readFrom?.(baseSha);
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -1268,7 +1346,7 @@ export class Runner {
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
       track(
-        this.work(issue, base.branch, base.ref, reservation)
+        this.work(issue, base.branch, baseSha, reservation)
           .then(() => {
             // After an interrupt or fault, nothing new starts, landing included.
             if (
@@ -1428,6 +1506,7 @@ export class Runner {
           : this.clock.now() - this.offlineSince),
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
+      loginStopped: this.scheduler.quotas.loginStops(),
       quotaUnverified: this.config.providers.filter((provider) =>
         this.scheduler.quotas
           .stops(provider)
@@ -1441,6 +1520,10 @@ export class Runner {
             (job.pr || !this.forge.request),
         )
         .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+      uncommitted: [...this.landing.uncommitted].map(([number, paths]) => ({
+        number,
+        paths,
+      })),
       attention: jobs
         .filter((job) => job.attention)
         .map((job) => ({
