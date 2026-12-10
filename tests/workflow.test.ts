@@ -1816,7 +1816,7 @@ test("fake forge: behind → conflict → a merge fix round on MERGE_HEAD of the
       work: "partial",
     });
     assert.equal(seen[2].role, "review");
-    const merged = repo.git("rev-parse", "toddler/local-1");
+    const merged = run.state.jobs[1].deliveredSha!;
     assert.equal(
       repo.git("rev-parse", `${merged}^1`, `${merged}^2`),
       `${repo.reviewed}\n${moved}`,
@@ -1947,7 +1947,7 @@ test("a merge fix implementation that drops approved work fails the stage", asyn
       ["implementation", "implementation", "review"],
     );
     assert.ok(
-      repo.git("merge-base", "--is-ancestor", fixed, "toddler/local-1") === "",
+      repo.git("merge-base", "--is-ancestor", fixed, job.deliveredSha!) === "",
     );
   } finally {
     rmSync(repo.top, { recursive: true, force: true });
@@ -1997,7 +1997,7 @@ test("a merge fix implementation that makes an octopus merge fails the stage", a
     );
     // The octopus never reached the branch.
     assert.equal(
-      repo.git("rev-list", "--min-parents=3", "toddler/local-1"),
+      repo.git("rev-list", "--min-parents=3", job.deliveredSha!),
       "",
     );
   } finally {
