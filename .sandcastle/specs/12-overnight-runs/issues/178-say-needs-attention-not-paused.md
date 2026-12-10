@@ -3,7 +3,7 @@ title: Say "needs attention", not "paused"
 labels: [parallel-safe]
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
