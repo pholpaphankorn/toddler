@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"smoke-claude"}
+{"type":"result","subtype":"error","is_error":true,"result":"Invalid authentication credentials","api_error_status":401}

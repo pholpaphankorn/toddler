@@ -64,16 +64,22 @@ interface ClaudeCredentials {
   accessToken?: string;
   expiresAt?: number;
 }
-async function claudeCredentials(): Promise<ClaudeCredentials | undefined> {
-  try {
-    const raw = await command(
-      "/usr/bin/security",
-      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-      { timeout: 5_000 },
-    );
-    const found = JSON.parse(raw).claudeAiOauth;
-    if (found?.accessToken) return found;
-  } catch {}
+const readKeychain = () =>
+  command(
+    "/usr/bin/security",
+    ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+    { timeout: 5_000 },
+  );
+// A set CLAUDE_CONFIG_DIR names its own login (a smoke run, a second account): the Keychain holds the default one, so it is not read.
+export async function claudeCredentials(
+  keychain: () => Promise<string> = readKeychain,
+): Promise<ClaudeCredentials | undefined> {
+  if (!process.env.CLAUDE_CONFIG_DIR) {
+    try {
+      const found = JSON.parse(await keychain()).claudeAiOauth;
+      if (found?.accessToken) return found;
+    } catch {}
+  }
   try {
     const root = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
     const found = JSON.parse(

@@ -163,3 +163,33 @@ test("Claude's agent gets its token and private temp directory, and it names its
   assert.ok(!/unset [^;]*CLAUDE_CODE_OAUTH_TOKEN/.test(run));
   assert.equal(claude.stopSignal, "SIGTERM");
 });
+test("the Keychain is not read when CLAUDE_CONFIG_DIR is set", async () => {
+  const { claudeCredentials } = await import("../src/providers/claude.ts");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "claude-config-"));
+  writeFileSync(
+    join(dir, ".credentials.json"),
+    JSON.stringify({ claudeAiOauth: { accessToken: "from-file" } }),
+  );
+  let reads = 0;
+  const keychain = async () => {
+    reads++;
+    return JSON.stringify({ claudeAiOauth: { accessToken: "from-keychain" } });
+  };
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  try {
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    assert.equal((await claudeCredentials(keychain))?.accessToken, "from-file");
+    assert.equal(reads, 0);
+    delete process.env.CLAUDE_CONFIG_DIR;
+    assert.equal(
+      (await claudeCredentials(keychain))?.accessToken,
+      "from-keychain",
+    );
+    assert.equal(reads, 1);
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+  }
+});
