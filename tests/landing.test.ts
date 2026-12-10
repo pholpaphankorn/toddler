@@ -753,6 +753,30 @@ test("merge fix cap includes the failing verify output in attention detail", asy
   });
 });
 
+test("merge fix cap preserves the attention detail for non-TAP verify failures", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    repo.git("checkout", "-qb", "other", "main");
+    repo.commit("other", "other", "theirs");
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge", maxMergeFixRounds: 1 },
+      job: { mergeFixRounds: 1 },
+      verify: () => ({ passed: false, output: "sh: make: command not found" }),
+    });
+    await assert.rejects(
+      h.land(),
+      (error: unknown) =>
+        attention("merge-fix-cap")(error) &&
+        (error as Error).message ===
+          "Merge fix round limit reached (verify); needs human attention",
+    );
+  });
+});
+
 // Real git with a scripted GitHubForge.poll over raw `gh` JSON; deliver is recorded and moves the PR head,
 // and the first poll wait lets auto-merge land it.
 function githubLanding(

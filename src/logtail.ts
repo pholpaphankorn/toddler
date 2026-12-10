@@ -178,7 +178,7 @@ export function verifyTail(text: string): string {
         const available =
           MAX_BYTES -
           bytes([...prefix, remaining[summary]!, notice, ""].join("\n"));
-        if (available > 0)
+        if (available > 0 && prefix.length + 3 <= MAX_LINES)
           tail.push(tailBytes(remaining[start - 1]!, available));
       }
       return headBytes(

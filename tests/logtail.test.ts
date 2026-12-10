@@ -202,6 +202,23 @@ test("verify fits a 198-line failure with a cut notice and final summary", () =>
   assert.ok(result.split("\n").length <= 200);
 });
 
+test("verify respects the line limit when a full failure precedes summary footers", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - almost full",
+      "  ---",
+      ...Array(195).fill("  detail"),
+      "  ...",
+      "# fail 1",
+      "# skipped 0",
+      "# duration_ms 42",
+    ].join("\n"),
+  );
+  assert.match(result, /^not ok 1 - almost full/);
+  assert.match(result, /# fail 1/);
+  assert.ok(result.split("\n").length <= 200);
+});
+
 test("verify reserves the failure summary before other tail lines", () => {
   const input = [
     "not ok 1 - large",
