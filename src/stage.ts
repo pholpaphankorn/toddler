@@ -44,6 +44,8 @@ export class StageFailure extends Error {
   plain: boolean;
   // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
   note?: string;
+  // Set when verify failed after a review: the reviewer's own output, kept so its report is not lost.
+  reviewStdout?: string;
   constructor(
     message: string,
     log?: string,
@@ -320,6 +322,7 @@ export class Stage implements StageRunner {
         (error as StageFailure).note,
       );
       failure.login = (error as StageFailure).login;
+      failure.reviewStdout = (error as StageFailure).reviewStdout;
       throw failure;
     } finally {
       done.abort();
@@ -669,6 +672,18 @@ export class Stage implements StageRunner {
           joined(verification.stdout, verification.stderr),
         );
         const message = `Host-required verification failed: ${config.verify}\n${tail}`;
+        if (role === "review") {
+          // The reviewer cannot change the code, so this head passed verify after implementation: flaky or environmental.
+          const failure = new StageFailure(
+            message,
+            log,
+            undefined,
+            true,
+            `Host-required verification passed on this same head after implementation and failed after review, so the failing test is likely flaky or load- or environment-dependent. Make that test deterministic rather than changing the feature to suit it. Verify output: ${config.verify}\n${fence(tail)}`,
+          );
+          failure.reviewStdout = result.stdout;
+          throw failure;
+        }
         if (role !== "implementation") throw new Error(message);
         throw new StageFailure(
           message,

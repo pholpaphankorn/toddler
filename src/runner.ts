@@ -518,7 +518,15 @@ export class Runner {
     // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
     if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
     else if (!reservation.signal.aborted) await this.scheduler.refresh();
-    return new StageFailure((error as Error).message, log, limit, plain, note);
+    const failure = new StageFailure(
+      (error as Error).message,
+      log,
+      limit,
+      plain,
+      note,
+    );
+    failure.reviewStdout = (error as StageFailure).reviewStdout;
+    return failure;
   }
   // Role prompt followed by the workflow rules.
   async prompt(role: Role): Promise<string> {
@@ -660,7 +668,6 @@ export class Runner {
                 ...(job.mergeFix && {
                   mergeFix: { ...job.mergeFix, output: undefined },
                 }),
-                failedStages: 0,
               });
             } catch (error) {
               const note = (error as StageFailure).note;
@@ -699,6 +706,21 @@ export class Runner {
             } catch (error) {
               if (!this.scheduler.available(provider, "review")) continue;
               if (await this.offlineAfter(error)) continue;
+              const failure = error as StageFailure;
+              if (failure.reviewStdout !== undefined) {
+                // Verify failed after review: no verdict, so it counts a stage failure and goes back to the implementer.
+                this.failStage(job, error);
+                let findings: string[] | undefined;
+                try {
+                  findings = reviewReport(failure.reviewStdout).findings;
+                } catch {}
+                this.persist(job, {
+                  status: "implementation",
+                  feedback: findings?.length ? findings : undefined,
+                  implementerNote: failure.note,
+                });
+                continue;
+              }
               retry(error);
               continue; // Re-run the same stage.
             } finally {

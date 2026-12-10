@@ -131,3 +131,82 @@ test("each agent mistake counts toward failedStages and the cap needs attention"
   assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
   assert.equal(state.jobs[1].attention?.reason, "stage-failed");
 });
+
+const agent = (model: string) => ({
+  model,
+  buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+});
+
+// Verify passes after implementation and fails once after review on the same head.
+for (const verdict of ["approved", "changes_requested", "unparseable"] as const)
+  test(`a verify failing after a ${verdict} review goes back to the implementer and counts one stage failure`, async () => {
+    const { runner, state } = fixture({ verify: "make check" });
+    runner.tracker.issues = async () => [issue(1)];
+    const prompts: string[] = [];
+    let verifies = 0;
+    let reviews = 0;
+    realStage(runner, {
+      codex: agent,
+      claudeCode: agent,
+      createSandbox: async ({ branch }: { branch: string }) => ({
+        worktreePath: `/fixture/${branch}`,
+        close: async () => ({}),
+        exec: async (command: string) =>
+          command === "make check" && ++verifies === 2
+            ? { exitCode: 1, stdout: "", stderr: "not ok 1 - flaky boom" }
+            : { exitCode: 0, stdout: "", stderr: "" },
+        run: async ({ name, prompt }: { name: string; prompt: string }) => {
+          if (!name.endsWith("review")) {
+            prompts.push(prompt);
+            return { stdout: "done" };
+          }
+          return {
+            stdout:
+              ++reviews > 1
+                ? report()
+                : verdict === "unparseable"
+                  ? "no report"
+                  : report(verdict),
+          };
+        },
+      }),
+    });
+    await runner.run("main");
+    assert.equal(state.jobs[1].status, "approved");
+    assert.equal(prompts.length, 2);
+    assert.match(
+      prompts[1],
+      /passed on this same head after implementation and failed after review[\s\S]*flaky boom/,
+    );
+    if (verdict === "changes_requested")
+      assert.match(prompts[1], /Resolve these review findings/);
+    assert.equal(state.jobs[1].reviewRounds, 0);
+    assert.equal(state.jobs[1].failedStages, 0); // the second review ended with a verdict
+  });
+
+test("a verify that keeps failing after review needs attention at maxFailedStages with its output", async () => {
+  const { runner, state } = fixture({ verify: "make check" });
+  runner.tracker.issues = async () => [issue(1)];
+  let verifies = 0;
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async ({ branch }: { branch: string }) => ({
+      worktreePath: `/fixture/${branch}`,
+      close: async () => ({}),
+      // Implementation verifies pass (odd calls); review verifies fail (even calls).
+      exec: async (command: string) =>
+        command === "make check" && ++verifies % 2 === 0
+          ? { exitCode: 1, stdout: "", stderr: "not ok 1 - flaky boom" }
+          : { exitCode: 0, stdout: "", stderr: "" },
+      run: async ({ name }: { name: string }) => ({
+        stdout: name.endsWith("review") ? report() : "done",
+      }),
+    }),
+  });
+  await runner.run("main");
+  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
+  assert.match(state.jobs[1].attention?.detail ?? "", /flaky boom/);
+  assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
+  assert.equal(state.jobs[1].reviewRounds, 0);
+});
