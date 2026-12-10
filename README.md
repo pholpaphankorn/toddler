@@ -46,6 +46,7 @@ toddler init      # writes and commits .sandcastle/config.json and .sandcastle/.
 # optionally edit .sandcastle/config.json (commit your edits)
 toddler setup     # write and commit the planning kit, sign in to the CLIs the config uses, then run doctor
 toddler doctor    # check sandbox, logins, quota and models
+toddler skill <name>   # print a bundled skill (e.g. to-spec, to-tickets), from any folder, no config
 toddler plan      # show the next stages and stops without starting agents (--json for scripts)
 toddler           # run (same as `toddler run`)
 toddler smoke [codex|claude]   # 1 tiny model call per role (uses quota)
