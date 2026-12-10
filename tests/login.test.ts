@@ -1,0 +1,288 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fixture, issue, usage, stub } from "./runner-fixture.ts";
+import { Quotas } from "../src/quota.ts";
+import { StageFailure } from "../src/runner.ts";
+import { providerAdapters } from "../src/providers/index.ts";
+import { claudeRenew } from "../src/providers/claude.ts";
+import type { Provider } from "../src/config.ts";
+
+const { claude, codex } = providerAdapters;
+
+test("claude loginSignal matches authentication_failed and a 401 result, nothing else", () => {
+  const lines = [
+    {
+      type: "system",
+      subtype: "api_retry",
+      error_status: 401,
+      error: "authentication_failed",
+    },
+    {
+      type: "assistant",
+      error: "authentication_failed",
+      message: { content: [] },
+    },
+    {
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      api_error_status: 401,
+    },
+  ].map((line) => JSON.stringify(line));
+  for (const line of lines) assert.equal(claude.loginSignal(line), true);
+  for (const line of [
+    "not json",
+    JSON.stringify({ type: "result", api_error_status: 500 }),
+    JSON.stringify({ type: "system", subtype: "init" }),
+    JSON.stringify({ api_error: "usage_limit_reached" }),
+  ])
+    assert.equal(claude.loginSignal(line), false);
+});
+
+test("codex loginSignal matches the refresh failure on error and turn.failed lines", () => {
+  const message = "Your access token could not be refreshed. Please log out.";
+  assert.equal(
+    codex.loginSignal(JSON.stringify({ type: "error", message })),
+    true,
+  );
+  assert.equal(
+    codex.loginSignal(
+      JSON.stringify({ type: "turn.failed", error: { message } }),
+    ),
+    true,
+  );
+  for (const line of [
+    "not json",
+    JSON.stringify({ type: "turn.started" }),
+    JSON.stringify({ type: "error", message: "You’ve hit your usage limit" }),
+  ])
+    assert.equal(codex.loginSignal(line), false);
+});
+
+test("a claude renewal counts only when the Keychain expiresAt moved later", async () => {
+  const run = (before: number | undefined, after: number | undefined) => {
+    const reads = [before, after];
+    return claudeRenew(
+      async () => reads.shift(),
+      async () => {},
+    );
+  };
+  assert.equal(await run(100, 100), false);
+  assert.equal(await run(100, 50), false);
+  assert.equal(await run(100, undefined), false);
+  assert.equal(await run(100, 200), true);
+  assert.equal(
+    await claudeRenew(
+      async () => 100,
+      async () => {
+        throw new Error("claude failed");
+      },
+    ),
+    false,
+  );
+});
+
+const loginFailure = () => {
+  const error = new StageFailure(
+    "exited with code 1",
+    undefined,
+    undefined,
+    true,
+  );
+  error.login = true;
+  return error;
+};
+
+// A real Quotas on the fake clock; `healthy` says which providers' host login check passes right now.
+function loginRun(options: {
+  providers?: Provider[];
+  // Provider -> how many of its stages fail on login.
+  failing?: Partial<Record<Provider, number>>;
+  renewal?: Partial<Record<Provider, boolean>>;
+  healthy?: (waits: number) => Provider[];
+  noLogin?: Provider[];
+}) {
+  const { runner, state, events } = fixture(
+    options.providers ? { providers: options.providers } : {},
+  );
+  runner.tracker.issues = async () => [issue(1)];
+  const waits: number[] = [];
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    waits.push(ms);
+    return wait(ms, signal);
+  };
+  const quotas = new Quotas(runner.config, async () => usage(50));
+  quotas.now = () => runner.clock.now();
+  quotas.checkLogin = async (provider) => {
+    if (!(options.healthy?.(waits.length) ?? []).includes(provider))
+      throw new Error("not signed in");
+  };
+  runner.scheduler.quotas = quotas;
+  const failing = { ...options.failing };
+  const ran: string[] = [];
+  const renewed: string[] = [];
+  const impl = stub(runner).impl;
+  stub(runner).impl = async (job, provider, role, prompt) => {
+    ran.push(`${provider} ${role}`);
+    if (failing[provider]) {
+      failing[provider]!--;
+      throw loginFailure();
+    }
+    return impl(job, provider, role, prompt);
+  };
+  for (const provider of ["codex", "claude"] as Provider[])
+    providerAdapters[provider].renewLogin = async () => {
+      renewed.push(provider);
+      return options.renewal?.[provider] ?? true;
+    };
+  for (const provider of options.noLogin ?? [])
+    quotas.loginStop(provider, "no login");
+  return { runner, state, events, ran, renewed, waits, quotas };
+}
+
+async function logged<T>(run: () => Promise<T>) {
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => void lines.push(args.join(" "));
+  try {
+    return { result: await run(), lines };
+  } finally {
+    console.log = log;
+  }
+}
+const originals = { codex: codex.renewLogin, claude: claude.renewLogin };
+test.afterEach(() => {
+  providerAdapters.codex.renewLogin = originals.codex;
+  providerAdapters.claude.renewLogin = originals.claude;
+});
+
+test("a login failure gets one renewal and a passing retry that costs nothing", async () => {
+  const { runner, state, ran, renewed } = loginRun({ failing: { codex: 1 } });
+  const { result, lines } = await logged(() => runner.run("main"));
+  assert.deepEqual(renewed, ["codex"]);
+  assert.equal(ran[0], "codex implementation");
+  assert.equal(ran[1], "codex implementation");
+  assert.equal(state.jobs[1].failedStages, 0);
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.ok(lines.includes("[login] codex renewed"));
+  assert.deepEqual(result.loginStopped, []);
+});
+
+test("a failed renewal stops the provider and the job runs on the other one", async () => {
+  const { runner, state, ran, renewed } = loginRun({
+    failing: { codex: 9 },
+    renewal: { codex: false },
+    healthy: () => [],
+  });
+  const { result, lines } = await logged(() => runner.run("main"));
+  assert.deepEqual(renewed, ["codex"]);
+  assert.deepEqual(ran.slice(0, 2), [
+    "codex implementation",
+    "claude implementation",
+  ]);
+  assert.equal(state.jobs[1].failedStages, 0);
+  assert.equal(state.jobs[1].attention, undefined);
+  assert.ok(
+    lines.includes("[login] codex stopped: login expired; run codex login"),
+  );
+  assert.deepEqual(result.loginStopped, [
+    { provider: "codex", command: "codex login" },
+  ]);
+});
+
+test("a second login failure after a renewal stops the provider too", async () => {
+  const { runner, ran, renewed } = loginRun({
+    failing: { codex: 2 },
+    healthy: () => [],
+  });
+  const { result } = await logged(() => runner.run("main"));
+  assert.deepEqual(renewed, ["codex"]);
+  assert.deepEqual(ran.slice(0, 3), [
+    "codex implementation",
+    "codex implementation",
+    "claude implementation",
+  ]);
+  assert.equal(result.loginStopped?.[0].provider, "codex");
+});
+
+test("two parallel stages failing on login together share one renewal and both retry", async () => {
+  const { runner, state, ran, renewed } = loginRun({
+    providers: ["codex"],
+    failing: { codex: 2 },
+  });
+  runner.tracker.issues = async () => [
+    issue(1, [runner.config.parallelLabel]),
+    issue(2, [runner.config.parallelLabel]),
+  ];
+  providerAdapters.codex.renewLogin = async () => {
+    renewed.push("codex");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return true;
+  };
+  const { result } = await logged(() => runner.run("main"));
+  assert.deepEqual(renewed, ["codex"]);
+  assert.ok(ran.filter((r) => r === "codex implementation").length >= 4);
+  assert.equal(state.jobs[1].failedStages, 0);
+  assert.equal(state.jobs[2].failedStages, 0);
+  assert.deepEqual(result.loginStopped, []);
+});
+
+test("the summary lists still-stopped providers with their sign-in command", async () => {
+  const { runner } = loginRun({
+    noLogin: ["claude"],
+    healthy: () => [],
+  });
+  const { result } = await logged(() => runner.run("main"));
+  const { summarize } = await import("../src/outcome.ts");
+  assert.ok(
+    summarize(result).lines.includes(
+      "Login stopped: claude (run claude auth login)",
+    ),
+  );
+});
+
+test("a login stop lifts on the quota timer once the host login check passes", async () => {
+  const { runner, state, ran, waits } = loginRun({
+    providers: ["codex"],
+    failing: { codex: 2 },
+    // Signed in again after the first sleep.
+    healthy: (waited) => (waited >= 1 ? ["codex"] : []),
+  });
+  const { result, lines } = await logged(() => runner.run("main"));
+  assert.ok(waits.length >= 1);
+  assert.ok(lines.includes("[login] codex stop lifted"));
+  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].failedStages, 0);
+  assert.equal(ran.at(-1), "codex review");
+  assert.deepEqual(result.loginStopped, []);
+});
+
+test("a provider with no login at startup lifts the same way", async () => {
+  const { runner, state, ran } = loginRun({
+    providers: ["claude"],
+    noLogin: ["claude"],
+    healthy: (waited) => (waited >= 1 ? ["claude"] : []),
+  });
+  const { result, lines } = await logged(() => runner.run("main"));
+  assert.ok(lines.includes("[login] claude stop lifted"));
+  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(ran[0], "claude implementation");
+  assert.deepEqual(result.loginStopped, []);
+});
+
+test("every provider stopped sleeps with no limit and resumes when one lifts", async () => {
+  const { runner, state, ran, waits } = loginRun({
+    noLogin: ["codex", "claude"],
+    // Many sleeps pass before claude signs in again.
+    healthy: (waited) => (waited >= 6 ? ["claude"] : []),
+  });
+  const { result } = await logged(() => runner.run("main"));
+  assert.ok(waits.length >= 6);
+  assert.equal(state.jobs[1].status, "approved");
+  assert.ok(ran.every((entry) => entry.startsWith("claude")));
+  assert.deepEqual(result.stop, { kind: "no-available-issues" });
+  assert.deepEqual(result.loginStopped, [
+    { provider: "codex", command: "codex login" },
+  ]);
+});

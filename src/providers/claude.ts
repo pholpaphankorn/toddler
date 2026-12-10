@@ -60,24 +60,45 @@ export async function claudeToken(): Promise<string> {
   if (native) return native;
   throw new Error("Claude subscription login unavailable; run toddler setup");
 }
-async function nativeClaudeToken(): Promise<string | undefined> {
+interface ClaudeCredentials {
+  accessToken?: string;
+  expiresAt?: number;
+}
+async function claudeCredentials(): Promise<ClaudeCredentials | undefined> {
   try {
     const raw = await command(
       "/usr/bin/security",
       ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
       { timeout: 5_000 },
     );
-    const token = JSON.parse(raw).claudeAiOauth?.accessToken;
-    if (token) return token;
+    const found = JSON.parse(raw).claudeAiOauth;
+    if (found?.accessToken) return found;
   } catch {}
   try {
     const root = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
-    const token = JSON.parse(
+    const found = JSON.parse(
       await readFile(join(root, ".credentials.json"), "utf8"),
-    ).claudeAiOauth?.accessToken;
-    if (token) return token;
+    ).claudeAiOauth;
+    if (found?.accessToken) return found;
   } catch {}
   return undefined;
+}
+async function nativeClaudeToken(): Promise<string | undefined> {
+  return (await claudeCredentials())?.accessToken;
+}
+// A host `claude` call refreshes the stored login; the renewal counts only if the Keychain expiry moved later.
+export async function claudeRenew(
+  expiresAt: () => Promise<number | undefined> = async () =>
+    (await claudeCredentials())?.expiresAt,
+  touch: () => Promise<unknown> = () =>
+    command("claude", ["auth", "status"], { timeout: 30_000 }),
+): Promise<boolean> {
+  const before = await expiresAt();
+  try {
+    await touch();
+  } catch {}
+  const after = await expiresAt();
+  return after !== undefined && (before === undefined || after > before);
 }
 async function claudeUsageToken(): Promise<string> {
   if (process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
@@ -92,6 +113,10 @@ async function claudeUsageToken(): Promise<string> {
 
 export const claudeAdapter = (
   readLogin: () => Promise<string> = claudeToken,
+  // Host login check: throws when `claude` is not signed in.
+  checkLogin: () => Promise<unknown> = () =>
+    command("claude", ["auth", "status"], { timeout: 30_000 }),
+  renewLogin: () => Promise<boolean> = claudeRenew,
 ) => ({
   async readUsage(config: Defaults): Promise<Reading> {
     const token = await claudeUsageToken();
@@ -110,6 +135,8 @@ export const claudeAdapter = (
     return claudeUsage((await response.json()) as ClaudeUsage);
   },
   login: readLogin,
+  checkLogin: async (): Promise<void> => void (await checkLogin()),
+  renewLogin,
   // Claude kills its shell commands on SIGTERM.
   stopSignal: "SIGTERM" as NodeJS.Signals,
   async buildAgent({
@@ -161,6 +188,18 @@ export const claudeAdapter = (
         ? info.resetsAt * 1000
         : undefined,
     };
+  },
+  loginSignal(line: string): boolean {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    return (
+      event?.error === "authentication_failed" ||
+      (event?.type === "result" && event.api_error_status === 401)
+    );
   },
   limitModel(type: string | undefined, model: string): string | undefined {
     const bucket = /^seven_day_(?!overage)(\w+)$/.exec(type ?? "")?.[1];
