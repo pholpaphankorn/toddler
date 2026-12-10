@@ -12,6 +12,7 @@ import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
 import "../src/providers/index.ts";
 import { codexAdapter } from "../src/providers/codex.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
+import { fixture } from "./runner-fixture.ts";
 
 const fake = <T>(value: unknown) => value as T;
 const adapters = (codexLogin = "auth", claudeLogin = "t") => ({
@@ -66,6 +67,14 @@ const go = (
     prompt,
     signal: new AbortController().signal,
   });
+
+test("implementation workflow rules state the final completion line", async () => {
+  const { runner } = fixture();
+  assert.match(
+    await runner.prompt("implementation"),
+    /SANDCASTLE_IMPLEMENTATION_COMPLETE/,
+  );
+});
 
 test("implementation stages run the formatter and commit its changes before verify; review never does", async () => {
   const commands: string[] = [];
