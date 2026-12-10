@@ -1,5 +1,6 @@
 import type { ProviderAdapters } from "./providers/index.ts";
 import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
@@ -102,6 +103,7 @@ export interface StageOptions {
   providers: ProviderAdapters;
   clock: Clock;
   sweep?: typeof sweepSandbox;
+  completionGraceMs?: number;
 }
 
 // "1 h", "90 min": how a limit reads in a note.
@@ -138,6 +140,7 @@ export class Stage implements StageRunner {
   providers: ProviderAdapters;
   clock: Clock;
   sweep: typeof sweepSandbox;
+  completionGraceMs: number;
   constructor(options: StageOptions) {
     this.sandcastle = options.sandcastle;
     this.sandboxProvider = options.sandboxProvider;
@@ -147,6 +150,7 @@ export class Stage implements StageRunner {
     this.providers = options.providers;
     this.clock = options.clock;
     this.sweep = options.sweep ?? sweepSandbox;
+    this.completionGraceMs = options.completionGraceMs ?? 60_000;
   }
   // Host git: a failure ends the run, except the exit 1 of merge-base; in an issue's worktree it means the agent broke it.
   private async git(args: string[], cwd: string): Promise<string> {
@@ -389,13 +393,47 @@ export class Stage implements StageRunner {
       );
       seen.log = log;
       let result;
+      const completion = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let output = "";
+      let finalOutput = "";
+      let finish!: (result: { stdout: string }) => void;
+      const completed = new Promise<{ stdout: string }>((resolve) => {
+        finish = resolve;
+      });
+      const observedAgent = {
+        ...agent,
+        parseStreamLine: (line: string) => {
+          const parsed = agent.parseStreamLine(line);
+          for (const part of parsed) {
+            if (part.type !== "text" && part.type !== "result") continue;
+            const text = part.type === "text" ? part.text : part.result;
+            if (part.type === "text") output += text;
+            else finalOutput = text;
+            const found =
+              role === "review"
+                ? text.includes("</sandcastle-review>")
+                : /(?:^|\n)SANDCASTLE_IMPLEMENTATION_COMPLETE(?:\r?\n|$)/.test(
+                    text,
+                  );
+            if (found && !timer) {
+              timer = setTimeout(() => {
+                finish({ stdout: finalOutput || output });
+              }, this.completionGraceMs);
+            }
+          }
+          return parsed;
+        },
+      };
       try {
-        result = await sandbox.run({
-          agent,
+        const running = sandbox.run({
+          agent: observedAgent,
           prompt,
           maxIterations: 1,
+          // Sandcastle 0.14 matches substrings and restarts its timer on every line.
+          completionSignal: randomUUID(),
           name: `issue-${job.number}-${provider}-${role}`,
-          signal,
+          signal: AbortSignal.any([signal, completion.signal]),
           logging: {
             type: "file",
             path: log,
@@ -414,6 +452,7 @@ export class Stage implements StageRunner {
             },
           },
         });
+        result = await Promise.race([running, completed]);
       } catch (error) {
         const failed = new StageFailure(
           (error as Error).message,
@@ -423,7 +462,12 @@ export class Stage implements StageRunner {
         );
         failed.login = seen.login;
         throw failed;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
+      // A completion timeout can return while the agent and its children still run.
+      await stopAgent(sandbox, adapter.stopSignal);
+      completion.abort();
       signal.throwIfAborted();
       let after = await this.git(["rev-parse", "HEAD"], cwd);
       if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch) {
