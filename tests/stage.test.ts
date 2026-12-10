@@ -198,7 +198,10 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
     assert.ok(
-      commands.some(({ cmd, options }) => cmd === "make check" && !options),
+      commands.some(
+        ({ cmd, options }) =>
+          cmd === "make check" && options.stdin === undefined,
+      ),
     );
     const setup = commands.find(({ cmd }) =>
       cmd.includes('"$HOME/.claude/skills"'),
@@ -224,7 +227,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       "task",
     );
     assert.equal(
-      commands.filter(({ options }) => !options)[0].cmd,
+      commands.filter(({ options }) => options?.stdin === undefined)[0].cmd,
       "npm ci",
       "install runs before verify",
     );

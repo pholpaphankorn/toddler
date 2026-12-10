@@ -13,7 +13,10 @@ const never = () => new Promise<never>(() => {});
 
 // A sandbox whose `hang` hook decides, per exec or implementation run, whether it hangs.
 function setup(hooks: {
-  exec?: (command: string) => Promise<typeof ok> | undefined;
+  exec?: (
+    command: string,
+    options?: { onLine?: (line: string) => void },
+  ) => Promise<typeof ok> | undefined;
   run?: (signal: AbortSignal) => Promise<{ stdout: string }> | undefined;
 }) {
   const { runner, state, quotas } = fixture();
@@ -33,7 +36,10 @@ function setup(hooks: {
     createSandbox: async ({ branch }: { branch: string }) => ({
       worktreePath: `/fixture/${branch}`,
       close: async () => (closed++, {}),
-      exec: async (command: string) => hooks.exec?.(command) ?? ok,
+      exec: async (
+        command: string,
+        options?: { onLine?: (line: string) => void },
+      ) => hooks.exec?.(command, options) ?? ok,
       run: async ({
         name,
         prompt,
@@ -208,4 +214,49 @@ test("an interrupt during a landing verify ends the run without parking the issu
 test("the limits default to 60 and 180 minutes", () => {
   assert.equal(defaults.commandTimeoutMinutes, 60);
   assert.equal(defaults.stageTimeoutMinutes, 180);
+});
+
+// A command that prints without end: lines go to onLine until the host stops listening.
+const flood = (options?: { onLine?: (line: string) => void }) =>
+  new Promise<typeof ok>((resolve) => {
+    const line = "x".repeat(1023);
+    let n = 0;
+    const pump = () => {
+      for (let i = 0; i < 5000; i++) options?.onLine?.(`${n++} ${line}`);
+      if (n < 200_000) setImmediate(pump);
+      else resolve(ok);
+    };
+    pump();
+  });
+
+test("a verify that prints without end is stopped at 50 MB and goes back with the tail", async () => {
+  let flooding = true;
+  const { runner, state, prompts } = setup({
+    exec: (command, options) => {
+      if (command !== "make check" || !flooding) return;
+      flooding = false;
+      return flood(options);
+    },
+  });
+  await runner.run("main");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /verification printed over 50 MB: make check/);
+  assert.match(prompts[1], /\d+ x{100}/);
+  assert.equal(state.jobs[1].status, "approved");
+});
+
+test("a landing verify that prints without end fails as a verify", async () => {
+  const { runner } = fixture();
+  realStage(runner, {
+    createSandbox: async () => ({
+      close: async () => ({}),
+      exec: async (
+        command: string,
+        options?: { onLine?: (l: string) => void },
+      ) => (command === "make check" ? flood(options) : ok),
+    }),
+  });
+  const result = await (runner.stages as Stage).verify({ number: 1 }, "abc");
+  assert.equal(result.passed, false);
+  assert.match((result as { output: string }).output, /printed over 50 MB/);
 });
