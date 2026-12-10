@@ -34,6 +34,12 @@ test("a hasRequest failure as the forge goes offline waits for the network and a
 test("a persistent HTTP 500 on one manual-merge recheck does not hold up healthy work", async () => {
   const { runner, state } = fixture({ autoMerge: false });
   const restore = quiet();
+  // Read real prompts before the fake clock can advance an hour during file I/O.
+  const prompts = {
+    implementation: await runner.prompt("implementation"),
+    review: await runner.prompt("review"),
+  };
+  runner.prompt = async (role) => prompts[role as keyof typeof prompts];
   state.jobs[1] = {
     number: 1,
     status: "approved",
