@@ -3,7 +3,7 @@ title: Check Claude's host login renewal on the current CLI
 labels: [adult]
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
@@ -22,3 +22,7 @@ For a person, not toddler (it needs phol's real Claude login). Check that host `
 ## Decision (2026-12-10)
 
 Not blocking anymore. 167 checks Claude renewal itself while it runs: a renewal counts only if `expiresAt` moved later. Doing this check by hand is optional: it confirms renewal works on the current CLI.
+
+## Closed (2026-12-10)
+
+Not needed: closed without running the check.
