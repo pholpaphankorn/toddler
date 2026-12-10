@@ -95,7 +95,14 @@ export class JobStore {
     this.save = save;
   }
   persist(job: Job, changes: Partial<Job>): void {
+    const previous = { ...job };
     Object.assign(job, changes);
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      for (const key of Object.keys(job)) Reflect.deleteProperty(job, key);
+      Object.assign(job, previous);
+      throw error;
+    }
   }
 }

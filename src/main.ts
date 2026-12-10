@@ -307,7 +307,6 @@ async function main() {
     return;
   }
   await runner.forge.validatePushRemote?.(command);
-  await mkdir(join(root, ".sandcastle/logs"), { recursive: true });
   const version: string =
     JSON.parse(
       readFileSync(

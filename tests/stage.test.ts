@@ -68,6 +68,33 @@ const go = (
     signal: new AbortController().signal,
   });
 
+test("stage preserves a disk-full error from the agent", async () => {
+  const stage = stageOf({
+    sandcastle: fake({
+      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
+      createSandbox: async () => ({
+        worktreePath: "/fixture",
+        close: async () => ({}),
+        exec: async () => ({ exitCode: 0, stdout: "" }),
+        run: async () => {
+          throw Object.assign(new Error("write failed"), { code: "ENOSPC" });
+        },
+      }),
+    }),
+    git: async (_file, args = []) =>
+      args[0] === "branch" ? "toddler/issue-1" : "base",
+  });
+  await assert.rejects(
+    go(
+      stage,
+      fake<Job>({ number: 1, branch: "toddler/issue-1", baseSha: "base" }),
+      "codex",
+      "implementation",
+    ),
+    { code: "ENOSPC" },
+  );
+});
+
 test("implementation workflow rules state the final completion line", async () => {
   const { runner } = fixture();
   assert.match(
@@ -363,6 +390,48 @@ test("the model and effort reach the adapter, and a limit line it recognises com
     assert.equal(request.effort, config.roles.implementation.efforts[provider]);
     assert.ok(agent, "the adapter's agent runs");
   }
+});
+
+test("verify checks readiness before every sandbox after an install timeout", async () => {
+  let attempts = 0;
+  let checks = 0;
+  const stage = stageOf({
+    config: { ...config, install: "npm ci" },
+    sweep: async () => [],
+    clock: {
+      now: () => 0,
+      wait: async (_ms, signal) => {
+        if (attempts === 1) return;
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve()),
+        );
+      },
+    },
+    sandcastle: fake({
+      createSandbox: async () => {
+        attempts++;
+        assert.equal(checks, attempts);
+        return {
+          close: async () => ({}),
+          exec: async () =>
+            attempts === 1
+              ? await new Promise(() => {})
+              : { exitCode: 0, stdout: "", stderr: "" },
+        };
+      },
+    }),
+  });
+  const result = await stage.verify(
+    { number: 7 },
+    "abc",
+    undefined,
+    async () => {
+      checks++;
+      return true;
+    },
+  );
+  assert.deepEqual(result, { passed: true });
+  assert.equal(attempts, 2);
 });
 
 test("verify runs the command in a fresh sandbox: pass, fail with its output, install failure", async () => {

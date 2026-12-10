@@ -94,6 +94,7 @@ export interface StageRunner {
     job: { number: number },
     sha: string,
     signal?: AbortSignal,
+    ready?: () => Promise<boolean>,
   ): Promise<Verified>;
 }
 
@@ -168,6 +169,13 @@ export class Stage implements StageRunner {
     try {
       return await this.gitCommand("git", args, { cwd });
     } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
+        /ENOSPC|no space left on device/i.test(
+          String((error as Error)?.message),
+        )
+      )
+        throw error;
       if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
         throw error;
       if (cwd !== this.root)
@@ -291,6 +299,13 @@ export class Stage implements StageRunner {
       );
     } catch (caught) {
       let error = caught;
+      if (
+        (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
+        /ENOSPC|no space left on device/i.test(
+          String((error as Error)?.message),
+        )
+      )
+        throw error;
       if (error instanceof HostError) throw error;
       if (over.signal.aborted && !request.signal.aborted) {
         const limit = span(this.config.stageTimeoutMinutes);
@@ -514,6 +529,9 @@ export class Stage implements StageRunner {
           true,
         );
         failed.login = seen.login;
+        (failed as NodeJS.ErrnoException).code = (
+          error as NodeJS.ErrnoException
+        ).code;
         throw failed;
       } finally {
         if (timer) clearTimeout(timer);
@@ -723,11 +741,13 @@ export class Stage implements StageRunner {
     job: { number: number },
     sha: string,
     signal: AbortSignal = new AbortController().signal,
+    ready: () => Promise<boolean> = async () => true,
   ): Promise<Verified> {
     const { config } = this;
     if (!config.verify.trim()) return { passed: true };
     // A timed-out install is retried in a fresh sandbox: the hung one is closed first, so two installs never share a worktree.
     for (let attempt = 1; ; attempt++) {
+      if (!(await ready())) throw new Error("Verification cancelled");
       try {
         return await this.verifyOnce(job, sha, signal);
       } catch (error) {

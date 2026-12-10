@@ -202,6 +202,7 @@ export function fixture(
     root,
     config: { ...config, ...overrides },
     stage: new FakeStage(),
+    freeSpace: async () => 10_000_000_000,
     quotas: fake(quotas),
     state,
     save: () => {},

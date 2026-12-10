@@ -8,8 +8,81 @@ import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 
+test("failed lock initialization releases the lock before waiting and allows restart", async () => {
+  const h = setup();
+  let calls = 0;
+  h.runner.pids.startTime = async () => {
+    if (++calls === 1)
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return undefined;
+  };
+  h.runner.waitForLockDisk = async () => {
+    assert.equal(existsSync(h.lockPath), false);
+    return true;
+  };
+  h.runner.recoverDisk = async () => {
+    assert.equal(existsSync(h.lockPath), false);
+    return true;
+  };
+  await h.start();
+  await h.start();
+  assert.equal(existsSync(h.lockPath), false);
+});
+
+test("a normal session sweeps once before looking up the base", async () => {
+  let sweeps = 0;
+  const h = setup(async () => {
+    assert.equal(sweeps, 1);
+    return "main";
+  });
+  h.runner.sweep = async () => {
+    sweeps++;
+  };
+  await h.start();
+  assert.equal(sweeps, 1);
+});
+
+test("startup waits for disk before looking up the base", async () => {
+  let free = 0;
+  const h = setup(async () => {
+    assert.ok(free >= 5_000_000_000, "base lookup started with low disk");
+    return "main";
+  });
+  h.runner.freeSpace = async () => free;
+  const wait = h.runner.clock.wait;
+  h.runner.clock.wait = async (ms, signal) => {
+    if (ms === 300_000) free = 6_000_000_000;
+    await wait(ms, signal);
+  };
+  await h.start();
+  assert.equal(h.state.jobs[1].status, "approved");
+});
+
+test("startup retries a disk-full base lookup after space returns", async () => {
+  let free = 6_000_000_000;
+  let calls = 0;
+  const h = setup(async () => {
+    if (++calls === 1) {
+      free = 0;
+      throw Object.assign(new Error("no space left on device"), {
+        code: "ENOSPC",
+      });
+    }
+    return "main";
+  });
+  h.runner.freeSpace = async () => free;
+  const wait = h.runner.clock.wait;
+  h.runner.clock.wait = async (ms, signal) => {
+    free = 6_000_000_000;
+    await wait(ms, signal);
+  };
+  await h.start();
+  assert.equal(calls, 2);
+  assert.equal(h.state.jobs[1].status, "approved");
+});
+
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
-function setup() {
+function setup(baseBranch: () => Promise<string> = async () => "main") {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
     pid: 4242,
@@ -39,7 +112,7 @@ function setup() {
       log: new RunLog(logPath),
       version: "1.2.3",
       providers: ["codex", "claude"],
-      baseBranch: async () => "main",
+      baseBranch,
       proc: proc as unknown as Proc,
       spawn: ((_cmd: string, args: string[]) => {
         spawned.push({ args });
@@ -48,6 +121,19 @@ function setup() {
     });
   return { ...f, proc, caffeinate, spawned, lockPath, logPath, start, dir };
 }
+
+test("startup sweeps after locking even when the base lookup fails", async () => {
+  const h = setup(async () => {
+    throw new Error("base unavailable");
+  });
+  let swept = false;
+  h.runner.sweep = async () => {
+    assert.ok(existsSync(h.lockPath));
+    swept = true;
+  };
+  await assert.rejects(h.start(), /base unavailable/);
+  assert.ok(swept);
+});
 
 test("a run logs its start line and ends with run ended, holding caffeinate -is -w <pid> only while it runs", async () => {
   const { start, logPath, spawned, caffeinate, lockPath, runner } = setup();
@@ -77,7 +163,7 @@ test("SIGHUP stops the run like the first Ctrl+C: state kept, lock gone", async 
   };
   const outcome = await start();
   assert.deepEqual(outcome.stop, { kind: "interrupted" });
-  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].status, "review");
   assert.equal(existsSync(lockPath), false);
   assert.equal(caffeinate.killed, true);
   assert.equal(proc.exits.length, 0);

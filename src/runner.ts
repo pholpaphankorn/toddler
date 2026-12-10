@@ -1,7 +1,9 @@
 import { providerAdapters } from "./providers/index.ts";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, statfs } from "node:fs/promises";
+import { lstatSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "./config.ts";
 import {
@@ -89,6 +91,7 @@ export interface RunnerOptions {
   forge?: Forge;
   clock?: Clock;
   pids?: Pids;
+  freeSpace?: (root: string) => Promise<number>;
 }
 
 // Workflow files ship next to this module; runtime files live under root.
@@ -105,6 +108,7 @@ class FillReadFailed extends Error {
 }
 // An expired forge login: it ends the run, and active stages are cancelled rather than left to finish.
 class ForgeAuthError extends HostError {}
+class StageCancelled extends Error {}
 export class Runner {
   root: string;
   config: Config;
@@ -112,6 +116,7 @@ export class Runner {
   stages: StageRunner = unavailable;
   store: JobStore;
   pids: Pids;
+  freeSpace: (root: string) => Promise<number>;
   probe?: () => Promise<boolean>;
   // Set while the forge is unreachable; the time it went away.
   offlineSince?: number;
@@ -177,7 +182,12 @@ export class Runner {
     clock,
     pids = psPids,
     probe,
+    freeSpace = async (path) => {
+      const disk = await statfs(path);
+      return disk.bavail * disk.bsize;
+    },
   }: RunnerOptions) {
+    this.freeSpace = freeSpace;
     this.probe = probe;
     this.pids = pids;
     this.root = root;
@@ -214,7 +224,22 @@ export class Runner {
       git: (args, cwd) => runner.git(args, cwd),
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
-      verify: (job, sha, signal) => runner.stages.verify(job, sha, signal),
+      verify: async (job, sha, signal) => {
+        const result = await runner.stages.verify(job, sha, signal, () =>
+          runner.waitUntilReady(signal),
+        );
+        if (
+          !result.passed &&
+          (await runner.diskFailure(new Error(result.output)))
+        )
+          throw Object.assign(
+            new Error(`ENOSPC during verification: ${result.output}`),
+            { code: "ENOSPC" },
+          );
+        return result;
+      },
+      disk: () => runner.waitUntilReady(),
+      diskFailure: (error) => runner.diskFailure(error),
       offlineAfter: (error) => runner.offlineAfter(error),
       online: async () => {
         await runner.waitOnline();
@@ -289,16 +314,19 @@ export class Runner {
     }
   }
   // Sleeps `ms` inside a forge cooldown while quota polling carries on at its fixed interval.
-  private async waitPolling(ms: number): Promise<void> {
+  private async waitPolling(
+    ms: number,
+    signal: AbortSignal = this.stopping.signal,
+  ): Promise<void> {
     const deadline = this.clock.now() + ms;
     for (;;) {
       const due = this.interrupted ? undefined : this.scheduler.nextPollAt();
       const until = due === undefined ? deadline : Math.min(deadline, due);
       await this.clock.wait(
         Math.max(0, until - this.clock.now()),
-        this.stopping.signal,
+        AbortSignal.any([this.stopping.signal, signal]),
       );
-      if (this.stopping.signal.aborted) return;
+      if (this.stopping.signal.aborted || signal.aborted) return;
       if (due !== undefined && this.clock.now() >= due)
         await this.scheduler.poll();
       if (this.clock.now() >= deadline) return;
@@ -384,9 +412,17 @@ export class Runner {
     this.landingJobs.add(issue.number);
     let event: LandingEvent = "attention";
     try {
-      await this.attend(issue, job, async () => {
-        event = await this.landing.land(issue, this.stopping.signal);
-      });
+      for (;;) {
+        try {
+          await this.attend(issue, job, async () => {
+            event = await this.landing.land(issue, this.stopping.signal);
+          });
+          break;
+        } catch (error) {
+          if (!(await this.diskFailure(error))) throw error;
+          if (!(await this.recoverDisk(error))) return undefined;
+        }
+      }
       return event;
     } finally {
       this.landingJobs.delete(issue.number);
@@ -396,6 +432,7 @@ export class Runner {
     try {
       return await this.gitCommand("git", args, { cwd });
     } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
       if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
         throw error;
       throw new HostError((error as Error).message);
@@ -422,6 +459,7 @@ export class Runner {
     const issues = await this.forgeRead("fill issues", () =>
       this.tracker.issues(),
     );
+    if (this.sweepPending) await this.sweep(issues);
     const result: Issue[] = [];
     for (const issue of issues) {
       const attention = this.state.jobs[issue.number]?.attention;
@@ -475,11 +513,22 @@ export class Runner {
     while (true) {
       const seen = this.renewals.get(provider)?.generation ?? 0;
       try {
-        return await this.scheduler.run(reservation, (signal) =>
-          this.stages.run({ job, provider, role, prompt, signal, resumed }),
-        );
+        return await this.scheduler.run(reservation, async (signal) => {
+          if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
+          if (this.stopping.signal.aborted) throw new StageCancelled();
+          signal.throwIfAborted();
+          return this.stages.run({
+            job,
+            provider,
+            role,
+            prompt,
+            signal,
+            resumed,
+          });
+        });
       } catch (error) {
-        if (error instanceof HostError) throw error;
+        if (error instanceof StageCancelled || error instanceof HostError)
+          throw error;
         // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure stops the provider.
         if ((error as StageFailure).login && !reservation.signal.aborted) {
           if (!renewed && (await this.renew(provider, seen))) {
@@ -532,6 +581,9 @@ export class Runner {
       note,
     );
     failure.reviewStdout = (error as StageFailure).reviewStdout;
+    (failure as NodeJS.ErrnoException).code = (
+      error as NodeJS.ErrnoException
+    ).code;
     return failure;
   }
   // Role prompt followed by the workflow rules.
@@ -590,6 +642,26 @@ export class Runner {
     // The reservation fill made for the first stage; released when unused.
     first?: Reservation,
   ): Promise<void> {
+    try {
+      await this.workOnce(issue, baseBranch, baseRef, first);
+    } catch (error) {
+      if (!(await this.diskFailure(error))) throw error;
+      first?.release();
+      if (await this.recoverDisk(error))
+        await this.work(issue, baseBranch, baseRef);
+    }
+  }
+  private async workOnce(
+    issue: Issue,
+    baseBranch: string,
+    baseRef?: string,
+    first?: Reservation,
+  ): Promise<void> {
+    await this.waitForDisk();
+    if (this.interrupted) {
+      first?.release();
+      return;
+    }
     let job = this.state.jobs[issue.number];
     // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
     let resumed = !!job && !job.attention && !this.retried.has(issue.number);
@@ -608,7 +680,12 @@ export class Runner {
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
-      this.store.save();
+      try {
+        this.store.save();
+      } catch (error) {
+        delete this.state.jobs[issue.number];
+        throw error;
+      }
     }
     let held = first;
     const takeResumed = () => {
@@ -639,6 +716,8 @@ export class Runner {
           (job.status === "implementation" || job.status === "review")
         ) {
           await this.waitOnline();
+          if (this.interrupted) return;
+          await this.waitForDisk();
           if (this.interrupted) return;
           await this.scheduler.refresh();
           if (job.status === "implementation") {
@@ -676,6 +755,11 @@ export class Runner {
                 }),
               });
             } catch (error) {
+              if (error instanceof StageCancelled || this.interrupted) return;
+              if (await this.diskFailure(error)) {
+                await this.recoverDisk(error);
+                continue;
+              }
               const note = (error as StageFailure).note;
               if (note) this.persist(job, { implementerNote: note });
               if (!this.scheduler.available(provider, "implementation"))
@@ -688,6 +772,7 @@ export class Runner {
             }
           }
           if (job.status === "review") {
+            if (!(await this.waitForDisk())) return;
             const reservation = reserve("review");
             if (!reservation) return;
             const provider = reservation.provider;
@@ -710,6 +795,11 @@ export class Runner {
                 takeResumed(),
               );
             } catch (error) {
+              if (error instanceof StageCancelled || this.interrupted) return;
+              if (await this.diskFailure(error)) {
+                await this.recoverDisk(error);
+                continue;
+              }
               if (!this.scheduler.available(provider, "review")) continue;
               if (await this.offlineAfter(error)) continue;
               const failure = error as StageFailure;
@@ -824,6 +914,8 @@ export class Runner {
       }
       await action();
     } catch (error) {
+      if (!(error instanceof AttentionError) && (await this.diskFailure(error)))
+        throw error;
       if (error instanceof RankingError) {
         this.interrupted = true;
         this.scheduler.stop();
@@ -848,16 +940,18 @@ export class Runner {
       if (error instanceof HostError) throw error;
       const message = String((error as Error).message);
       const log = (error as StageFailure).log;
-      this.persist(job, {
-        attention: {
-          reason:
-            error instanceof AttentionError ? error.reason : "stage-failed",
-          // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
-          detail: message.slice(-20_000),
-          ...(log && { log }),
-          at: new Date().toISOString(),
-        },
-      });
+      await this.retryDisk(async () =>
+        this.persist(job, {
+          attention: {
+            reason:
+              error instanceof AttentionError ? error.reason : "stage-failed",
+            // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
+            detail: message.slice(-20_000),
+            ...(log && { log }),
+            at: new Date().toISOString(),
+          },
+        }),
+      );
       console.error(
         `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${attentionSummary(job.attention!.detail, job.attention!.log)}`,
       );
@@ -877,21 +971,255 @@ export class Runner {
       console.error(`[cleanup] could not ${what}: ${(error as Error).message}`);
     }
   }
-  private async worktreeOf(branch: string): Promise<string | undefined> {
+  private parseWorktrees(listing: string): string[][] {
+    return listing.split("\0\0").map((block) => block.split("\0"));
+  }
+  private async worktreesOf(branch: string): Promise<string[]> {
     try {
       const listing = await this.gitCommand(
         "git",
-        ["worktree", "list", "--porcelain"],
+        ["worktree", "list", "--porcelain", "-z"],
         { cwd: this.root },
       );
-      return listing
-        .split("\n\n")
-        .map((block) => block.split("\n"))
-        .find((lines) => lines.includes(`branch refs/heads/${branch}`))?.[0]
-        ?.slice("worktree ".length);
+      const canonical = (path: string) => {
+        try {
+          return realpathSync(path);
+        } catch {
+          return resolve(path);
+        }
+      };
+      const managed = canonical(join(this.root, ".sandcastle", "worktrees"));
+      const expected = resolve(
+        join(
+          this.root,
+          ".sandcastle",
+          "worktrees",
+          branch.replaceAll("/", "-"),
+        ),
+      );
+      const temp = canonical(tmpdir());
+      return this.parseWorktrees(listing)
+        .filter((lines) => {
+          const raw = resolve(lines[0]?.slice("worktree ".length) ?? "");
+          const path = canonical(raw);
+          try {
+            if (lstatSync(raw).isSymbolicLink()) return false;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+              return false;
+          }
+          const attached = lines.find((line) => line.startsWith("branch "));
+          return (
+            path !== temp &&
+            !path.startsWith(temp + "/") &&
+            path.startsWith(managed + "/") &&
+            (attached
+              ? attached === `branch refs/heads/${branch}`
+              : lines.includes("detached") &&
+                raw === expected &&
+                path === expected)
+          );
+        })
+        .map((lines) => lines[0].slice("worktree ".length));
     } catch {
-      return undefined;
+      return [];
     }
+  }
+  private async worktreeOf(branch: string): Promise<string | undefined> {
+    return (await this.worktreesOf(branch))[0];
+  }
+  // Only toddler's named branches are eligible; unknown worktrees and the checkout are left alone.
+  private sweepPending = false;
+  private sweeping?: Promise<void>;
+  async sweep(issues?: Issue[]): Promise<void> {
+    if (this.sweeping) return this.sweeping;
+    this.sweeping = this.sweepOnce(issues);
+    try {
+      await this.sweeping;
+    } finally {
+      this.sweeping = undefined;
+    }
+  }
+  private async sweepOnce(issues?: Issue[]): Promise<void> {
+    const git = (args: string[]) =>
+      this.gitCommand("git", args, { cwd: this.root });
+    let heads: string;
+    try {
+      heads = await git([
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads/toddler/",
+      ]);
+    } catch (error) {
+      console.error(
+        `[cleanup] could not list branches: ${(error as Error).message}`,
+      );
+      return;
+    }
+    const names = heads
+      .split("\n")
+      .filter((name) => name.startsWith("refs/heads/"))
+      .map((name) => name.slice("refs/heads/".length));
+    const listing = await git(["worktree", "list", "--porcelain", "-z"]).catch(
+      () => "",
+    );
+    for (const lines of this.parseWorktrees(listing)) {
+      if (!lines.includes("detached")) continue;
+      const name = lines[0].match(
+        /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
+      )?.[1];
+      if (
+        name &&
+        resolve(lines[0].slice("worktree ".length)) ===
+          resolve(this.root, ".sandcastle/worktrees", name)
+      )
+        names.push(name.replace("toddler-", "toddler/"));
+    }
+    let backlog: Set<number> | undefined;
+    for (const phase of [0, 1]) {
+      if (
+        phase === 1 &&
+        names.some((name) => /^toddler\/(?:issue|local)-\d+$/.test(name))
+      ) {
+        try {
+          const read =
+            issues ??
+            (await this.guarded("sweep backlog", () => this.tracker.issues()));
+          if (!read) throw new Error("backlog read is backing off");
+          backlog = new Set(read.map((issue) => issue.number));
+          this.sweepPending = false;
+        } catch (error) {
+          this.sweepPending = true;
+          console.error(
+            `[cleanup] could not read backlog: ${(error as Error).message}`,
+          );
+        }
+      }
+      for (const branch of new Set(names)) {
+        const verify = /^toddler\/verify-(\d+)-/.exec(branch);
+        const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
+        const number = Number((verify ?? issue)?.[1]);
+        const job = this.state.jobs[number];
+        if (verify || job?.status === "landed" ? phase !== 0 : phase !== 1)
+          continue;
+        if (
+          (!verify && !issue) ||
+          this.working.has(number) ||
+          this.landingJobs.has(number)
+        )
+          continue;
+        if (
+          issue &&
+          job?.status !== "landed" &&
+          (!backlog || job?.attention || backlog.has(number))
+        )
+          continue;
+        const worktrees = await this.worktreesOf(branch);
+        const checkedOut = this.parseWorktrees(listing).some((lines) =>
+          lines.includes(`branch refs/heads/${branch}`),
+        );
+        if (
+          checkedOut &&
+          !worktrees.some((path) =>
+            this.parseWorktrees(listing).some(
+              (lines) =>
+                lines[0] === `worktree ${path}` &&
+                lines.includes(`branch refs/heads/${branch}`),
+            ),
+          )
+        )
+          continue;
+        for (const worktree of worktrees)
+          await this.bestEffort(`remove worktree ${worktree}`, () =>
+            git(["worktree", "remove", "--force", worktree]),
+          );
+        await this.bestEffort(`delete branch ${branch}`, () =>
+          git(["branch", "-D", branch]),
+        );
+      }
+    }
+    await this.bestEffort("prune worktrees", () => git(["worktree", "prune"]));
+  }
+  private async diskFailure(error: unknown): Promise<boolean> {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") return true;
+    if (
+      error instanceof HostError ||
+      error instanceof RankingError ||
+      error instanceof AttentionError
+    )
+      return false;
+    try {
+      return (await this.freeSpace(this.root)) < 5_000_000_000;
+    } catch {
+      return false;
+    }
+  }
+  async retryDisk<T>(action: () => Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        return await action();
+      } catch (error) {
+        if (!(await this.diskFailure(error))) throw error;
+        if (!(await this.recoverDisk(error))) throw error;
+      }
+    }
+  }
+  async recoverDisk(error: unknown): Promise<boolean> {
+    if (
+      (error as NodeJS.ErrnoException)?.code === "ENOSPC" &&
+      (await this.freeSpace(this.root)) >= 5_000_000_000
+    ) {
+      await this.sweep();
+      console.log(
+        `[run] waiting: low disk (${((await this.freeSpace(this.root)) / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+      );
+      await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+    }
+    return await this.waitUntilReady();
+  }
+  async waitForLockDisk(): Promise<boolean> {
+    const free = await this.freeSpace(this.root);
+    console.log(
+      `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+    );
+    await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
+    return !this.interrupted;
+  }
+  private async waitForDisk(
+    signal: AbortSignal = this.stopping.signal,
+    poll = false,
+  ): Promise<boolean> {
+    let free = await this.freeSpace(this.root);
+    if (free >= 5_000_000_000) return true;
+    await this.sweep();
+    free = await this.freeSpace(this.root);
+    while (free < 5_000_000_000 && !this.interrupted && !signal.aborted) {
+      console.log(
+        `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
+      );
+      if (poll) await this.waitPolling(PROBE_EVERY_MS, signal);
+      else
+        await this.clock.wait(
+          PROBE_EVERY_MS,
+          AbortSignal.any([this.stopping.signal, signal]),
+        );
+      if (!this.interrupted && !signal.aborted) {
+        if (this.sweepPending) await this.sweep();
+        free = await this.freeSpace(this.root);
+      }
+    }
+    return !this.interrupted && !signal.aborted && free >= 5_000_000_000;
+  }
+  async waitUntilReady(
+    signal: AbortSignal = this.stopping.signal,
+    poll = false,
+  ): Promise<boolean> {
+    do {
+      await this.waitOnline();
+      if (this.offlineSince !== undefined && this.interrupted) return false;
+      if (!(await this.waitForDisk(signal, poll))) return false;
+    } while (this.offlineSince !== undefined);
+    return true;
   }
   // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
   async cleanLanded(): Promise<void> {
@@ -902,16 +1230,19 @@ export class Runner {
       const verifyPrefix = `toddler/verify-${job.number}-`;
       const heads = await git([
         "for-each-ref",
-        "--format=%(refname:short)",
+        "--format=%(refname)",
         "refs/heads/toddler/",
       ]).catch(() => "");
       const branches = [
         job.branch,
-        ...heads.split("\n").filter((name) => name.startsWith(verifyPrefix)),
+        ...heads
+          .split("\n")
+          .filter((name) => name.startsWith(`refs/heads/${verifyPrefix}`))
+          .map((name) => name.slice("refs/heads/".length)),
       ];
       for (const branch of branches) {
-        const worktree = await this.worktreeOf(branch);
-        if (worktree)
+        const worktrees = await this.worktreesOf(branch);
+        for (const worktree of worktrees)
           await this.bestEffort(`remove worktree ${worktree}`, () =>
             git(["worktree", "remove", "--force", worktree]),
           );
@@ -995,6 +1326,7 @@ export class Runner {
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
+    if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
@@ -1028,7 +1360,7 @@ export class Runner {
       );
     }
   }
-  async run(baseBranch: string): Promise<RunOutcome> {
+  async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
@@ -1045,98 +1377,113 @@ export class Runner {
       inflight.add(tracked);
     };
     try {
+      if (!swept) await this.sweep();
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
-        await this.waitOnline();
-        this.passStart = this.clock.now();
-        // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
-        await this.landing.recheck(this.stopping.signal);
-        await this.cleanLanded();
-        const fillWaits = [...this.failing]
-          .filter(([key]) => key.startsWith("fill "))
-          .some(([, entry]) => this.passStart < entry.until);
-        if (!this.interrupted && !failure && !fillWaits) {
-          try {
-            await this.fill(baseBranch, track);
-          } catch (error) {
-            if (!(error instanceof FillReadFailed)) throw error;
-            if (await this.offlineAfter(error.cause)) continue;
-            // The backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
-            if (!(await this.forgeFailed(error.key, error.cause))) continue;
+        try {
+          await this.waitOnline();
+          this.passStart = this.clock.now();
+          // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
+          await this.landing.recheck(this.stopping.signal);
+          await this.cleanLanded();
+          const fillWaits = [...this.failing]
+            .filter(([key]) => key.startsWith("fill "))
+            .some(([, entry]) => this.passStart < entry.until);
+          if (!this.interrupted && !failure && !fillWaits) {
+            try {
+              await this.fill(baseBranch, track);
+            } catch (error) {
+              if (!(error instanceof FillReadFailed)) throw error;
+              if (await this.offlineAfter(error.cause)) continue;
+              // The backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
+              if (!(await this.forgeFailed(error.key, error.cause))) continue;
+            }
           }
-        }
-        if (failure) throw failure.error;
-        const busy = this.working.size + this.landingJobs.size;
-        if (!busy) {
-          if (this.interrupted) break;
-          // A skipped issue or poll is waiting out its backoff: the run is not done.
-          const retry = this.retryAt();
-          if (retry !== undefined) {
-            // Wake at the earlier of the forge retry and a quota hold's end.
-            const quotaAt = this.scheduler.sleepPlan(
-              busy,
-              this.heldByQuota,
-            )?.at;
+          if (failure) throw failure.error;
+          const busy = this.working.size + this.landingJobs.size;
+          if (!busy) {
+            if (this.interrupted) break;
+            // A skipped issue or poll is waiting out its backoff: the run is not done.
+            const retry = this.retryAt();
+            if (retry !== undefined) {
+              // Wake at the earlier of the forge retry and a quota hold's end.
+              const quotaAt = this.scheduler.sleepPlan(
+                busy,
+                this.heldByQuota,
+              )?.at;
+              await this.clock.wait(
+                Math.max(
+                  0,
+                  Math.min(retry, quotaAt ?? retry) - this.clock.now(),
+                ),
+                this.stopping.signal,
+              );
+              continue;
+            }
+            const plan = this.scheduler.sleepPlan(busy, this.heldByQuota);
+            if (!plan) {
+              stop = {
+                kind: this.scheduler.anyAvailable()
+                  ? "no-available-issues"
+                  : "no-provider-quota",
+              };
+              break;
+            }
+            console.log(
+              `[run] ${slept ? "still stopped, " : ""}${plan.detail}`,
+            );
+            const from = this.clock.now();
             await this.clock.wait(
-              Math.max(0, Math.min(retry, quotaAt ?? retry) - this.clock.now()),
+              Math.max(0, plan.at - from),
               this.stopping.signal,
             );
+            slept += this.clock.now() - from;
+            console.log("[run] woke");
+            if (this.interrupted) {
+              stop = { kind: "interrupted-while-sleeping" };
+              break;
+            }
             continue;
           }
-          const plan = this.scheduler.sleepPlan(busy, this.heldByQuota);
-          if (!plan) {
-            stop = {
-              kind: this.scheduler.anyAvailable()
-                ? "no-available-issues"
-                : "no-provider-quota",
-            };
+          // The one wait: a slot or landing finishing, or the quota poll falling due.
+          const due = this.scheduler.nextPollAt();
+          const cancel = new AbortController();
+          const waits: Promise<unknown>[] = [...inflight];
+          // Re-armed every pass for the time left, so a wait that ends early still polls.
+          // After an interrupt only in-flight work is awaited; an aborted wait would return at once and spin.
+          if (due !== undefined && !this.interrupted)
+            waits.push(
+              this.clock
+                .wait(
+                  Math.max(0, due - this.clock.now()),
+                  AbortSignal.any([this.stopping.signal, cancel.signal]),
+                )
+                .then(() => "poll"),
+            );
+          // A backed-off issue or poll is retried on time, whatever else is running.
+          const retry = this.retryAt();
+          if (retry !== undefined && !this.interrupted)
+            waits.push(
+              this.clock
+                .wait(
+                  Math.max(0, retry - this.clock.now()),
+                  AbortSignal.any([this.stopping.signal, cancel.signal]),
+                )
+                .then(() => "retry"),
+            );
+          const woke = await Promise.race(waits);
+          cancel.abort();
+          if (woke === "poll") {
+            if (this.interrupted) continue;
+            if (this.clock.now() >= due!) await this.scheduler.poll();
+          }
+        } catch (error) {
+          if (!(await this.diskFailure(error))) throw error;
+          failure = undefined;
+          if (!(await this.recoverDisk(error))) {
+            while (inflight.size) await Promise.all(inflight);
             break;
           }
-          console.log(`[run] ${slept ? "still stopped, " : ""}${plan.detail}`);
-          const from = this.clock.now();
-          await this.clock.wait(
-            Math.max(0, plan.at - from),
-            this.stopping.signal,
-          );
-          slept += this.clock.now() - from;
-          console.log("[run] woke");
-          if (this.interrupted) {
-            stop = { kind: "interrupted-while-sleeping" };
-            break;
-          }
-          continue;
-        }
-        // The one wait: a slot or landing finishing, or the quota poll falling due.
-        const due = this.scheduler.nextPollAt();
-        const cancel = new AbortController();
-        const waits: Promise<unknown>[] = [...inflight];
-        // Re-armed every pass for the time left, so a wait that ends early still polls.
-        // After an interrupt only in-flight work is awaited; an aborted wait would return at once and spin.
-        if (due !== undefined && !this.interrupted)
-          waits.push(
-            this.clock
-              .wait(
-                Math.max(0, due - this.clock.now()),
-                AbortSignal.any([this.stopping.signal, cancel.signal]),
-              )
-              .then(() => "poll"),
-          );
-        // A backed-off issue or poll is retried on time, whatever else is running.
-        const retry = this.retryAt();
-        if (retry !== undefined && !this.interrupted)
-          waits.push(
-            this.clock
-              .wait(
-                Math.max(0, retry - this.clock.now()),
-                AbortSignal.any([this.stopping.signal, cancel.signal]),
-              )
-              .then(() => "retry"),
-          );
-        const woke = await Promise.race(waits);
-        cancel.abort();
-        if (woke === "poll") {
-          if (this.interrupted) continue;
-          if (this.clock.now() >= due!) await this.scheduler.poll();
         }
       }
     } catch (error) {

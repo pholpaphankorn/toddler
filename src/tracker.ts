@@ -194,6 +194,7 @@ export class FilesTracker implements Tracker {
         },
       );
       const closing = await closeIssueFile(directory, number).catch((error) => {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
         throw error instanceof CloseRefused
           ? error
           : new CloseRefused((error as Error).message);

@@ -52,6 +52,8 @@ export interface LandingDeps {
   backingOff?: (key: string) => boolean;
   // Resolves once the run is online.
   online?: () => Promise<void>;
+  disk?: () => Promise<unknown>;
+  diskFailure?: (error: unknown) => Promise<boolean>;
 }
 
 // Gets approved jobs into the base: host merge + verify + deliver one job at a time, then polls until landed.
@@ -100,16 +102,20 @@ export class Landing {
             base: job.baseBranch,
           });
           this.deps.recovered?.(key);
-          this.rechecked.add(job.number);
-          if (polled !== "landed") break;
+          if (polled !== "landed") {
+            this.rechecked.add(job.number);
+            break;
+          }
           this.deps.store.persist(job, {
             status: "landed",
             attention: undefined,
           });
           this.deps.store.landedThisRun.add(job.number);
+          this.rechecked.add(job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           break;
         } catch (error) {
+          if (await this.deps.diskFailure?.(error)) throw error;
           console.error(
             `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
           );
@@ -168,7 +174,11 @@ export class Landing {
       if (await is(head, sha)) return { state: "none" };
       // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
       if (await is(job.reviewedSha!, head)) {
+        await this.deps.disk?.();
+        if (signal.aborted) return { state: "waiting" };
         const { ref } = await this.base(job, signal);
+        await this.deps.disk?.();
+        if (signal.aborted) return { state: "waiting" };
         await this.prove(job, head, await this.deps.git(["rev-parse", ref]));
         sha = head;
         this.deps.store.persist(job, { deliveredSha: sha });
@@ -399,18 +409,28 @@ export class Landing {
         "refused",
         "Branch changed after review; refusing to publish",
       );
+    await this.deps.disk?.();
+    if (signal.aborted) return;
     if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
     while (!signal.aborted) {
       const { ref } = await this.base(job, signal, true);
       const base = await this.deps.git(["rev-parse", ref]);
       if (!(await this.ancestor(base, sha))) {
+        await this.deps.disk?.();
+        if (signal.aborted) return;
         sha = await this.merge(job, sha, base);
+        await this.deps.disk?.();
+        if (signal.aborted) return;
         await this.verify(job, sha, base, signal);
         if (signal.aborted) return;
       }
+      await this.deps.disk?.();
+      if (signal.aborted) return;
       await this.prove(job, sha, base);
       // Last: a sleep another call started while this one worked holds the push too.
       await this.deps.online?.();
+      await this.deps.disk?.();
+      if (signal.aborted) return;
       // Recorded before the push: on resume the next round or delivery builds on it either way.
       if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
       const delivered = await forge.deliver({
@@ -439,6 +459,7 @@ export class Landing {
     try {
       return await this.deps.tracker.close(job.number, job.reviewedSha!);
     } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
       if (error instanceof CloseRefused)
         throw new AttentionError("refused", error.message);
       if (error instanceof HostError) throw error;
