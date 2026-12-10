@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"smoke-claude"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"<sandcastle-review>{\"verdict\":\"approved\",\"findings\":[],\"summary\":\"Adds the smoke file.\",\"validation\":\"Read the diff; nothing was run.\"}</sandcastle-review>"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"<sandcastle-review>{\"verdict\":\"approved\",\"findings\":[],\"summary\":\"Adds the smoke file.\",\"validation\":\"Read the diff; nothing was run.\"}</sandcastle-review>"}

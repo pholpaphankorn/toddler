@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"smoke-claude"}
+{"type":"result","subtype":"error","is_error":true,"result":"You've hit your limit","api_error":"usage_limit_reached","api_error_params":{"rate_limit_info":{"rateLimitType":"five_hour","resetsAt":__RESETS_AT__}}}

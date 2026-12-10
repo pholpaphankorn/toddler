@@ -375,7 +375,20 @@ npm run typecheck
 npm run smoke:seatbelt
 ```
 
-The smoke test uses a disposable repository with no model calls or credentials.
+`npm run smoke:overnight` (by hand, in a normal macOS terminal, a few minutes) runs the
+real CLI with real git and Seatbelt sandboxes against a scripted fake agent installed as
+both `claude` and `codex`. Issue-body markers (`do-work`, `forget-commit`, `exit-1`,
+`limit-line`, `login-401`) make it misbehave on its first call only; the first verify
+hangs. It uses `forge: none` with the files tracker, a temp `HOME`, `CLAUDE_CONFIG_DIR`
+and `CODEX_HOME` (never your real logins; the Keychain is not read when
+`CLAUDE_CONFIG_DIR` is set), and a bare local origin behind a `git` wrapper that fails
+the first fetch and first push. It checks the exit code, closed issues, origin's `main`,
+the run log, no leftover worktrees, `toddler/*` branches or caffeinate, your uncommitted
+files untouched, the hung verify killed, and `kill -9` plus rerun and `kill -HUP`. With
+`forge: none` toddler itself never fetches or pushes, so the script syncs origin through
+the flaky wrapper itself.
+
+The seatbelt smoke test uses a disposable repository with no model calls or credentials.
 It checks private-home input, host tool access, worktree writes, and denied access
 outside the worktree. Tests cover scheduling, review gates, quota cancellation,
 fallback, and PR delivery using fake agents. Actual issue implementation still
