@@ -3,7 +3,7 @@ title: Check Codex in a sandbox without a refresh token
 labels: [adult]
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
@@ -22,3 +22,7 @@ For a person, not toddler (it needs phol's real Codex login). Run Codex in a san
 ## Decision (2026-12-10)
 
 Not blocking anymore. 168 leaves Codex sandboxes with their refresh token, so the `refresh_token_reused` risk stays. If this check passes later, a follow-up issue blanks the refresh token in Codex sandboxes.
+
+## Closed (2026-12-10)
+
+Not needed: closed without running the check.
