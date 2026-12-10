@@ -287,8 +287,10 @@ waiting to land. When every provider is stopped it sleeps until the earliest res
 (plus a minute, rechecking at least every 30 minutes) and carries on; an interrupt
 ends the sleep. Blocked issues, issues with workflow requests, and issues that needed
 attention during this run are not scheduled again in it. A missing login or
-unreadable quota stops that provider; invalid review output and failed verification
-fail the stage, so its issue needs attention. The run ends with a summary that lists
+unreadable quota stops that provider; invalid review output fails the stage, so its
+issue needs attention. Failed verification sends the job back to the implementer with
+the verify output (after a review too, noting the test is likely flaky); each time
+counts toward `maxFailedStages`. The run ends with a summary that lists
 every issue needing attention and why, and exits 1 when there are any.
 
 **Limits:** this is a polling guard, not a provider-enforced spending cap. Server
