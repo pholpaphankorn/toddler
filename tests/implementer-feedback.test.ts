@@ -17,7 +17,7 @@ const mistakes: [string, Partial<Config>, string, RegExp][] = [
     "a failing verify",
     { verify: "make check" },
     "make check",
-    /verification failed: make check[\s\S]*assertion boom/,
+    /verification failed: make check[\s\S]*not ok 1 - early failure[\s\S]*assertion boom[\s\S]*test\/example.ts:4:2[\s\S]*# fail 1/,
   ],
 ];
 for (const [kind, overrides, breaks, expected] of mistakes)
@@ -51,7 +51,21 @@ for (const [kind, overrides, breaks, expected] of mistakes)
             ? {
                 exitCode: 1,
                 stdout: "",
-                stderr: command === "fmt" ? "fmt broke" : "assertion boom",
+                stderr:
+                  command === "fmt"
+                    ? "fmt broke"
+                    : [
+                        "not ok 1 - early failure",
+                        "  ---",
+                        "  error: assertion boom",
+                        "  at: test/example.ts:4:2",
+                        "  ...",
+                        ...Array.from(
+                          { length: 3000 },
+                          (_, i) => `ok ${i + 2} - passed`,
+                        ),
+                        "# fail 1",
+                      ].join("\n"),
               }
             : { exitCode: 0, stdout: "", stderr: "" },
         run: async ({ name, prompt }: { name: string; prompt: string }) => {

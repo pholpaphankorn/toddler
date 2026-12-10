@@ -698,6 +698,22 @@ test("a long verify failure keeps its last lines in the merge fix output", async
   assert.ok(kept.endsWith("AssertionError: expected 1 to equal 2"));
 });
 
+test("a merge fix keeps an early verify failure and the summary", async () => {
+  const output = [
+    "not ok 1 - early failure",
+    "  ---",
+    "  error: boom",
+    "  ...",
+    ...Array.from({ length: 3000 }, (_, i) => `ok ${i + 2} - passed`),
+    "# fail 1",
+  ].join("\n");
+  const { h } = await behind("verify fails", output);
+  assert.match(
+    h.job.mergeFix!.output!,
+    /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
+  );
+});
+
 test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and delivers nothing more", async () => {
   await withRepo(async (repo) => {
     const { forge, delivered } = scripted(repo, ["ci-failed"]);

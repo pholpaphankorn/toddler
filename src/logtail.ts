@@ -64,6 +64,67 @@ export function logTail(text: string): string {
   return (cut ? [`[… ${cut} earlier lines cut]`, ...kept] : kept).join("\n");
 }
 
+// Verify notes keep TAP failure diagnostics before the remaining output tail.
+export function verifyTail(text: string): string {
+  const all = clean(text);
+  while (all.length && all.at(-1) === "") all.pop();
+  const blocks: { start: number; end: number }[] = [];
+  for (let i = 0; i < all.length; i++) {
+    if (!/^\s*not ok\b/.test(all[i]!)) continue;
+    const start = i;
+    if (/^\s*---\s*$/.test(all[i + 1] ?? "")) {
+      i++;
+      while (i + 1 < all.length && !/^\s*\.\.\.\s*$/.test(all[i]!)) i++;
+    }
+    blocks.push({ start, end: i + 1 });
+  }
+  if (!blocks.length) return logTail(text);
+
+  const selected: string[] = [];
+  const failureLines = new Set<number>();
+  for (const block of blocks)
+    for (let i = block.start; i < block.end; i++) failureLines.add(i);
+  // Leave space for cut notices and the last line of output.
+  let size = 128 + Math.min(bytes(all.at(-1)!), MAX_BYTES / 2);
+  let count = 0;
+  for (const block of blocks) {
+    const lines = all.slice(block.start, block.end);
+    const blockSize = bytes(lines.join("\n")) + 1;
+    if (
+      selected.length + lines.length > MAX_LINES - 3 ||
+      size + blockSize > MAX_BYTES
+    )
+      break;
+    selected.push(...lines);
+    size += blockSize;
+    count++;
+  }
+  const more = blocks.length - count;
+  const prefix = [
+    ...selected,
+    ...(more ? [`[… ${more} more failure blocks cut]`] : []),
+  ];
+  const remaining = all.filter((_, i) => !failureLines.has(i));
+  const tail: string[] = [];
+  let used = bytes(prefix.join("\n")) + (prefix.length ? 1 : 0);
+  for (let i = remaining.length - 1; i >= 0; i--) {
+    const line = remaining[i]!;
+    if (
+      prefix.length + tail.length + 2 > MAX_LINES ||
+      used + bytes(line) + 1 + 64 > MAX_BYTES
+    )
+      break;
+    tail.unshift(line);
+    used += bytes(line) + 1;
+  }
+  const cut = remaining.length - tail.length;
+  return [
+    ...prefix,
+    ...(cut ? [`[… ${cut} earlier lines cut]`] : []),
+    ...tail,
+  ].join("\n");
+}
+
 export interface FailingCheck {
   name: string;
   link?: string;

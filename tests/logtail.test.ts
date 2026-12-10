@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { logTail, logTails, fence } from "../src/logtail.ts";
+import { logTail, logTails, fence, verifyTail } from "../src/logtail.ts";
 
 const lines = (n: number) =>
   Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
@@ -84,6 +84,47 @@ const cases: [string, string, (out: string) => void][] = [
 ];
 for (const [name, input, check] of cases)
   test(`logTail: ${name}`, () => check(logTail(input)));
+
+test("verify output keeps early failures, redacts secrets, and retains the summary", () => {
+  const input = [
+    "not ok 1 - early failure",
+    "  ---",
+    `  error: ${secrets[0]}`,
+    "  at: example.ts:4:2",
+    "  ...",
+    lines(3000),
+    "# fail 1",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(
+    result,
+    /^not ok 1 - early failure\n  ---\n  error: \[redacted\]\n  at: example.ts:4:2\n  \.\.\./,
+  );
+  assert.ok(result.endsWith("# fail 1"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify output keeps the first failure blocks within its limits and counts omitted blocks", () => {
+  const input = [
+    ...Array.from(
+      { length: 250 },
+      (_, i) => `not ok ${i + 1} - failed\n  ---\n  error: boom\n  ...`,
+    ),
+    "# fail 250",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /^not ok 1 - failed\n  ---/);
+  assert.match(result, /\[… \d+ more failure blocks cut\]/);
+  assert.ok(result.endsWith("# fail 250"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify output without failures keeps the existing tail unchanged", () => {
+  const input = `${lines(3000)}\n${secrets[0]}`;
+  assert.equal(verifyTail(input), logTail(input));
+});
 
 test("logTails: 48 KB total, then names only", () => {
   const big = Array.from({ length: 150 }, (_, i) => `${i} ${"y".repeat(100)}`);
