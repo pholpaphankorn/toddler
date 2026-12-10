@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { elapse, fixture, issue, realStage, report } from "./runner-fixture.ts";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Stage } from "../src/stage.ts";
 import { defaults } from "../src/config.ts";
 
@@ -12,14 +15,17 @@ const ok = { exitCode: 0, stdout: "", stderr: "" };
 const never = () => new Promise<never>(() => {});
 
 // A sandbox whose `hang` hook decides, per exec or implementation run, whether it hangs.
-function setup(hooks: {
-  exec?: (
-    command: string,
-    options?: { onLine?: (line: string) => void },
-  ) => Promise<typeof ok> | undefined;
-  run?: (signal: AbortSignal) => Promise<{ stdout: string }> | undefined;
-}) {
-  const { runner, state, quotas } = fixture();
+function setup(
+  hooks: {
+    exec?: (
+      command: string,
+      options?: { onLine?: (line: string) => void },
+    ) => Promise<typeof ok> | undefined;
+    run?: (signal: AbortSignal) => Promise<{ stdout: string }> | undefined;
+  },
+  root?: string,
+) {
+  const { runner, state, quotas } = fixture({}, root);
   runner.tracker.issues = async () => [issue(1)];
   // As the real quotas do: an interrupt aborts every held reservation.
   Object.assign(quotas, {
@@ -142,8 +148,21 @@ test("a hung landing verify fails as a verify with `ran past 1 h`, so a merge fi
   assert.match((result as { output: string }).output, /ran past 1 h/);
 });
 
-// Landing verifies hang in a sandbox on a `toddler/verify-` branch; stages never do.
-function landing(onHang: () => void, issues = [1]) {
+// A command that prints without end: lines go to onLine until the host stops listening.
+const flood = (options?: { onLine?: (line: string) => void }) =>
+  new Promise<typeof ok>((resolve) => {
+    const line = "x".repeat(1023);
+    let n = 0;
+    const pump = () => {
+      for (let i = 0; i < 5000; i++) options?.onLine?.(`${n++} ${line}`);
+      if (n < 200_000) setImmediate(pump);
+      else resolve(ok);
+    };
+    pump();
+  });
+
+// Landing verifies hang (or print without end) in a sandbox on a `toddler/verify-` branch; stages never do.
+function landing(onHang: () => void, issues = [1], printing = false) {
   const { runner, state } = fixture({ forge: "none", autoMerge: true });
   runner.tracker.issues = async () => issues.map((n) => issue(n));
   let behind = 1;
@@ -165,13 +184,17 @@ function landing(onHang: () => void, issues = [1]) {
     createSandbox: async ({ branch }: { branch: string }) => ({
       worktreePath: `/fixture/${branch}`,
       close: async () => ({}),
-      exec: async (command: string) => {
+      exec: async (
+        command: string,
+        options?: { onLine?: (line: string) => void },
+      ) => {
         if (
           command === "make check" &&
           branch.startsWith("toddler/verify-") &&
           !hung
         ) {
           hung = true;
+          if (printing) return flood(options);
           setImmediate(onHang);
           return never();
         }
@@ -216,44 +239,66 @@ test("the limits default to 60 and 180 minutes", () => {
   assert.equal(defaults.stageTimeoutMinutes, 180);
 });
 
-// A command that prints without end: lines go to onLine until the host stops listening.
-const flood = (options?: { onLine?: (line: string) => void }) =>
-  new Promise<typeof ok>((resolve) => {
-    const line = "x".repeat(1023);
-    let n = 0;
-    const pump = () => {
-      for (let i = 0; i < 5000; i++) options?.onLine?.(`${n++} ${line}`);
-      if (n < 200_000) setImmediate(pump);
-      else resolve(ok);
-    };
-    pump();
-  });
-
 test("a verify that prints without end is stopped at 50 MB and goes back with the tail", async () => {
   let flooding = true;
-  const { runner, state, prompts } = setup({
-    exec: (command, options) => {
-      if (command !== "make check" || !flooding) return;
-      flooding = false;
-      return flood(options);
+  const root = mkdtempSync(join(tmpdir(), "toddler-flood-"));
+  const { runner, state, prompts } = setup(
+    {
+      exec: (command, options) => {
+        if (command !== "make check" || !flooding) return;
+        flooding = false;
+        return flood(options);
+      },
     },
-  });
+    root,
+  );
+  const counted: number[] = [];
+  const failStage = runner.failStage.bind(runner);
+  runner.failStage = (job, error) => {
+    failStage(job, error);
+    counted.push(job.failedStages!);
+  };
+  const started = Date.now();
   await runner.run("main");
+  assert.deepEqual(counted, [1]);
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /verification printed over 50 MB: make check/);
   assert.match(prompts[1], /\d+ x{100}/);
   assert.equal(state.jobs[1].status, "approved");
+  // The stage log holds the output up to the cap, and not much past it.
+  const dir = join(root, ".sandcastle/logs");
+  const sizes = readdirSync(dir)
+    .filter((name) => name.startsWith("issue-1-"))
+    .map((name) => statSync(join(dir, name)))
+    .filter((stat) => stat.mtimeMs >= started - 1000)
+    .map((stat) => stat.size);
+  const cap = 50 * 1024 * 1024;
+  assert.ok(sizes.some((size) => size >= cap && size < cap + 4096));
+  rmSync(root, { recursive: true, force: true });
 });
 
-test("a landing verify that prints without end fails as a verify", async () => {
+test("an over-cap landing verify becomes a merge fix round and the next landing proceeds", async (t) => {
+  const logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => logs.push(String(line)));
+  const { runner, state } = landing(() => {}, [1, 2], true);
+  await runner.run("main");
+  assert.equal(state.jobs[1].mergeFixRounds, 1);
+  assert.ok(logs.some((line) => line.includes("verify: merge fix round 1")));
+  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(state.jobs[2].status, "landed");
+});
+
+test("a command that floods stderr is stopped too: stderr is folded into stdout", async () => {
   const { runner } = fixture();
   realStage(runner, {
+    raw: true,
     createSandbox: async () => ({
       close: async () => ({}),
+      // Like sandcastle: only stdout reaches onLine, so only a folded stderr is seen.
       exec: async (
         command: string,
         options?: { onLine?: (l: string) => void },
-      ) => (command === "make check" ? flood(options) : ok),
+      ) => (command === "exec 2>&1; make check" ? flood(options) : ok),
     }),
   });
   const result = await (runner.stages as Stage).verify({ number: 1 }, "abc");

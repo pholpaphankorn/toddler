@@ -215,7 +215,11 @@ export class Stage implements StageRunner {
       if (tail.length > TAIL_LINES) tail.shift();
       if (size > OUTPUT_CAP) flooded();
     };
-    const running = sandbox.exec(command, { stdin: options.stdin, onLine });
+    // sandcastle streams only stdout lines to onLine, so fold stderr into stdout.
+    const running = sandbox.exec(`exec 2>&1; ${command}`, {
+      stdin: options.stdin,
+      onLine,
+    });
     running.catch(() => {});
     const timer = this.clock
       .wait(this.config.commandTimeoutMinutes * 60_000, done.signal)
