@@ -3,7 +3,7 @@ title: A needs-attention line is one short line
 labels: [parallel-safe]
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
