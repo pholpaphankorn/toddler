@@ -8,6 +8,12 @@ export type StopReason =
   // Toddler itself threw where nothing catches it: a bug, never a normal way to end.
   | { kind: "crashed"; error: Error };
 
+// The short form of an attention's detail: its first line, and where the full output is.
+export function attentionSummary(detail: string, log?: string): string {
+  const first = detail.trim().split("\n")[0] ?? "";
+  return `${first}${log ? ` (full output: ${log})` : ""}`;
+}
+
 export interface RunOutcome {
   stop: StopReason;
   // Milliseconds spent sleeping across the run.
@@ -77,7 +83,7 @@ export function summarize(outcome: RunOutcome): {
             `Waiting on uncommitted base edits: ${list(outcome.uncommitted.map((job) => `#${job.number}${job.paths.length ? ` (${job.paths.join(", ")})` : ""}`))}`,
           ]
         : []),
-      `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${job.detail}${job.log ? ` (${job.log})` : ""}`))}`,
+      `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${attentionSummary(job.detail, job.log)}`))}`,
     ],
     exitCode:
       outcome.attention.length || outcome.stop.kind === "crashed" ? 1 : 0,

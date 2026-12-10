@@ -71,7 +71,12 @@ test("landed, waiting and attention jobs are listed", () => {
         { number: 4, ref: "toddler/issue-4" },
       ],
       attention: [
-        { number: 5, reason: "stage-failed", detail: "broke", log: "a.log" },
+        {
+          number: 5,
+          reason: "stage-failed",
+          detail: "broke\nlots\nof test output",
+          log: "a.log",
+        },
         { number: 6, reason: "refused", detail: "denied" },
       ],
     }),
@@ -79,7 +84,7 @@ test("landed, waiting and attention jobs are listed", () => {
   assert.deepEqual(lines.slice(1), [
     "Landed this run: #2, #1",
     "Waiting on you: #3 https://example.test/pull/3, #4 toddler/issue-4",
-    "Needs attention: #5 stage-failed: broke (a.log), #6 refused: denied",
+    "Needs attention: #5 stage-failed: broke (full output: a.log), #6 refused: denied",
   ]);
   assert.equal(exitCode, 1);
 });
