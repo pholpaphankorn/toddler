@@ -3,7 +3,7 @@ title: One shared base fetch, and base-ref locks retried
 labels: []
 blocked_by: [154, 179]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
