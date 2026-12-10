@@ -8,6 +8,12 @@ export type StopReason =
   // Toddler itself threw where nothing catches it: a bug, never a normal way to end.
   | { kind: "crashed"; error: Error };
 
+// The short form of an attention's detail: its first line, and where the full output is.
+export function attentionSummary(detail: string, log?: string): string {
+  const first = detail.trim().split("\n")[0] ?? "";
+  return `${first}${log ? ` (full output: ${log})` : ""}`;
+}
+
 export interface RunOutcome {
   stop: StopReason;
   // Milliseconds spent sleeping across the run.
@@ -16,6 +22,8 @@ export interface RunOutcome {
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
   quotaUnverified: string[];
+  // Providers still stopped for a lost login, with the command that signs in again.
+  loginStopped?: { provider: string; command: string }[];
   // Milliseconds slept on forge rate limits across the run.
   rateLimitedMs: number;
   // Issue numbers in landing order.
@@ -65,6 +73,11 @@ export function summarize(outcome: RunOutcome): {
       ...(outcome.quotaUnverified.length
         ? [`Quota unverified: ${outcome.quotaUnverified.join(", ")}`]
         : []),
+      ...(outcome.loginStopped?.length
+        ? [
+            `Login stopped: ${outcome.loginStopped!.map((s) => `${s.provider} (run ${s.command})`).join(", ")}`,
+          ]
+        : []),
       ...(outcome.rateLimitedMs
         ? [
             `Rate-limit sleeps: ${Math.round(outcome.rateLimitedMs / 60_000)} min in total`,
@@ -77,7 +90,7 @@ export function summarize(outcome: RunOutcome): {
             `Waiting on uncommitted base edits: ${list(outcome.uncommitted.map((job) => `#${job.number}${job.paths.length ? ` (${job.paths.join(", ")})` : ""}`))}`,
           ]
         : []),
-      `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${job.detail}${job.log ? ` (${job.log})` : ""}`))}`,
+      `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${attentionSummary(job.detail, job.log)}`))}`,
     ],
     exitCode:
       outcome.attention.length || outcome.stop.kind === "crashed" ? 1 : 0,

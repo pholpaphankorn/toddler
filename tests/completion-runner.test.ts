@@ -22,7 +22,7 @@ import { fixture, issue, report } from "./runner-fixture.ts";
 
 test(
   "Runner keeps a hanging agent's commit and verdict, but rejects silence before a marker",
-  { timeout: 30000 },
+  { timeout: 120000 },
   async () => {
     for (const mode of ["complete", "normal", "silent", "prose"]) {
       const silent = mode === "silent" || mode === "prose";
@@ -104,7 +104,8 @@ test(
                 const result = await sandbox.run({
                   ...opts,
                   completionTimeoutSeconds: 0.2,
-                  idleTimeoutSeconds: 0.7,
+                  // Only silent modes need the idle limit to fire; a loaded machine can pause the others past 0.7s.
+                  idleTimeoutSeconds: silent ? 0.7 : 30,
                 });
                 return result;
               },

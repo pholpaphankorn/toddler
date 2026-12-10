@@ -21,6 +21,30 @@ import "../src/providers/index.ts";
 
 // Test doubles implement only what each test exercises.
 export const fake = <T>(value: unknown) => value as T;
+
+// Stage runs every sandbox command as `exec 2>&1; <command>`; fakes see the bare command.
+export function bareExec<T>(sandcastle: unknown): T {
+  const sc = sandcastle as {
+    createSandbox?: (options: never) => Promise<{
+      exec: (c: string, o?: unknown) => unknown;
+    }>;
+  };
+  const create = sc.createSandbox;
+  if (!create || (sc as { raw?: boolean }).raw) return sc as T;
+  return {
+    ...sc,
+    createSandbox: async (options: never) => {
+      const sandbox = await create(options);
+      return new Proxy(sandbox, {
+        get: (target, key) =>
+          key === "exec"
+            ? (c: string, o?: unknown) =>
+                target.exec(c.replace(/^exec 2>&1; /, ""), o)
+            : Reflect.get(target, key, target),
+      });
+    },
+  } as T;
+}
 export const config: Config = {
   ...defaults,
   autoMerge: false,
@@ -126,7 +150,7 @@ export function realStage(
 ) {
   limits.clear();
   const stage = new Stage({
-    sandcastle: fake(sandcastle),
+    sandcastle: bareExec(sandcastle),
     sandboxProvider: fake({}),
     config: runner.config,
     root: runner.root,
@@ -168,6 +192,7 @@ export function fixture(
     reading: (_name: Provider) => usage(50),
     stops: (_name: Provider) => [],
     retryAt: (_name: Provider) => undefined,
+    loginStops: () => [],
   };
   let skew = 0;
   const runner = new Runner({

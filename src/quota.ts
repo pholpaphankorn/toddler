@@ -206,8 +206,8 @@ async function fetchUsage(
 export interface QuotaStop {
   model?: string;
   reason: string;
-  // "unverified" is a failed read, "permanent" a lost login.
-  kind: "stop" | "unverified" | "permanent";
+  // "unverified" is a failed read, "login" a lost login (lifts once the host login check passes).
+  kind: "stop" | "unverified" | "login";
 }
 export class Quotas {
   config: Defaults;
@@ -215,8 +215,12 @@ export class Quotas {
   // Stops, keyed by provider (+ model); a fresh reading recomputes them and lifts the ones no condition returns.
   private disabled = new Map<Provider, string>();
   private disabledModels = new Map<Provider, Map<string, string>>();
-  // Providers stopped for good (no login); never re-read or lifted.
-  private permanent = new Set<Provider>();
+  // Providers stopped for a lost login, with the command that signs in again; lifted by a passing host login check.
+  private loginStopped = new Map<Provider, string>();
+  private loginCheckedAt = new Map<Provider, number>();
+  // The host login check; tests give a fake.
+  checkLogin: (provider: Provider) => Promise<void> = (provider) =>
+    providerAdapters[provider].checkLogin();
   // Providers whose current provider-wide stop is a failed read; a good read replaces it.
   private unverified = new Set<Provider>();
   // Reads that keep failing: since when, and when `unverified since` was last logged.
@@ -277,8 +281,8 @@ export class Quotas {
         : [
             {
               reason: wide,
-              kind: this.permanent.has(provider)
-                ? ("permanent" as const)
+              kind: this.loginStopped.has(provider)
+                ? ("login" as const)
                 : this.unverified.has(provider)
                   ? ("unverified" as const)
                   : ("stop" as const),
@@ -305,8 +309,25 @@ export class Quotas {
     console.log(`[quota] ${provider} stopped: ${reason}`);
     if (cancel) this.onStop?.(provider, undefined, reason);
   }
-  lock(provider: Provider, reason: string): void {
-    this.permanent.add(provider);
+  // Providers stopped for a lost login, with their sign-in command.
+  loginStops(): { provider: Provider; command: string }[] {
+    return [...this.loginStopped].map(([provider, command]) => ({
+      provider,
+      command,
+    }));
+  }
+  // Stops the provider until a host login check passes; `why` says what was seen ("login expired", "no login").
+  loginStop(provider: Provider, why: string): void {
+    if (this.loginStopped.has(provider)) return;
+    const entry = providerAdapters[provider].signIn;
+    const command = [entry.command, ...entry.login].join(" ");
+    this.loginStopped.set(provider, command);
+    this.loginCheckedAt.set(provider, this.now());
+    const reason = `${why}; run ${command}`;
+    console.log(`[login] ${provider} stopped: ${reason}`);
+    // Replaces any earlier stop (a quota hold, a failed read): the login is what matters now.
+    this.disabled.delete(provider);
+    this.unverified.delete(provider);
     this.disable(provider, reason);
   }
   disableModel(provider: Provider, model: string, reason: string): void {
@@ -355,7 +376,23 @@ export class Quotas {
     if (this.refreshing) return this.refreshing;
     this.refreshing = Promise.all(
       this.config.providers.map(async (provider) => {
-        if (this.permanent.has(provider)) return;
+        if (this.loginStopped.has(provider)) {
+          // Checked on the quota-read timer, not on every pass.
+          if (
+            this.now() - (this.loginCheckedAt.get(provider) ?? 0) <
+            this.config.quotaReadGapMs
+          )
+            return;
+          this.loginCheckedAt.set(provider, this.now());
+          try {
+            await this.checkLogin(provider);
+          } catch {
+            return;
+          }
+          this.loginStopped.delete(provider);
+          this.disabled.delete(provider);
+          console.log(`[login] ${provider} stop lifted`);
+        }
         // A 429 holds the provider until Retry-After has passed; no read meanwhile.
         if ((this.rateLimitedUntil.get(provider) ?? 0) > this.now()) return;
         this.rateLimitedUntil.delete(provider);
@@ -392,7 +429,7 @@ export class Quotas {
         // A failed-read stop is replaced by whatever the checks say now, so a real stop fires onStop.
         if (
           wide !== undefined &&
-          !this.permanent.has(provider) && // a login lost while this read was pending stays locked
+          !this.loginStopped.has(provider) && // a login lost while this read was pending stays stopped
           (!stops.has(undefined) || this.unverified.has(provider))
         ) {
           this.disabled.delete(provider);
