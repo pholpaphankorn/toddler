@@ -51,8 +51,15 @@ test("templates carry the configured label names for each tracker", () => {
     const { spec, issue } = templates({ ...config, forge, issues });
     for (const label of ["Toddle", "side-by-side", "stuck", "later"])
       assert.ok(issue.includes(`\`${label}\``), `${forge} issue: ${label}`);
-    assert.match(issue, /`grown-up` when a person, not toddler, should do it/);
+    assert.match(
+      issue,
+      issues === "files"
+        ? /replace it with `grown-up` when a person must do it/
+        : /`grown-up` when a person, not toddler, should do it/,
+    );
     assert.ok(!issue.includes("Sandcastle") && !issue.includes("`adult`"));
+    if (issues === "files")
+      assert.match(issue, /^---\ntitle: <Issue title>\nlabels: \[Toddle\]\n/);
     assert.match(spec, /## Problem Statement/);
     if (issues === "forge") {
       assert.match(issue, /--label Toddle /);

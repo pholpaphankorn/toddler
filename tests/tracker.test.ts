@@ -48,8 +48,14 @@ test("files tracker returns only open issues and resolves blocked_by against the
     const dir = join(root, ".sandcastle/specs/1-test/issues");
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "1-closed.md"), "---\nstatus: closed\n---\n");
-    await writeFile(join(dir, "2-open.md"), "---\nblocked_by: [1]\n---\nBody");
-    await writeFile(join(dir, "3-blocked.md"), "---\nblocked_by: [2]\n---\n");
+    await writeFile(
+      join(dir, "2-open.md"),
+      "---\nlabels: [toddler]\nblocked_by: [1]\n---\nBody",
+    );
+    await writeFile(
+      join(dir, "3-blocked.md"),
+      "---\nlabels: [toddler]\nblocked_by: [2]\n---\n",
+    );
     const tracker = new FilesTracker(root);
     const issues = await tracker.issues();
     assert.deepEqual(
@@ -78,9 +84,12 @@ test("files tracker parses issue frontmatter and validates issue files", async (
     await mkdir(dir, { recursive: true });
     await writeFile(
       join(dir, "3-fix-login.md"),
-      "---\ntitle: Fix login\nlabels: [parallel-safe, blocked]\nblocked_by: [1, 2]\n---\nSteps here\n",
+      "---\ntitle: Fix login\nlabels: [toddler, parallel-safe, blocked]\nblocked_by: [1, 2]\n---\nSteps here\n",
     );
-    await writeFile(join(dir, "4-add-logout.md"), "Body only");
+    await writeFile(
+      join(dir, "4-add-logout.md"),
+      "---\nlabels: [toddler]\n---\nBody only",
+    );
     await writeFile(join(specs, "1-auth/7-not-an-issue.md"), "ignored");
     const tracker = new FilesTracker(root);
     assert.deepEqual(await tracker.issues(), [
@@ -88,9 +97,14 @@ test("files tracker parses issue frontmatter and validates issue files", async (
         number: 3,
         title: "Fix login",
         body: "Steps here\n",
-        labels: ["parallel-safe", "blocked"],
+        labels: ["toddler", "parallel-safe", "blocked"],
       },
-      { number: 4, title: "add logout", body: "Body only", labels: [] },
+      {
+        number: 4,
+        title: "add logout",
+        body: "Body only",
+        labels: ["toddler"],
+      },
     ]);
     const invalid = join(dir, "notes.md");
     await writeFile(invalid, "");
