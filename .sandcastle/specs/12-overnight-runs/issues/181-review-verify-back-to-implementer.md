@@ -3,7 +3,7 @@ title: A verify that fails after review goes back to the implementer
 labels: []
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
