@@ -462,7 +462,8 @@ export class Runner {
     resumed = false,
   ): Promise<StageResult> {
     let renewed = false;
-    while (true)
+    while (true) {
+      const seen = this.renewals.get(provider)?.generation ?? 0;
       try {
         return await this.scheduler.run(reservation, (signal) =>
           this.stages.run({ job, provider, role, prompt, signal, resumed }),
@@ -471,7 +472,7 @@ export class Runner {
         if (error instanceof HostError) throw error;
         // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure stops the provider.
         if ((error as StageFailure).login && !reservation.signal.aborted) {
-          if (!renewed && (await this.renew(provider))) {
+          if (!renewed && (await this.renew(provider, seen))) {
             renewed = true;
             continue;
           }
@@ -479,12 +480,30 @@ export class Runner {
         }
         throw await this.failed(error, provider, reservation);
       }
+    }
   }
-  // One host renewal of the provider's login; a throw counts as failed.
-  private async renew(provider: Provider): Promise<boolean> {
-    const ok = await providerAdapters[provider].renewLogin().catch(() => false);
-    if (ok) console.log(`[login] ${provider} renewed`);
-    return ok;
+  // Per provider: the renewal in flight and how many have succeeded, so parallel stages share one renewal.
+  private renewals = new Map<
+    Provider,
+    { running?: Promise<boolean>; generation: number }
+  >();
+  // One host renewal at a time, shared by every stage waiting on it. A stage that started before a renewal finished already has its answer and retries without renewing again.
+  private async renew(provider: Provider, seen: number): Promise<boolean> {
+    const state = this.renewals.get(provider) ?? { generation: 0 };
+    this.renewals.set(provider, state);
+    if (state.generation > seen) return true;
+    state.running ??= providerAdapters[provider]
+      .renewLogin()
+      .catch(() => false)
+      .then((ok) => {
+        state.running = undefined;
+        if (ok) {
+          state.generation++;
+          console.log(`[login] ${provider} renewed`);
+        }
+        return ok;
+      });
+    return state.running;
   }
   private async failed(
     error: unknown,

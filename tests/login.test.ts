@@ -206,6 +206,28 @@ test("a second login failure after a renewal stops the provider too", async () =
   assert.equal(result.loginStopped?.[0].provider, "codex");
 });
 
+test("two parallel stages failing on login together share one renewal and both retry", async () => {
+  const { runner, state, ran, renewed } = loginRun({
+    providers: ["codex"],
+    failing: { codex: 2 },
+  });
+  runner.tracker.issues = async () => [
+    issue(1, [runner.config.parallelLabel]),
+    issue(2, [runner.config.parallelLabel]),
+  ];
+  providerAdapters.codex.renewLogin = async () => {
+    renewed.push("codex");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return true;
+  };
+  const { result } = await logged(() => runner.run("main"));
+  assert.deepEqual(renewed, ["codex"]);
+  assert.ok(ran.filter((r) => r === "codex implementation").length >= 4);
+  assert.equal(state.jobs[1].failedStages, 0);
+  assert.equal(state.jobs[2].failedStages, 0);
+  assert.deepEqual(result.loginStopped, []);
+});
+
 test("the summary lists still-stopped providers with their sign-in command", async () => {
   const { runner } = loginRun({
     noLogin: ["claude"],
