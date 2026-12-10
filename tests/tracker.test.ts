@@ -207,8 +207,9 @@ test("close: a file without frontmatter gains one", async () => {
 test("close: a symlinked issue file or specs directory is refused and the outside file is untouched", async () => {
   for (const link of ["issue file", "specs directory"] as const) {
     const { root, git } = await repo();
+    // Its own temp dir: a fixed name collides with another suite running at once.
+    const outside = await mkdtemp(join(tmpdir(), "toddler-outside-"));
     try {
-      const outside = join(root, "..", `outside-${link.replace(" ", "-")}`);
       await mkdir(join(outside, "1-landing/issues"), { recursive: true });
       const secret = join(outside, "1-landing/issues/1-thing.md");
       const text = "---\nstatus: open\n---\nhost file\n";
@@ -233,8 +234,8 @@ test("close: a symlinked issue file or specs directory is refused and the outsid
       assert.equal(await readFile(secret, "utf8"), text);
       assert.equal(git("rev-parse", "HEAD"), reviewed);
       assert.equal(git("worktree", "list").split("\n").length, 1);
-      await rm(outside, { recursive: true, force: true });
     } finally {
+      await rm(outside, { recursive: true, force: true });
       await rm(root, { recursive: true, force: true });
     }
   }

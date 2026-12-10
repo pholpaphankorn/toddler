@@ -192,6 +192,7 @@ export function fixture(
     reading: (_name: Provider) => usage(50),
     stops: (_name: Provider) => [],
     retryAt: (_name: Provider) => undefined,
+    loginStops: () => [],
   };
   let skew = 0;
   const runner = new Runner({
