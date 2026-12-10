@@ -783,7 +783,7 @@ export class Runner {
         },
       });
       console.error(
-        `[issue #${issue.number}] paused: ${job.attention!.detail}`,
+        `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${job.attention!.detail}`,
       );
       // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
       const worktree = await this.worktreeOf(job.branch);

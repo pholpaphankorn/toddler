@@ -100,7 +100,19 @@ test("each agent mistake counts toward failedStages and the cap needs attention"
       },
     }),
   });
-  await runner.run("main");
+  const output: string[] = [];
+  const error = console.error;
+  console.error = (...args: unknown[]) => output.push(args.join(" "));
+  try {
+    await runner.run("main");
+  } finally {
+    console.error = error;
+  }
+  assert.match(
+    output.join("\n"),
+    /\[issue #1\] needs attention \(stage-failed\): implementation left uncommitted files/,
+  );
+  assert.doesNotMatch(output.join("\n"), /paused/);
   assert.equal(runs, runner.config.maxFailedStages);
   assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
   assert.equal(state.jobs[1].attention?.reason, "stage-failed");
