@@ -3,7 +3,7 @@ title: A verify failure note names the failing tests
 labels: [parallel-safe]
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
