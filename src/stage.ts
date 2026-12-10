@@ -415,6 +415,9 @@ export class Stage implements StageRunner {
       } catch (error) {
         throw new StageFailure((error as Error).message, log, seen.limit, true);
       }
+      // A completion timeout can return while the agent and its children still run.
+      await stopAgent(sandbox, adapter.stopSignal);
+      await this.sweep(sandbox, job.number);
       signal.throwIfAborted();
       let after = await this.git(["rev-parse", "HEAD"], cwd);
       if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch) {

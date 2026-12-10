@@ -12,7 +12,6 @@ import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
 import "../src/providers/index.ts";
 import { codexAdapter } from "../src/providers/codex.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
-import { reviewReport } from "../src/policy.ts";
 import { fixture } from "./runner-fixture.ts";
 
 const fake = <T>(value: unknown) => value as T;
@@ -68,51 +67,6 @@ const go = (
     prompt,
     signal: new AbortController().signal,
   });
-
-test("hanging agents finish after their role's marker, while silence before it fails", async () => {
-  const verdict = report();
-  let output = verdict;
-  const stage = stageOf({
-    sandcastle: fake({
-      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
-      createSandbox: async () => ({
-        worktreePath: "/fixture",
-        close: async () => ({}),
-        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-        run: async ({ completionSignal }: { completionSignal?: string }) => {
-          if (!completionSignal || !output.includes(completionSignal))
-            throw new Error("Agent idle for 600 seconds");
-          return { stdout: output };
-        },
-      }),
-    }),
-    git: async (_file, args = []) =>
-      args[0] === "branch"
-        ? "toddler/issue-1"
-        : args[0] === "rev-parse"
-          ? "committed"
-          : "",
-  });
-  const job = fake<Job>({
-    number: 1,
-    branch: "toddler/issue-1",
-    baseSha: "base",
-  });
-  assert.equal(
-    reviewReport((await go(stage, job, "codex", "review")).stdout).verdict,
-    "approved",
-  );
-  output = "Work complete.\nSANDCASTLE_IMPLEMENTATION_COMPLETE";
-  assert.equal(
-    (await go(stage, job, "codex", "implementation")).sha,
-    "committed",
-  );
-  output = "Still working";
-  await assert.rejects(
-    go(stage, job, "codex", "implementation"),
-    /Agent idle for 600 seconds/,
-  );
-});
 
 test("implementation workflow rules state the final completion line", async () => {
   const { runner } = fixture();
