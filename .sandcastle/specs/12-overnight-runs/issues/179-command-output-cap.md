@@ -3,7 +3,7 @@ title: A command that prints too much is stopped, not crashed on
 labels: [parallel-safe]
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 

@@ -12,7 +12,7 @@ import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
 import "../src/providers/index.ts";
 import { codexAdapter } from "../src/providers/codex.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
-import { fixture } from "./runner-fixture.ts";
+import { bareExec, fixture } from "./runner-fixture.ts";
 
 const fake = <T>(value: unknown) => value as T;
 const adapters = (codexLogin = "auth", claudeLogin = "t") => ({
@@ -38,7 +38,7 @@ const report = (verdict = "approved") =>
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const stageOf = (options: Partial<StageOptions>) =>
   new Stage({
-    sandcastle: fake({}),
+    sandcastle: bareExec({}),
     sandboxProvider: fake({}),
     config,
     root,
@@ -98,7 +98,7 @@ test("implementation stages run the formatter and commit its changes before veri
   const runner = stageOf({
     root: fileURLToPath(new URL("../../", import.meta.url)),
     config: { ...config, format: "npm run format" },
-    sandcastle: fake({
+    sandcastle: bareExec({
       codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
       createSandbox: async () => sandbox,
     }),
@@ -178,7 +178,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     const runner = stageOf({
       root,
       config,
-      sandcastle: fake({ createSandbox: async () => sandbox }),
+      sandcastle: bareExec({ createSandbox: async () => sandbox }),
       providers: fake({ ...adapters(), [provider]: adapter }),
       git: async (_file, args = []) =>
         args[0] === "branch"
@@ -198,7 +198,10 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
     assert.ok(
-      commands.some(({ cmd, options }) => cmd === "make check" && !options),
+      commands.some(
+        ({ cmd, options }) =>
+          cmd === "make check" && options.stdin === undefined,
+      ),
     );
     const setup = commands.find(({ cmd }) =>
       cmd.includes('"$HOME/.claude/skills"'),
@@ -224,7 +227,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       "task",
     );
     assert.equal(
-      commands.filter(({ options }) => !options)[0].cmd,
+      commands.filter(({ options }) => options?.stdin === undefined)[0].cmd,
       "npm ci",
       "install runs before verify",
     );
@@ -276,7 +279,7 @@ test("reviewer commit mutation is rejected and sandbox is closed", async () => {
   let closed = false,
     reads = 0;
   const runner = stageOf({
-    sandcastle: fake({
+    sandcastle: bareExec({
       claudeCode: () => ({
         buildPrintCommand: () => ({ command: "native-cli" }),
       }),
@@ -367,7 +370,7 @@ test("verify runs the command in a fresh sandbox: pass, fail with its output, in
   let exitCode = 0;
   let closed = 0;
   const stage = stageOf({
-    sandcastle: fake({
+    sandcastle: bareExec({
       createSandbox: async (options: {
         branch: string;
         baseBranch: string;
@@ -446,7 +449,7 @@ test("a merge fix round must commit the pinned base and keep the approved work",
         stageOf({
           git: command,
           config: { ...config, verify: "" },
-          sandcastle: fake({
+          sandcastle: bareExec({
             codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
             createSandbox: async () => ({
               worktreePath: worktree,
@@ -531,7 +534,7 @@ for (const misbehaviour of ["commit", "switch branches", "break git"]) {
         root: repo,
         config: { ...config, verify: "" },
         sweep: async () => [],
-        sandcastle: fake({
+        sandcastle: bareExec({
           claudeCode: () => ({
             buildPrintCommand: () => ({ command: "cli" }),
           }),

@@ -1,8 +1,9 @@
 import type { ProviderAdapters } from "./providers/index.ts";
-import { existsSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync } from "node:fs";
+import type { WriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import type { Config, Provider, Role } from "./config.ts";
@@ -109,12 +110,20 @@ export interface StageOptions {
 // "1 h", "90 min": how a limit reads in a note.
 export const span = (minutes: number) =>
   minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
-// A sandbox command past commandTimeoutMinutes; Stage turns it into a retry, a note, or a failed verify.
+// Past this much output a sandbox command is stopped; toddler never holds more than the tail of it.
+const OUTPUT_CAP = 50 * 1024 * 1024;
+const TAIL_LINES = 200;
+const TAIL_LINE_CHARS = 16 * 1024;
+// A sandbox command stopped for running past commandTimeoutMinutes or printing past OUTPUT_CAP; Stage turns it into a retry, a note, or a failed verify.
 class CommandTimedOut extends Error {
-  limit: string;
-  constructor(command: string, limit: string) {
-    super(`${command} ran past ${limit}`);
-    this.limit = limit;
+  // "ran past 1 h" or "printed over 50 MB".
+  reason: string;
+  // What it printed last; empty for a timeout.
+  tail: string;
+  constructor(command: string, reason: string, tail = "") {
+    super(`${command} ${reason}`);
+    this.reason = reason;
+    this.tail = tail;
   }
 }
 type Sandbox = Awaited<ReturnType<SandcastleApi["createSandbox"]>>;
@@ -176,12 +185,43 @@ export class Stage implements StageRunner {
     sandbox: Sandbox,
     command: string,
     signal: AbortSignal,
-    options?: { stdin?: string },
+    options: { stdin?: string; log?: string } = {},
   ): Promise<ExecResult> {
     signal.throwIfAborted();
     const done = new AbortController();
     const hung = Symbol();
-    const running = sandbox.exec(command, options);
+    // sandcastle keeps only a bounded tail of a streamed command's output; the rest goes to the log, up to the cap.
+    let size = 0;
+    let out: WriteStream | undefined;
+    const tail: string[] = [];
+    let flooded!: () => void;
+    const flood = new Promise<symbol>((resolve) => {
+      flooded = () => resolve(over);
+    });
+    const over = Symbol();
+    const onLine = (line: string) => {
+      if (size > OUTPUT_CAP) return;
+      size += Buffer.byteLength(line) + 1;
+      if (options.log) {
+        if (!out) {
+          // The log is best effort: failing to write it never fails the command.
+          try {
+            mkdirSync(dirname(options.log), { recursive: true });
+          } catch {}
+          out = createWriteStream(options.log, { flags: "a" });
+          out.on("error", () => {});
+        }
+        out.write(`${line}\n`);
+      }
+      tail.push(line.slice(-TAIL_LINE_CHARS));
+      if (tail.length > TAIL_LINES) tail.shift();
+      if (size > OUTPUT_CAP) flooded();
+    };
+    // sandcastle streams only stdout lines to onLine, so fold stderr into stdout.
+    const running = sandbox.exec(`exec 2>&1; ${command}`, {
+      stdin: options.stdin,
+      onLine,
+    });
     running.catch(() => {});
     const timer = this.clock
       .wait(this.config.commandTimeoutMinutes * 60_000, done.signal)
@@ -194,15 +234,22 @@ export class Stage implements StageRunner {
     );
     aborted.catch(() => {});
     try {
-      const result = await Promise.race([running, timer, aborted]);
+      const result = await Promise.race([running, timer, aborted, flood]);
+      if (result === over)
+        throw new CommandTimedOut(
+          command,
+          `printed over ${OUTPUT_CAP / 1024 / 1024} MB`,
+          tail.join("\n"),
+        );
       if (result !== hung) return result as ExecResult;
       signal.throwIfAborted();
       throw new CommandTimedOut(
         command,
-        span(this.config.commandTimeoutMinutes),
+        `ran past ${span(this.config.commandTimeoutMinutes)}`,
       );
     } finally {
       done.abort();
+      out?.end();
     }
   }
   // exec for the commands an implementer can break: a timeout goes back to it with a note.
@@ -214,15 +261,17 @@ export class Stage implements StageRunner {
     log: string,
   ): Promise<ExecResult> {
     try {
-      return await this.exec(sandbox, command, signal);
+      return await this.exec(sandbox, command, signal, { log });
     } catch (error) {
       if (!(error instanceof CommandTimedOut)) throw error;
       throw new StageFailure(
-        `${what} failed: ${command} (ran past ${error.limit})`,
+        `${what} failed: ${command} (${error.reason})`,
         log,
         undefined,
         true,
-        `${what} ran past ${error.limit}: ${command}. Make it finish faster.`,
+        error.tail
+          ? `${what} ${error.reason}: ${command}. Print less. The end of its output:\n${fence(logTail(error.tail))}`
+          : `${what} ${error.reason}: ${command}. Make it finish faster.`,
       );
     }
   }
@@ -319,10 +368,17 @@ export class Stage implements StageRunner {
     let broken = false;
     try {
       signal.throwIfAborted();
+      // The agent's log; install and setup output goes into it first.
+      const log = join(
+        this.root,
+        ".sandcastle/logs",
+        `issue-${job.number}-${provider}-${role}-${this.clock.now()}.log`,
+      );
+      seen.log = log;
       // Each stage gets a fresh worktree without ignored files such as node_modules, so install from the committed lockfile.
       if (
         config.install.trim() &&
-        (await this.exec(sandbox, config.install, signal)).exitCode
+        (await this.exec(sandbox, config.install, signal, { log })).exitCode
       )
         throw new StageFailure(
           `Sandbox install failed: ${config.install}`,
@@ -338,7 +394,7 @@ export class Stage implements StageRunner {
         sandbox,
         `umask 077; ${skillLinks(config.roles[role].skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
         signal,
-        built.setupStdin === undefined ? {} : { stdin: built.setupStdin },
+        { stdin: built.setupStdin, log },
       );
       if (setup.exitCode)
         throw new StageFailure(
@@ -386,12 +442,6 @@ export class Stage implements StageRunner {
           });
       }
       const before = await this.git(["rev-parse", "HEAD"], cwd);
-      const log = join(
-        this.root,
-        ".sandcastle/logs",
-        `issue-${job.number}-${provider}-${role}-${this.clock.now()}.log`,
-      );
-      seen.log = log;
       let result;
       const completion = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -676,6 +726,11 @@ export class Stage implements StageRunner {
   ): Promise<Verified> {
     const { config } = this;
     const branch = `toddler/verify-${job.number}-${sha.slice(0, 12)}`;
+    const log = join(
+      this.root,
+      ".sandcastle/logs",
+      `issue-${job.number}-verify-${this.clock.now()}.log`,
+    );
     const sandbox = await this.sandcastle.createSandbox({
       cwd: this.root,
       branch,
@@ -686,7 +741,9 @@ export class Stage implements StageRunner {
     try {
       if (config.install.trim()) {
         try {
-          if ((await this.exec(sandbox, config.install, signal)).exitCode)
+          if (
+            (await this.exec(sandbox, config.install, signal, { log })).exitCode
+          )
             throw new Error(`Sandbox install failed: ${config.install}`);
         } catch (error) {
           if (error instanceof CommandTimedOut)
@@ -699,9 +756,14 @@ export class Stage implements StageRunner {
         sandbox,
         config.verify,
         signal,
+        { log },
       ).catch((error) => {
         if (!(error instanceof CommandTimedOut)) throw error;
-        return { exitCode: 1, stdout: "", stderr: error.message };
+        return {
+          exitCode: 1,
+          stdout: error.tail,
+          stderr: `\n${error.message}`,
+        };
       });
       return exitCode
         ? { passed: false, output: logTail(joined(stdout, stderr)) }
