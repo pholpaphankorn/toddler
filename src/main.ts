@@ -293,6 +293,7 @@ async function main() {
   });
   if (mode === "plan") {
     await quotas.refresh();
+    if (runner.tracker.readFrom) await runner.defaultBranch(true);
     const pass = previewFill(
       runner.scheduler,
       await runner.candidates(),
@@ -305,11 +306,6 @@ async function main() {
     );
     return;
   }
-  const dirty = await command("git", ["status", "--porcelain"]);
-  if (dirty)
-    throw new Error(
-      "Commit or stash repository changes before starting Sandcastle",
-    );
   await runner.forge.validatePushRemote?.(command);
   await mkdir(join(root, ".sandcastle/logs"), { recursive: true });
   const version: string =

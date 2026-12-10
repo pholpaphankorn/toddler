@@ -5,6 +5,7 @@ const exec = promisify(execFile);
 export interface CommandOptions {
   cwd?: string;
   timeout?: number;
+  raw?: boolean;
 }
 export type Command = (
   file: string,
@@ -13,13 +14,14 @@ export type Command = (
 ) => Promise<string>;
 
 export const command: Command = async (file, args = [], options = {}) => {
+  const { raw, ...execOptions } = options;
   const { stdout } = await exec(file, args, {
     encoding: "utf8",
     timeout: 30_000,
     maxBuffer: 8 * 1024 * 1024,
-    ...options,
+    ...execOptions,
   });
-  return stdout.trim();
+  return raw ? stdout : stdout.trim();
 };
 // Only user-owned adapter commands; never pass issue content to a host shell.
 export function adapter(text: string, timeoutMs: number): Promise<string> {

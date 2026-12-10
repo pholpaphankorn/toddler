@@ -517,9 +517,11 @@ export class Runner {
     return (await this.guarded(key, () => this.forge.base(branch), true))!;
   }
   // The default branch a run starts from, found under the same retry policy as the run itself.
-  async defaultBranch(): Promise<string> {
-    this.retrying = this.config.forge !== "none";
-    return (await this.base("base")).branch;
+  async defaultBranch(plan = false): Promise<string> {
+    this.retrying = !plan && this.config.forge !== "none";
+    const base = await this.base("base");
+    this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
+    return base.branch;
   }
   async work(
     issue: Issue,
@@ -783,7 +785,7 @@ export class Runner {
         },
       });
       console.error(
-        `[issue #${issue.number}] paused: ${job.attention!.detail}`,
+        `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${job.attention!.detail}`,
       );
       // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
       const worktree = await this.worktreeOf(job.branch);
@@ -922,6 +924,8 @@ export class Runner {
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
+    const baseSha = await this.git(["rev-parse", base.ref]);
+    this.tracker.readFrom?.(baseSha);
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -936,7 +940,7 @@ export class Runner {
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
       track(
-        this.work(issue, base.branch, base.ref, reservation)
+        this.work(issue, base.branch, baseSha, reservation)
           .then(() => {
             // After an interrupt or fault, nothing new starts, landing included.
             if (
@@ -1094,6 +1098,10 @@ export class Runner {
             (job.pr || !this.forge.request),
         )
         .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+      uncommitted: [...this.landing.uncommitted].map(([number, paths]) => ({
+        number,
+        paths,
+      })),
       attention: jobs
         .filter((job) => job.attention)
         .map((job) => ({

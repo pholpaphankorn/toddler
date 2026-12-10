@@ -17,3 +17,8 @@ For a person, not toddler (it needs phol's real Codex login). Run Codex in a san
 
 - [ ] Whether Codex runs with an empty refresh token is recorded here
 - [ ] The exact failing stream line is recorded, or the outcome says Codex keeps its refresh token
+
+
+## Decision (2026-12-10)
+
+Not blocking anymore. 168 leaves Codex sandboxes with their refresh token, so the `refresh_token_reused` risk stays. If this check passes later, a follow-up issue blanks the refresh token in Codex sandboxes.

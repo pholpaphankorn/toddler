@@ -17,3 +17,8 @@ For a person, not toddler (it needs phol's real Claude login). Check that host `
 
 - [ ] The CLI version and whether the renewal produced a fresh `expiresAt` are recorded here
 - [ ] Outcome noted: renewal works, or Claude skips host renewal
+
+
+## Decision (2026-12-10)
+
+Not blocking anymore. 167 checks Claude renewal itself while it runs: a renewal counts only if `expiresAt` moved later. Doing this check by hand is optional: it confirms renewal works on the current CLI.

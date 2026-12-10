@@ -58,16 +58,23 @@ export interface LandingDeps {
 export class Landing {
   private deps: LandingDeps;
   private turn: Promise<void> = Promise.resolve();
+  // Jobs waiting on phol's uncommitted edits to the checked-out base, with the paths in the way.
+  uncommitted = new Map<number, string[]>();
   constructor(deps: LandingDeps) {
     this.deps = deps;
   }
   // Only throws: Runner wraps each landing in its attention handling. Stops waiting at once when `signal` fires.
   async land(issue: Issue, signal: AbortSignal): Promise<LandingEvent> {
-    return await this.follow(
-      issue,
-      this.deps.store.state.jobs[issue.number],
-      signal,
-    );
+    try {
+      return await this.follow(
+        issue,
+        this.deps.store.state.jobs[issue.number],
+        signal,
+      );
+    } catch (error) {
+      this.uncommitted.delete(issue.number);
+      throw error;
+    }
   }
   // Manual-merge rechecks already settled this run.
   private rechecked = new Set<number>();
@@ -188,6 +195,7 @@ export class Landing {
         polled = { state: "none" };
       switch (polled.state) {
         case "landed":
+          this.uncommitted.delete(job.number);
           this.deps.store.persist(job, { status: "landed" });
           this.deps.store.landedThisRun.add(job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
@@ -225,6 +233,7 @@ export class Landing {
               if (backoff) await clock.wait(backoff, signal);
               break;
             }
+            this.uncommitted.delete(job.number);
             if (!(error instanceof MergeFixNeeded)) throw error;
             return await this.mergeFix(job, error.fix);
           }
@@ -237,6 +246,17 @@ export class Landing {
           const { delivered } = result;
           if (delivered.state === "refused")
             throw new AttentionError("refused", delivered.reason);
+          if (delivered.state === "uncommitted") {
+            // Not stuck and not refused: phol's edits are theirs to commit or discard, and the next poll delivers again.
+            if (!this.uncommitted.has(job.number))
+              console.log(
+                `[issue #${job.number}] waiting: uncommitted edits on ${job.baseBranch}${delivered.paths.length ? ` (${delivered.paths.join(", ")})` : ""}; commit or discard them to land`,
+              );
+            this.uncommitted.set(job.number, delivered.paths);
+            waitedMs = 0;
+            break;
+          }
+          this.uncommitted.delete(job.number);
           if (delivered.state === "landed") {
             polled = { state: "landed" };
             continue;
