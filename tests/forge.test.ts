@@ -149,7 +149,7 @@ test("GitHub doctor fails on open spec children missing the issue label", async 
     page([node(7, [], "OPEN")]),
   ];
   await assert.rejects(check(), {
-    message: "2 missing ready now: #1, #7",
+    message: "3 missing ready now: #1, #6, #7",
   });
   assert.deepEqual(calls[0].slice(0, 4), [
     "api",
@@ -188,18 +188,31 @@ test("GitHub tracker normalizes issues and checks all native blockers and commen
           number: 9,
           title: "Nine",
           body: null,
-          labels: [{ name: "parallel-safe" }],
+          labels: [{ name: config.issueLabel }, { name: "parallel-safe" }],
         },
         { number: 1, pull_request: {} },
       ],
-      [{ number: 2, title: "Two", body: "body", labels: [] }],
+      [
+        {
+          number: 2,
+          title: "Two",
+          body: "body",
+          labels: [{ name: config.issueLabel }],
+        },
+      ],
+      [{ number: 3, title: "Cased", body: "", labels: [{ name: "Toddler" }] }],
     ]);
   };
   const tracker = new GitHubForge("/repo", config, async () => "", gh).tracker;
   const issues = await tracker.issues();
   assert.deepEqual(issues, [
-    { number: 2, title: "Two", body: "body", labels: [] },
-    { number: 9, title: "Nine", body: null, labels: ["parallel-safe"] },
+    { number: 2, title: "Two", body: "body", labels: [config.issueLabel] },
+    {
+      number: 9,
+      title: "Nine",
+      body: null,
+      labels: [config.issueLabel, "parallel-safe"],
+    },
   ]);
   assert.equal(await tracker.blocked(issues[0]), true);
   assert.deepEqual(await tracker.comments(issues[0]), ["first", "second"]);
@@ -754,8 +767,14 @@ test("an adult issue is never picked on any tracker, even with the issue label",
   try {
     const dir = join(root, ".sandcastle/specs/1-a/issues");
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "1-person.md"), "---\nlabels: [adult]\n---\n");
-    await writeFile(join(dir, "2-toddler.md"), "Body");
+    await writeFile(
+      join(dir, "1-person.md"),
+      "---\nlabels: [toddler, adult]\n---\n",
+    );
+    await writeFile(
+      join(dir, "2-toddler.md"),
+      "---\nlabels: [toddler]\n---\nBody",
+    );
     const files = await new FilesTracker(root).issues();
     assert.deepEqual(
       files.filter((issue) => ready(issue, config)).map((i) => i.number),

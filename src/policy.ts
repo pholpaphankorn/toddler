@@ -77,8 +77,7 @@ export function labels(issue: Issue): string[] {
 export function ready(issue: Issue, config: Defaults): boolean {
   return !labels(issue).some(
     (label) =>
-      config.blockedLabels.includes(label.toLowerCase()) ||
-      label.toLowerCase() === config.adultLabel.toLowerCase(),
+      config.blockedLabels.includes(label) || label === config.adultLabel,
   );
 }
 export function reviewReport(text: string): ReviewReport {

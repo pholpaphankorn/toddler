@@ -339,6 +339,9 @@ export class GitHubForge implements Forge {
         ).flat();
         return items
           .filter((item) => !item.pull_request)
+          .filter((item) =>
+            item.labels.some((label) => label.name === config.issueLabel),
+          )
           .sort((a, b) => a.number - b.number)
           .map(({ number, title, body, labels }) => ({
             number,
@@ -1191,6 +1194,8 @@ export function connect(
         ? new GitLabForge(root, config, git, gh)
         : new GitHubForge(root, config, git, gh);
   const tracker =
-    config.issues === "files" ? new FilesTracker(root, git) : forge.tracker!;
+    config.issues === "files"
+      ? new FilesTracker(root, git, config.issueLabel)
+      : forge.tracker!;
   return { forge, tracker };
 }

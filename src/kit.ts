@@ -86,7 +86,7 @@ Save as .sandcastle/specs/<n>-<slug>/spec.md (<n> = next free spec number). The 
 ${body}`,
       issue: `---
 title: <Issue title>
-labels: []
+labels: [${config.issueLabel}]
 blocked_by: []
 parent: <spec n>
 status: open
@@ -94,7 +94,7 @@ status: open
 <!-- toddler issue template (files tracker), shaped like the to-tickets issue template. Delete this comment.
 - Save as .sandcastle/specs/<spec n>-<slug>/issues/<n>-<slug>.md. <n> is unique across ALL specs: highest issue number under .sandcastle/specs/ plus one. Write blockers first.
 - Blockers go in \`blocked_by\` (issue numbers), not a "Blocked by" section. toddler sets \`status: closed\` when the work lands.
-- Every open file here is picked up (no ${code(config.issueLabel)} or ready-for-agent label needed). In \`labels\`: ${labels} -->
+- Only files labelled ${code(config.issueLabel)} are picked up; remove it to keep the issue a draft. In \`labels\`: replace it with ${code(config.adultLabel)} when a person must do it, and toddler never picks it. Add ${code(config.parallelLabel)} if it can run beside other issues.${hold} -->
 ## Parent
 
 [<Spec title>](../spec.md)

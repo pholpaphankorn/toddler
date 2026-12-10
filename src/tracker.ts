@@ -45,9 +45,15 @@ export class FilesTracker implements Tracker {
   private root: string;
   private git: Command;
   private ref?: string;
-  constructor(root: string, git: Command = command) {
+  private issueLabel: string;
+  constructor(
+    root: string,
+    git: Command = command,
+    issueLabel: string = "toddler",
+  ) {
     this.root = root;
     this.git = git;
+    this.issueLabel = issueLabel;
   }
   readFrom(ref: string) {
     this.ref = ref;
@@ -112,7 +118,9 @@ export class FilesTracker implements Tracker {
         .filter((issue) => !issue.closed)
         .map((issue) => [issue.number, issue]),
     );
+    // Unlabelled open files are drafts: never picked, but still in this.open as blockers.
     return [...this.open.values()]
+      .filter((issue) => issue.labels.includes(this.issueLabel))
       .sort((a, b) => a.number - b.number)
       .map(({ number, title, body, labels }) => ({
         number,
