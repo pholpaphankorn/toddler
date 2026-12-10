@@ -382,11 +382,13 @@ both `claude` and `codex`. Issue-body markers (`do-work`, `forget-commit`, `exit
 hangs. It uses `forge: none` with the files tracker, a temp `HOME`, `CLAUDE_CONFIG_DIR`
 and `CODEX_HOME` (never your real logins; the Keychain is not read when
 `CLAUDE_CONFIG_DIR` is set), and a bare local origin behind a `git` wrapper that fails
-the first fetch and first push. It checks the exit code, closed issues, origin's `main`,
+the first fetch and first push (the script exercises that wrapper itself, and asserts the
+first attempt fails). Misbehaviour is armed only for the final run, so the runs the script
+kills cannot use it up. It checks the exit code, closed issues, origin's `main`,
 the run log, no leftover worktrees, `toddler/*` branches or caffeinate, your uncommitted
 files untouched, the hung verify killed, and `kill -9` plus rerun and `kill -HUP`. With
-`forge: none` toddler itself never fetches or pushes, so the script syncs origin through
-the flaky wrapper itself.
+`forge: none` toddler itself never fetches or pushes, so toddler never touches the flaky
+origin; the script syncs origin through the wrapper itself.
 
 The seatbelt smoke test uses a disposable repository with no model calls or credentials.
 It checks private-home input, host tool access, worktree writes, and denied access

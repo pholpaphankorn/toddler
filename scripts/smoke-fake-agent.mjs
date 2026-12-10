@@ -92,6 +92,7 @@ async function runAgent(provider, prompt) {
   }
   // A misbehaving agent misbehaves only on its first call.
   if (marker !== "do-work" && (await first(`${issue}:${marker}`))) {
+    await event(`misbehave ${provider} ${issue} ${marker}`);
     if (marker === "exit-1") {
       console.error("smoke: the fake agent crashed");
       process.exit(1);

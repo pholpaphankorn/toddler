@@ -58,12 +58,15 @@ const git = async (cwd: string, ...args: string[]) =>
 // Event and first-call server: the sandbox cannot write to the temp dir, but it can reach 127.0.0.1.
 const events: string[] = [];
 const seen = new Set<string>();
+// Misbehaviour is armed only for the final run, so the runs the script kills cannot use it up.
+let armed = false;
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   if (url.pathname === "/first") {
     const key = url.searchParams.get("key") ?? "";
-    response.end(seen.has(key) ? "0" : "1");
-    seen.add(key);
+    const isFirst = armed && !seen.has(key);
+    response.end(isFirst ? "1" : "0");
+    if (isFirst) seen.add(key);
   } else {
     events.push(url.searchParams.get("name") ?? "");
     response.end("ok");
@@ -192,16 +195,19 @@ const flaky = async (...args: string[]) => {
       () => true,
       () => false,
     );
-  return (await once()) || (await once());
+  const firstOk = await once();
+  return { firstFailed: !firstOk, thenOk: firstOk || (await once()) };
 };
-check(
-  "the flaky origin fails the first push, then accepts it",
-  await flaky("push", "origin", "main"),
-);
-check(
-  "the flaky origin fails the first fetch, then serves it",
-  await flaky("fetch", "origin"),
-);
+for (const [verb, args] of [
+  ["push", ["push", "origin", "main"]],
+  ["fetch", ["fetch", "origin"]],
+] as const) {
+  const r = await flaky(...args);
+  check(
+    `the flaky origin fails the first ${verb}, then accepts the retry`,
+    r.firstFailed && r.thenOk,
+  );
+}
 // phol-style uncommitted files, which landing must leave alone.
 writeFileSync(
   join(repo, "README.md"),
@@ -358,6 +364,7 @@ try {
   check("no caffeinate is left after SIGHUP", !(await caffeinating(b.pid)));
 
   // 3. The rest of the night: the misbehaving agents, the hung verify, and every issue landing.
+  armed = true;
   const c = start("run-3-finish");
   const finished = await Promise.race([
     c.exited,
@@ -400,15 +407,22 @@ try {
     )
   ).every(Boolean);
   check("every issue is closed", allClosed);
-  const behaved = markers.every((m) =>
-    events.some((e) => e.startsWith("agent ") && e.endsWith(` ${m}`)),
+  const notActed = markers
+    .filter((m) => m !== "do-work")
+    .filter(
+      (m) =>
+        !events.some((e) => e.startsWith("misbehave ") && e.endsWith(` ${m}`)),
+    );
+  check(
+    "every misbehaviour happened during the final run",
+    !notActed.length,
+    notActed.join(", "),
   );
-  check("every misbehaviour was exercised", behaved);
 
   // Origin gets the result through the flaky wrapper (forge: none never pushes by itself).
   check(
     "main is pushed to the flaky origin",
-    await flaky("push", "origin", "main"),
+    (await flaky("push", "origin", "main")).thenOk,
   );
   const local = await git(repo, "rev-parse", "main");
   check(
