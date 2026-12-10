@@ -159,10 +159,27 @@ test("verify retains the first failure name when its diagnostic is too large", (
   ].join("\n");
   const result = verifyTail(input);
   assert.match(result, /^not ok 1 - huge failure/);
-  assert.match(result, /failure blocks cut/);
+  assert.match(result, /failure block truncated/);
+  assert.match(result, /\[… 1 more failure blocks cut\]/);
   assert.ok(result.includes("# fail 2"));
   assert.ok(result.split("\n").length <= 200);
   assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify identifies a single oversized failure as truncated", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - huge failure",
+      "  ---",
+      ...Array(300).fill("  detail: large"),
+      "  ...",
+      "# fail 1",
+    ].join("\n"),
+  );
+  assert.match(result, /failure block truncated/);
+  assert.doesNotMatch(result, /more failure blocks cut/);
+  assert.ok(result.endsWith("# fail 1"));
+  assert.ok(result.split("\n").length <= 200);
 });
 
 test("verify fits a 198-line failure with a cut notice and final summary", () => {
@@ -212,6 +229,46 @@ test("verify clips a long final line safely within the remaining byte budget", (
   assert.ok(result.endsWith(" END"));
   assert.ok(!result.includes("�"));
   assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify retains the final stderr lines after the failure summary", () => {
+  const input = [
+    "not ok 1 - early failure",
+    "  ---",
+    "  error: boom",
+    "  ...",
+    lines(3000),
+    "# fail 1",
+    ...Array.from({ length: 500 }, (_, i) => `stderr ${i + 1}`),
+    "npm ERR! FINAL LINE",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /not ok 1 - early failure/);
+  assert.match(result, /# fail 1/);
+  assert.ok(result.endsWith("npm ERR! FINAL LINE"));
+  assert.match(result, /\[… \d+ earlier lines cut\]/);
+  assert.ok(result.split("\n").length <= 200);
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify bounds an unclosed diagnostic before passing output and summary", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - interrupted failure",
+      "  ---",
+      "  error: boom",
+      "  at: example.ts:4:2",
+      lines(3000),
+      "# fail 1",
+    ].join("\n"),
+  );
+  assert.match(
+    result,
+    /not ok 1 - interrupted failure[\s\S]*at: example\.ts:4:2/,
+  );
+  assert.ok(result.endsWith("# fail 1"));
+  assert.doesNotMatch(result, /failure blocks cut/);
+  assert.ok(result.split("\n").length <= 200);
 });
 
 test("logTails: 48 KB total, then names only", () => {

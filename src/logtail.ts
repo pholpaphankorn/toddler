@@ -75,7 +75,15 @@ export function verifyTail(text: string): string {
     const opener = /^(\s*)---\s*$/.exec(all[i + 1] ?? "");
     if (opener) {
       i++;
-      while (i + 1 < all.length && all[i]!.trimEnd() !== `${opener[1]}...`) i++;
+      while (i + 1 < all.length && all[i]!.trimEnd() !== `${opener[1]}...`) {
+        const next = all[i + 1]!;
+        if (
+          /^\s*(?:not ok\b|# )/.test(next) ||
+          (next.trim() && /^\s*/.exec(next)![0].length < opener[1]!.length)
+        )
+          break;
+        i++;
+      }
     }
     blocks.push({ start, end: i + 1 });
   }
@@ -116,9 +124,12 @@ export function verifyTail(text: string): string {
     count++;
   }
   if (!count) {
-    const notice = `[… ${blocks.length} more failure blocks cut]`;
+    const notice = "[… failure block truncated]";
     const reserve = [
       notice,
+      ...(blocks.length > 1
+        ? [`[… ${blocks.length - 1} more failure blocks cut]`]
+        : []),
       ...(cutNotice ? [cutNotice] : []),
       ...(required ? [summary >= 0 ? required : tailBytes(required, 1)] : []),
     ];
@@ -127,28 +138,39 @@ export function verifyTail(text: string): string {
       selected.push(line);
     }
   }
-  const more = blocks.length - count;
+  const more = blocks.length - count - (count ? 0 : 1);
   const prefix = [
     ...selected,
+    ...(!count ? ["[… failure block truncated]"] : []),
     ...(more ? [`[… ${more} more failure blocks cut]`] : []),
   ];
   const tail: string[] = [];
   let start = remaining.length;
   if (summary >= 0) {
-    tail.push(remaining[summary]!);
-    start = summary;
-    for (let i = summary + 1; i < remaining.length; i++) {
+    while (start > summary + 1) {
+      const cut = start - 2;
       if (
         !fits([
           ...prefix,
-          ...(start ? [`[… ${start} earlier lines cut]`] : []),
+          remaining[summary]!,
+          ...(cut ? [`[… ${cut} earlier lines cut]`] : []),
+          remaining[start - 1]!,
           ...tail,
-          remaining[i]!,
         ])
       )
         break;
-      tail.push(remaining[i]!);
+      tail.unshift(remaining[--start]!);
     }
+    if (start > summary + 1) {
+      return [
+        ...prefix,
+        remaining[summary]!,
+        `[… ${start - 1} earlier lines cut]`,
+        ...tail,
+      ].join("\n");
+    }
+    tail.unshift(remaining[summary]!);
+    start = summary;
   } else if (required) {
     const notice =
       remaining.length > 1
