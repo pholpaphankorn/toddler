@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { logTail, logTails, fence } from "../src/logtail.ts";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { logTail, logTails, fence, verifyTail } from "../src/logtail.ts";
 
 const lines = (n: number) =>
   Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
@@ -85,6 +89,209 @@ const cases: [string, string, (out: string) => void][] = [
 for (const [name, input, check] of cases)
   test(`logTail: ${name}`, () => check(logTail(input)));
 
+test("verify output keeps early failures, redacts secrets, and retains the summary", () => {
+  const input = [
+    "not ok 1 - early failure",
+    "  ---",
+    `  error: ${secrets[0]}`,
+    "  at: example.ts:4:2",
+    "  ...",
+    lines(3000),
+    "# fail 1",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(
+    result,
+    /^not ok 1 - early failure\n  ---\n  error: \[redacted\]\n  at: example.ts:4:2\n  \.\.\./,
+  );
+  assert.ok(result.endsWith("# fail 1"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify output keeps the first failure blocks within its limits and counts omitted blocks", () => {
+  const input = [
+    ...Array.from(
+      { length: 250 },
+      (_, i) => `not ok ${i + 1} - failed\n  ---\n  error: boom\n  ...`,
+    ),
+    "# fail 250",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /^not ok 1 - failed\n  ---/);
+  assert.match(result, /\[… \d+ more failure blocks cut\]/);
+  assert.ok(result.endsWith("# fail 250"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify output without failures keeps the existing tail unchanged", () => {
+  const input = `${lines(3000)}\n${secrets[0]}`;
+  assert.equal(verifyTail(input), logTail(input));
+});
+
+test("verify keeps multiline diagnostics containing an indented YAML marker", () => {
+  const input = [
+    "not ok 1 - multiline",
+    "  ---",
+    "  error: |-",
+    "    before",
+    "    ...",
+    "    after",
+    "  stack: location.ts:5",
+    "  ...",
+    lines(3000),
+    "# fail 1",
+  ].join("\n");
+  assert.match(
+    verifyTail(input),
+    /before\n    \.\.\.\n    after\n  stack: location\.ts:5/,
+  );
+});
+
+test("verify retains the first failure name when its diagnostic is too large", () => {
+  const input = [
+    "not ok 1 - huge failure",
+    "  ---",
+    ...Array(300).fill("  detail: large"),
+    "  ...",
+    "not ok 2 - small failure",
+    "  ---",
+    "  error: small",
+    "  ...",
+    "# fail 2",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /^not ok 1 - huge failure/);
+  assert.match(result, /failure block truncated/);
+  assert.match(result, /\[… 1 more failure blocks cut\]/);
+  assert.ok(result.includes("# fail 2"));
+  assert.ok(result.split("\n").length <= 200);
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify identifies a single oversized failure as truncated", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - huge failure",
+      "  ---",
+      ...Array(300).fill("  detail: large"),
+      "  ...",
+      "# fail 1",
+    ].join("\n"),
+  );
+  assert.match(result, /failure block truncated/);
+  assert.doesNotMatch(result, /more failure blocks cut/);
+  assert.ok(result.endsWith("# fail 1"));
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify fits a 198-line failure with a cut notice and final summary", () => {
+  const input = [
+    "not ok 1 - almost full",
+    "  ---",
+    ...Array(195).fill("  detail"),
+    "  ...",
+    "not ok 2 - omitted",
+    "  ---",
+    "  ...",
+    "# fail 2",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /  \.\.\.\n\[… 1 more failure blocks cut\]\n# fail 2$/);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify respects the line limit when a full failure precedes summary footers", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - almost full",
+      "  ---",
+      ...Array(195).fill("  detail"),
+      "  ...",
+      "# fail 1",
+      "# skipped 0",
+      "# duration_ms 42",
+    ].join("\n"),
+  );
+  assert.match(result, /^not ok 1 - almost full/);
+  assert.match(result, /# fail 1/);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify reserves the failure summary before other tail lines", () => {
+  const input = [
+    "not ok 1 - large",
+    "  ---",
+    ...Array(192).fill("  detail"),
+    "  ...",
+    "not ok 2 - omitted",
+    lines(3000),
+    "# fail 2",
+    "# skipped 0",
+    "# todo 0",
+    "# duration_ms 42",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /# fail 2/);
+  assert.ok(result.split("\n").length <= 200);
+});
+
+test("verify clips a long final line safely within the remaining byte budget", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - failed",
+      "  ---",
+      "  error: boom",
+      "  ...",
+      "é".repeat(10000) + " END",
+    ].join("\n"),
+  );
+  assert.ok(result.endsWith(" END"));
+  assert.ok(!result.includes("�"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify retains the final stderr lines after the failure summary", () => {
+  const input = [
+    "not ok 1 - early failure",
+    "  ---",
+    "  error: boom",
+    "  ...",
+    lines(3000),
+    "# fail 1",
+    ...Array.from({ length: 500 }, (_, i) => `stderr ${i + 1}`),
+    "npm ERR! FINAL LINE",
+  ].join("\n");
+  const result = verifyTail(input);
+  assert.match(result, /not ok 1 - early failure/);
+  assert.match(result, /# fail 1/);
+  assert.ok(result.endsWith("npm ERR! FINAL LINE"));
+  assert.match(result, /\[… \d+ earlier lines cut\]/);
+  assert.ok(result.split("\n").length <= 200);
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify bounds an unclosed diagnostic before passing output and summary", () => {
+  const result = verifyTail(
+    [
+      "not ok 1 - interrupted failure",
+      "  ---",
+      "  error: boom",
+      "  at: example.ts:4:2",
+      lines(3000),
+      "# fail 1",
+    ].join("\n"),
+  );
+  assert.match(
+    result,
+    /not ok 1 - interrupted failure[\s\S]*at: example\.ts:4:2/,
+  );
+  assert.ok(result.endsWith("# fail 1"));
+  assert.doesNotMatch(result, /failure blocks cut/);
+  assert.ok(result.split("\n").length <= 200);
+});
+
 test("logTails: 48 KB total, then names only", () => {
   const big = Array.from({ length: 150 }, (_, i) => `${i} ${"y".repeat(100)}`);
   const { checks, note } = logTails(
@@ -105,4 +312,59 @@ test("logTails: 48 KB total, then names only", () => {
 test("fence is longer than any backtick run inside", () => {
   assert.equal(fence("plain"), "```\nplain\n```");
   assert.equal(fence("a ```` b ``"), "`````\na ```` b ``\n`````");
+});
+
+test("verify preserves Node-generated multiline diagnostics with TAP-like text", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-tap-"));
+  try {
+    const file = join(dir, "failure.cjs");
+    writeFileSync(
+      file,
+      `require("node:test")("multiline failure", () => { throw new Error("before\\n# diagnostic marker\\nnot ok 90 - diagnostic text\\nafter"); });`,
+    );
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const run = spawnSync(process.execPath, ["--test", file], {
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(run.status, 1);
+    const result = verifyTail(`${run.stdout}\n${lines(3000)}\n# fail 1`);
+    assert.match(
+      result,
+      /# diagnostic marker[\s\S]*not ok 90 - diagnostic text[\s\S]*after[\s\S]*stack:/,
+    );
+    assert.doesNotMatch(result, /more failure blocks cut/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify preserves a UTF-8 safe final stderr suffix after a summary", () => {
+  const result = verifyTail(
+    `not ok 1 - failed\n# fail 1\n${"é".repeat(9000)} FINAL`,
+  );
+  assert.match(result, /# fail 1/);
+  assert.ok(result.endsWith(" FINAL"));
+  assert.ok(!result.includes("�"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify bounds an oversized summary and retains the failure name", () => {
+  const result = verifyTail(
+    `not ok 1 - failure name\n# fail ${"1".repeat(17000)}`,
+  );
+  assert.match(result, /^not ok 1 - failure name/);
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
+});
+
+test("verify retains a prefix of an oversized failure name", () => {
+  const result = verifyTail(
+    `not ok 1 - distinctive ${"é".repeat(9000)}\n  ---\n  error: boom\n  ...\n# fail 1`,
+  );
+  assert.match(result, /^not ok 1 - distinctive /);
+  assert.match(result, /failure block truncated/);
+  assert.match(result, /# fail 1/);
+  assert.ok(!result.includes("�"));
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
 });

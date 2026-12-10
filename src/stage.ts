@@ -9,7 +9,7 @@ import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import type { Config, Provider, Role } from "./config.ts";
 import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
 import type { LimitSignal } from "./providers/shared.ts";
-import { fence, logTail } from "./logtail.ts";
+import { fence, logTail, verifyTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
@@ -665,7 +665,9 @@ export class Stage implements StageRunner {
         log,
       );
       if (verification.exitCode) {
-        const tail = logTail(joined(verification.stdout, verification.stderr));
+        const tail = verifyTail(
+          joined(verification.stdout, verification.stderr),
+        );
         const message = `Host-required verification failed: ${config.verify}\n${tail}`;
         if (role !== "implementation") throw new Error(message);
         throw new StageFailure(
@@ -766,7 +768,7 @@ export class Stage implements StageRunner {
         };
       });
       return exitCode
-        ? { passed: false, output: logTail(joined(stdout, stderr)) }
+        ? { passed: false, output: verifyTail(joined(stdout, stderr)) }
         : { passed: true };
     } finally {
       await this.sweep(sandbox, job.number);

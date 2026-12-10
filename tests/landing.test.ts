@@ -698,6 +698,22 @@ test("a long verify failure keeps its last lines in the merge fix output", async
   assert.ok(kept.endsWith("AssertionError: expected 1 to equal 2"));
 });
 
+test("a merge fix keeps an early verify failure and the summary", async () => {
+  const output = [
+    "not ok 1 - early failure",
+    "  ---",
+    "  error: boom",
+    "  ...",
+    ...Array.from({ length: 3000 }, (_, i) => `ok ${i + 2} - passed`),
+    "# fail 1",
+  ].join("\n");
+  const { h } = await behind("verify fails", output);
+  assert.match(
+    h.job.mergeFix!.output!,
+    /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
+  );
+});
+
 test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and delivers nothing more", async () => {
   await withRepo(async (repo) => {
     const { forge, delivered } = scripted(repo, ["ci-failed"]);
@@ -710,6 +726,54 @@ test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and de
     assert.equal(h.job.status, "approved");
     assert.equal(h.job.mergeFixRounds, 2);
     assert.deepEqual(delivered, []);
+  });
+});
+
+test("merge fix cap includes the failing verify output in attention detail", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    repo.git("checkout", "-qb", "other", "main");
+    repo.commit("other", "other", "theirs");
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge", maxMergeFixRounds: 1 },
+      job: { mergeFixRounds: 1 },
+      verify: () => ({
+        passed: false,
+        output: "not ok 1 - merge failure\n# fail 1",
+      }),
+    });
+    await assert.rejects(
+      h.land(),
+      attention("merge-fix-cap", /not ok 1 - merge failure[\s\S]*# fail 1/),
+    );
+  });
+});
+
+test("merge fix cap preserves the attention detail for non-TAP verify failures", async () => {
+  await withRepo(async (repo) => {
+    const { forge } = scripted(repo, ["none", "behind"], (state) => {
+      if (state === "behind") repo.git("push", "-q", "origin", "other:main");
+    });
+    repo.git("checkout", "-qb", "other", "main");
+    repo.commit("other", "other", "theirs");
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      forge,
+      config: { forge: "github", issues: "forge", maxMergeFixRounds: 1 },
+      job: { mergeFixRounds: 1 },
+      verify: () => ({ passed: false, output: "sh: make: command not found" }),
+    });
+    await assert.rejects(
+      h.land(),
+      (error: unknown) =>
+        attention("merge-fix-cap")(error) &&
+        (error as Error).message ===
+          "Merge fix round limit reached (verify); needs human attention",
+    );
   });
 });
 
