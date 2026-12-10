@@ -35,6 +35,18 @@ test("spliceBlock: appends, replaces between markers, refuses bad markers", () =
     assert.throws(() => spliceBlock("CLAUDE.md", text), /^Error: CLAUDE\.md:/);
 });
 
+test("the block points planning agents to toddler skill", () => {
+  assert.ok(block.includes("github.com/mattpocock/skills"));
+  assert.ok(
+    block.includes(
+      "run `toddler skill to-spec` or `toddler skill to-tickets` and follow what it prints.",
+    ),
+  );
+  assert.ok(
+    block.indexOf("toddler skill to-spec") < block.indexOf("These override"),
+  );
+});
+
 test("templates carry the configured label names for each tracker", () => {
   const config = {
     ...defaults,

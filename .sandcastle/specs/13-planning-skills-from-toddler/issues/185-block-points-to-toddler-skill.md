@@ -3,7 +3,7 @@ title: The toddler block points planning agents to toddler skill
 labels: [toddler]
 blocked_by: [184]
 parent: 13
-status: open
+status: closed
 ---
 ## Parent
 
