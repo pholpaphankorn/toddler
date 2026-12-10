@@ -13,6 +13,20 @@ import {
 } from "node:fs";
 import { execFileSync } from "node:child_process";
 
+test("a failed disk space read preserves the original failure", async () => {
+  const { runner } = fixture();
+  const original = new Error("original failure");
+  runner.freeSpace = async () => {
+    throw new Error("statfs failed");
+  };
+  await assert.rejects(
+    runner.retryDisk(async () => {
+      throw original;
+    }),
+    (error) => error === original,
+  );
+});
+
 test("typed stage disk exhaustion retries even when repository space is healthy", async () => {
   const { runner, state } = fixture({ maxFailedStages: 1 });
   let attempts = 0;

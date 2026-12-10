@@ -139,6 +139,32 @@ test("an auth failure ends the run at once with the reason", async () => {
   assert.equal(state.jobs[1], undefined);
 });
 
+test("forge login failure still stops the run when disk space falls low", async () => {
+  const { runner } = fixture({ autoMerge: true });
+  const restore = quiet();
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 6_000_000_000;
+  runner.freeSpace = async () => free;
+  runner.clock.wait = async () => {
+    runner.interrupted = true;
+  };
+  let calls = 0;
+  runner.forge.base = async () => {
+    if (++calls === 1) {
+      free = 4_000_000_000;
+      throw new Error("gh: please run gh auth login");
+    }
+    return { branch: "main", ref: "base" };
+  };
+  const outcome = await runner.run("main").finally(restore);
+  assert.equal(outcome.stop.kind, "host-error");
+  assert.match(
+    (outcome.stop as { error: Error }).error.message,
+    /login expired/,
+  );
+  assert.equal(calls, 1);
+});
+
 test("a rate limit on opening the request sleeps and delivers, not stage-failed", async () => {
   const { runner, state } = fixture({ autoMerge: true });
   const restore = quiet();

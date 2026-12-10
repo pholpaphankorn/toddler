@@ -1065,10 +1065,18 @@ export class Runner {
     await this.bestEffort("prune worktrees", () => git(["worktree", "prune"]));
   }
   private async diskFailure(error: unknown): Promise<boolean> {
-    return (
-      (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
-      (await this.freeSpace(this.root)) < 5_000_000_000
-    );
+    if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") return true;
+    if (
+      error instanceof HostError ||
+      error instanceof RankingError ||
+      error instanceof AttentionError
+    )
+      return false;
+    try {
+      return (await this.freeSpace(this.root)) < 5_000_000_000;
+    } catch {
+      return false;
+    }
   }
   async retryDisk<T>(action: () => Promise<T>): Promise<T> {
     for (;;) {
