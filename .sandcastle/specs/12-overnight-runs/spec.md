@@ -1,7 +1,7 @@
 ---
 title: Overnight runs
 labels: [adult]
-status: open
+status: closed
 ---
 # Overnight runs
 
