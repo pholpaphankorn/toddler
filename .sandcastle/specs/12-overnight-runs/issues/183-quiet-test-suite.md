@@ -3,7 +3,7 @@ title: The test suite does not print toddler's run output
 labels: []
 blocked_by: []
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
