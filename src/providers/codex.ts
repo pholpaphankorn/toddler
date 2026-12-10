@@ -78,6 +78,17 @@ export async function codexAuth(): Promise<string> {
     last_refresh: auth.last_refresh,
   });
 }
+// Milliseconds the host access token has left (JWT `exp`), or undefined when unknown.
+export async function codexLoginLeft(): Promise<number | undefined> {
+  try {
+    const auth = JSON.parse(await codexAuth());
+    const payload = auth.tokens.access_token.split(".")[1];
+    const { exp } = JSON.parse(Buffer.from(payload, "base64url").toString());
+    return typeof exp === "number" ? exp * 1000 - Date.now() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 // Account queries do not start a model turn.
 export function codexRpc<T>(
   method: string,
@@ -168,6 +179,7 @@ export const codexAdapter = (
   login: readLogin,
   checkLogin: async (): Promise<void> => void (await checkLogin()),
   renewLogin,
+  loginLeft: codexLoginLeft,
   // codex exec stops its shell commands on SIGINT, its only handler.
   stopSignal: "SIGINT" as NodeJS.Signals,
   async buildAgent({
