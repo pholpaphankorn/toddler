@@ -177,6 +177,11 @@ test("init detects GitHub, GitLab, or no forge", () => {
       if (!github && scenario !== "gitlab")
         assert.match(
           result.stdout,
+          /labelled toddler \(files without it are drafts\)/,
+        );
+      if (!github && scenario !== "gitlab")
+        assert.match(
+          result.stdout,
           /fast-forwarded into the base branch; set "autoMerge": false/,
         );
     } finally {
