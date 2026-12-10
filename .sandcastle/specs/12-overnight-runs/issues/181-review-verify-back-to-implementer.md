@@ -19,12 +19,14 @@ The reviewer can't change the code, so a verify that fails after review on the h
 - asks the implementer to make that test deterministic rather than change the feature to suit it;
 - carries the verify output tail, the same as an implementation-stage verify failure.
 
-If the reviewer's report parses, its findings also go to the implementer, the same as `changes_requested`. Either way the job is reviewed again after the implementer's next commit; nothing reaches `approved` on a failed verify. Each bounce counts one review round toward `maxReviewRounds`, not a stage failure: a passing implementation stage resets `failedStages`, so that count would never reach its cap. A test that keeps failing on and off ends in `review-cap`, not in an endless loop. The other review-stage outcomes (reviewer commits, unparseable report, reviewed head moved) are unchanged.
+If the reviewer's report parses, its findings also go to the implementer, the same as `changes_requested`. Either way the job is reviewed again after the implementer's next commit; nothing reaches `approved` on a failed verify. Each bounce counts one stage failure toward `failedStages`, never a review round: a verify failure is not a review finding. For that count to reach its cap, `failedStages` stops resetting when an implementation stage passes. It resets only when a review ends with a verdict (`approved` or `changes_requested`), and, as today, when a later run retries the issue. A review whose verify failed has no verdict, so a test that keeps failing on and off ends in needs attention (`stage-failed`) after `maxFailedStages`, not in an endless loop. Approval resets the count, so merge fix rounds start fresh. The other review-stage outcomes (reviewer commits, unparseable report, reviewed head moved) are unchanged.
 
 ## Acceptance criteria
 
 - [ ] Runner scenario: verify passes after implementation, fails after review on the same head; the job goes back to implementation with the "passed after implementation, failed after review" note and the output tail, then is reviewed again and lands
 - [ ] Runner scenario: the same with a `changes_requested` report; the implementer gets both the review findings and the verify note
 - [ ] The same with an `approved` report: the job is not approved; it goes back to implementation
-- [ ] Each such bounce counts one review round; at `maxReviewRounds` the issue needs attention (`review-cap`) with the verify output in its detail
+- [ ] Each such bounce counts one stage failure and no review round; at `maxFailedStages` the issue needs attention (`stage-failed`) with the verify output in its detail
+- [ ] A passing implementation stage no longer resets `failedStages`; a review that ends with `approved` or `changes_requested` does
+- [ ] Runner scenario: 5 stage failures, a review that ends with a verdict, then 5 more: the issue does not need attention
 - [ ] A review stage whose verify passes behaves as today
