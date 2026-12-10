@@ -3,7 +3,7 @@ title: Agent stages end on their own end marker
 labels: []
 blocked_by: [154]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
