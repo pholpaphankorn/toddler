@@ -184,7 +184,9 @@ export function fixture(
           ? options.cwd.slice("/fixture/".length)
           : "";
       if (args[0] === "rev-parse")
-        return args[1] === "origin/main" || args[1] === "main"
+        return args[1] === "origin/main" ||
+          args[1] === "main" ||
+          args[1] === "base"
           ? "base"
           : "reviewed";
       return "";
