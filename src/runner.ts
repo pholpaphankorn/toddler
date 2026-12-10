@@ -18,7 +18,11 @@ import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
 import { classifyForgeError, connect, type Forge } from "./forge.ts";
 import { LocalInputError, type Tracker } from "./tracker.ts";
 import { fillPass } from "./fill.ts";
-import type { RunOutcome, StopReason } from "./outcome.ts";
+import {
+  attentionSummary,
+  type RunOutcome,
+  type StopReason,
+} from "./outcome.ts";
 import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
@@ -827,7 +831,7 @@ export class Runner {
         },
       });
       console.error(
-        `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${job.attention!.detail}`,
+        `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${attentionSummary(job.attention!.detail, job.attention!.log)}`,
       );
       // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
       const worktree = await this.worktreeOf(job.branch);
