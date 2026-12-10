@@ -308,6 +308,7 @@ test("the model and effort reach the adapter, and a limit line it recognises com
     let request: any, agent: any;
     const adapter = {
       stopSignal: "SIGTERM",
+      loginSignal: (line: string) => line === "LOGIN",
       limitSignal: (line: string) =>
         line === "LIMIT" ? { resetsAt: 5 } : undefined,
       buildAgent: async (options: unknown) => {
@@ -325,7 +326,7 @@ test("the model and effort reach the adapter, and a limit line it recognises com
         exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
         run: async (options: any) => {
           agent = options.agent;
-          for (const line of ["noise", "LIMIT"])
+          for (const line of ["noise", "LIMIT", "LOGIN"])
             options.logging.onAgentStreamEvent({ type: "raw", line });
           throw new Error("agent exited with code 1");
         },
@@ -344,6 +345,7 @@ test("the model and effort reach the adapter, and a limit line it recognises com
     assert.ok(error instanceof StageFailure);
     assert.match(error.log!, /issue-1-.*-implementation-1\.log$/);
     assert.deepEqual(error.limit, { resetsAt: 5 });
+    assert.equal(error.login, true);
     assert.equal(request.sandcastle, sandcastle);
     assert.equal(request.model, config.roles.implementation.models[provider]);
     assert.equal(request.effort, config.roles.implementation.efforts[provider]);

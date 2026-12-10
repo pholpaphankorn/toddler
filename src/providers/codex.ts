@@ -145,7 +145,18 @@ export function codexRpc<T>(
   });
 }
 
-export const codexAdapter = (readLogin: () => Promise<string> = codexAuth) => ({
+export const codexAdapter = (
+  readLogin: () => Promise<string> = codexAuth,
+  // Host login check: throws when `codex` is not signed in.
+  checkLogin: () => Promise<unknown> = () =>
+    command("codex", ["login", "status"], { timeout: 30_000 }),
+  // The app-server refreshes the host auth.json.
+  renewLogin: () => Promise<boolean> = () =>
+    codexRpc("account/read", { refreshToken: true }).then(
+      () => true,
+      () => false,
+    ),
+) => ({
   readUsage: async (config: Defaults): Promise<Reading> =>
     codexUsage(
       await codexRpc<CodexRateLimits>(
@@ -155,6 +166,8 @@ export const codexAdapter = (readLogin: () => Promise<string> = codexAuth) => ({
       ),
     ),
   login: readLogin,
+  checkLogin: async (): Promise<void> => void (await checkLogin()),
+  renewLogin,
   // codex exec stops its shell commands on SIGINT, its only handler.
   stopSignal: "SIGINT" as NodeJS.Signals,
   async buildAgent({
@@ -208,6 +221,21 @@ export const codexAdapter = (readLogin: () => Promise<string> = codexAuth) => ({
       if (!Number.isFinite(resetsAt) || resetsAt! <= now) resetsAt = undefined;
     }
     return { resetsAt };
+  },
+  loginSignal(line: string): boolean {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    const text =
+      event?.type === "error"
+        ? String(event.message ?? "")
+        : event?.type === "turn.failed"
+          ? String(event.error?.message ?? "")
+          : "";
+    return /Your access token could not be refreshed/.test(text);
   },
   limitModel: (_type: string | undefined, _model: string): string | undefined =>
     undefined,

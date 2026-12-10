@@ -16,6 +16,8 @@ export interface RunOutcome {
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
   quotaUnverified: string[];
+  // Providers still stopped for a lost login, with the command that signs in again.
+  loginStopped?: { provider: string; command: string }[];
   // Milliseconds slept on forge rate limits across the run.
   rateLimitedMs: number;
   // Issue numbers in landing order.
@@ -64,6 +66,11 @@ export function summarize(outcome: RunOutcome): {
         : []),
       ...(outcome.quotaUnverified.length
         ? [`Quota unverified: ${outcome.quotaUnverified.join(", ")}`]
+        : []),
+      ...(outcome.loginStopped?.length
+        ? [
+            `Login stopped: ${outcome.loginStopped!.map((s) => `${s.provider} (run ${s.command})`).join(", ")}`,
+          ]
         : []),
       ...(outcome.rateLimitedMs
         ? [

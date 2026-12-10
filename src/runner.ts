@@ -461,18 +461,41 @@ export class Runner {
     reservation: Reservation,
     resumed = false,
   ): Promise<StageResult> {
-    try {
-      return await this.scheduler.run(reservation, (signal) =>
-        this.stages.run({ job, provider, role, prompt, signal, resumed }),
-      );
-    } catch (error) {
-      if (error instanceof HostError) throw error;
-      const { limit, log, plain, note } = error as StageFailure;
-      // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
-      if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
-      else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit, plain, note);
-    }
+    let renewed = false;
+    while (true)
+      try {
+        return await this.scheduler.run(reservation, (signal) =>
+          this.stages.run({ job, provider, role, prompt, signal, resumed }),
+        );
+      } catch (error) {
+        if (error instanceof HostError) throw error;
+        // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure stops the provider.
+        if ((error as StageFailure).login && !reservation.signal.aborted) {
+          if (!renewed && (await this.renew(provider))) {
+            renewed = true;
+            continue;
+          }
+          this.scheduler.quotas.loginStop(provider, "login expired");
+        }
+        throw await this.failed(error, provider, reservation);
+      }
+  }
+  // One host renewal of the provider's login; a throw counts as failed.
+  private async renew(provider: Provider): Promise<boolean> {
+    const ok = await providerAdapters[provider].renewLogin().catch(() => false);
+    if (ok) console.log(`[login] ${provider} renewed`);
+    return ok;
+  }
+  private async failed(
+    error: unknown,
+    provider: Provider,
+    reservation: Reservation,
+  ): Promise<StageFailure> {
+    const { limit, log, plain, note } = error as StageFailure;
+    // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
+    if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
+    else if (!reservation.signal.aborted) await this.scheduler.refresh();
+    return new StageFailure((error as Error).message, log, limit, plain, note);
   }
   // Role prompt followed by the workflow rules.
   async prompt(role: Role): Promise<string> {
@@ -1085,6 +1108,7 @@ export class Runner {
           : this.clock.now() - this.offlineSince),
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
+      loginStopped: this.scheduler.quotas.loginStops(),
       quotaUnverified: this.config.providers.filter((provider) =>
         this.scheduler.quotas
           .stops(provider)

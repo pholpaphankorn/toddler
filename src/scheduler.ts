@@ -159,7 +159,7 @@ export class Scheduler {
       const stops = q.stops(provider);
       const stop = stops.find((stop) => stop.model === model);
       const unverified = stops.some(
-        (s) => s.model === undefined && s.kind === "unverified",
+        (s) => s.model === undefined && s.kind !== "stop",
       );
       const reading = unverified ? undefined : q.reading(provider);
       const windows = [
@@ -186,7 +186,10 @@ export class Scheduler {
             );
       const reset = Math.min(...resets);
       earliest = Math.min(earliest, reset);
-      const reason = unverified ? "usage could not be verified" : stop?.reason;
+      const reason =
+        unverified && stop?.kind !== "login"
+          ? "usage could not be verified"
+          : stop?.reason;
       parts.push(
         `${provider}${model ? ` (${model})` : ""}: ` +
           (resets.length
@@ -196,7 +199,6 @@ export class Scheduler {
     };
     for (const provider of this.config.providers) {
       const stops = q.stops(provider);
-      if (stops.some((stop) => stop.kind === "permanent")) continue;
       for (const stop of stops) note(provider, stop.model);
     }
     if (!parts.length) return undefined;
