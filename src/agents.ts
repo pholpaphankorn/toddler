@@ -25,9 +25,10 @@ export function privateHomeAgent(
       // The no-op trap keeps the shell alive until the agent has cleaned up,
       // and unlike an ignored signal it is not inherited by the agent.
       const pid = '"$TMPDIR/toddler-agent.pid"';
+      const shell = `trap : TERM INT; echo $$ > ${pid}; ${clear}${temp}${print.command}; status=$?; rm -f ${pid}; exit $status`;
       return {
         ...print,
-        command: `trap : TERM INT; echo $$ > ${pid}; ${clear}${temp}${print.command}; status=$?; rm -f ${pid}; exit $status`,
+        command: `perl -MPOSIX -e 'POSIX::setsid() or die $!; exec "/bin/sh", "-c", $ARGV[0] or die $!' '${shell.replaceAll("'", "'\\''")}'`,
       };
     },
   };
@@ -58,6 +59,7 @@ export async function stopAgent(
   if (!signal(stopSignal)) return;
   for (const end = Date.now() + graceMs; Date.now() < end && signal(0);)
     await sleep(100);
+  signal("SIGKILL");
 }
 
 const ownSignalListeners = new Set<NodeJS.SignalsListener>();

@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
@@ -18,7 +24,8 @@ test(
   "Runner keeps a hanging agent's commit and verdict, but rejects silence before a marker",
   { timeout: 30000 },
   async () => {
-    for (const silent of [false, true]) {
+    for (const mode of ["complete", "normal", "silent", "prose"]) {
+      const silent = mode === "silent" || mode === "prose";
       const root = mkdtempSync(join(tmpdir(), "toddler-completion-"));
       const temp = join(root, "temp");
       mkdirSync(temp);
@@ -34,10 +41,15 @@ test(
         const base = git("rev-parse", "HEAD");
         const pidfile = join(temp, "child.pid");
         const check = `! kill -0 $(cat '${pidfile}') 2>/dev/null`;
-        let returned = false;
         let checkedHeads = 0;
+        const service = join(temp, "service.pid");
         const { runner, state } = fixture(
-          { verify: check, format: check, maxFailedStages: 1 },
+          {
+            install: `sleep 120 >/dev/null 2>&1 & echo $! > '${service}'`,
+            verify: `${check} && kill -0 $(cat '${service}')`,
+            format: check,
+            maxFailedStages: 1,
+          },
           root,
         );
         runner.config.roles = {
@@ -70,11 +82,11 @@ test(
         const start = `sleep 120 & child=$!; echo $child > '${pidfile}'\n`;
         writeFileSync(
           join(temp, "implementation.sh"),
-          `${silent ? "" : "echo work > work; git add work; git commit -qm work\n"}${start}${silent ? "echo working" : "echo SANDCASTLE_IMPLEMENTATION_COMPLETE"}\nwait\n`,
+          `${mode === "silent" ? "" : "echo work > work; git add work; git commit -qm work\n"}${mode === "normal" ? "" : start}${mode === "silent" ? "echo working" : mode === "prose" ? "echo I will print SANDCASTLE_IMPLEMENTATION_COMPLETE later" : "echo SANDCASTLE_IMPLEMENTATION_COMPLETE"}\n${mode === "normal" ? "" : "wait"}\n`,
         );
         writeFileSync(
           join(temp, "review.sh"),
-          `${start}printf '%s\\n' '${report()}'\nwait\n`,
+          `${start}printf '%s\\n' '${report()}'\nwhile :; do echo still-working; sleep 0.05; done\n`,
         );
         const api = {
           ...sandcastle,
@@ -94,7 +106,6 @@ test(
                   completionTimeoutSeconds: 0.2,
                   idleTimeoutSeconds: 0.7,
                 });
-                returned = true;
                 return result;
               },
             };
@@ -106,10 +117,13 @@ test(
           config: runner.config,
           root,
           git: async (file, args, options) => {
-            if (returned && args?.[0] === "rev-parse" && args[1] === "HEAD") {
+            if (
+              existsSync(pidfile) &&
+              args?.[0] === "rev-parse" &&
+              args[1] === "HEAD"
+            ) {
               await command("sh", ["-c", check]);
               checkedHeads++;
-              returned = false;
             }
             return command(file, args, options);
           },
@@ -120,6 +134,7 @@ test(
             ),
           },
           clock: realClock,
+          completionGraceMs: 200,
         });
         await runner.run("main");
         if (silent) {
@@ -130,7 +145,7 @@ test(
         } else {
           assert.equal(state.jobs[1].status, "approved");
           assert.equal(state.jobs[1].report?.verdict, "approved");
-          assert.equal(checkedHeads, 2);
+          if (mode !== "normal") assert.ok(checkedHeads >= 2);
           assert.notEqual(state.jobs[1].implementationSha, base);
           assert.equal(
             git("rev-parse", "toddler/issue-1"),
