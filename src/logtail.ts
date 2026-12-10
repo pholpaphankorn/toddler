@@ -72,9 +72,10 @@ export function verifyTail(text: string): string {
   for (let i = 0; i < all.length; i++) {
     if (!/^\s*not ok\b/.test(all[i]!)) continue;
     const start = i;
-    if (/^\s*---\s*$/.test(all[i + 1] ?? "")) {
+    const opener = /^(\s*)---\s*$/.exec(all[i + 1] ?? "");
+    if (opener) {
       i++;
-      while (i + 1 < all.length && !/^\s*\.\.\.\s*$/.test(all[i]!)) i++;
+      while (i + 1 < all.length && all[i]!.trimEnd() !== `${opener[1]}...`) i++;
     }
     blocks.push({ start, end: i + 1 });
   }
@@ -84,40 +85,91 @@ export function verifyTail(text: string): string {
   const failureLines = new Set<number>();
   for (const block of blocks)
     for (let i = block.start; i < block.end; i++) failureLines.add(i);
-  // Leave space for cut notices and the last line of output.
-  let size = 128 + Math.min(bytes(all.at(-1)!), MAX_BYTES / 2);
+  const remaining = all.filter((_, i) => !failureLines.has(i));
+  const summary = remaining.findLastIndex((line) =>
+    /^\s*# fail\s+\d+\s*$/.test(line),
+  );
+  const required = summary >= 0 ? remaining[summary]! : remaining.at(-1);
+  const cutNotice =
+    remaining.length > 1
+      ? `[… ${remaining.length - 1} earlier lines cut]`
+      : undefined;
+  const fits = (lines: string[]) =>
+    lines.length <= MAX_LINES && bytes(lines.join("\n")) <= MAX_BYTES;
   let count = 0;
   for (const block of blocks) {
     const lines = all.slice(block.start, block.end);
-    const blockSize = bytes(lines.join("\n")) + 1;
-    if (
-      selected.length + lines.length > MAX_LINES - 3 ||
-      size + blockSize > MAX_BYTES
-    )
-      break;
+    const more = blocks.length - count - 1;
+    const reserve = [
+      ...(more ? [`[… ${more} more failure blocks cut]`] : []),
+      ...(cutNotice ? [cutNotice] : []),
+      ...(required
+        ? [
+            summary >= 0
+              ? required
+              : tailBytes(required, Math.min(bytes(required), 1)),
+          ]
+        : []),
+    ];
+    if (!fits([...selected, ...lines, ...reserve])) break;
     selected.push(...lines);
-    size += blockSize;
     count++;
+  }
+  if (!count) {
+    const notice = `[… ${blocks.length} more failure blocks cut]`;
+    const reserve = [
+      notice,
+      ...(cutNotice ? [cutNotice] : []),
+      ...(required ? [summary >= 0 ? required : tailBytes(required, 1)] : []),
+    ];
+    for (const line of all.slice(blocks[0]!.start, blocks[0]!.end)) {
+      if (!fits([...selected, line, ...reserve])) break;
+      selected.push(line);
+    }
   }
   const more = blocks.length - count;
   const prefix = [
     ...selected,
     ...(more ? [`[… ${more} more failure blocks cut]`] : []),
   ];
-  const remaining = all.filter((_, i) => !failureLines.has(i));
   const tail: string[] = [];
-  let used = bytes(prefix.join("\n")) + (prefix.length ? 1 : 0);
-  for (let i = remaining.length - 1; i >= 0; i--) {
-    const line = remaining[i]!;
-    if (
-      prefix.length + tail.length + 2 > MAX_LINES ||
-      used + bytes(line) + 1 + 64 > MAX_BYTES
-    )
-      break;
-    tail.unshift(line);
-    used += bytes(line) + 1;
+  let start = remaining.length;
+  if (summary >= 0) {
+    tail.push(remaining[summary]!);
+    start = summary;
+    for (let i = summary + 1; i < remaining.length; i++) {
+      if (
+        !fits([
+          ...prefix,
+          ...(start ? [`[… ${start} earlier lines cut]`] : []),
+          ...tail,
+          remaining[i]!,
+        ])
+      )
+        break;
+      tail.push(remaining[i]!);
+    }
+  } else if (required) {
+    const notice =
+      remaining.length > 1
+        ? [`[… ${remaining.length - 1} earlier lines cut]`]
+        : [];
+    const available = MAX_BYTES - bytes([...prefix, ...notice, ""].join("\n"));
+    tail.push(
+      bytes(required) <= available
+        ? required
+        : tailBytes(required, Math.max(0, available)),
+    );
+    start--;
   }
-  const cut = remaining.length - tail.length;
+  while (start > 0) {
+    const line = remaining[start - 1]!;
+    const notice = start > 1 ? [`[… ${start - 1} earlier lines cut]`] : [];
+    if (!fits([...prefix, ...notice, line, ...tail])) break;
+    tail.unshift(line);
+    start--;
+  }
+  const cut = start;
   return [
     ...prefix,
     ...(cut ? [`[… ${cut} earlier lines cut]`] : []),
