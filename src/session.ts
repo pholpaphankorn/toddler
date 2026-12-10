@@ -114,6 +114,17 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   for (;;) {
     try {
       lock = await takeLock(o.lockPath, o.runner.pids, log);
+      try {
+        await lock.write(
+          `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
+          0,
+          "utf8",
+        );
+      } catch (error) {
+        await lock.close();
+        await rm(o.lockPath, { force: true });
+        throw error;
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
@@ -175,20 +186,6 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     await o.runner.retryDisk(() =>
       mkdir(dirname(log.path), { recursive: true }).then(() => {}),
     );
-    for (;;) {
-      try {
-        await lock.truncate(0);
-        await lock.write(
-          `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
-          0,
-          "utf8",
-        );
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
-        if (!(await o.runner.recoverDisk(error))) throw error;
-      }
-    }
     await o.runner.sweep?.();
     const ready = await o.runner.waitUntilReady();
     const baseBranch = ready ? await o.runner.retryDisk(o.baseBranch) : "";

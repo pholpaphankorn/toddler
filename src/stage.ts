@@ -424,7 +424,10 @@ export class Stage implements StageRunner {
           },
         });
       } catch (error) {
-        throw new StageFailure((error as Error).message, log, seen.limit, true);
+        throw Object.assign(
+          new StageFailure((error as Error).message, log, seen.limit, true),
+          { code: (error as NodeJS.ErrnoException).code },
+        );
       }
       signal.throwIfAborted();
       let after = await this.git(["rev-parse", "HEAD"], cwd);

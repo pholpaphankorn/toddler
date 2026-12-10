@@ -502,6 +502,7 @@ export class Runner {
     try {
       return await this.scheduler.run(reservation, async (signal) => {
         if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
+        if (this.stopping.signal.aborted) throw new StageCancelled();
         signal.throwIfAborted();
         return this.stages.run({
           job,
@@ -519,7 +520,10 @@ export class Runner {
       // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
       if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
       else if (!reservation.signal.aborted) await this.scheduler.refresh();
-      throw new StageFailure((error as Error).message, log, limit, plain, note);
+      throw Object.assign(
+        new StageFailure((error as Error).message, log, limit, plain, note),
+        { code: (error as NodeJS.ErrnoException).code },
+      );
     }
   }
   // Role prompt followed by the workflow rules.

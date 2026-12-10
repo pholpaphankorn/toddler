@@ -13,6 +13,85 @@ import {
 } from "node:fs";
 import { execFileSync } from "node:child_process";
 
+test("typed stage disk exhaustion retries even when repository space is healthy", async () => {
+  const { runner, state } = fixture({ maxFailedStages: 1 });
+  let attempts = 0;
+  runner.freeSpace = async () => 6_000_000_000;
+  stub(runner).impl = async (_job, _provider, role) => {
+    if (role === "implementation" && ++attempts === 1)
+      throw Object.assign(new Error("write failed"), { code: "ENOSPC" });
+    return {
+      sha: "reviewed",
+      stdout:
+        role === "review"
+          ? '<sandcastle-review>{"verdict":"approved","findings":[],"summary":"ok","validation":"ok"}</sandcastle-review>'
+          : "done",
+      verification: "",
+    };
+  };
+  await runner.work(issue(1), "main", "main");
+  assert.equal(attempts, 2);
+  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].attention, undefined);
+});
+
+test("landing retries a disk-full close after space returns", async () => {
+  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    baseBranch: "main",
+    status: "approved",
+    reviewedSha: "reviewed",
+    reviewer: "codex",
+    report: { summary: "done", validation: "passed" },
+  } as never;
+  let free = 6_000_000_000,
+    attempts = 0;
+  runner.freeSpace = async () => free;
+  runner.tracker.close = async () => {
+    if (++attempts === 1) {
+      throw Object.assign(new Error("write failed"), { code: "ENOSPC" });
+    }
+    return undefined;
+  };
+  runner.clock.wait = async () => {
+    free = 6_000_000_000;
+  };
+  await runner.land(issue(1));
+  assert.equal(attempts, 2);
+  assert.equal(state.jobs[1].status, "landed");
+  assert.equal(state.jobs[1].attention, undefined);
+});
+
+test("shutdown during a disk read prevents the reserved stage from starting", async () => {
+  const { runner } = fixture();
+  let resolve!: (free: number) => void;
+  let started = false;
+  runner.freeSpace = () =>
+    new Promise((r) => {
+      resolve = r;
+    });
+  stub(runner).impl = async () => {
+    started = true;
+    return { sha: "", stdout: "", verification: "" };
+  };
+  const reservation = runner.scheduler.reserve("codex", "test");
+  const stage = runner.stage(
+    { number: 1 } as never,
+    "codex",
+    "implementation",
+    "",
+    reservation,
+  );
+  while (!resolve) await new Promise((r) => setImmediate(r));
+  runner.interrupted = true;
+  resolve(6_000_000_000);
+  await stage.catch(() => {});
+  reservation.release();
+  assert.equal(started, false);
+});
+
 test("sweep removes both moved and detached verify worktrees", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
   const git = (...args: string[]) =>

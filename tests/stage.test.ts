@@ -67,6 +67,33 @@ const go = (
     signal: new AbortController().signal,
   });
 
+test("stage preserves a disk-full error from the agent", async () => {
+  const stage = stageOf({
+    sandcastle: fake({
+      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
+      createSandbox: async () => ({
+        worktreePath: "/fixture",
+        close: async () => ({}),
+        exec: async () => ({ exitCode: 0, stdout: "" }),
+        run: async () => {
+          throw Object.assign(new Error("write failed"), { code: "ENOSPC" });
+        },
+      }),
+    }),
+    git: async (_file, args = []) =>
+      args[0] === "branch" ? "toddler/issue-1" : "base",
+  });
+  await assert.rejects(
+    go(
+      stage,
+      fake<Job>({ number: 1, branch: "toddler/issue-1", baseSha: "base" }),
+      "codex",
+      "implementation",
+    ),
+    { code: "ENOSPC" },
+  );
+});
+
 test("implementation stages run the formatter and commit its changes before verify; review never does", async () => {
   const commands: string[] = [];
   const gits: string[][] = [];

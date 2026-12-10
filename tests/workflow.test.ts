@@ -355,7 +355,7 @@ test("an interrupt during a sleep ends the run at once and the summary says so",
   assert.deepEqual(outcome.stop, { kind: "interrupted-while-sleeping" });
 });
 
-test("after a host fault, a slot that approves later is not delivered", async () => {
+test("after a host fault, no further stage starts or delivers", async () => {
   const { runner, events, state } = fixture();
   runner.tracker.issues = async () =>
     [1, 2].map((number) => issue(number, ["parallel-safe"]));
@@ -387,7 +387,7 @@ test("after a host fault, a slot that approves later is not delivered", async ()
     /broken repo/,
   );
   await turn();
-  assert.equal(state.jobs[1].status, "approved");
+  assert.notEqual(state.jobs[1].status, "approved");
   assert.ok(!events.some((event) => event[0] === "open"));
 });
 
@@ -415,7 +415,7 @@ test("an approved job labelled on-hold is not delivered", async () => {
   assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
-test("an interrupted run starts nothing new and lets the in-flight issue finish its stages", async () => {
+test("an interrupted run finishes the in-flight stage without starting another", async () => {
   const { runner, events, state } = fixture();
   runner.tracker.issues = async () => [issue(1), issue(2)];
   const stage = stub(runner).impl;
@@ -425,7 +425,7 @@ test("an interrupted run starts nothing new and lets the in-flight issue finish 
   };
   const outcome = await runner.run("main");
   assert.equal(state.jobs[2], undefined);
-  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].status, "review");
   assert.ok(!events.some((event) => event[0] === "open"));
   assert.deepEqual(outcome.stop, { kind: "interrupted" });
 });

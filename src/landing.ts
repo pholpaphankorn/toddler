@@ -439,6 +439,7 @@ export class Landing {
     try {
       return await this.deps.tracker.close(job.number, job.reviewedSha!);
     } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
       if (error instanceof CloseRefused)
         throw new AttentionError("refused", error.message);
       if (error instanceof HostError) throw error;

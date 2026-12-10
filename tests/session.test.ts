@@ -8,6 +8,27 @@ import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 
+test("failed lock initialization releases the lock before waiting and allows restart", async () => {
+  const h = setup();
+  let calls = 0;
+  h.runner.pids.startTime = async () => {
+    if (++calls === 1)
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return undefined;
+  };
+  h.runner.waitForLockDisk = async () => {
+    assert.equal(existsSync(h.lockPath), false);
+    return true;
+  };
+  h.runner.recoverDisk = async () => {
+    assert.equal(existsSync(h.lockPath), false);
+    return true;
+  };
+  await h.start();
+  await h.start();
+  assert.equal(existsSync(h.lockPath), false);
+});
+
 test("a normal session sweeps once before looking up the base", async () => {
   let sweeps = 0;
   const h = setup(async () => {
@@ -142,7 +163,7 @@ test("SIGHUP stops the run like the first Ctrl+C: state kept, lock gone", async 
   };
   const outcome = await start();
   assert.deepEqual(outcome.stop, { kind: "interrupted" });
-  assert.equal(state.jobs[1].status, "approved");
+  assert.equal(state.jobs[1].status, "review");
   assert.equal(existsSync(lockPath), false);
   assert.equal(caffeinate.killed, true);
   assert.equal(proc.exits.length, 0);
