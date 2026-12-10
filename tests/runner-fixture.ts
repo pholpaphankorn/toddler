@@ -17,7 +17,7 @@ import type { Reading } from "../src/quota.ts";
 import type { Polled } from "../src/forge.ts";
 import { codexAdapter } from "../src/providers/codex.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
-import "../src/providers/index.ts";
+import { providerAdapters } from "../src/providers/index.ts";
 
 // Test doubles implement only what each test exercises.
 export const fake = <T>(value: unknown) => value as T;
@@ -194,6 +194,9 @@ export function fixture(
     retryAt: (_name: Provider) => undefined,
     loginStops: () => [],
   };
+  // Runner scenarios never read the host's real login.
+  for (const adapter of Object.values(providerAdapters))
+    adapter.loginLeft = async () => undefined;
   let skew = 0;
   const runner = new Runner({
     root,

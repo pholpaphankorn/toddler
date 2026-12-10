@@ -136,6 +136,8 @@ function loginRun(options: {
       renewed.push(provider);
       return options.renewal?.[provider] ?? true;
     };
+  for (const provider of ["codex", "claude"] as Provider[])
+    providerAdapters[provider].loginLeft = async () => undefined;
   for (const provider of options.noLogin ?? [])
     quotas.loginStop(provider, "no login");
   return { runner, state, events, ran, renewed, waits, quotas };
@@ -151,8 +153,15 @@ async function logged<T>(run: () => Promise<T>) {
     console.log = log;
   }
 }
-const originals = { codex: codex.renewLogin, claude: claude.renewLogin };
+const originals = {
+  codex: codex.renewLogin,
+  claude: claude.renewLogin,
+  codexLeft: codex.loginLeft,
+  claudeLeft: claude.loginLeft,
+};
 test.afterEach(() => {
+  providerAdapters.codex.loginLeft = originals.codexLeft;
+  providerAdapters.claude.loginLeft = originals.claudeLeft;
   providerAdapters.codex.renewLogin = originals.codex;
   providerAdapters.claude.renewLogin = originals.claude;
 });
@@ -256,6 +265,28 @@ test("a login stop lifts on the quota timer once the host login check passes", a
   assert.equal(state.jobs[1].failedStages, 0);
   assert.equal(ran.at(-1), "codex review");
   assert.deepEqual(result.loginStopped, []);
+});
+
+test("a login with under 2 h left is renewed before the stage; one with more is not", async () => {
+  const hour = 3_600_000;
+  for (const [left, expected] of [
+    [hour, true],
+    [3 * hour, false],
+  ] as const) {
+    const { runner, ran, renewed } = loginRun({});
+    providerAdapters.codex.loginLeft = async () => left;
+    await runner.run("main");
+    assert.equal(ran[0], "codex implementation");
+    assert.equal(renewed.includes("codex"), expected);
+  }
+});
+
+test("a renewal that changes nothing still starts the stage", async () => {
+  const { runner, ran, renewed } = loginRun({ renewal: { codex: false } });
+  providerAdapters.codex.loginLeft = async () => 1000;
+  await runner.run("main");
+  assert.equal(renewed[0], "codex");
+  assert.equal(ran[0], "codex implementation");
 });
 
 test("a provider with no login at startup lifts the same way", async () => {

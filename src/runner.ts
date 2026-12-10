@@ -466,6 +466,12 @@ export class Runner {
     resumed = false,
   ): Promise<StageResult> {
     let renewed = false;
+    // A login with under 2 h left is renewed first; a renewal that fails or changes nothing still lets the stage start.
+    const left = await providerAdapters[provider]
+      .loginLeft()
+      .catch(() => undefined);
+    if (left !== undefined && left < 2 * 3_600_000)
+      await this.renew(provider, this.renewals.get(provider)?.generation ?? 0);
     while (true) {
       const seen = this.renewals.get(provider)?.generation ?? 0;
       try {

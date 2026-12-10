@@ -3,7 +3,7 @@ title: Renew before a stage
 labels: []
 blocked_by: [167]
 parent: 12
-status: open
+status: closed
 ---
 ## Parent
 
