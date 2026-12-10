@@ -10,7 +10,7 @@ On the files tracker, toddler also picks every open issue file the moment it is 
 
 toddler bundles to-spec and to-tickets with its other vendored skills and adds `toddler skill <name>`, which prints a bundled skill's SKILL.md. The toddler block tells the planning agent: when you write a spec or break one into issues and the to-spec / to-tickets skill isn't already loaded, run `toddler skill to-spec` or `toddler skill to-tickets` and follow what it prints. The block still says the templates override every skill's tracker steps, so what gets printed is read through toddler's templates. A person who already has the skills installed and types `/to-spec` keeps using their own copy.
 
-On the files tracker, toddler picks only open issue files labelled `toddler`, as it already does on the forge trackers. The issue template starts with that label, so planned issues are still picked by default; removing it keeps an issue a draft, and `adult` still means toddler never picks it.
+On the files tracker, toddler picks only open issue files labelled `toddler`, as it already does on the forge trackers. On every tracker the label is matched without regard to case, so `Toddler` counts too. The issue template starts with that label, so planned issues are still picked by default; removing it keeps an issue a draft, and `adult` still means toddler never picks it.
 
 ## User Stories
 
@@ -30,7 +30,8 @@ On the files tracker, toddler picks only open issue files labelled `toddler`, as
   "When you write a spec or break one into issues and the to-spec / to-tickets skill (github.com/mattpocock/skills) isn't already loaded, run `toddler skill to-spec` or `toddler skill to-tickets` and follow what it prints."
   The rest of the block is unchanged. wayfinder and triage stay named in its "any skill" list and are not bundled: wayfinder loads four other skills, and triage needs extra files, so printing SKILL.md alone would give half a skill.
 - No install check in `setup` or `doctor`, and no install command in the block.
-- The files tracker picks an open issue file only when its `labels` include the configured `issueLabel` (default `toddler`), matched without regard to case like the other files labels. `adultLabel` still wins over it, and `blockedLabels` still hold it back. Forge trackers are unchanged.
+- The files tracker picks an open issue file only when its `labels` include the configured `issueLabel` (default `toddler`), matched without regard to case like the other files labels. `adultLabel` still wins over it, and `blockedLabels` still hold it back.
+- GitHub and GitLab match the issue label without regard to case too: an open issue labelled `Toddler` is picked, and `doctor`'s `Spec children` row counts it as labelled. Today GitLab and that row compare exactly. Whether the forge's own label filter ignores case is for the implementer to check, not assume.
 - An open issue file without the label still counts as a blocker for the issues that list it in `blocked_by`.
 - The files issue template starts with `labels: [toddler]`, and its note says: only files labelled `toddler` are picked up; remove it to keep the issue a draft; replace it with `adult` when a person must do it, and toddler never picks it; add `parallel-safe` if it can run beside other issues; `blocked` or `on-hold` holds it back.
 - `toddler init`'s next steps for the files tracker say to label issues `toddler`. The README `issues` row says files need the label too; that row is the only upgrade notice. No `doctor` row or run-time warning for unlabelled files.
@@ -39,7 +40,7 @@ On the files tracker, toddler picks only open issue files labelled `toddler`, as
 
 - `toddler skill to-spec` prints the bundled to-spec SKILL.md; an unknown name exits 1 and names the bundled skills. Prior art: `tests/skills.test.ts`, `tests/vendor-skills.test.ts`.
 - The block that `setup` writes contains the `toddler skill to-spec` sentence and the repo URL. Prior art: `tests/kit.test.ts`.
-- On the files tracker, a labelled open issue is picked, an unlabelled one isn't, and one labelled both `toddler` and `adult` isn't. The written issue template starts with `labels: [toddler]`.
+- On the files tracker, a labelled open issue is picked, an unlabelled one isn't, and one labelled both `toddler` and `adult` isn't. The written issue template starts with `labels: [toddler]`. On GitHub and GitLab, an issue labelled `Toddler` is picked and isn't reported as missing the label. Prior art: the forge tests in `tests/`.
 
 ## Out of Scope
 
