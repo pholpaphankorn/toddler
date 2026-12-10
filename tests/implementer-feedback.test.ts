@@ -210,3 +210,39 @@ test("a verify that keeps failing after review needs attention at maxFailedStage
   assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
   assert.equal(state.jobs[1].reviewRounds, 0);
 });
+
+// Failing-then-passing tests must not accumulate: a review verdict resets the count.
+for (const verdict of ["changes_requested", "approved"] as const)
+  test(`a ${verdict} review resets failedStages, so failures on either side of it do not park the issue`, async () => {
+    const { runner, state } = fixture({ verify: "make check" });
+    runner.tracker.issues = async () => [issue(1)];
+    const n = runner.config.maxFailedStages - 1;
+    let verifies = 0;
+    let reviews = 0;
+    realStage(runner, {
+      codex: agent,
+      claudeCode: agent,
+      createSandbox: async ({ branch }: { branch: string }) => ({
+        worktreePath: `/fixture/${branch}`,
+        close: async () => ({}),
+        // Review verifies are the even calls: n fail, one passes, n fail, one passes.
+        exec: async (command: string) => {
+          if (command !== "make check")
+            return { exitCode: 0, stdout: "", stderr: "" };
+          const review = ++verifies / 2;
+          const failing =
+            verifies % 2 === 0 && review !== n + 1 && review !== 2 * n + 2;
+          return failing
+            ? { exitCode: 1, stdout: "", stderr: "not ok 1 - flaky boom" }
+            : { exitCode: 0, stdout: "", stderr: "" };
+        },
+        run: async ({ name }: { name: string }) => {
+          if (!name.endsWith("review")) return { stdout: "done" };
+          return { stdout: ++reviews === n + 1 ? report(verdict) : report() };
+        },
+      }),
+    });
+    await runner.run("main");
+    assert.equal(state.jobs[1].attention, undefined);
+    assert.equal(state.jobs[1].status, "approved");
+  });
