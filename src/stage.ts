@@ -390,6 +390,10 @@ export class Stage implements StageRunner {
           agent,
           prompt,
           maxIterations: 1,
+          completionSignal:
+            role === "review"
+              ? "</sandcastle-review>"
+              : "SANDCASTLE_IMPLEMENTATION_COMPLETE",
           name: `issue-${job.number}-${provider}-${role}`,
           signal,
           logging: {
