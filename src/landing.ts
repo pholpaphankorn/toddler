@@ -335,7 +335,7 @@ export class Landing {
     if (job.mergeFixRounds >= this.deps.config.maxMergeFixRounds)
       throw new AttentionError(
         "merge-fix-cap",
-        `Merge fix round limit reached (${fix.trigger}); needs human attention`,
+        `Merge fix round limit reached (${fix.trigger}); needs human attention${fix.trigger === "verify" && fix.output && /^\s*not ok\b/m.test(fix.output) ? `\n\n${fix.output}` : ""}`,
       );
     this.deps.store.persist(job, {
       status: "implementation",
