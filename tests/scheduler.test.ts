@@ -695,11 +695,11 @@ test("quotas.stops reports provider-wide, per-model, unverified and permanent st
     assert.equal(failed.kind, "unverified");
     assert.match(failed.reason, /could not be verified: boom/);
     assert.equal(quotas.reading("claude"), undefined);
-    quotas.lock("claude", "subscription login unavailable");
+    quotas.loginStop("claude", "no login");
   } finally {
     console.log = log;
   }
-  assert.equal(quotas.stops("claude")[0].kind, "permanent");
+  assert.equal(quotas.stops("claude")[0].kind, "login");
 });
 
 test("a lock during a pending refresh survives a read that only stops a model", async () => {
@@ -714,7 +714,7 @@ test("a lock during a pending refresh survives a read that only stops a model", 
   console.log = () => {};
   try {
     const pending = quotas.refresh();
-    quotas.lock("codex", "subscription login unavailable");
+    quotas.loginStop("codex", "no login");
     release(reading());
     await pending;
   } finally {
@@ -723,7 +723,7 @@ test("a lock during a pending refresh survives a read that only stops a model", 
   assert.deepEqual(
     quotas.stops("codex").map((s) => [s.model, s.kind]),
     [
-      [undefined, "permanent"],
+      [undefined, "login"],
       [model, "stop"],
     ],
   );

@@ -37,6 +37,8 @@ export class StageFailure extends Error {
   log?: string;
   // Set when the provider refused the session for its own usage limit.
   limit?: LimitSignal;
+  // Set when the agent's stream showed its login failing.
+  login?: boolean;
   // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
   plain: boolean;
   // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
@@ -225,7 +227,7 @@ export class Stage implements StageRunner {
     }
   }
   async run(request: StageRequest): Promise<StageResult> {
-    const seen: { log?: string; limit?: LimitSignal } = {};
+    const seen: { log?: string; limit?: LimitSignal; login?: boolean } = {};
     const over = new AbortController();
     const done = new AbortController();
     void this.clock
@@ -261,13 +263,15 @@ export class Stage implements StageRunner {
             this.root,
           );
       }
-      throw new StageFailure(
+      const failure = new StageFailure(
         (error as Error).message,
         (error as StageFailure).log ?? seen.log,
         (error as StageFailure).limit ?? seen.limit,
         broken || (error as StageFailure).plain === true,
         (error as StageFailure).note,
       );
+      failure.login = (error as StageFailure).login;
+      throw failure;
     } finally {
       done.abort();
     }
@@ -300,7 +304,7 @@ export class Stage implements StageRunner {
   }
   private async runIn(
     { job, provider, role, prompt, signal, resumed }: StageRequest,
-    seen: { log?: string; limit?: LimitSignal },
+    seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
     const adapter = this.providers[provider];
@@ -438,6 +442,8 @@ export class Stage implements StageRunner {
                 event.type === "raw"
                   ? adapter.limitSignal(event.line, this.clock.now())
                   : undefined;
+              if (event.type === "raw" && adapter.loginSignal(event.line))
+                seen.login = true;
               if (
                 found &&
                 (!seen.limit || (!seen.limit.resetsAt && found.resetsAt))
@@ -448,7 +454,14 @@ export class Stage implements StageRunner {
         });
         result = await Promise.race([running, completed]);
       } catch (error) {
-        throw new StageFailure((error as Error).message, log, seen.limit, true);
+        const failed = new StageFailure(
+          (error as Error).message,
+          log,
+          seen.limit,
+          true,
+        );
+        failed.login = seen.login;
+        throw failed;
       } finally {
         if (timer) clearTimeout(timer);
       }
