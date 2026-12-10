@@ -176,7 +176,7 @@ writeFileSync(
 markers.forEach((marker, i) =>
   writeFileSync(
     join(repo, issueFiles[i]),
-    `---\ntitle: Smoke ${marker}\nlabels: [parallel-safe]\nblocked_by: []\nparent: 1\nstatus: open\n---\n## What to build\n\nSMOKE-ISSUE-${i + 1}\n\nMARKER: ${marker}\n`,
+    `---\ntitle: Smoke ${marker}\nlabels: [toddler, parallel-safe]\nblocked_by: []\nparent: 1\nstatus: open\n---\n## What to build\n\nSMOKE-ISSUE-${i + 1}\n\nMARKER: ${marker}\n`,
   ),
 );
 writeFileSync(join(repo, "README.md"), "smoke repository\n");

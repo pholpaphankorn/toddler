@@ -2118,8 +2118,14 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
       writeFileSync(join(root, ".sandcastle/specs", name), text);
     write("1-a/spec.md", "The spec, not an issue");
     write("1-a/issues/1-done.md", "---\nstatus: closed\n---\n");
-    write("2-b/issues/2-open.md", "---\nblocked_by: [1]\n---\nDo it");
-    write("1-a/issues/3-waits.md", "---\nblocked_by: [2]\n---\n");
+    write(
+      "2-b/issues/2-open.md",
+      "---\nlabels: [toddler]\nblocked_by: [1]\n---\nDo it",
+    );
+    write(
+      "1-a/issues/3-waits.md",
+      "---\nlabels: [toddler]\nblocked_by: [2]\n---\n",
+    );
     const { runner, events, state } = fixture(
       { issues: "files", forge: "none" },
       root,

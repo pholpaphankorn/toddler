@@ -7,7 +7,7 @@ import { FilesTracker } from "../src/tracker.ts";
 import { issueFile, landingRepo, type LandingRepo } from "./landing-repo.ts";
 
 const text = (status: string) =>
-  `---\ntitle: Thing\nstatus: ${status}\nblocked_by: []\n---\nBody\n`;
+  `---\ntitle: Thing\nlabels: [toddler]\nstatus: ${status}\nblocked_by: []\n---\nBody\n`;
 const write = (repo: LandingRepo, status: string) => {
   mkdirSync(join(repo.root, ".sandcastle/specs/1-landing/issues"), {
     recursive: true,
