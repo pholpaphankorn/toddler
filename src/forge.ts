@@ -1035,8 +1035,8 @@ export class NoneForge implements Forge {
     this.root = root;
     this.gitCommand = gitCommand;
   }
-  private git(args: string[]) {
-    return this.gitCommand("git", args, { cwd: this.root });
+  private git(args: string[], raw = false) {
+    return this.gitCommand("git", args, { cwd: this.root, raw });
   }
   private async ancestor(older: string, newer: string) {
     try {
@@ -1056,9 +1056,9 @@ export class NoneForge implements Forge {
   // Dirty, staged and untracked paths of the checkout (ignored files left out).
   private async edited(): Promise<Set<string>> {
     const lists = await Promise.all([
-      this.git(["diff", "--name-only", "-z", "--no-renames"]),
-      this.git(["diff", "--cached", "--name-only", "-z", "--no-renames"]),
-      this.git(["ls-files", "-z", "--others", "--exclude-standard"]),
+      this.git(["diff", "--name-only", "-z", "--no-renames"], true),
+      this.git(["diff", "--cached", "--name-only", "-z", "--no-renames"], true),
+      this.git(["ls-files", "-z", "--others", "--exclude-standard"], true),
     ]);
     return new Set(lists.flatMap((list) => list.split("\0")).filter(Boolean));
   }
@@ -1072,20 +1072,24 @@ export class NoneForge implements Forge {
         // phol's uncommitted edits are never touched: only a landing that overlaps them waits.
         const edited = await this.edited();
         const overlap = (
-          await this.git([
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            current,
-            input.sha,
-          ])
+          await this.git(
+            ["diff", "--name-only", "-z", "--no-renames", current, input.sha],
+            true,
+          )
         )
           .split("\0")
           .filter((path) => edited.has(path));
         if (overlap.length) return { state: "uncommitted", paths: overlap };
+        if ((await this.git(["branch", "--show-current"])) !== input.base)
+          return { state: "uncommitted", paths: [] };
         try {
-          await this.git(["merge", "--ff-only", input.sha]);
+          await this.git([
+            "merge",
+            "--ff-only",
+            "--no-overwrite-ignore",
+            "--no-autostash",
+            input.sha,
+          ]);
         } catch {
           // Refused (say, an untracked file in the way): the base is unchanged, so wait like an overlap.
           if ((await this.git(["rev-parse", ref])) === current)
@@ -1093,6 +1097,8 @@ export class NoneForge implements Forge {
           throw new Error("base moved");
         }
       } else await this.git(["update-ref", ref, input.sha, current]);
+      if ((await this.git(["rev-parse", ref])) !== input.sha)
+        return { state: "moved" };
       return { state: "landed" };
     } catch (error) {
       // Compare-and-swap lost: the base moved since it was read.

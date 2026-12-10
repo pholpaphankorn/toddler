@@ -2253,18 +2253,26 @@ test("no available issue or quota terminates without starting agents", async () 
   await runner.run("main");
   assert.deepEqual(events, [
     ["base", "main"],
+    ["git", "rev-parse", "origin/main"],
     ["base", "main"],
+    ["git", "rev-parse", "origin/main"],
   ]);
 });
 test("each round refreshes the base", async () => {
   const { runner, events } = fixture({ issues: "files" });
   runner.candidates = async () => [];
   await runner.run("main");
-  assert.deepEqual(events, [["base", "main"]]);
+  assert.deepEqual(events, [
+    ["base", "main"],
+    ["git", "rev-parse", "origin/main"],
+  ]);
   const offline = fixture({ issues: "files", forge: "none" });
   offline.runner.candidates = async () => [];
   await offline.runner.run("main");
-  assert.deepEqual(offline.events, [["base", "main"]]);
+  assert.deepEqual(offline.events, [
+    ["base", "main"],
+    ["git", "rev-parse", "main"],
+  ]);
 });
 test("every configured model stopped by scoped weekly readings: nothing starts and the run sleeps", async () => {
   const { runner, events } = fixture();
@@ -2296,7 +2304,10 @@ test("every configured model stopped by scoped weekly readings: nothing starts a
   }));
   runner.candidates = async () => [issue(1)];
   await runner.run("main");
-  assert.deepEqual(events, [["base", "main"]]);
+  assert.deepEqual(events, [
+    ["base", "main"],
+    ["git", "rev-parse", "origin/main"],
+  ]);
 });
 test("same provider/role stages for different issues overlap", async () => {
   const { runner } = fixture();

@@ -517,10 +517,10 @@ export class Runner {
     return (await this.guarded(key, () => this.forge.base(branch), true))!;
   }
   // The default branch a run starts from, found under the same retry policy as the run itself.
-  async defaultBranch(): Promise<string> {
-    this.retrying = this.config.forge !== "none";
+  async defaultBranch(plan = false): Promise<string> {
+    this.retrying = !plan && this.config.forge !== "none";
     const base = await this.base("base");
-    this.tracker.readFrom?.(base.ref);
+    this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
     return base.branch;
   }
   async work(
@@ -839,7 +839,8 @@ export class Runner {
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
-    this.tracker.readFrom?.(base.ref);
+    const baseSha = await this.git(["rev-parse", base.ref]);
+    this.tracker.readFrom?.(baseSha);
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -854,7 +855,7 @@ export class Runner {
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
       track(
-        this.work(issue, base.branch, base.ref, reservation)
+        this.work(issue, base.branch, baseSha, reservation)
           .then(() => {
             // After an interrupt or fault, nothing new starts, landing included.
             if (

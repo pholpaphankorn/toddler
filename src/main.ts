@@ -293,7 +293,7 @@ async function main() {
   });
   if (mode === "plan") {
     await quotas.refresh();
-    await runner.defaultBranch();
+    if (runner.tracker.readFrom) await runner.defaultBranch(true);
     const pass = previewFill(
       runner.scheduler,
       await runner.candidates(),

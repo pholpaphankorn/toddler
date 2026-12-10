@@ -269,6 +269,46 @@ test("NoneForge: landing succeeds past unrelated uncommitted edits, which are un
   });
 });
 
+test("NoneForge preserves ignored files that an incoming commit tracks", async () => {
+  await withRepo(async (repo) => {
+    repo.git("config", "core.excludesfile", join(repo.top, "excludes"));
+    writeFileSync(join(repo.top, "excludes"), "work\n");
+    writeFileSync(join(repo.root, "work"), "mine");
+    const result = await new NoneForge(repo.root).deliver({
+      base: "main",
+      sha: repo.reviewed,
+      branch: "toddler/local-1",
+      title: "",
+      body: "",
+    });
+    assert.equal(result.state, "uncommitted");
+    assert.equal(readFileSync(join(repo.root, "work"), "utf8"), "mine");
+  });
+});
+
+test("NoneForge detects staged paths with leading spaces", async () => {
+  await withRepo(async (repo) => {
+    repo.git("checkout", "-q", "toddler/local-1");
+    writeFileSync(join(repo.root, " a"), "incoming a");
+    writeFileSync(join(repo.root, " b"), "incoming b");
+    repo.git("add", " a", " b");
+    repo.git("commit", "-qm", "spaced paths");
+    const sha = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "-q", "main");
+    writeFileSync(join(repo.root, " b"), "incoming b");
+    repo.git("add", " b");
+    const result = await new NoneForge(repo.root).deliver({
+      base: "main",
+      sha,
+      branch: "toddler/local-1",
+      title: "",
+      body: "",
+    });
+    assert.deepEqual(result, { state: "uncommitted", paths: [" b"] });
+    assert.equal(repo.git("diff", "--cached", "--name-only"), "b");
+  });
+});
+
 test("NoneForge: an overlapping edit makes the job wait, and it lands once the edit is discarded", async () => {
   await withRepo(async (repo) => {
     writeFileSync(join(repo.root, "work"), "mine"); // untracked, but the landing adds `work`

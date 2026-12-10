@@ -65,11 +65,16 @@ export class Landing {
   }
   // Only throws: Runner wraps each landing in its attention handling. Stops waiting at once when `signal` fires.
   async land(issue: Issue, signal: AbortSignal): Promise<LandingEvent> {
-    return await this.follow(
-      issue,
-      this.deps.store.state.jobs[issue.number],
-      signal,
-    );
+    try {
+      return await this.follow(
+        issue,
+        this.deps.store.state.jobs[issue.number],
+        signal,
+      );
+    } catch (error) {
+      this.uncommitted.delete(issue.number);
+      throw error;
+    }
   }
   // Manual-merge rechecks already settled this run.
   private rechecked = new Set<number>();
@@ -228,6 +233,7 @@ export class Landing {
               if (backoff) await clock.wait(backoff, signal);
               break;
             }
+            this.uncommitted.delete(job.number);
             if (!(error instanceof MergeFixNeeded)) throw error;
             return await this.mergeFix(job, error.fix);
           }
