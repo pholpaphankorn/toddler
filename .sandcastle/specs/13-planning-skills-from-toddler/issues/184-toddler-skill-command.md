@@ -3,7 +3,7 @@ title: toddler skill prints a bundled skill, with to-spec and to-tickets bundled
 labels: [toddler]
 blocked_by: []
 parent: 13
-status: open
+status: closed
 ---
 ## Parent
 

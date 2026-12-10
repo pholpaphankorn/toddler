@@ -15,14 +15,14 @@ import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
 import { builtinRankers, loadRanker } from "./policy.ts";
-import { bundledSkillsPath } from "./skills.ts";
+import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit.ts";
 
 const usage =
-  "Usage: toddler [init|setup|doctor|plan|run|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
+  "Usage: toddler [init|setup|doctor|plan|run|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
 // This runner uses subscriptions exclusively; avoid accidental metered API use.
 for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY"])
   delete process.env[key];
@@ -232,6 +232,17 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
 
 async function main() {
   const mode = process.argv[2] ?? "run";
+  if (mode === "skill") {
+    const index = indexSkills();
+    const folder = index.get(process.argv[3] ?? "");
+    if (!folder) {
+      console.error(`Bundled skills: ${[...index.keys()].sort().join(", ")}`);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(readFileSync(join(folder, "SKILL.md"), "utf8"));
+    return;
+  }
   if (mode === "smoke" && process.argv[3] === "forge")
     return smokeForge(process.argv.slice(4));
   if (mode === "smoke") return script("smoke-agents.ts", process.argv.slice(3));
