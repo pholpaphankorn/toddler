@@ -3,7 +3,7 @@ title: Rewrite the README around "Issue is all you need" and bring its reference
 labels: [toddler]
 blocked_by: [187, 188, 189, 190, 191]
 parent: 14
-status: open
+status: closed
 ---
 ## Parent
 
