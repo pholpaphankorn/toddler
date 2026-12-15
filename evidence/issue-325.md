@@ -41,6 +41,14 @@ Debian retires old versions. The smoke script asserts the series instead: git
 2.39.x, lsof 4.95, procps-ng 4.0.x (unverified: no daemon here to confirm the
 version strings; the first CI run will).
 
+## Re-check 2026-12-16
+
+Review round 5 asked for observed output. Re-checked: `docker info` still fails
+with `Cannot connect to the Docker daemon` on this macOS host (no colima,
+OrbStack or podman), and stages may not push, so the `docker` CI job cannot
+run. No output was fabricated. The proof remains outstanding until the job runs
+on `ubuntu-24.04`.
+
 ## Flag proof (expected, not observed)
 
 Documented set: `--security-opt seccomp=unconfined --security-opt
