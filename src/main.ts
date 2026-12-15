@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { MachineStore } from "./machine.ts";
+import { claudeLoginSource } from "./providers/claude.ts";
+import { codexLoginSource } from "./providers/codex.ts";
+import { MachineStore, loginMode } from "./machine.ts";
 import {
   readUsage,
   sharedUsage,
@@ -185,6 +187,11 @@ async function doctor(config: Config, root: string) {
       console.log(`FAIL ${name}: ${(error as Error).message}`);
     }
   };
+  await check(
+    "Login",
+    async () =>
+      `${loginMode()} (Claude: ${claudeLoginSource()}; Codex: ${codexLoginSource()})`,
+  );
   await check("Ranking", async () => {
     await loadRanker(root, config);
     return builtinRankers.includes(config.ranking)
@@ -305,6 +312,7 @@ async function main() {
   process.chdir(root);
   if (existsSync(join(root, ".sandcastle/.env")))
     process.loadEnvFile(join(root, ".sandcastle/.env"));
+  loginMode(); // an unknown TODDLER_LOGIN stops here
   if (mode === "init") return init(root);
   if (mode === "setup") {
     if (!existsSync(configPath(root)))
