@@ -3,7 +3,7 @@ title: Claude server login from a setup token
 labels: [toddler]
 blocked_by: [311]
 parent: 6
-status: open
+status: closed
 ---
 
 ## Parent
