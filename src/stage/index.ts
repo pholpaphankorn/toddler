@@ -1,10 +1,7 @@
 // Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
 import type { ProviderAdapters } from "../providers/index.ts";
-import { createWriteStream, existsSync, mkdirSync } from "node:fs";
-import type { WriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import {
@@ -18,6 +15,17 @@ import { stripSignalListeners, sweepSandbox } from "../sandbox/sweep.ts";
 import type { LimitSignal } from "../providers/adapter.ts";
 import type { StreamLimit } from "../providers/shared.ts";
 import { fence, logTail, verifyTail } from "../logtail.ts";
+import {
+  abortUnfinished,
+  check,
+  exec,
+  git,
+  joined,
+  removeWorktree,
+  span,
+  type Sandbox,
+} from "./sandbox.ts";
+export { span };
 import type { Command } from "../process.ts";
 import type { Clock } from "../scheduler.ts";
 import { skillLinks } from "../skills.ts";
@@ -99,19 +107,6 @@ export interface StageOptions {
   completionGraceMs?: number;
 }
 
-// "1 h", "90 min": how a limit reads in a note.
-export const span = (minutes: number) =>
-  minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
-// Past this much output a sandbox command is stopped; toddler never holds more than the tail of it.
-const OUTPUT_CAP = 50 * 1024 * 1024;
-const TAIL_LINES = 200;
-const TAIL_LINE_CHARS = 16 * 1024;
-type Sandbox = Awaited<ReturnType<SandcastleApi["createSandbox"]>>;
-type ExecResult = Awaited<ReturnType<Sandbox["exec"]>>;
-
-const joined = (stdout: string, stderr: string) =>
-  stdout && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : stdout + stderr;
-
 // The token counts and context size the agent reported, under the names the timing history keeps.
 function usageOf(result: unknown): Record<string, number> | undefined {
   const last = (
@@ -172,134 +167,6 @@ export class Stage implements StageRunner {
     this.recordStream = options.recordStream;
     this.completionGraceMs = options.completionGraceMs ?? 60_000;
   }
-  // Host git: a failure ends the run, except the exit 1 of merge-base; in an issue's worktree it means the agent broke it.
-  private async git(args: string[], cwd: string): Promise<string> {
-    try {
-      return await this.gitCommand("git", args, { cwd });
-    } catch (error) {
-      if (
-        (error as NodeJS.ErrnoException)?.code === "ENOSPC" ||
-        /ENOSPC|no space left on device/i.test(
-          String((error as Error)?.message),
-        )
-      )
-        throw error;
-      if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
-        throw error;
-      if (cwd !== this.root)
-        throw new WorktreeBroken((error as Error).message, cwd);
-      throw new HostError((error as Error).message);
-    }
-  }
-  // Gone from disk and from git's list; the next stage creates it again from the branch.
-  private async removeWorktree(path: string): Promise<void> {
-    await this.git(["worktree", "remove", "--force", path], this.root).catch(
-      () => rm(path, { recursive: true, force: true }),
-    );
-    await this.git(["worktree", "prune"], this.root);
-  }
-  // Toddler's own limit and abort on a sandbox command, since sandcastle's exec takes neither. After either, the caller closes the sandbox, which kills the command.
-  private async exec(
-    sandbox: Sandbox,
-    command: string,
-    signal: AbortSignal,
-    options: { stdin?: string; log?: string } = {},
-  ): Promise<ExecResult> {
-    signal.throwIfAborted();
-    const done = new AbortController();
-    const hung = Symbol();
-    // sandcastle keeps only a bounded tail of a streamed command's output; the rest goes to the log, up to the cap.
-    let size = 0;
-    let out: WriteStream | undefined;
-    const tail: string[] = [];
-    let flooded!: () => void;
-    const flood = new Promise<symbol>((resolve) => {
-      flooded = () => resolve(over);
-    });
-    const over = Symbol();
-    const onLine = (line: string) => {
-      if (size > OUTPUT_CAP) return;
-      size += Buffer.byteLength(line) + 1;
-      if (options.log) {
-        if (!out) {
-          // The log is best effort: failing to write it never fails the command.
-          try {
-            mkdirSync(dirname(options.log), { recursive: true });
-          } catch {}
-          out = createWriteStream(options.log, { flags: "a" });
-          out.on("error", () => {});
-        }
-        out.write(`${line}\n`);
-      }
-      tail.push(line.slice(-TAIL_LINE_CHARS));
-      if (tail.length > TAIL_LINES) tail.shift();
-      if (size > OUTPUT_CAP) flooded();
-    };
-    // sandcastle streams only stdout lines to onLine, so fold stderr into stdout.
-    const running = sandbox.exec(`exec 2>&1; ${command}`, {
-      stdin: options.stdin,
-      onLine,
-    });
-    running.catch(() => {});
-    const timer = this.clock
-      .wait(this.config.commandTimeoutMinutes * 60_000, done.signal)
-      .then(() => hung);
-    const aborted = new Promise<never>((_, reject) =>
-      signal.addEventListener("abort", () => reject(signal.reason), {
-        once: true,
-        signal: done.signal,
-      }),
-    );
-    aborted.catch(() => {});
-    try {
-      const result = await Promise.race([running, timer, aborted, flood]);
-      if (result === over)
-        throw new CommandTimedOut(
-          command,
-          `printed over ${OUTPUT_CAP / 1024 / 1024} MB`,
-          tail.join("\n"),
-        );
-      if (result !== hung) return result as ExecResult;
-      signal.throwIfAborted();
-      throw new CommandTimedOut(
-        command,
-        `ran past ${span(this.config.commandTimeoutMinutes)}`,
-      );
-    } finally {
-      done.abort();
-      // The log is whole once exec returns: wait for the stream to flush (a write error closes it too).
-      if (out && !out.closed) {
-        const closed = new Promise<void>((resolve) =>
-          out!.once("close", () => resolve()),
-        );
-        out.end();
-        await closed;
-      }
-    }
-  }
-  // exec for the commands an implementer can break: a timeout goes back to it with a note.
-  private async check(
-    sandbox: Sandbox,
-    command: string,
-    signal: AbortSignal,
-    what: string,
-    log: string,
-  ): Promise<ExecResult> {
-    try {
-      return await this.exec(sandbox, command, signal, { log });
-    } catch (error) {
-      if (!(error instanceof CommandTimedOut)) throw error;
-      throw new StageFailure(
-        `${what} failed: ${command} (${error.reason})`,
-        log,
-        undefined,
-        true,
-        error.tail
-          ? `${what} ${error.reason}: ${command}. Print less. The end of its output:\n${fence(logTail(error.tail))}`
-          : `${what} ${error.reason}: ${command}. Make it finish faster.`,
-      );
-    }
-  }
   async run(request: StageRequest): Promise<StageResult> {
     const seen: { log?: string; limit?: LimitSignal; login?: boolean } = {};
     const over = new AbortController();
@@ -336,10 +203,11 @@ export class Stage implements StageRunner {
         error = new StageFailure(error.message, seen.log, undefined, true);
       const broken = error instanceof WorktreeBroken;
       if (error instanceof WorktreeBroken) {
-        await this.removeWorktree(error.path);
+        await removeWorktree(this, error.path);
         // Whatever a reviewer committed before breaking git stays off the branch.
         if (request.role === "review" && request.job.implementationSha)
-          await this.git(
+          await git(
+            this,
             ["branch", "-f", request.job.branch, request.job.implementationSha],
             this.root,
           );
@@ -357,32 +225,6 @@ export class Stage implements StageRunner {
       throw failure;
     } finally {
       done.abort();
-    }
-  }
-  // A merge, rebase or cherry-pick a dead run left half-done; best effort, the step is redone after.
-  private async abortUnfinished(cwd: string): Promise<void> {
-    const ok = (args: string[]) =>
-      this.gitCommand("git", args, { cwd }).then(
-        () => true,
-        () => false,
-      );
-    const steps: [string, string[]][] = [];
-    if (await ok(["rev-parse", "-q", "--verify", "MERGE_HEAD"]))
-      steps.push(["merge", ["merge", "--abort"]]);
-    if (await ok(["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]))
-      steps.push(["cherry-pick", ["cherry-pick", "--abort"]]);
-    for (const dir of ["rebase-merge", "rebase-apply"]) {
-      const path = await this.gitCommand(
-        "git",
-        ["rev-parse", "--git-path", dir],
-        { cwd },
-      ).catch(() => "");
-      if (path && existsSync(resolve(cwd, path.trim())))
-        steps.push(["rebase", ["rebase", "--abort"]]);
-    }
-    for (const [name, args] of steps) {
-      console.log(`[stage] aborting ${name} left in progress by a dead run`);
-      await ok(args);
     }
   }
   private async runIn(
@@ -423,7 +265,7 @@ export class Stage implements StageRunner {
       // Each stage gets a fresh worktree without ignored files such as node_modules, so install from the committed lockfile.
       if (
         config.install.trim() &&
-        (await this.exec(sandbox, config.install, signal, { log })).exitCode
+        (await exec(this, sandbox, config.install, signal, { log })).exitCode
       )
         throw new StageFailure(
           `Sandbox install failed: ${config.install}`,
@@ -436,7 +278,8 @@ export class Stage implements StageRunner {
       const effort = config.roles[role].efforts[provider];
       const built = await adapter.buildAgent({ sandcastle, model, effort });
       const { agent } = built;
-      const setup = await this.exec(
+      const setup = await exec(
+        this,
         sandbox,
         `umask 077; ${skillLinks(config.roles[role].skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
         signal,
@@ -454,10 +297,10 @@ export class Stage implements StageRunner {
       );
       const cwd = sandbox.worktreePath;
       // Before anything reads the branch: a half-done rebase leaves HEAD detached. A retry after a failed first stage is no longer flagged resumed, so a detached HEAD triggers it too.
-      let current = await this.git(["branch", "--show-current"], cwd);
+      let current = await git(this, ["branch", "--show-current"], cwd);
       if (resumed || current !== job.branch) {
-        await this.abortUnfinished(cwd);
-        current = await this.git(["branch", "--show-current"], cwd);
+        await abortUnfinished(this, cwd);
+        current = await git(this, ["branch", "--show-current"], cwd);
       }
       if (current !== job.branch) throw new Error("Unexpected worktree branch");
       // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept, unless the job was resumed from an earlier run (dead or cleanly stopped), whose first stage aborts it.
@@ -487,7 +330,7 @@ export class Stage implements StageRunner {
             if ((error as { code?: unknown }).code !== 1) throw error;
           });
       }
-      const before = await this.git(["rev-parse", "HEAD"], cwd);
+      const before = await git(this, ["rev-parse", "HEAD"], cwd);
       let result;
       const completion = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -580,11 +423,12 @@ export class Stage implements StageRunner {
       await stopAgent(sandbox, adapter.stopSignal);
       completion.abort();
       signal.throwIfAborted();
-      let after = await this.git(["rev-parse", "HEAD"], cwd);
-      if ((await this.git(["branch", "--show-current"], cwd)) !== job.branch) {
-        await this.git(["checkout", "-f", job.branch], cwd);
+      let after = await git(this, ["rev-parse", "HEAD"], cwd);
+      if ((await git(this, ["branch", "--show-current"], cwd)) !== job.branch) {
+        await git(this, ["checkout", "-f", job.branch], cwd);
         // A reviewer's commits must not ride along on the branch.
-        if (role === "review") await this.git(["reset", "--hard", before], cwd);
+        if (role === "review")
+          await git(this, ["reset", "--hard", before], cwd);
         throw new StageFailure(
           "Agent changed the assigned branch",
           log,
@@ -596,10 +440,10 @@ export class Stage implements StageRunner {
       if (role === "review") {
         // A reviewer only reports: its commits are dropped, and whatever it left uncommitted is thrown away.
         const dirty =
-          before !== after || (await this.git(["status", "--porcelain"], cwd));
+          before !== after || (await git(this, ["status", "--porcelain"], cwd));
         if (dirty) {
-          await this.git(["reset", "--hard", before], cwd);
-          await this.git(["clean", "-fd"], cwd);
+          await git(this, ["reset", "--hard", before], cwd);
+          await git(this, ["clean", "-fd"], cwd);
         }
         if (before !== after)
           throw new StageFailure(
@@ -611,7 +455,7 @@ export class Stage implements StageRunner {
           );
         after = before;
       } else {
-        const left = await this.git(["status", "--porcelain"], cwd);
+        const left = await git(this, ["status", "--porcelain"], cwd);
         if (left) {
           const message = `${role} left uncommitted files; worktree preserved for continuation`;
           if (role !== "implementation") throw new Error(message);
@@ -634,8 +478,8 @@ export class Stage implements StageRunner {
       if (role === "implementation" && job.mergeFix) {
         // The round starts over from where it began, told which check failed.
         const failedCheck = async (check: string) => {
-          await this.git(["reset", "--hard", before], cwd);
-          await this.git(["clean", "-fd"], cwd);
+          await git(this, ["reset", "--hard", before], cwd);
+          await git(this, ["clean", "-fd"], cwd);
           return new StageFailure(
             check,
             log,
@@ -645,7 +489,7 @@ export class Stage implements StageRunner {
           );
         };
         const contains = (commit: string) =>
-          this.git(["merge-base", "--is-ancestor", commit, after], cwd).then(
+          git(this, ["merge-base", "--is-ancestor", commit, after], cwd).then(
             () => true,
             (error) => {
               if ((error as { code?: unknown }).code !== 1) throw error;
@@ -666,7 +510,8 @@ export class Stage implements StageRunner {
           );
         // --remerge-diff skips octopus merges.
         if (
-          await this.git(
+          await git(
+            this,
             ["rev-list", "--min-parents=3", `${job.reviewedSha}..${after}`],
             cwd,
           )
@@ -675,7 +520,7 @@ export class Stage implements StageRunner {
             "Merge fix round made a merge with more than two parents; merge only the pinned base",
           );
       }
-      await this.git(["merge-base", "--is-ancestor", job.baseSha, after], cwd);
+      await git(this, ["merge-base", "--is-ancestor", job.baseSha, after], cwd);
       if (after === job.baseSha) {
         const message = "No implementation commits were produced";
         if (role !== "implementation") throw new Error(message);
@@ -689,7 +534,8 @@ export class Stage implements StageRunner {
       }
       // Format deterministically before verify and review instead of trusting the agent to remember.
       if (role === "implementation" && config.format.trim()) {
-        const formatted = await this.check(
+        const formatted = await check(
+          this,
           sandbox,
           config.format,
           signal,
@@ -706,13 +552,14 @@ export class Stage implements StageRunner {
             `${message}\n${fence(logTail(joined(formatted.stdout, formatted.stderr)))}`,
           );
         }
-        if (await this.git(["status", "--porcelain"], cwd)) {
-          await this.git(["add", "-A"], cwd);
-          await this.git(
+        if (await git(this, ["status", "--porcelain"], cwd)) {
+          await git(this, ["add", "-A"], cwd);
+          await git(
+            this,
             ["commit", "--no-verify", "-m", "style: run project formatter"],
             cwd,
           );
-          after = await this.git(["rev-parse", "HEAD"], cwd);
+          after = await git(this, ["rev-parse", "HEAD"], cwd);
         }
       }
       // The command comes from the host config, not the agent-editable worktree.
@@ -727,7 +574,8 @@ export class Stage implements StageRunner {
       const ended = timing?.span("verify", job.number, { on: role });
       let verification;
       try {
-        verification = await this.check(
+        verification = await check(
+          this,
           sandbox,
           config.verify,
           signal,
@@ -836,7 +684,8 @@ export class Stage implements StageRunner {
       if (config.install.trim()) {
         try {
           if (
-            (await this.exec(sandbox, config.install, signal, { log })).exitCode
+            (await exec(this, sandbox, config.install, signal, { log }))
+              .exitCode
           )
             throw new Error(`Sandbox install failed: ${config.install}`);
         } catch (error) {
@@ -846,7 +695,8 @@ export class Stage implements StageRunner {
         }
       }
       // A hung verify is a failed one: the landing queue behind it moves.
-      const { exitCode, stdout, stderr } = await this.exec(
+      const { exitCode, stdout, stderr } = await exec(
+        this,
         sandbox,
         config.verify,
         signal,
@@ -870,9 +720,12 @@ export class Stage implements StageRunner {
       const path = closed?.preservedWorktreePath;
       for (const step of [
         ...(path
-          ? [() => this.git(["worktree", "remove", "--force", path], this.root)]
+          ? [
+              () =>
+                git(this, ["worktree", "remove", "--force", path], this.root),
+            ]
           : []),
-        () => this.git(["branch", "-D", branch], this.root),
+        () => git(this, ["branch", "-D", branch], this.root),
       ])
         await step().catch((error) =>
           console.error(
@@ -908,7 +761,7 @@ export class Stage implements StageRunner {
       return { commands, notes };
     }
     const chosen = provider;
-    const sha = await this.git(["rev-parse", "HEAD"], this.root);
+    const sha = await git(this, ["rev-parse", "HEAD"], this.root);
     const proposed = await this.inSandbox(sha, async (sandbox) => {
       const adapter = this.providers[chosen];
       const [model] = modelList(
@@ -921,7 +774,8 @@ export class Stage implements StageRunner {
         effort,
       });
       if (built.setupCommand) {
-        const setup = await this.exec(
+        const setup = await exec(
+          this,
           sandbox,
           `umask 077; ${built.setupCommand}`,
           signal,
@@ -975,7 +829,8 @@ export class Stage implements StageRunner {
     await this.inSandbox(sha, async (sandbox) => {
       for (const [field, text] of run) {
         try {
-          const { exitCode, stdout, stderr } = await this.exec(
+          const { exitCode, stdout, stderr } = await exec(
+            this,
             sandbox,
             text,
             signal,
@@ -1014,9 +869,12 @@ export class Stage implements StageRunner {
       const path = closed?.preservedWorktreePath;
       for (const step of [
         ...(path
-          ? [() => this.git(["worktree", "remove", "--force", path], this.root)]
+          ? [
+              () =>
+                git(this, ["worktree", "remove", "--force", path], this.root),
+            ]
           : []),
-        () => this.git(["branch", "-D", branch], this.root),
+        () => git(this, ["branch", "-D", branch], this.root),
       ])
         await step().catch((error) =>
           console.error(
