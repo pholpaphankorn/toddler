@@ -2,29 +2,29 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { Timing } from "../src/timing.ts";
+import { Timing } from "../../src/timing.ts";
 import { join } from "node:path";
-import { defaults, type Config } from "../src/config/index.ts";
+import { defaults, type Config } from "../../src/config/index.ts";
 import {
   GitHubForge,
   NoneForge,
   type Forge,
   type Polled,
-} from "../src/forge/index.ts";
-import { AttentionError, JobStore, type Job } from "../src/jobs.ts";
-import { Landing, type LandingDeps } from "../src/landing.ts";
-import { command } from "../src/process.ts";
-import { HostError } from "../src/stage/errors.ts";
-import type { Verified } from "../src/stage/index.ts";
-import { FilesTracker } from "../src/tracker/files.ts";
-import { CloseRefused, type Tracker } from "../src/tracker/index.ts";
+} from "../../src/forge/index.ts";
+import { AttentionError, JobStore, type Job } from "../../src/jobs.ts";
+import { Landing, type LandingDeps } from "../../src/landing/index.ts";
+import { command } from "../../src/process.ts";
+import { HostError } from "../../src/stage/errors.ts";
+import type { Verified } from "../../src/stage/index.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { CloseRefused, type Tracker } from "../../src/tracker/index.ts";
 import {
   hostMerge,
   issueFile,
   landingRepo,
   withIssue,
   type LandingRepo,
-} from "./landing-repo.ts";
+} from "../landing-repo.ts";
 
 // Landing prints its progress lines.
 console.log = () => {};
