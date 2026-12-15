@@ -46,3 +46,5 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/agents.ts`             | Infrastructure | Private agent home, stopping agents (host PID lookup, `/proc` sweep), stop signals | Running an agent's work                     |
 | `src/process.ts`            | Infrastructure | Running commands, the command type, subscription environment                       | What the commands are for                   |
 | `src/logtail.ts`            | Infrastructure | Cutting and cleaning CI and verify output, secret removal                          | Fetching the logs                           |
+
+Secrets: a secret reaches a sandbox only through the setup command's stdin into a private `0600` file, never a command line, an environment export, a toddler flag, a git remote URL or `.git/config` (see `hostOnlyVariables` in `src/agents.ts`).

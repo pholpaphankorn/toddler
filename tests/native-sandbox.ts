@@ -7,7 +7,7 @@ export const sandboxSkip: string | false =
   process.platform === "darwin" ? seatbeltSkip : bubblewrapSkip;
 
 // Only call when sandboxSkip is false.
-export async function nativeSandbox() {
+export async function nativeSandbox(options: Record<string, unknown> = {}) {
   const { sandboxProvider } = await import("../src/sandbox.ts");
-  return sandboxProvider();
+  return sandboxProvider(options);
 }

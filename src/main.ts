@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
 import { checkSandbox, sandboxProvider } from "./sandbox.ts";
+import { blankedSandboxEnv } from "./agents.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import {
@@ -323,14 +324,7 @@ async function sandboxedStage(
       },
     ],
     env: {
-      CODEX_HOME: "",
-      CLAUDE_CONFIG_DIR: "",
-      CODEX_USAGE_COMMAND: "",
-      CLAUDE_USAGE_COMMAND: "",
-      CLAUDE_USAGE_TOKEN_COMMAND: "",
-      OPENAI_API_KEY: "",
-      CODEX_API_KEY: "",
-      ANTHROPIC_API_KEY: "",
+      ...blankedSandboxEnv(),
       ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
     },
   });
@@ -515,10 +509,9 @@ async function main() {
         try {
           await providerAdapters[provider].login();
         } catch (error) {
-          const named = loginMode() === "server" && provider === "codex";
           quotas.loginStop(
             provider,
-            named ? (error as Error).message : "no login",
+            loginMode() === "server" ? (error as Error).message : "no login",
           );
         }
       }

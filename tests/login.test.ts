@@ -465,6 +465,34 @@ test("a provider with no login at startup lifts the same way", async () => {
   assert.deepEqual(result.loginStopped, []);
 });
 
+test("server-mode Claude login stop names both token variables, Codex carries on", async () => {
+  const saved = process.env.TODDLER_LOGIN;
+  process.env.TODDLER_LOGIN = "server";
+  try {
+    const start = await logged(async () =>
+      loginRun({ noLogin: ["claude"], healthy: () => [] }),
+    );
+    const { runner, ran } = start.result;
+    const run = await logged(() => runner.run("main"));
+    const result = run.result;
+    const lines = [...start.lines, ...run.lines];
+    const names = /CLAUDE_CODE_OAUTH_TOKEN\b.*CLAUDE_CODE_OAUTH_TOKEN_FILE/;
+    const line = lines.find((l) => l.startsWith("[login] claude stopped"))!;
+    assert.match(line, names);
+    assert.ok(!line.includes("claude auth login"));
+    assert.ok(ran.length > 0 && ran.every((r) => r.startsWith("codex")));
+    const { summarize } = await import("../src/outcome.ts");
+    const summary = summarize(result).lines.find((l) =>
+      l.startsWith("Login stopped"),
+    )!;
+    assert.match(summary, names);
+    assert.ok(!summary.includes("claude auth login"));
+  } finally {
+    if (saved === undefined) delete process.env.TODDLER_LOGIN;
+    else process.env.TODDLER_LOGIN = saved;
+  }
+});
+
 test("every provider stopped sleeps with no limit and resumes when one lifts", async () => {
   const { runner, state, ran, waits } = loginRun({
     noLogin: ["codex", "claude"],
