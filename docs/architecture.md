@@ -1,0 +1,42 @@
+# Architecture map
+
+One row per file under `src/` as it is today. Layers, top to bottom; a file may use its own layer or those below it:
+
+1. **Entry**: the command line.
+2. **Orchestration**: runs a session, schedules work, drives stages and landing.
+3. **Domain**: the decisions and records (config, jobs, quota, ranking, outcome).
+4. **Adapters**: talk to a forge, a tracker, a provider or the terminal.
+5. **Infrastructure**: processes, files, logs and other plumbing.
+
+| File                        | Layer          | Owns                                                                              | Leaves to others                            |
+| --------------------------- | -------------- | --------------------------------------------------------------------------------- | ------------------------------------------- |
+| `src/main.ts`               | Entry          | Command parsing, `init`, `doctor`, sign-in, command dispatch                      | Running sessions, config rules, forge calls |
+| `src/session.ts`            | Orchestration  | One run: lock, run log, signals, calling the runner, the final outcome            | Picking work, running stages                |
+| `src/runner.ts`             | Orchestration  | The run loop: picking issues, stage sequence, retries, waits, probes, recovery    | Stage internals, landing, quota maths       |
+| `src/scheduler.ts`          | Orchestration  | Clock, reservations, when to wake and what fits in the time left                  | What a stage does                           |
+| `src/fill.ts`               | Orchestration  | One fill pass: which issues start now and why others wait                         | Ranking order, running the issues           |
+| `src/plan.ts`               | Orchestration  | Preview of a fill as text or JSON                                                 | Deciding the fill itself                    |
+| `src/stage.ts`              | Orchestration  | One stage in a sandbox: worktree, agent call, verify, stage failures              | Which stage runs next, delivery             |
+| `src/landing.ts`            | Orchestration  | Getting a delivered change merged: CI wait, merge fixes, landing events           | Opening the request, the forge API          |
+| `src/config.ts`             | Domain         | Provider, role, effort and default settings, config loading and validation        | Machine-wide settings, using the settings   |
+| `src/machine.ts`            | Domain         | Machine-wide shared settings file and directory                                   | Per-repository config                       |
+| `src/jobs.ts`               | Domain         | Job and state records, `state.json` load/save, attention errors                   | Running jobs                                |
+| `src/quota.ts`              | Domain         | Usage windows, readings, stop conditions                                          | Fetching usage from a provider              |
+| `src/policy.ts`             | Domain         | Ranker contract, loading rankers, issue and review report shapes                  | The rankers themselves                      |
+| `src/outcome.ts`            | Domain         | What a run hands back: stop reason, job standing, end-of-run summary lines        | Printing or storing them                    |
+| `src/timing.ts`             | Domain         | When issues were picked, stages ran, waits happened and landing happened          | Deciding when to do any of it               |
+| `src/rankers/balanced.ts`   | Domain         | The `balanced` ranking of candidate issues                                        | Loading and choosing a ranker               |
+| `src/rankers/most-quota.ts` | Domain         | The `most-quota` ranking of candidate issues                                      | Loading and choosing a ranker               |
+| `src/forge.ts`              | Adapters       | GitHub and GitLab: requests, delivery, polling CI, push remote checks             | When to deliver, landing policy             |
+| `src/smoke-forge.ts`        | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                 | Normal runs and tests                       |
+| `src/tracker.ts`            | Adapters       | Issue and spec tracker, including local files, closing issues                     | Choosing which issue to work on             |
+| `src/providers/index.ts`    | Adapters       | Table of provider adapters                                                        | Adapter details                             |
+| `src/providers/shared.ts`   | Adapters       | Types and helpers shared by providers: agent requests, limit signals, skill paths | Provider-specific calls                     |
+| `src/providers/claude.ts`   | Adapters       | Claude credentials, usage reading and agent construction                          | Codex, quota decisions                      |
+| `src/providers/codex.ts`    | Adapters       | Codex credentials, usage reading and agent construction                           | Claude, quota decisions                     |
+| `src/terminal-notify.ts`    | Adapters       | Notifying Terminal and iTerm                                                      | When to notify                              |
+| `src/kit.ts`                | Adapters       | The templates and marked block `toddler setup` writes into a repository           | Running setup                               |
+| `src/skills.ts`             | Infrastructure | Finding bundled skills and linking them into a sandbox                            | Deciding which skills a role gets           |
+| `src/agents.ts`             | Infrastructure | Private agent home, stopping agents, stop-signal listeners                        | Running an agent's work                     |
+| `src/process.ts`            | Infrastructure | Running commands, the command type, subscription environment                      | What the commands are for                   |
+| `src/logtail.ts`            | Infrastructure | Cutting and cleaning CI and verify output, secret removal                         | Fetching the logs                           |
