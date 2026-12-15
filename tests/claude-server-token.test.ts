@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { hostOnlyVariables } from "../src/agents.ts";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import "../src/quota.ts";
@@ -80,5 +90,61 @@ test("server mode sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, host mode does not, and
   } finally {
     if (saved === undefined) delete process.env.TODDLER_LOGIN;
     else process.env.TODDLER_LOGIN = saved;
+  }
+});
+
+test("the token reaches the agent only via setup stdin and a 0600 file, even when .sandcastle/.env declares it", async () => {
+  const token = "sk-ant-oat01-env-case-fake-token";
+  const home = mkdtempSync(join(tmpdir(), "claude-token-home-"));
+  const seen = join(home, "seen");
+  const saved = process.env.TODDLER_LOGIN;
+  try {
+    process.env.TODDLER_LOGIN = "server";
+    const built = await claudeAdapter(async () => token).buildAgent({
+      sandcastle: fake({
+        claudeCode: () => ({
+          buildPrintCommand: () => ({
+            command: `env > ${seen}.env; (ps -axo command > ${seen}.ps) 2>/dev/null; true`,
+          }),
+        }),
+      }),
+      model: "m",
+    });
+    for (const name of [
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_OAUTH_TOKEN_FILE",
+    ])
+      assert.ok(hostOnlyVariables.includes(name));
+    assert.ok(!built.setupCommand.includes(token));
+    // What Sandcastle gives every exec: a .sandcastle/.env key, blanked by the provider's env.
+    const env = {
+      PATH: process.env.PATH,
+      HOME: home,
+      TMPDIR: home,
+      ...Object.fromEntries(hostOnlyVariables.map((n) => [n, ""])),
+    };
+    assert.ok(!JSON.stringify(env).includes(token));
+    const setup = spawnSync(
+      "/bin/sh",
+      ["-c", `umask 077; ${built.setupCommand}`],
+      { env, input: built.setupStdin },
+    );
+    assert.equal(setup.status, 0);
+    const file = join(home, ".toddler-claude-token");
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(readFileSync(file, "utf8"), token);
+    const cmd = built.agent.buildPrintCommand({} as never).command;
+    assert.ok(!cmd.includes(token));
+    const run = spawnSync("/bin/sh", ["-c", cmd], { env });
+    assert.equal(run.status, 0);
+    assert.ok(!existsSync(file), "token file is gone after the agent starts");
+    const agentEnv = readFileSync(`${seen}.env`, "utf8");
+    assert.ok(agentEnv.includes(`CLAUDE_CODE_OAUTH_TOKEN=${token}`));
+    assert.ok(!agentEnv.includes("CLAUDE_CODE_OAUTH_TOKEN_FILE"));
+    assert.ok(!readFileSync(`${seen}.ps`, "utf8").includes(token));
+  } finally {
+    if (saved === undefined) delete process.env.TODDLER_LOGIN;
+    else process.env.TODDLER_LOGIN = saved;
+    rmSync(home, { recursive: true, force: true });
   }
 });

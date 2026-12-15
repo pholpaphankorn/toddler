@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
+import { hostOnlyVariables } from "./agents.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import { codexLoginSource } from "./providers/codex.ts";
@@ -280,19 +281,7 @@ async function sandboxedStage(
         readonly: true,
       },
     ],
-    env: {
-      CODEX_HOME: "",
-      CLAUDE_CONFIG_DIR: "",
-      CODEX_USAGE_COMMAND: "",
-      CLAUDE_USAGE_COMMAND: "",
-      CLAUDE_USAGE_TOKEN_COMMAND: "",
-      OPENAI_API_KEY: "",
-      CODEX_API_KEY: "",
-      ANTHROPIC_API_KEY: "",
-      GH_TOKEN: "",
-      GITHUB_TOKEN: "",
-      GITLAB_TOKEN: "",
-    },
+    env: Object.fromEntries(hostOnlyVariables.map((name) => [name, ""])),
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),

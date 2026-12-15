@@ -7,6 +7,28 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+// Host-only variables, blanked in every sandbox environment (the sandbox
+// provider's env) and unset again in the agent's shell.
+//
+// Rule for every secret: it reaches a sandbox only through the setup command's
+// stdin into a private 0600 file, never a command line, an environment export,
+// a toddler flag, a git remote URL or `.git/config`.
+export const hostOnlyVariables = [
+  "CODEX_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "OPENAI_API_KEY",
+  "CODEX_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GITLAB_TOKEN",
+  "CODEX_USAGE_COMMAND",
+  "CLAUDE_USAGE_COMMAND",
+  "CLAUDE_USAGE_TOKEN_COMMAND",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN_FILE",
+];
+
 // Sandcastle supplies HOME and TMPDIR for each private Seatbelt sandbox.
 export function privateHomeAgent(
   baseAgent: AgentProvider,
@@ -17,9 +39,7 @@ export function privateHomeAgent(
     ...baseAgent,
     buildPrintCommand(options) {
       const print = baseAgent.buildPrintCommand(options);
-      const hostOnly =
-        "CODEX_HOME CLAUDE_CONFIG_DIR OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY GH_TOKEN GITHUB_TOKEN GITLAB_TOKEN CODEX_USAGE_COMMAND CLAUDE_USAGE_COMMAND CLAUDE_USAGE_TOKEN_COMMAND CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE";
-      const clear = `unset ${hostOnly}${extra.clear ? ` ${extra.clear}` : ""}; `;
+      const clear = `unset ${hostOnlyVariables.join(" ")}${extra.clear ? ` ${extra.clear}` : ""}; `;
       const temp = extra.env ?? "";
       // stopAgent signals this shell's process group while the file exists.
       // The no-op trap keeps the shell alive until the agent has cleaned up,
