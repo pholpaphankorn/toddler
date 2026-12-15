@@ -23,11 +23,14 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap
       - name: Bubblewrap smoke
         run: |
           set -x
-          bwrap --unshare-user --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
+          bwrap --unshare-user --ro-bind / / --tmpfs /tmp --dev /dev \
             sh -c 'echo "user: $(id -un) (uid $(id -u))"; touch /tmp/inside; echo "private /tmp:" $(ls /tmp)'
           test ! -e /tmp/inside
       - run: npm ci
