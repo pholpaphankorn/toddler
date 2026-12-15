@@ -35,6 +35,7 @@ must be pasted above by whoever pushes the branch.
 Still no Docker daemon here (`Cannot connect to the Docker daemon`), so no image build, doctor run or flag verdict exists yet. The three review findings about them cannot be closed from this environment.
 
 Checked without Docker (network available):
+
 - `npm view` confirms @anthropic-ai/claude-code@2.1.347 and @openai/codex@0.177.4 exist.
 - gh 2.74.0 and glab 1.60.0 release URLs return HTTP 200 for linux amd64 and arm64.
 - Tarball listings match the Dockerfile extract paths: `gh_2.74.0_linux_<arch>/bin/gh` and `bin/glab`, both arches.
