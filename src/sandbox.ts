@@ -4,6 +4,7 @@ import {
   type BindMountSandboxProviderConfig,
   type MountConfig,
 } from "@ai-hero/sandcastle";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -119,6 +120,26 @@ export async function checkSandbox(
 ) {
   try {
     await sandboxProvider({}, platform);
+    // Sandcastle's probe skips --proc, which real runs mount and which a
+    // container without systempaths=unconfined refuses.
+    if (platform === "linux" && platform === process.platform) {
+      const r = spawnSync("bwrap", [
+        "--unshare-user",
+        "--unshare-pid",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "true",
+      ]);
+      if (r.status !== 0)
+        throw new Error(
+          `bwrap cannot mount /proc: ${String(r.stderr ?? r.error).trim()}`,
+        );
+    }
   } catch (e) {
     if (!inContainer) throw e;
     const msg = e instanceof Error ? e.message : String(e);
