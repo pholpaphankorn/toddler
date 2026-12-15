@@ -60,7 +60,7 @@ export interface SessionOptions {
   prepare?: () => Promise<void>;
   proc?: Proc;
   spawn?: typeof nodeSpawn;
-  notify?: () => void;
+  notify?: () => void | Promise<void>;
 }
 
 // Takes the lock. A lock whose pid is alive with the recorded start time refuses;
@@ -143,13 +143,20 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
           log.line(message);
         } catch {}
       }));
-  o.runner.notifyAttention = notify;
+  const pending = new Set<Promise<void>>();
+  const startNotification = () => {
+    const task = Promise.resolve(notify());
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
+  };
+  o.runner.notifyAttention = startNotification;
   let notified = false;
-  const notifyEnd = () => {
+  const notifyEnd = async () => {
     if (!notified) {
       notified = true;
-      notify();
+      startNotification();
     }
+    await Promise.all(pending);
   };
   const caffeinate = (o.spawn ?? nodeSpawn)(
     "caffeinate",
@@ -165,14 +172,19 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   proc.on("exit", cleanup);
   let reason: string | undefined;
   let stopping = false;
+  let terminating = false;
   const stop = (signal: NodeJS.Signals) => {
     log.line(`signal received: ${signal}`);
     if (stopping) {
       if (signal === "SIGHUP") return;
-      notifyEnd();
-      log.line("run ended: interrupted (forced)");
-      cleanup();
-      return proc.exit(130);
+      if (terminating) return;
+      terminating = true;
+      void notifyEnd().then(() => {
+        log.line("run ended: interrupted (forced)");
+        cleanup();
+        proc.exit(130);
+      });
+      return;
     }
     stopping = true;
     if (signal === "SIGHUP") reason = "terminal closed";
@@ -194,12 +206,15 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       attention: [],
     };
     log.line(`crash: ${err.stack ?? err.message}`);
-    notifyEnd();
-    log.line(`run ended: ${endReason(outcome.stop)}`);
+    if (terminating) return;
+    terminating = true;
     console.error(err.stack ?? err.message);
     console.log(summarize(outcome).lines[0]);
-    cleanup();
-    proc.exit(1);
+    void notifyEnd().then(() => {
+      log.line(`run ended: ${endReason(outcome.stop)}`);
+      cleanup();
+      proc.exit(1);
+    });
   };
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
@@ -231,15 +246,15 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       console.error(outcome.stop.error.message);
       proc.exitCode = 1;
     } else if (exitCode) proc.exitCode = exitCode;
-    notifyEnd();
-    log.line(`run ended: ${ended}`);
+    await notifyEnd();
+    if (!terminating) log.line(`run ended: ${ended}`);
     return outcome;
   } catch (error) {
-    notifyEnd();
-    log.line(`run ended: ${(error as Error).message}`);
+    await notifyEnd();
+    if (!terminating) log.line(`run ended: ${(error as Error).message}`);
     throw error;
   } finally {
-    notifyEnd();
+    await notifyEnd();
     o.runner.notifyAttention = undefined;
     offStop();
     proc.removeListener("uncaughtException", crash);

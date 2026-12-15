@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
 import { closeSync, constants, openSync, writeSync } from "node:fs";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
 
 const terminalScript = `on run argv
   set targetTTY to item 1 of argv
@@ -46,7 +49,7 @@ type Options = {
   osascript?: string;
 };
 
-export function notifyTerminal(
+export async function notifyTerminal(
   log: (message: string) => void,
   options: Options = {},
 ) {
@@ -54,12 +57,7 @@ export function notifyTerminal(
   try {
     fd = openSync(options.device ?? "/dev/tty", constants.O_RDWR);
   } catch (error) {
-    if (
-      !["ENXIO", "ENODEV", "ENOENT"].includes(
-        (error as NodeJS.ErrnoException).code ?? "",
-      )
-    )
-      log(`terminal notification: ${(error as Error).message}`);
+    log(`terminal notification: ${(error as Error).message}`);
     return;
   }
   try {
@@ -74,8 +72,8 @@ export function notifyTerminal(
       !["Apple_Terminal", "iTerm.app"].includes(terminal ?? "")
     )
       return;
-    const focus = (tty: string) => {
-      execFile(
+    const focus = async (tty: string) => {
+      await exec(
         options.osascript ?? "osascript",
         [
           "-e",
@@ -83,31 +81,28 @@ export function notifyTerminal(
           tty,
         ],
         { timeout: 5000 },
-        (error, _stdout, stderr) => {
-          if (error)
-            log(`terminal notification: ${stderr.trim() || error.message}`);
-        },
       );
     };
-    if (options.tty) focus(options.tty);
-    else
-      execFile(
+    if (options.tty) await focus(options.tty);
+    else {
+      const { stdout } = await exec(
         "ps",
         ["-o", "tty=", "-p", String(process.pid)],
         { timeout: 5000 },
-        (error, stdout, stderr) => {
-          const tty = stdout.trim();
-          if (error || !tty || tty === "??" || tty === "?") {
-            log(
-              `terminal notification: cannot identify terminal: ${stderr.trim() || error?.message || "no controlling terminal"}`,
-            );
-            return;
-          }
-          focus(tty.startsWith("/dev/") ? tty : `/dev/${tty}`);
-        },
       );
+      const tty = stdout.trim();
+      if (!tty || tty === "??" || tty === "?") {
+        log(
+          "terminal notification: cannot identify terminal: no controlling terminal",
+        );
+        return;
+      }
+      await focus(tty.startsWith("/dev/") ? tty : `/dev/${tty}`);
+    }
   } catch (error) {
-    log(`terminal notification: ${(error as Error).message}`);
+    log(
+      `terminal notification: ${(error as { stderr?: string }).stderr?.trim() || (error as Error).message}`,
+    );
   } finally {
     try {
       closeSync(fd);

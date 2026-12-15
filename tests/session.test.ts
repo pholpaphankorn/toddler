@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import {
   chmodSync,
   existsSync,
@@ -91,7 +93,7 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
 function setup(
   baseBranch: () => Promise<string> = async () => "main",
-  notify: () => void = () => {},
+  notify: () => void | Promise<void> = () => {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
@@ -137,7 +139,9 @@ test("a run ending and a newly attentive issue each notify once", async () => {
   let notifications = 0;
   const h = setup(
     async () => "main",
-    () => notifications++,
+    () => {
+      notifications++;
+    },
   );
   stub(h.runner).impl = async () => {
     throw new Error("needs help");
@@ -149,12 +153,26 @@ test("a run ending and a newly attentive issue each notify once", async () => {
 });
 
 test("notification diagnostics precede the final run marker", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-delayed-notify-"));
+  const device = join(dir, "device"),
+    script = join(dir, "osascript");
+  writeFileSync(device, "");
+  writeFileSync(
+    script,
+    "#!/bin/sh\nsleep 0.1\nprintf 'refused\\n' >&2\nexit 1\n",
+  );
+  chmodSync(script, 0o755);
   let h: ReturnType<typeof setup>;
   h = setup(
     async () => "main",
-    () => {
-      new RunLog(h.logPath).line("terminal notification: refused");
-    },
+    () =>
+      notifyTerminal((line) => new RunLog(h.logPath).line(line), {
+        device,
+        tty: "/dev/ttys007",
+        platform: "darwin",
+        terminal: "Apple_Terminal",
+        osascript: script,
+      }),
   );
   await h.start();
   assert.match(
@@ -242,7 +260,9 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
   let notifications = 0;
   const h = setup(
     async () => "main",
-    () => notifications++,
+    () => {
+      notifications++;
+    },
   );
   const { start, proc, runner, logPath } = h;
   stub(runner).impl = async () => {
@@ -289,9 +309,11 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
     assert.ok(existsSync(started));
     h.proc.emit("SIGINT", "SIGINT");
     h.proc.emit("SIGINT", "SIGINT");
-    assert.deepEqual(h.proc.exits, [130]);
     assert.equal(existsSync(release), false);
     writeFileSync(release, "");
+    while (!h.proc.exits.length)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(h.proc.exits, [130]);
     return { sha: "reviewed", stdout: "done", verification: "" };
   };
   await h.start();
@@ -312,6 +334,8 @@ for (const event of ["uncaughtException", "unhandledRejection"])
       console.error = () => {};
       proc.emit(event, new Error("boom"));
       console.error = quiet;
+      while (!proc.exits.length)
+        await new Promise((resolve) => setTimeout(resolve, 10));
       seen.push(
         proc.exits.slice(),
         existsSync(lockPath),
@@ -332,6 +356,49 @@ for (const event of ["uncaughtException", "unhandledRejection"])
       /terminal notification: refused\n.*run ended: crashed: toddler bug\n$/,
     );
   });
+
+for (const mode of ["interrupt", "crash"]) {
+  test(`real ${mode} exit waits for terminal automation and logs its refusal`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "toddler-exit-"));
+    const device = join(dir, "device");
+    const log = join(dir, "run.log");
+    writeFileSync(device, "");
+    writeFileSync(join(dir, "ps"), "#!/bin/sh\nprintf 'ttys007\\n'\n");
+    writeFileSync(
+      join(dir, "osascript"),
+      "#!/bin/sh\nsleep 0.1\nprintf 'refused (-1743)\\n' >&2\nexit 1\n",
+    );
+    chmodSync(join(dir, "ps"), 0o755);
+    chmodSync(join(dir, "osascript"), 0o755);
+    const script = join(dir, "child.mjs");
+    writeFileSync(
+      script,
+      `
+      import { runSession, RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/session.ts")).href)};
+      import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal-notify.ts")).href)};
+      const log = new RunLog(${JSON.stringify(log)});
+      const runner = {
+        pids: { startTime: async () => undefined }, interrupted: false,
+        retryDisk: async f => f(), waitUntilReady: async () => true,
+        run: async () => { setTimeout(() => { ${mode === "interrupt" ? 'process.emit("SIGINT", "SIGINT"); process.emit("SIGINT", "SIGINT");' : 'throw new Error("boom");'} }, 10); await new Promise(() => {}); }
+      };
+      await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: "test", providers: [], baseBranch: async () => "main", notify: () => notifyTerminal(m => log.line(m), { device: ${JSON.stringify(device)}, platform: "darwin", terminal: "Apple_Terminal" }) });
+    `,
+    );
+    const result = spawnSync(process.execPath, [script], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    assert.equal(result.status, mode === "interrupt" ? 130 : 1, result.stderr);
+    assert.equal(readFileSync(device, "utf8"), "\x07");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /terminal notification: refused \(-1743\)\n.*run ended: /,
+    );
+    assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
+  });
+}
 
 const lockedBy = (s: ReturnType<typeof setup>, alive: string | undefined) => {
   writeFileSync(s.lockPath, "999\nMon Jan 1 00:00:00 2026\n");

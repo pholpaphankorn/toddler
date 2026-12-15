@@ -31,11 +31,17 @@ test("an attached background run rings with redirected streams", () => {
   const path = process.env.PATH;
   try {
     process.env.PATH = `${dir}:${path}`;
-    notify(() => assert.fail("unexpected error"), { device });
+    notify(() => assert.fail("unexpected error"), {
+      device,
+      terminal: "Other",
+    });
     assert.equal(readFileSync(device, "utf8"), "\x07");
     writeFileSync(device, "");
     writeFileSync(ps, "#!/bin/sh\nprintf 'S\\n'\n");
-    notify(() => assert.fail("unexpected error"), { device });
+    notify(() => assert.fail("unexpected error"), {
+      device,
+      terminal: "Other",
+    });
     assert.equal(readFileSync(device, "utf8"), "\x07");
   } finally {
     process.env.PATH = path;
@@ -175,6 +181,8 @@ for (const reason of [
 test("a run without a terminal does not write or fail", () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
   const device = join(dir, "missing");
-  notifyTerminal(() => assert.fail("unexpected error"), { device });
+  const logs: string[] = [];
+  notifyTerminal((line) => logs.push(line), { device });
+  assert.match(logs.join("\n"), /terminal notification:.*ENOENT/);
   assert.equal(existsSync(device), false);
 });
