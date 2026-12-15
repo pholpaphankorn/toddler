@@ -275,7 +275,9 @@ async function main() {
     if (config.issues === "forge")
       for (const label of (await forge.setupLabels?.()) ?? [])
         console.log(
-          `Could not ${label.operation === "lookup" ? "look up" : "create"} label: ${label.name}`,
+          label.operation === "conflict"
+            ? `Label casing conflict: ${label.name}`
+            : `Could not ${label.operation === "lookup" ? "look up" : "create"} label: ${label.name}`,
         );
     return doctor(config, root);
   }
