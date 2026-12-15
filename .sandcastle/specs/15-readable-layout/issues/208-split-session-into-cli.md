@@ -3,7 +3,7 @@ title: Move the run session into the cli folder
 labels: [toddler]
 blocked_by: [207]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
