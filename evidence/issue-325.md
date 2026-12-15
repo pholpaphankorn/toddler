@@ -48,3 +48,8 @@ Next step for whoever pushes: run the `docker` job (or `scripts/smoke-docker.sh`
 - `scripts/smoke-docker.sh`: the Bubblewrap smoke now passes `--unshare-pid` (needed for `--proc /proc` as an unprivileged user) and asserts `user: toddler` and `private /tmp: [inside]`.
 - `dockerSandboxFix` now also names the host sysctl `kernel.apparmor_restrict_unprivileged_userns=0` for Ubuntu 24.04+ hosts.
 - Still unproven: no Docker daemon here, so the image build, doctor with/without flags and the flags-vs-profile verdict wait on the CI `docker` job. `npm test`: 681 pass, 0 fail.
+
+## Update (review round 5)
+
+- Host-mounted checkout: image now sets HOME, makes home and TODDLER_HOME mode 0777 and `git config --system safe.directory /work`; docs use `--user "$(id -u):$(id -g)"`; `scripts/smoke-docker.sh` runs doctor on a host-mounted checkout under the caller uid.
+- Still unobserved: docker is installed here but its daemon is not running (`Cannot connect to the Docker daemon`), so no build or smoke output exists. The first CI `docker` run remains the proof of the flags-vs-profile verdict; nothing is claimed as observed.

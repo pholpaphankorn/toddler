@@ -28,11 +28,16 @@ COPY scripts ./scripts
 RUN chmod +x src/main.ts && ln -s /opt/toddler/src/main.ts /usr/local/bin/toddler
 
 # Non-root user; TODDLER_HOME exists and is owned by it so a mounted volume inherits that.
+# Home and state are world writable so `docker run --user "$(id -u):$(id -g)"` works with a
+# host checkout owned by any uid; git trusts the mounted checkout whatever its owner.
 RUN useradd --create-home --uid 10001 toddler \
  && mkdir -p /home/toddler/.toddler /work \
- && chown -R toddler:toddler /home/toddler /work
+ && chown -R toddler:toddler /home/toddler /work \
+ && chmod 0777 /home/toddler /home/toddler/.toddler \
+ && git config --system --add safe.directory /work
 USER toddler
-ENV TODDLER_LOGIN=server \
+ENV HOME=/home/toddler \
+    TODDLER_LOGIN=server \
     TODDLER_HOME=/home/toddler/.toddler
 VOLUME /home/toddler/.toddler
 WORKDIR /work
