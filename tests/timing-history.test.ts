@@ -380,6 +380,15 @@ test("without sessions, commits on the branch split at two-hour gaps, else claim
     source: "claim-to-close",
   });
   assert.equal(activeTime([], [], undefined, t(65)), undefined);
+  // A source with no measurable interval falls through to the next.
+  assert.deepEqual(activeTime([t(1)], [t(2), t(60)], t(0), t(400)), {
+    activeMs: t(58),
+    source: "commits",
+  });
+  assert.deepEqual(activeTime([t(1), t(100)], [t(2)], t(0), t(400)), {
+    activeMs: t(400),
+    source: "claim-to-close",
+  });
 });
 
 test("a forge adult issue with an assignee is claimed by the assignee when first seen, and closed when it leaves the list", async () => {
@@ -408,12 +417,12 @@ test("every open adult issue's sessions are scanned, each on its own throttle", 
     join(dir, "a.jsonl"),
     [
       JSON.stringify({
-        timestamp: at(1_000),
+        timestamp: at(999_001_000),
         type: "user",
         message: { content: "issue 5" },
       }),
       JSON.stringify({
-        timestamp: at(2_000),
+        timestamp: at(999_002_000),
         type: "user",
         message: { content: "issue 6" },
       }),
@@ -427,6 +436,31 @@ test("every open adult issue's sessions are scanned, each on its own throttle", 
   );
   const claimed = read(path).filter((line) => line.event === "claimed");
   assert.deepEqual(claimed.map((line) => line.issue).sort(), [5, 6]);
+});
+
+test("a mention from before the issue opened is not its claim", async () => {
+  const root = temp();
+  const sessions = { claude: temp(), codex: temp() };
+  const dir = join(sessions.claude, root.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, "a.jsonl"),
+    JSON.stringify({
+      timestamp: new Date(1_000).toISOString(),
+      type: "user",
+      message: { content: "PR #5" },
+    }),
+  );
+  const path = join(temp(), "t.jsonl");
+  await adultLog(root, path, sessions).note(
+    [issue(5, ["toddler", "adult"])],
+    "adult",
+    "main",
+  );
+  assert.deepEqual(
+    read(path).map((line) => line.event),
+    ["opened"],
+  );
 });
 
 test("a forge adult issue keeps the tracker's own times, not the poll's", async () => {

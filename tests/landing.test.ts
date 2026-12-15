@@ -991,6 +991,29 @@ test("recheck ignores a landed result after cancellation", async () => {
   });
 });
 
+test("the landed size after a merge fix round is measured against the newer base, not upstream changes", async () => {
+  await withRepo(async (repo) => {
+    const oldBase = repo.git("rev-parse", "main");
+    const merged = hostMerge(repo); // main moved by "other"; reviewed work merged with it
+    const newBase = repo.git("rev-parse", "main");
+    const dir = mkdtempSync(join(tmpdir(), "toddler-landing-size-"));
+    const path = join(dir, "t.jsonl");
+    const { forge } = scripted(repo, ["landed"]);
+    const h = build(repo, {
+      forge,
+      job: { baseSha: oldBase, sizeBase: newBase, reviewedSha: merged },
+      deps: { timing: new Timing(path) },
+    });
+    await h.land();
+    const landed = readFileSync(path, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((line) => line.event === "landed");
+    assert.equal(landed.files, 1); // work only; "other" is upstream's
+  });
+});
+
 test("landing writes spans for the host merge and verify with their results, and the landed line with the change size", async () => {
   for (const outcome of ["pass", "verify fails", "conflict"] as const) {
     const dir = mkdtempSync(join(tmpdir(), "toddler-landing-timing-"));

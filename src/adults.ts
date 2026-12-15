@@ -1,4 +1,12 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AdultHistory } from "./tracker.ts";
@@ -29,6 +37,24 @@ function jsonl(root: string): string[] {
       .map((file) => join(root, file));
   } catch {
     return [];
+  }
+}
+
+// The first line of a file, read in chunks so a large session is not loaded for it.
+function firstLine(file: string): string {
+  const fd = openSync(file, "r");
+  try {
+    const buffer = Buffer.alloc(8192);
+    let head = "";
+    for (;;) {
+      const n = readSync(fd, buffer, 0, buffer.length, null);
+      if (!n) return head;
+      head += buffer.toString("utf8", 0, n);
+      const end = head.indexOf("\n");
+      if (end >= 0) return head.slice(0, end);
+    }
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -74,8 +100,9 @@ export function sessionMentions(
   const scan = (file: string, belongs: (head: string) => boolean) => {
     try {
       if (!statSync(file).isFile()) return;
+      // Only the first line says which repository a file belongs to; the rest is read only if it does.
+      if (!belongs(firstLine(file))) return;
       const lines = readFileSync(file, "utf8").split("\n");
-      if (!belongs(lines[0] ?? "")) return;
       for (const line of lines) {
         if (!quick.test(line)) continue;
         try {
@@ -122,24 +149,21 @@ export function activeTime(
   claimed: number | undefined,
   closed: number,
 ): { activeMs: number; source: string } | undefined {
-  if (mentions.length) {
-    let total = 0;
-    for (let i = 1; i < mentions.length; i++) {
-      const gap = mentions[i] - mentions[i - 1];
-      if (gap < MAX_GAP) total += gap;
+  // A source that measures nothing (one mention, one commit, only long gaps) falls through to the next.
+  let total = 0;
+  for (let i = 1; i < mentions.length; i++) {
+    const gap = mentions[i] - mentions[i - 1];
+    if (gap < MAX_GAP) total += gap;
+  }
+  if (total > 0) return { activeMs: total, source: "sessions" };
+  total = 0;
+  let start = commits[0];
+  for (let i = 1; i <= commits.length; i++)
+    if (i === commits.length || commits[i] - commits[i - 1] >= SESSION_GAP) {
+      total += commits[i - 1] - start;
+      start = commits[i];
     }
-    return { activeMs: total, source: "sessions" };
-  }
-  if (commits.length) {
-    let total = 0;
-    let start = commits[0];
-    for (let i = 1; i <= commits.length; i++)
-      if (i === commits.length || commits[i] - commits[i - 1] >= SESSION_GAP) {
-        total += commits[i - 1] - start;
-        start = commits[i];
-      }
-    return { activeMs: total, source: "commits" };
-  }
+  if (total > 0) return { activeMs: total, source: "commits" };
   if (claimed !== undefined)
     return {
       activeMs: Math.max(0, closed - claimed),
@@ -263,7 +287,9 @@ export class AdultLog {
         this.o.sessions !== undefined &&
         !seen.get(entry.number)?.has("closed") &&
         (entry.closed !== undefined ||
-          now() - (this.scanned.get(entry.number) ?? -Infinity) >= 10 * MINUTE),
+          (!seen.get(entry.number)?.has("claimed") &&
+            now() - (this.scanned.get(entry.number) ?? -Infinity) >=
+              10 * MINUTE)),
     );
     const found = scanning.length
       ? sessionMentions(
@@ -292,10 +318,12 @@ export class AdultLog {
       );
       let claimed: number | undefined;
       if (!have.has("claimed")) {
+        // Anything from before the issue opened is another issue's.
+        const from = entry.opened ?? have.get("opened") ?? 0;
         const sources: [string, number | undefined][] = [
           ["assignee", entry.assigned],
-          ["session", mentions[0]],
-          ["commit", commits[0]],
+          ["session", mentions.find((at) => at >= from)],
+          ["commit", commits.find((at) => at >= from)],
         ];
         const first = sources
           .filter(

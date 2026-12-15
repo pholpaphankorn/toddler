@@ -95,7 +95,7 @@ export class Landing {
         await git([
           "diff",
           "--numstat",
-          job.baseSha,
+          job.sizeBase ?? job.baseSha,
           job.reviewedSha ?? job.branch,
         ])
       )
@@ -393,6 +393,7 @@ export class Landing {
     this.deps.store.persist(job, {
       status: "implementation",
       mergeFix: fix,
+      sizeBase: fix.base ?? job.sizeBase,
       mergeFixRounds: job.mergeFixRounds + 1,
       reviewRounds: 0,
       failedStages: 0,
