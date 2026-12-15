@@ -42,3 +42,9 @@ Checked without Docker (network available):
 
 docs/docker.md no longer states the flag reasons or the Ubuntu 24.04 sysctl need as observed fact; they are marked unconfirmed until the `docker` CI job runs.
 Next step for whoever pushes: run the `docker` job (or `scripts/smoke-docker.sh` on a Linux Docker host), paste its output under "CI output", and replace the flags with a profile file if they fail.
+
+## Update (review round 4)
+
+- `scripts/smoke-docker.sh`: the Bubblewrap smoke now passes `--unshare-pid` (needed for `--proc /proc` as an unprivileged user) and asserts `user: toddler` and `private /tmp: [inside]`.
+- `dockerSandboxFix` now also names the host sysctl `kernel.apparmor_restrict_unprivileged_userns=0` for Ubuntu 24.04+ hosts.
+- Still unproven: no Docker daemon here, so the image build, doctor with/without flags and the flags-vs-profile verdict wait on the CI `docker` job. `npm test`: 681 pass, 0 fail.
