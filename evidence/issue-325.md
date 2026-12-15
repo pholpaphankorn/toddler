@@ -20,6 +20,20 @@ fail on `ubuntu-24.04`, replace them with a profile file.
 
 (pending)
 
+## Update (review round 5)
+
+Fixed two defects found in review: `scripts/smoke-docker.sh` now gives every
+container a git identity (`GIT_AUTHOR_*`/`GIT_COMMITTER_*`) so `toddler init`'s
+commit succeeds before `toddler doctor` runs, and chains with `&&` so an init
+failure is no longer hidden; `tests/sandbox.test.ts` passes `inContainer=false`
+explicitly so the non-container case holds inside a container.
+
+Still not observed: this sandbox is macOS with a Docker client but no daemon
+(`Cannot connect to the Docker daemon`), so no image build, doctor run or smoke
+ran here. The flags-vs-profile verdict stays the expected answer (three
+`--security-opt` flags, no profile file) until the `docker` CI job or
+`scripts/smoke-docker.sh` runs on a Linux Docker host; paste its output above.
+
 ## Update (review round)
 
 Still no observed proof: this stage has no Docker daemon and may not push, so the
