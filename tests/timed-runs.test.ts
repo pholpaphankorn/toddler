@@ -39,11 +39,11 @@ test("a stage whose timeout fits before the deadline is started", async () => {
 });
 
 test("at the deadline a running stage finishes and the run exits without error", async () => {
-  const h = timed(stageMinutes + 10);
+  const h = timed(stageMinutes + 600);
   let finished = false;
   stub(h.runner).impl = async (_job, _provider, role) => {
     // The stage outlasts the deadline; the clock passes it while the stage runs.
-    await h.runner.clock.wait(stageMinutes * MIN);
+    await h.runner.clock.wait((stageMinutes + 700) * MIN);
     finished = true;
     return {
       sha: "reviewed",
@@ -81,6 +81,20 @@ test("in server mode stopped quota ends the run without sleeping", async () => {
   assert.equal(outcome.stop.kind, "waiting-on-quota");
   assert.equal(waits.length, 0, "never slept");
   assert.equal(summarize(outcome).exitCode, 2);
+});
+
+test("a host sleep that would pass the last stage start ends the run", async () => {
+  const h = timed(stageMinutes + 60);
+  quotaStopped(h);
+  const waits: number[] = [];
+  const wait = h.runner.clock.wait;
+  h.runner.clock.wait = async (ms, signal) => {
+    waits.push(ms);
+    await wait(ms, signal);
+  };
+  const outcome = await h.runner.run("main");
+  assert.equal(waits.filter((ms) => ms > 61 * MIN).length, 0);
+  assert.ok(["deadline", "waiting-on-quota"].includes(outcome.stop.kind));
 });
 
 test("in host mode stopped quota still sleeps", async () => {

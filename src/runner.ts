@@ -162,6 +162,12 @@ export class Runner {
         this.deadline
     );
   }
+  // The last moment a stage could still start before the deadline.
+  get lastStart(): number {
+    return (
+      (this.deadline ?? Infinity) - this.config.stageTimeoutMinutes * 60_000
+    );
+  }
   leftovers?: CleanupReport;
   freeSpace: (root: string) => Promise<number>;
   probe?: () => Promise<boolean>;
@@ -1817,11 +1823,16 @@ export class Runner {
                 busy,
                 this.heldByQuota,
               )?.at;
+              const wake = Math.min(retry, quotaAt ?? retry);
+              // Never sleep past the last moment a stage could start.
+              if (wake > this.lastStart) {
+                stop = {
+                  kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
+                };
+                break;
+              }
               await this.clock.wait(
-                Math.max(
-                  0,
-                  Math.min(retry, quotaAt ?? retry) - this.clock.now(),
-                ),
+                Math.max(0, wake - this.clock.now()),
                 this.stopping.signal,
               );
               continue;
@@ -1843,6 +1854,12 @@ export class Runner {
                 `[run] ${plan.detail.replace(/^sleeping/, "not sleeping (server mode); would wake")}`,
               );
               stop = { kind: "waiting-on-quota" };
+              break;
+            }
+            if (plan.at > this.lastStart) {
+              stop = {
+                kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
+              };
               break;
             }
             console.log(
