@@ -53,7 +53,11 @@ test("a fake run records outcomes, rounds, tokens, the issue as picked, and run 
   assert.equal(picked.spec, 5);
   assert.deepEqual(picked.blockers, [2, 3]);
   assert.equal(picked.baseSha, "base");
-  assert.equal(typeof picked.version, "string");
+  assert.equal(
+    picked.version,
+    JSON.parse(readFileSync("package.json", "utf8")).version,
+  );
+  assert.match(String(picked.version), /^\d+\.\d+\.\d+/);
 
   const ends = got.filter((line) => line.event === "stage-end");
   assert.deepEqual(
@@ -259,9 +263,22 @@ test("session timestamps that mention the issue time it, only when allowed, and 
       [70, "unrelated #70"],
     ]
       .map(([minute, text]) =>
-        JSON.stringify({ timestamp: at(minute as number), text }),
+        JSON.stringify({
+          timestamp: at(minute as number),
+          type: "user",
+          message: { content: text },
+        }),
       )
-      .join("\n"),
+      .join("\n") +
+      // Tool output that merely prints "#7" is not a mention.
+      "\n" +
+      JSON.stringify({
+        timestamp: at(100),
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", content: "gh issue list: #7 open" }],
+        },
+      }),
   );
   // Codex: only a session for this repository counts.
   const day = join(sessions.codex, "2026/12/15");
@@ -273,7 +290,13 @@ test("session timestamps that mention the issue time it, only when allowed, and 
         type: "session_meta",
         payload: { cwd },
       }),
-      JSON.stringify({ timestamp: at(minute), payload: { text: "issue 7" } }),
+      JSON.stringify({
+        timestamp: at(minute),
+        payload: {
+          type: "message",
+          content: [{ type: "input_text", text: "issue 7" }],
+        },
+      }),
     ].join("\n");
   writeFileSync(join(day, "rollout-a.jsonl"), rollout(root, 30));
   writeFileSync(join(day, "rollout-b.jsonl"), rollout("/elsewhere", 31));
@@ -298,6 +321,49 @@ test("session timestamps that mention the issue time it, only when allowed, and 
   // 10→15→25→30 minutes are gaps under 15; 30→65 is not; 65 is alone.
   assert.equal(closed.activeMs, 20 * MIN * 1000);
   assert.ok(!readFileSync(on, "utf8").includes("working on"));
+});
+
+const commitAt = (root: string, seconds: number) => {
+  git(root, "add", "-A");
+  spawnSync("git", ["commit", "-qm", "step"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "a",
+      GIT_AUTHOR_EMAIL: "a@b.c",
+      GIT_COMMITTER_NAME: "a",
+      GIT_COMMITTER_EMAIL: "a@b.c",
+      GIT_AUTHOR_DATE: `${seconds} +0000`,
+      GIT_COMMITTER_DATE: `${seconds} +0000`,
+    },
+  });
+};
+
+test("a renamed issue file keeps its first commit as opened, and a deleted one is closed when it went", async () => {
+  const root = adultRepo([[T0, `---\n${labels}\n---\nbody`]]);
+  git(
+    root,
+    "mv",
+    ".sandcastle/specs/1-spec/issues/7-adult-thing.md",
+    ".sandcastle/specs/1-spec/issues/7-renamed.md",
+  );
+  commitAt(root, T0 + 60 * MIN);
+  const tracker = new FilesTracker(root);
+  const [renamed] = await tracker.adultHistory("adult");
+  assert.equal(renamed.opened, T0 * 1000);
+  assert.equal(renamed.closed, undefined);
+
+  git(root, "rm", "-q", ".sandcastle/specs/1-spec/issues/7-renamed.md");
+  commitAt(root, T0 + 90 * MIN);
+  const [gone] = await tracker.adultHistory("adult");
+  assert.equal(gone.number, 7);
+  assert.equal(gone.opened, T0 * 1000);
+  assert.equal(gone.closed, (T0 + 90 * MIN) * 1000);
+  // Recorded as closed, it costs no more git calls.
+  assert.deepEqual(
+    await tracker.adultHistory("adult", () => new Set(["closed"])),
+    [],
+  );
 });
 
 test("without sessions, commits on the branch split at two-hour gaps, else claim to close", () => {
@@ -341,8 +407,16 @@ test("every open adult issue's sessions are scanned, each on its own throttle", 
   writeFileSync(
     join(dir, "a.jsonl"),
     [
-      JSON.stringify({ timestamp: at(1_000), text: "issue 5" }),
-      JSON.stringify({ timestamp: at(2_000), text: "issue 6" }),
+      JSON.stringify({
+        timestamp: at(1_000),
+        type: "user",
+        message: { content: "issue 5" },
+      }),
+      JSON.stringify({
+        timestamp: at(2_000),
+        type: "user",
+        message: { content: "issue 6" },
+      }),
     ].join("\n"),
   );
   const path = join(temp(), "t.jsonl");

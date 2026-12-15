@@ -47,6 +47,8 @@ export class StageFailure extends Error {
   note?: string;
   // Set when verify failed after a review: the reviewer's own output, kept so its report is not lost.
   reviewStdout?: string;
+  // Tokens and context size, when the agent finished before the stage failed.
+  usage?: Record<string, number>;
   constructor(
     message: string,
     log?: string,
@@ -436,6 +438,8 @@ export class Stage implements StageRunner {
     });
     stripSignalListeners();
     let broken = false;
+    // What the provider reported once the agent finished, kept for a failure after it.
+    let usage: Record<string, number> | undefined;
     try {
       signal.throwIfAborted();
       // The agent's log; install and setup output goes into it first.
@@ -574,6 +578,7 @@ export class Stage implements StageRunner {
           },
         });
         result = await Promise.race([running, completed]);
+        usage = usageOf(result);
       } catch (error) {
         const failed = new StageFailure(
           (error as Error).message,
@@ -787,6 +792,8 @@ export class Stage implements StageRunner {
       };
     } catch (error) {
       broken = error instanceof WorktreeBroken;
+      if (usage && error instanceof Error)
+        (error as StageFailure).usage ??= usage;
       throw error;
     } finally {
       // A no-op unless the agent is still running (cancel, timeout, failure).

@@ -32,48 +32,87 @@ function jsonl(root: string): string[] {
   }
 }
 
-// Timestamps (UTC ms) of the lines in this repository's Claude Code and Codex sessions that mention the issue.
-// Nothing else of a line is kept.
+// What a person or the agent said in one session line: user and assistant message text only, never tool calls or their output.
+function messageText(entry: any): string {
+  const parts: string[] = [];
+  const blocks = (content: unknown) => {
+    if (typeof content === "string") parts.push(content);
+    else if (Array.isArray(content))
+      for (const block of content)
+        if (
+          typeof block?.text === "string" &&
+          ["text", "input_text", "output_text"].includes(block.type)
+        )
+          parts.push(block.text);
+  };
+  // Claude Code.
+  if (entry?.type === "user" || entry?.type === "assistant")
+    blocks(entry.message?.content);
+  // Codex.
+  const payload = entry?.payload;
+  if (payload?.type === "message") blocks(payload.content);
+  else if (
+    payload?.type === "user_message" &&
+    typeof payload.message === "string"
+  )
+    parts.push(payload.message);
+  return parts.join("\n");
+}
+
+// Per issue, the timestamps (UTC ms) of the lines in this repository's (and its worktrees') Claude Code and Codex sessions whose message text mentions it.
+// Every session file is read once for all the issues; nothing else of a line is kept.
 export function sessionMentions(
-  repo: string,
-  issue: number,
+  repos: string[],
+  issues: number[],
   roots: SessionRoots,
-): number[] {
-  const mention = new RegExp(
-    `(?<![\\w/])(?:#|issue |local-|local issue )${issue}(?!\\d)`,
-    "i",
-  );
-  const claude = join(roots.claude, repo.replace(/[^a-zA-Z0-9]/g, "-"));
-  const times: number[] = [];
+): Map<number, number[]> {
+  const wanted = new Set(issues);
+  const times = new Map<number, number[]>(issues.map((n) => [n, []]));
+  if (!wanted.size) return times;
+  const quick = /(?:#|issue |local-|local issue )\d/i;
+  const mention = /(?<![\w/])(?:#|issue |local-|local issue )(\d+)(?!\d)/gi;
   const scan = (file: string, belongs: (head: string) => boolean) => {
     try {
       if (!statSync(file).isFile()) return;
       const lines = readFileSync(file, "utf8").split("\n");
       if (!belongs(lines[0] ?? "")) return;
       for (const line of lines) {
-        if (!mention.test(line)) continue;
-        const at = Date.parse(
-          String((JSON.parse(line) as { timestamp?: unknown }).timestamp),
-        );
-        if (!Number.isNaN(at)) times.push(at);
+        if (!quick.test(line)) continue;
+        try {
+          const entry = JSON.parse(line);
+          const at = Date.parse(String(entry.timestamp));
+          if (Number.isNaN(at)) continue;
+          const found = new Set<number>();
+          for (const match of messageText(entry).matchAll(mention))
+            if (wanted.has(Number(match[1]))) found.add(Number(match[1]));
+          for (const issue of found) times.get(issue)!.push(at);
+        } catch {
+          /* A torn line says nothing. */
+        }
       }
     } catch {
-      /* An unreadable file or a torn line says nothing. */
+      /* An unreadable file says nothing. */
     }
   };
-  for (const file of jsonl(claude)) scan(file, () => true);
+  for (const repo of repos)
+    for (const file of jsonl(
+      join(roots.claude, repo.replace(/[^a-zA-Z0-9]/g, "-")),
+    ))
+      scan(file, () => true);
+  const cwds = new Set(repos);
   for (const file of jsonl(roots.codex))
     scan(file, (head) => {
       try {
-        return (
-          (JSON.parse(head) as { payload?: { cwd?: string } }).payload?.cwd ===
-          repo
+        return cwds.has(
+          (JSON.parse(head) as { payload?: { cwd?: string } }).payload?.cwd ??
+            "",
         );
       } catch {
         return false;
       }
     });
-  return times.sort((a, b) => a - b);
+  for (const list of times.values()) list.sort((a, b) => a - b);
+  return times;
 }
 
 // How long the person worked, and which source said so: sessions, then commits, then claim to close.
@@ -133,6 +172,22 @@ export class AdultLog {
   recorded(issue: number): ReadonlySet<string> {
     const seen = (this.seen ??= this.o.timing.adultEvents());
     return new Set(seen.get(issue)?.keys());
+  }
+  // The repository and its worktrees, whose sessions all count; toddler's own worktrees do not.
+  private async repos(): Promise<string[]> {
+    const paths = [this.o.root];
+    try {
+      for (const line of (
+        await this.o.git(["worktree", "list", "--porcelain"])
+      ).split("\n")) {
+        const path = /^worktree (.+)$/.exec(line)?.[1];
+        if (path && !path.includes("/.sandcastle/") && !paths.includes(path))
+          paths.push(path);
+      }
+    } catch {
+      /* Just the repository. */
+    }
+    return paths;
   }
   private async log(issue: number, not: string): Promise<number[]> {
     try {
@@ -202,6 +257,23 @@ export class AdultLog {
             list.push({ number, closed: now() });
         return list;
       })();
+    // Sessions are slow to read: one pass over them for every issue that needs it, and an unclaimed, still open issue is looked at every ten minutes.
+    const scanning = entries.filter(
+      (entry) =>
+        this.o.sessions !== undefined &&
+        !seen.get(entry.number)?.has("closed") &&
+        (entry.closed !== undefined ||
+          now() - (this.scanned.get(entry.number) ?? -Infinity) >= 10 * MINUTE),
+    );
+    const found = scanning.length
+      ? sessionMentions(
+          await this.repos(),
+          scanning.map((entry) => entry.number),
+          this.o.sessions!,
+        )
+      : new Map<number, number[]>();
+    for (const entry of scanning)
+      if (entry.closed === undefined) this.scanned.set(entry.number, now());
     for (const entry of entries) {
       const have = seen.get(entry.number) ?? new Map<string, number>();
       seen.set(entry.number, have);
@@ -210,16 +282,8 @@ export class AdultLog {
         have.set("opened", entry.opened);
         timing.record("opened", entry.number, { at: entry.opened });
       }
-      // Sessions are slow to scan: an unclaimed, still open issue is looked at every ten minutes.
       const closing = entry.closed !== undefined;
-      const scan =
-        this.o.sessions !== undefined &&
-        (closing ||
-          now() - (this.scanned.get(entry.number) ?? -Infinity) >= 10 * MINUTE);
-      const mentions = scan
-        ? sessionMentions(this.o.root, entry.number, this.o.sessions!)
-        : [];
-      if (scan && !closing) this.scanned.set(entry.number, now());
+      const mentions = found.get(entry.number) ?? [];
       // Kept up while open, so a branch merged before the issue closes is not lost.
       const commits = await this.commits(
         entry.number,

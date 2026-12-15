@@ -167,32 +167,50 @@ export class FilesTracker implements Tracker {
       blockers: found?.blockedBy ?? [],
     };
   }
-  async adultHistory(label: string): Promise<AdultHistory[]> {
+  async adultHistory(
+    label: string,
+    recorded: (number: number) => ReadonlySet<string> = () => new Set(),
+  ): Promise<AdultHistory[]> {
     const found: AdultHistory[] = [];
-    for (const [file, text] of await this.files()) {
-      if (!/^[^/]+\/issues\/[^/]+\.md$/.test(file)) continue;
-      const path = `.sandcastle/specs/${file}`;
-      let now;
-      try {
-        now = localIssue(file, await text());
-      } catch {
-        continue;
-      }
-      if (!now.labels.includes(label)) continue;
-      const entry: AdultHistory = { number: now.number };
-      const log = await this.git(
-        "git",
-        ["log", "--reverse", "--format=%H %ct", this.ref ?? "HEAD", "--", path],
-        { cwd: this.root },
-      ).catch(() => "");
-      for (const row of log.split("\n").filter(Boolean)) {
-        const [sha, seconds] = row.split(" ");
-        const when = Number(seconds) * 1000;
+    const head = this.ref ?? "HEAD";
+    const prefix = ".sandcastle/specs/";
+    const git = (args: string[]) =>
+      this.git("git", args, { cwd: this.root }).catch(() => "");
+    // `git log --name-only` records as [sha, epoch ms, names].
+    const records = (out: string) =>
+      out
+        .split("\0")
+        .filter(Boolean)
+        .map((record): [string, number, string[]] => {
+          const [header, ...names] = record.split("\n");
+          const [sha, seconds] = header.split(" ");
+          return [sha, Number(seconds) * 1000, names.filter(Boolean)];
+        });
+    const trace = async (
+      entry: AdultHistory,
+      file: string,
+      path: string,
+      deleted?: number,
+    ) => {
+      // --follow: a rename is not the issue's opening.
+      const touches = records(
+        await git([
+          "log",
+          "--follow",
+          "--name-only",
+          "--format=%x00%H %ct",
+          head,
+          "--",
+          path,
+        ]),
+      );
+      // --follow does not combine with --reverse.
+      for (const [sha, when, names] of touches.reverse()) {
         entry.opened ??= when;
         try {
           const then = localIssue(
             file,
-            await this.git("git", ["show", `${sha}:${path}`], {
+            await this.git("git", ["show", `${sha}:${names[0] ?? path}`], {
               cwd: this.root,
             }),
           );
@@ -202,8 +220,57 @@ export class FilesTracker implements Tracker {
           /* A commit where the file is gone or unreadable says nothing. */
         }
       }
+      if (deleted !== undefined) entry.closed ??= deleted;
       found.push(entry);
+    };
+    const present = new Set<string>();
+    for (const [file, text] of await this.files()) {
+      if (!/^[^/]+\/issues\/[^/]+\.md$/.test(file)) continue;
+      present.add(file);
+      let now;
+      try {
+        now = localIssue(file, await text());
+      } catch {
+        continue;
+      }
+      if (!now.labels.includes(label)) continue;
+      // Closed and recorded: nothing more to learn, so no git calls.
+      if (recorded(now.number).has("closed")) continue;
+      await trace({ number: now.number }, file, `${prefix}${file}`);
     }
+    // An issue file deleted from the tree is closed when it went.
+    const deletions = records(
+      await git([
+        "log",
+        "--diff-filter=D",
+        "--name-only",
+        "--format=%x00%H %ct",
+        head,
+        "--",
+        `${prefix}*/issues/*.md`,
+      ]),
+    );
+    const done = new Set<string>();
+    for (const [sha, when, names] of deletions)
+      for (const path of names) {
+        const file = path.slice(prefix.length);
+        if (present.has(file) || done.has(path)) continue;
+        done.add(path);
+        let last;
+        try {
+          last = localIssue(
+            file,
+            await this.git("git", ["show", `${sha}^:${path}`], {
+              cwd: this.root,
+            }),
+          );
+        } catch {
+          continue;
+        }
+        if (!last.labels.includes(label) || recorded(last.number).has("closed"))
+          continue;
+        await trace({ number: last.number }, file, path, when);
+      }
     return found;
   }
   async comments(_issue: Issue): Promise<string[]> {

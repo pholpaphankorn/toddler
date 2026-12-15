@@ -515,8 +515,8 @@ export class Runner {
     const label = this.config.adultLabel;
     try {
       const files = this.config.issues === "files";
-      // A forge answers with real times, which cost calls: not more than every five minutes.
-      if (!files && this.tracker.adultHistory) {
+      // A forge answers with real times, and the files tracker reads git for them: not more than every five minutes.
+      if (this.tracker.adultHistory) {
         if (
           this.adultsAt !== undefined &&
           this.clock.now() - this.adultsAt < 300_000
@@ -634,23 +634,23 @@ export class Runner {
               );
             return result;
           } catch (error) {
-            const plain = error instanceof StageFailure && error.plain;
-            end?.({
-              outcome:
-                error instanceof StageCancelled
-                  ? "cancelled"
-                  : // A refusal or a failed login sends the job back to ready or retries the stage; no attention is set.
-                    error instanceof StageFailure && error.limit
-                    ? "limited"
-                    : error instanceof StageFailure && error.login
-                      ? "login-failed"
-                      : plain &&
-                          (job.failedStages ?? 0) + 1 <
-                            this.config.maxFailedStages
-                        ? "failed"
-                        : "needs attention",
-              reason: (error as Error).message.slice(0, 300),
-            });
+            const reason = (error as Error).message.slice(0, 300);
+            const usage = (error as StageFailure).usage;
+            // A cancel, a refusal or a failed login is known here; no attention is set for them.
+            const known =
+              error instanceof StageCancelled
+                ? "cancelled"
+                : error instanceof StageFailure && error.limit
+                  ? "limited"
+                  : error instanceof StageFailure && error.login
+                    ? "login-failed"
+                    : undefined;
+            if (known) end?.({ outcome: known, reason, ...usage });
+            // Any other failure is ended by the caller, who knows whether it retries, goes offline, hands over or needs attention.
+            else if (end)
+              this.stageEnds.set(job.number, (outcome, why) =>
+                end({ outcome, reason: why ?? reason, ...usage }),
+              );
             throw error;
           }
         });
@@ -900,8 +900,12 @@ export class Runner {
                 }),
               });
             } catch (error) {
-              if (error instanceof StageCancelled || this.interrupted) return;
+              if (error instanceof StageCancelled || this.interrupted) {
+                this.endStage(job, "interrupted");
+                return;
+              }
               if (await this.diskFailure(error)) {
+                this.endStage(job, "disk");
                 await this.recoverDisk(error);
                 continue;
               }
@@ -910,9 +914,14 @@ export class Runner {
               if (
                 this.scheduler.modelFor("implementation", provider) !==
                 reservation.model
-              )
+              ) {
+                this.endStage(job, "handed over");
                 continue; // Resume with the remaining provider.
-              if (await this.offlineAfter(error)) continue; // Not the stage's fault: re-run as it was.
+              }
+              if (await this.offlineAfter(error)) {
+                this.endStage(job, "offline");
+                continue; // Not the stage's fault: re-run as it was.
+              }
               retry(error);
               continue; // Re-run the same stage.
             } finally {
@@ -943,21 +952,36 @@ export class Runner {
                 takeResumed(),
               );
             } catch (error) {
-              if (error instanceof StageCancelled || this.interrupted) return;
+              if (error instanceof StageCancelled || this.interrupted) {
+                this.endStage(job, "interrupted");
+                return;
+              }
               if (await this.diskFailure(error)) {
+                this.endStage(job, "disk");
                 await this.recoverDisk(error);
                 continue;
               }
               if (
                 this.scheduler.modelFor("review", provider) !==
                 reservation.model
-              )
+              ) {
+                this.endStage(job, "handed over");
                 continue;
-              if (await this.offlineAfter(error)) continue;
+              }
+              if (await this.offlineAfter(error)) {
+                this.endStage(job, "offline");
+                continue;
+              }
               const failure = error as StageFailure;
               if (failure.reviewStdout !== undefined) {
                 // Verify failed after review: no verdict, so it counts a stage failure and goes back to the implementer.
-                this.failStage(job, error);
+                try {
+                  this.failStage(job, error);
+                } catch (capped) {
+                  this.endStage(job, "needs attention", failure.message);
+                  throw capped;
+                }
+                this.endStage(job, "failed", failure.message);
                 let findings: string[] | undefined;
                 try {
                   findings = reviewReport(failure.reviewStdout).findings;
@@ -1074,9 +1098,15 @@ export class Runner {
       }
       await action();
     } catch (error) {
-      if (!(error instanceof AttentionError) && (await this.diskFailure(error)))
+      if (
+        !(error instanceof AttentionError) &&
+        (await this.diskFailure(error))
+      ) {
+        this.endStage(job, "disk");
         throw error;
+      }
       if (error instanceof RankingError) {
+        this.endStage(job, "needs attention", String((error as Error).message));
         this.interrupted = true;
         this.scheduler.stop();
         throw error;
@@ -1085,8 +1115,11 @@ export class Runner {
       if (
         !(error instanceof AttentionError) &&
         (await this.offlineAfter(error))
-      )
+      ) {
+        this.endStage(job, "offline");
         return;
+      }
+      this.endStage(job, "needs attention", String((error as Error).message));
       // An expired forge login blocks everything: it ends the run at once.
       if (
         !(error instanceof AttentionError) &&
