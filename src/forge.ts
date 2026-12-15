@@ -83,6 +83,10 @@ export interface Forge {
   request?: { name: string };
   // True when the branch has an open, merged or closed request.
   hasRequest(branch: string): Promise<boolean>;
+  // Every open request: its branch, address, head commit and base branch. Resume adopts the toddler ones; none on NoneForge.
+  openRequests?(): Promise<
+    { branch: string; url: string; head: string; base: string }[]
+  >;
   // `toddler setup`'s sign-in; `step` runs one CLI's status check, else its login.
   signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
   setupLabels?(): Promise<
@@ -403,6 +407,33 @@ export class GitHubForge implements Forge {
       ]),
     );
     return requests.length > 0;
+  }
+  async openRequests() {
+    const requests: {
+      headRefName: string;
+      url: string;
+      headRefOid: string;
+      baseRefName: string;
+    }[] = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.config.repository,
+        "--state",
+        "open",
+        "--limit",
+        "1000",
+        "--json",
+        "headRefName,url,headRefOid,baseRefName",
+      ]),
+    );
+    return requests.map((item) => ({
+      branch: item.headRefName,
+      url: item.url,
+      head: item.headRefOid,
+      base: item.baseRefName,
+    }));
   }
   private gh(args: string[]) {
     return this.ghCommand("gh", args, { cwd: this.root });
@@ -927,6 +958,17 @@ export class GitLabForge implements Forge {
       `${this.project}/merge_requests?source_branch=${encodeURIComponent(branch)}&per_page=100`,
     );
     return requests.length > 0;
+  }
+  async openRequests() {
+    const requests = await this.list(
+      `${this.project}/merge_requests?state=opened&per_page=100`,
+    );
+    return requests.map((item: any) => ({
+      branch: item.source_branch,
+      url: item.web_url,
+      head: item.sha,
+      base: item.target_branch,
+    }));
   }
   private project: string;
   private root: string;

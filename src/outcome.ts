@@ -34,6 +34,8 @@ export interface RunOutcome {
   waiting: { number: number; ref: string }[];
   // Jobs landing is holding back because phol has uncommitted edits to the same paths in the checked-out base.
   uncommitted?: { number: number; paths: string[] }[];
+  // What a run on a fresh checkout rebuilt from the forge: adopted requests, deleted branches, issues started again.
+  resumed?: { adopted: number[]; deleted: string[]; restarted: number[] };
   attention: { number: number; reason: string; detail: string; log?: string }[];
   // Leftovers older than a week: paths removed, and preserved worktrees with uncommitted edits kept for a person to decide.
   leftovers?: { removed: string[]; needsDecision: string[] };
@@ -96,6 +98,11 @@ export function summarize(outcome: RunOutcome): {
       ...(outcome.leftovers?.needsDecision.length
         ? [
             `Leftovers with uncommitted edits, yours to decide: ${list(outcome.leftovers.needsDecision)}`,
+          ]
+        : []),
+      ...(outcome.resumed
+        ? [
+            `Resumed from the forge: adopted ${list(outcome.resumed.adopted.map((n) => `#${n}`))}; deleted ${list(outcome.resumed.deleted)}; restarted ${list(outcome.resumed.restarted.map((n) => `#${n}`))}`,
           ]
         : []),
       `Landed this run: ${list(outcome.landed.map((n) => `#${n}`))}`,
