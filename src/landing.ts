@@ -101,6 +101,7 @@ export class Landing {
             sha: job.deliveredSha ?? job.reviewedSha!,
             base: job.baseBranch,
           });
+          if (signal?.aborted) return;
           this.deps.recovered?.(key);
           if (polled !== "landed") {
             this.rechecked.add(job.number);
@@ -115,6 +116,7 @@ export class Landing {
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           break;
         } catch (error) {
+          if (signal?.aborted) return;
           if (await this.deps.diskFailure?.(error)) throw error;
           console.error(
             `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,

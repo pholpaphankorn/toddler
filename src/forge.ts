@@ -121,7 +121,6 @@ async function deliverRequest(
     throw new PushFailed(error);
   }
   if (autoMerge) {
-    input.signal?.throwIfAborted();
     try {
       await forge.enableAutoMerge(url, input.sha);
     } catch (error) {

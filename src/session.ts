@@ -185,11 +185,21 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       if (forced) return;
       forced = true;
       terminating = true;
-      void notifyEnd();
-      notificationController.abort();
-      log.line("run ended: interrupted (forced)");
-      cleanup();
-      proc.exit(130);
+      let finished = false;
+      const timer = setTimeout(() => {
+        log.line("terminal notification: timed out during forced shutdown");
+        notificationController.abort();
+        finish();
+      }, 500);
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        log.line("run ended: interrupted (forced)");
+        cleanup();
+        proc.exit(130);
+      };
+      void notifyEnd().then(finish);
       return;
     }
     stopping = true;

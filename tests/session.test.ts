@@ -433,6 +433,56 @@ test("a crash prevents an in-flight review from starting landing while notificat
   }
 });
 
+test("a crash leaves an in-flight manual-merge recheck unchanged", async () => {
+  let releaseNotification!: () => void;
+  let releasePoll!: () => void;
+  let pollStarted!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    releaseNotification = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    releasePoll = resolve;
+  });
+  const polling = new Promise<void>((resolve) => {
+    pollStarted = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  h.state.jobs[1] = {
+    number: 1,
+    status: "approved",
+    pr: "pr",
+    branch: "branch",
+    baseBranch: "main",
+    reviewedSha: "reviewed",
+    attention: { reason: "refused", detail: "needs attention" },
+  } as never;
+  h.runner.forge.poll = async () => {
+    pollStarted();
+    await blocked;
+    return { state: "landed" };
+  };
+  const running = h.start();
+  try {
+    await polling;
+    const quiet = console.error;
+    console.error = () => {};
+    h.proc.emit("uncaughtException", new Error("boom"));
+    console.error = quiet;
+    releasePoll();
+    for (let i = 0; i < 10; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.state.jobs[1].status, "approved");
+    assert.ok(h.state.jobs[1].attention);
+  } finally {
+    releasePoll();
+    releaseNotification();
+    await running;
+  }
+});
+
 for (const event of ["uncaughtException", "unhandledRejection"])
   test(`${event} ends the run as crashed: toddler bug with exit 1, a stack and no lock`, async () => {
     let h: ReturnType<typeof setup>;
@@ -507,11 +557,10 @@ for (const mode of ["interrupt", "crash"]) {
     });
     assert.equal(result.status, mode === "interrupt" ? 130 : 1, result.stderr);
     assert.equal(readFileSync(device, "utf8"), "\x07");
-    if (mode === "crash")
-      assert.match(
-        readFileSync(log, "utf8"),
-        /terminal notification: refused \(-1743\)\n.*run ended: /,
-      );
+    assert.match(
+      readFileSync(log, "utf8"),
+      /terminal notification: refused \(-1743\)\n.*run ended: /,
+    );
     assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
   });
 }
@@ -541,6 +590,10 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
     timeout: 5000,
   });
   assert.equal(result.status, 130, result.stderr);
+  assert.match(
+    readFileSync(join(dir, "run.log"), "utf8"),
+    /terminal notification:.*timed out/,
+  );
   const pid = Number(readFileSync(pidFile, "utf8"));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   assert.equal(readFileSync(device, "utf8"), "\x07");
