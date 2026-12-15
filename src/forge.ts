@@ -80,8 +80,65 @@ export interface Forge {
   hasRequest(branch: string): Promise<boolean>;
   // `toddler setup`'s sign-in; `step` runs one CLI's status check, else its login.
   signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
+  setupLabels?(): Promise<
+    { name: string; operation: "lookup" | "create" | "conflict" }[]
+  >;
   // Start-of-run check that the push remote is this forge's repository; none on NoneForge.
   validatePushRemote?(run: Command): Promise<void>;
+}
+const toddlerLabels = (config: Config) => [
+  ...new Set([
+    config.issueLabel,
+    config.parallelLabel,
+    config.adultLabel,
+    ...config.blockedLabels,
+  ]),
+];
+
+async function setupLabels(
+  config: Config,
+  run: (args: string[]) => Promise<unknown>,
+  path: string,
+  color: string,
+  existing: () => Promise<string[]>,
+  caseInsensitive = false,
+): Promise<{ name: string; operation: "lookup" | "create" | "conflict" }[]> {
+  const failed: {
+    name: string;
+    operation: "lookup" | "create" | "conflict";
+  }[] = [];
+  let names: string[];
+  try {
+    names = await existing();
+  } catch {
+    return toddlerLabels(config).map((name) => ({ name, operation: "lookup" }));
+  }
+  for (const name of toddlerLabels(config)) {
+    if (names.includes(name)) continue;
+    if (
+      caseInsensitive &&
+      names.some((existing) => existing.toLowerCase() === name.toLowerCase())
+    ) {
+      failed.push({ name, operation: "conflict" });
+      continue;
+    }
+    try {
+      await run([
+        "api",
+        path,
+        "-X",
+        "POST",
+        "-f",
+        `name=${name}`,
+        "-f",
+        `color=${color}`,
+      ]);
+      names.push(name);
+    } catch {
+      failed.push({ name, operation: "create" });
+    }
+  }
+  return failed;
 }
 // Shared by GitHub and GitLab: push the exact SHA, reuse or open the request, (re)enable auto-merge.
 async function deliverRequest(
@@ -288,6 +345,28 @@ function specChildren(
 export class GitHubForge implements Forge {
   tracker: Tracker;
   request = { name: "pull request" };
+  setupLabels() {
+    return setupLabels(
+      this.config,
+      (args) => this.gh(args),
+      `repos/${this.config.repository}/labels`,
+      "ededed",
+      async () => {
+        const output = await this.gh([
+          "api",
+          `repos/${this.config.repository}/labels?per_page=100`,
+          "--paginate",
+          "--jq",
+          ".[] | @json",
+        ]);
+        return output
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line).name);
+      },
+      true,
+    );
+  }
   signIn(step: (cli: string, status: string[], login: string[]) => void) {
     step(
       "gh",
@@ -593,6 +672,19 @@ export class GitHubForge implements Forge {
     }
   }
   doctorChecks(config: Config): [string, () => Promise<string>][] {
+    const checkLabel = async (name: string) => {
+      const label = JSON.parse(
+        await this.gh([
+          "api",
+          `repos/${config.repository}/labels/${encodeURIComponent(name)}`,
+        ]),
+      );
+      if (label.name !== name)
+        throw new Error(
+          `Label ${name} has a different canonical name: ${label.name}`,
+        );
+      return name;
+    };
     return [
       [
         "GitHub",
@@ -624,11 +716,7 @@ export class GitHubForge implements Forge {
             [
               "Issue label",
               async () => {
-                await this.gh([
-                  "api",
-                  `repos/${config.repository}/labels/${encodeURIComponent(config.issueLabel)}`,
-                ]);
-                return config.issueLabel;
+                return checkLabel(config.issueLabel);
               },
             ] as [string, () => Promise<string>],
             [
@@ -666,6 +754,16 @@ export class GitHubForge implements Forge {
               },
             ] as [string, () => Promise<string>],
           ]
+        : []),
+      ...(config.issues === "forge"
+        ? toddlerLabels(config)
+            .filter((name) => name !== config.issueLabel)
+            .map((name): [string, () => Promise<string>] => [
+              `Label ${name}`,
+              async () => {
+                return checkLabel(name);
+              },
+            ])
         : []),
     ];
   }
@@ -721,6 +819,18 @@ interface GitLabRequest {
 export class GitLabForge implements Forge {
   tracker: Tracker;
   request = { name: "merge request" };
+  setupLabels() {
+    return setupLabels(
+      this.config,
+      (args) => this.glabCommand("glab", args, { cwd: this.root }),
+      `${this.project}/labels`,
+      "#ededed",
+      async () =>
+        (await this.list(`${this.project}/labels?per_page=100`)).map(
+          (label) => label.name,
+        ),
+    );
+  }
   signIn(step: (cli: string, status: string[], login: string[]) => void) {
     const host = spawnSync("glab", ["config", "get", "host"], {
       encoding: "utf8",
@@ -1018,6 +1128,13 @@ export class GitLabForge implements Forge {
     return result.web_url as string;
   }
   doctorChecks(config: Config): [string, () => Promise<string>][] {
+    let labels: Promise<string[]> | undefined;
+    const labelExists = async (name: string) =>
+      (
+        await (labels ??= this.list(`${this.project}/labels?per_page=100`).then(
+          (items) => items.map((item) => item.name),
+        ))
+      ).includes(name);
     return [
       [
         "GitLab",
@@ -1038,9 +1155,8 @@ export class GitLabForge implements Forge {
             [
               "Issue label",
               async () => {
-                await this.api(
-                  `${this.project}/labels/${encodeURIComponent(config.issueLabel)}`,
-                );
+                if (!(await labelExists(config.issueLabel)))
+                  throw new Error(`Label not found: ${config.issueLabel}`);
                 return config.issueLabel;
               },
             ] as [string, () => Promise<string>],
@@ -1077,6 +1193,18 @@ export class GitLabForge implements Forge {
               },
             ] as [string, () => Promise<string>],
           ]
+        : []),
+      ...(config.issues === "forge"
+        ? toddlerLabels(config)
+            .filter((name) => name !== config.issueLabel)
+            .map((name): [string, () => Promise<string>] => [
+              `Label ${name}`,
+              async () => {
+                if (!(await labelExists(name)))
+                  throw new Error(`Label not found: ${name}`);
+                return name;
+              },
+            ])
         : []),
     ];
   }
