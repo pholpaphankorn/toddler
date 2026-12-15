@@ -2,7 +2,13 @@ import { modelsForProvider } from "./config.ts";
 import { providers, type Defaults, type Provider } from "./config.ts";
 import { adapter } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { LoginError, RateLimitedError } from "./providers/shared.ts";
+import {
+  LoginError,
+  RateLimitedError,
+  ScopeError,
+  type StreamLimit,
+} from "./providers/shared.ts";
+import { claudeStreamReading } from "./providers/claude.ts";
 import type { MachineStore } from "./machine.ts";
 
 const HOUR_MS = 3_600_000;
@@ -200,6 +206,8 @@ interface SharedQuota {
   reading?: Reading;
   // A failed read, kept for the interval so a failing endpoint is not hit by every refresh of every run.
   error?: string;
+  // The endpoint refuses this login's scope; every run reads its quota from stage streams instead.
+  scope?: boolean;
   backoffUntil?: number;
   // A run is reading right now (outside the lock).
   claimedAt?: number;
@@ -227,6 +235,7 @@ export function sharedUsage(
           at - entry.readAt < config.quotaReadGapMs
         ) {
           if (entry.reading) return { reading: entry.reading };
+          if (entry.scope) throw new ScopeError("login has no usage scope");
           if (entry.error !== undefined) throw new Error(entry.error);
         }
         // Another run is reading right now: wait for its result instead of reading too (a crashed reader's claim goes stale).
@@ -256,7 +265,9 @@ export function sharedUsage(
           const ms = Math.min(error.retryAfterMs, BACKOFF_CAP_MS);
           result = { backoffUntil: at + ms };
           failure = new RateLimitedError(ms, error.headers);
-        } else if (error instanceof LoginError) result = {};
+        } else if (error instanceof ScopeError)
+          result = { readAt: at, scope: true };
+        else if (error instanceof LoginError) result = {};
         else
           result = {
             readAt: at,
@@ -304,6 +315,8 @@ export class Quotas {
   private unverifiedSince = new Map<Provider, { at: number; logged: number }>();
   // 429 holds: no read of the provider before this time.
   private rateLimitedUntil = new Map<Provider, number>();
+  // Stage-stream readings, for a login the usage endpoint refuses.
+  stream?: { reading(provider: Provider): Promise<Reading | undefined> };
   now: () => number = Date.now;
   // Run-level interrupt: starts nothing new, outside the stop map, never lifts.
   interrupted = false;
@@ -476,7 +489,19 @@ export class Quotas {
         let usage: Reading;
         try {
           usage = validateUsage(
-            await this.read(provider, this.config),
+            await this.read(provider, this.config).catch(async (error) => {
+              if (!(error instanceof ScopeError)) throw error;
+              // Unknown until a stage has shown a reading; a stage starts anyway.
+              return (
+                (await this.stream?.reading(provider)) ?? {
+                  observedAt: Date.now(),
+                  allowed: null,
+                  fiveHour: null,
+                  weekly: null,
+                  weeklyByModel: {},
+                }
+              );
+            }),
             Date.now(),
             this.config.quotaReadGapMs + 60_000,
           );

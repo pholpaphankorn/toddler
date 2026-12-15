@@ -10,6 +10,7 @@ import {
   type AgentRequest,
   type BuiltAgent,
   type LimitSignal,
+  type StreamLimit,
 } from "./shared.ts";
 import { spawn } from "node:child_process";
 interface CodexWindow {
@@ -234,6 +235,8 @@ export const codexAdapter = (
     }
     return { resetsAt };
   },
+  streamQuota: false as boolean,
+  streamLimit: (_line: string): StreamLimit | undefined => undefined,
   loginSignal(line: string): boolean {
     let event: any;
     try {
