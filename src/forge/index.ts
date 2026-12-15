@@ -4,7 +4,7 @@ import { type Config } from "../config/index.ts";
 import { type Tracker } from "../tracker/index.ts";
 import { FilesTracker } from "../tracker/files.ts";
 import { GitHubForge } from "./github.ts";
-import { NoneForge } from "../forge.ts";
+import { NoneForge } from "./none.ts";
 import { GitLabForge } from "./gitlab.ts";
 
 export { GitHubForge, GitLabForge, NoneForge };
