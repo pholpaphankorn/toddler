@@ -106,7 +106,7 @@ export function planText(scheduler: Scheduler, fill: Fill): string {
       : reason.kind === "not-parallel-safe"
         ? `waits: not parallel-safe, ${reason.blockers.map((i) => `#${i.number}`).join(", ")} running`
         : config.providers
-            .map((p) => `${p} stopped for ${config.roles[role].models[p]}`)
+            .map((p) => `${p} stopped for ${scheduler.modelsOf(role, p).join(", ")}`)
             .join(", ");
   const out = ["Providers"];
   for (const provider of config.providers) {

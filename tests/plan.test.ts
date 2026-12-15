@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaults, type Provider } from "../src/config.ts";
+import { defaults, modelList, type Provider } from "../src/config.ts";
 import { Quotas, type ReadUsage, type Reading } from "../src/quota.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
 import { planJson, planText, previewFill } from "../src/plan.ts";
@@ -177,7 +177,7 @@ test("--json lists providers in the order their reads finished", async () => {
     return reading({ allowed: false });
   };
   const model = (provider: Provider) =>
-    config.roles.implementation.models[provider];
+    modelList(config.roles.implementation.models[provider])[0];
   const quotas = new Quotas(config, read, [
     ({ provider }) => [{ model: model(provider), reason: `${provider} model` }],
   ]);
