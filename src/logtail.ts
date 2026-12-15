@@ -71,13 +71,59 @@ export function logTail(text: string): string {
   return (cut ? [`[… ${cut} earlier lines cut]`, ...kept] : kept).join("\n");
 }
 
-// Verify notes keep TAP failure diagnostics before the remaining output tail.
+interface Block {
+  start: number;
+  end: number;
+}
+
+// Node 23 and later print the spec reporter by default, even to a pipe. It lists every failure after
+// its summary, under a header at column 0: an optional `test at` line, the title line, then the error,
+// each of its lines indented at least two spaces, and a blank line before the next failure.
+// Returns those blocks and every line of their sections, header and blank separators included.
+function specFailures(all: string[]): { blocks: Block[]; lines: Set<number> } {
+  const blocks: Block[] = [];
+  const lines = new Set<number>();
+  const header = (line: string) => line.trimEnd() === "✖ failing tests:";
+  for (let i = 0; i < all.length; i++) {
+    if (!header(all[i]!)) continue;
+    const section: Block[] = [];
+    for (let j = i + 1; j < all.length; j++) {
+      const line = all[j]!;
+      if (!line.trim()) continue;
+      if (/^\s/.test(line)) {
+        // The reporter indents an error's blank lines too; if output lost that indent, the error goes on past them.
+        if (!section.length) break;
+        section.at(-1)!.end = j + 1;
+        continue;
+      }
+      if (header(line)) break;
+      const start = j;
+      if (line.startsWith("test at ")) {
+        if (!all[j + 1]?.trim() || /^\s/.test(all[j + 1]!)) break;
+        j++;
+      } else if (!line.startsWith("✖ ")) break;
+      section.push({ start, end: j + 1 });
+    }
+    if (!section.length) continue;
+    blocks.push(...section);
+    // The reporter prints a blank line before its header too.
+    const first = i > 0 && !all[i - 1]!.trim() ? i - 1 : i;
+    for (let k = first; k < section.at(-1)!.end; k++) lines.add(k);
+    i = section.at(-1)!.end - 1;
+  }
+  return { blocks, lines };
+}
+
+// Verify notes keep failure blocks (TAP `not ok` diagnostics and the spec reporter's
+// failing tests) before the remaining output tail.
 export function verifyTail(text: string): string {
   const all = clean(text);
   while (all.length && all.at(-1) === "") all.pop();
-  const blocks: { start: number; end: number }[] = [];
+  const spec = specFailures(all);
+  const blocks: Block[] = [...spec.blocks];
   for (let i = 0; i < all.length; i++) {
-    if (!/^\s*not ok\b/.test(all[i]!)) continue;
+    // A `not ok` line inside a spec error is part of that error, not a TAP failure.
+    if (spec.lines.has(i) || !/^\s*not ok\b/.test(all[i]!)) continue;
     const start = i;
     const opener = /^(\s*)---\s*$/.exec(all[i + 1] ?? "");
     if (opener) {
@@ -92,14 +138,16 @@ export function verifyTail(text: string): string {
     blocks.push({ start, end: i + 1 });
   }
   if (!blocks.length) return logTail(text);
+  blocks.sort((a, b) => a.start - b.start);
 
   const selected: string[] = [];
-  const failureLines = new Set<number>();
+  const failureLines = new Set(spec.lines);
   for (const block of blocks)
     for (let i = block.start; i < block.end; i++) failureLines.add(i);
   const remaining = all.filter((_, i) => !failureLines.has(i));
+  // TAP ends with `# fail N`; the spec reporter prints `ℹ fail N` before its failing tests.
   const summary = remaining.findLastIndex((line) =>
-    /^\s*# fail\s+\d+\s*$/.test(line),
+    /^\s*(?:#|ℹ) fail\s+\d+\s*$/.test(line),
   );
   if (summary >= 0) remaining[summary] = headBytes(remaining[summary]!, 1024);
   const required = summary >= 0 ? remaining[summary]! : remaining.at(-1);
