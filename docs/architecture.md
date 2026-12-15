@@ -11,7 +11,9 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | File                            | Layer          | Owns                                                                                         | Leaves to others                            |
 | ------------------------------- | -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | `src/main.ts`                   | Entry          | Command parsing, `init`, `doctor`, sign-in, command dispatch                                 | Running sessions, config rules, forge calls |
-| `src/session.ts`                | Orchestration  | One run: lock, run log, signals, calling the runner, the final outcome                       | Picking work, running stages                |
+| `src/cli/run-session.ts`        | Orchestration  | One run: caffeinate, signals and crashes, calling the runner, the final outcome              | The lock file, the log file, picking work   |
+| `src/cli/run-lock.ts`           | Infrastructure | Taking the runner lock and clearing a stale one                                              | The run itself, the log file                |
+| `src/cli/run-log.ts`            | Infrastructure | The run log file and the report of a previous silent death                                   | The lock, the run itself                    |
 | `src/runner.ts`                 | Orchestration  | The run loop: picking issues, stage sequence, retries, waits, probes, recovery               | Stage internals, landing, quota maths       |
 | `src/scheduler.ts`              | Orchestration  | Clock, reservations, when to wake and what fits in the time left                             | What a stage does                           |
 | `src/fill.ts`                   | Orchestration  | One fill pass: which issues start now and why others wait                                    | Ranking order, running the issues           |
