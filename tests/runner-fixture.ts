@@ -15,7 +15,7 @@ import {
 } from "../src/config/index.ts";
 import type { Reading } from "../src/quota.ts";
 import type { Polled } from "../src/forge.ts";
-import { codexAdapter } from "../src/providers/codex.ts";
+import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 

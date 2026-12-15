@@ -10,12 +10,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { MachineStore } from "../src/machine.ts";
+import { MachineStore } from "../../../src/machine.ts";
 import {
-  codexAdapter,
   codexAuth,
   codexLoginLeft,
-} from "../src/providers/codex.ts";
+} from "../../../src/providers/codex/login.ts";
+import { codexAdapter } from "../../../src/providers/codex/index.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "codex-login-"));
 const jwt = (exp: number) =>

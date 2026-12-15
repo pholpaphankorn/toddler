@@ -8,7 +8,7 @@ import {
   claudeCredentials,
   claudeLoginSource,
 } from "../src/providers/claude.ts";
-import { codexAuth, codexLoginSource } from "../src/providers/codex.ts";
+import { codexAuth, codexLoginSource } from "../src/providers/codex/login.ts";
 
 const dirWith = (settings?: object) => {
   const dir = mkdtempSync(join(tmpdir(), "login-mode-"));

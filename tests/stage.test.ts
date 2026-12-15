@@ -10,7 +10,7 @@ import { defaults, providers, type Config } from "../src/config/index.ts";
 import type { Job } from "../src/runner.ts";
 import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
 import "../src/providers/index.ts";
-import { codexAdapter } from "../src/providers/codex.ts";
+import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
 import { bareExec, fixture } from "./runner-fixture.ts";
 

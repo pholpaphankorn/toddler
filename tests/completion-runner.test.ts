@@ -16,7 +16,7 @@ import { privateHomeAgent } from "../src/sandbox/agent.ts";
 import { command } from "../src/process.ts";
 import { realClock } from "../src/scheduler.ts";
 import { Stage } from "../src/stage.ts";
-import { codexAdapter } from "../src/providers/codex.ts";
+import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
 import { fixture, issue, report } from "./runner-fixture.ts";
 

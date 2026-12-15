@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { weeklyLeft } from "../src/quota.ts";
-import type { LimitSignal } from "../src/providers/shared.ts";
+import { weeklyLeft } from "../../../src/quota.ts";
+import type { LimitSignal } from "../../../src/providers/shared.ts";
 const now = Date.now();
-const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));
+const dir = fileURLToPath(new URL("../../fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>
   new Date(a[0], a[1] - 1, a[2], a[3], a[4]).getTime();
-import { codexAdapter, codexUsage } from "../src/providers/codex.ts";
+import { codexAdapter } from "../../../src/providers/codex/index.ts";
+import { codexUsage } from "../../../src/providers/codex/usage.ts";
 const codex = codexAdapter(async () => "fake-auth");
 test("Codex identifies windows and per-model weekly buckets", () => {
   const weekly = { windowDurationMins: 10080, usedPercent: 25, resetsAt: null };
