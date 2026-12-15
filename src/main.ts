@@ -113,7 +113,7 @@ async function init(root: string) {
   if (!existsSync(ignore)) {
     await writeFile(
       ignore,
-      ".env\nlogs/\nworktrees/\nstate.json\nstate.json.tmp\nrunner.lock\ntiming.jsonl\n",
+      ".env\nlogs/\nworktrees/\nstate.json\nstate.json.tmp\nrunner.lock\n",
     );
     created.push(".sandcastle/.gitignore");
   }
@@ -308,7 +308,7 @@ async function main() {
           ),
     ranker,
     state,
-    timingPath: join(root, ".sandcastle/timing.jsonl"),
+    timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
     save: () => saveState(statePath, state),
   });
   if (mode === "plan") {

@@ -478,6 +478,7 @@ export class Runner {
     );
   }
   // A forge adult issue is a person's work: noted when first seen open and when seen gone from the open list.
+  // Limit: "closed" means it left the open adult list, so removing the adult label also logs it.
   private noteAdults(issues: Issue[]) {
     if (!this.timing || this.config.issues === "files") return;
     this.adultOpen ??= this.timing.openAdults();
