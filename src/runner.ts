@@ -499,7 +499,7 @@ export class Runner {
     const deadlineHit = new AbortController();
     if (this.deadline !== undefined) {
       this.clock
-        .wait(Math.max(0, this.lastStart - this.clock.now()), ended.signal)
+        .wait(Math.max(0, this.deadline - this.clock.now()), ended.signal)
         .then(
           () => {
             if (!ended.signal.aborted) deadlineHit.abort();
@@ -1827,7 +1827,9 @@ export class Runner {
           if (!busy) {
             if (this.interrupted) break;
             if (this.pastDeadline) {
-              stop = { kind: "deadline" };
+              stop = {
+                kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
+              };
               break;
             }
             // A skipped issue or poll is waiting out its backoff: the run is not done.
@@ -1993,6 +1995,9 @@ export class Runner {
             (job.pr || !this.forge.request),
         )
         .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+      cutOff: jobs
+        .filter((job) => job.status === "landing" && !job.attention)
+        .map((job) => job.number),
       uncommitted: [...this.landing.uncommitted].map(([number, paths]) => ({
         number,
         paths,

@@ -225,3 +225,14 @@ test("the summary goes to GITHUB_STEP_SUMMARY when set, else to a named file, wi
   }
   assert.doesNotMatch(renderSummary(outcome), /TRANSCRIPT|sk-secret/);
 });
+
+test("a token on the first line of an attention detail is redacted, and a cut-off landing is listed", () => {
+  const token = "ghs_" + "a".repeat(30);
+  const text = renderSummary({
+    ...base,
+    attention: [{ number: 5, reason: "x", detail: `failed with ${token}` }],
+    cutOff: [6],
+  });
+  assert.doesNotMatch(text, /ghs_/);
+  assert.match(text, /#6: landing cut off by the --for deadline/);
+});

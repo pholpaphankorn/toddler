@@ -36,6 +36,8 @@ export interface RunOutcome {
   landed: number[];
   // Jobs waiting on phol: the request URL, or the branch when the forge opens none.
   waiting: { number: number; ref: string }[];
+  // Jobs still landing when the --for deadline ended their wait.
+  cutOff?: number[];
   // Jobs landing is holding back because phol has uncommitted edits to the same paths in the checked-out base.
   uncommitted?: { number: number; paths: string[] }[];
   // What a run on a fresh checkout rebuilt from the forge: adopted requests, deleted branches, issues started again.

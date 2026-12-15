@@ -1,10 +1,11 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { redact } from "./logtail.ts";
 import { endReason, type RunOutcome } from "./outcome.ts";
 
 // One line of an issue's reason: the first line only, never a transcript.
 const brief = (text: string) => {
-  const first = text.trim().split("\n")[0] ?? "";
+  const first = redact(text.trim().split("\n")[0] ?? "");
   return first.length > 200 ? `${first.slice(0, 200)}…` : first;
 };
 
@@ -32,6 +33,9 @@ export function renderSummary(outcome: RunOutcome): string {
     ...list([
       ...outcome.waiting.map(
         (job) => `#${job.number}: waiting on you (${job.ref})`,
+      ),
+      ...(outcome.cutOff ?? []).map(
+        (n) => `#${n}: landing cut off by the --for deadline`,
       ),
       ...held.map((n) => `#${n}: waiting on quota`),
       ...(outcome.stop.kind === "waiting-on-quota" && !held.length
