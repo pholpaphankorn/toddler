@@ -321,7 +321,14 @@ export class Stage implements StageRunner {
       );
     } finally {
       done.abort();
-      out?.end();
+      // The log is whole once exec returns: wait for the stream to flush (a write error closes it too).
+      if (out && !out.closed) {
+        const closed = new Promise<void>((resolve) =>
+          out!.once("close", () => resolve()),
+        );
+        out.end();
+        await closed;
+      }
     }
   }
   // exec for the commands an implementer can break: a timeout goes back to it with a note.

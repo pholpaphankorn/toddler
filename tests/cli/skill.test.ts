@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const main = fileURLToPath(new URL("../../src/main.ts", import.meta.url));
 const vendored = fileURLToPath(
   new URL(
-    "../vendor/skills/mattpocock-skills/to-spec/SKILL.md",
+    "../../vendor/skills/mattpocock-skills/to-spec/SKILL.md",
     import.meta.url,
   ),
 );

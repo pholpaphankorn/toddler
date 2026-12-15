@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { smokeForge } from "../src/smoke-forge.ts";
+import { smokeForge } from "../../src/cli/smoke-forge.ts";
 
 test("smoke forge refuses without a named scratch repository", async () => {
   for (const args of [
