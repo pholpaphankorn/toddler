@@ -31,6 +31,16 @@ Checked without Docker:
 - gh 2.74.0 and glab 1.60.0 release URLs return HTTP 200 for linux amd64/arm64,
   and the tarball paths match the Dockerfile extraction.
 
+## Pinning of git, lsof and procps
+
+The base image is pinned by digest (`node:22.18-bookworm-slim@sha256:752ea8a2...`,
+fetched from the Docker Hub registry), fixing the Debian bookworm snapshot. The
+apt packages install from the live bookworm repos, so security point releases
+can still move them; exact `package=version` pins would break the build when
+Debian retires old versions. The smoke script asserts the series instead: git
+2.39.x, lsof 4.95, procps-ng 4.0.x (unverified: no daemon here to confirm the
+version strings; the first CI run will).
+
 ## Flag proof (expected, not observed)
 
 Documented set: `--security-opt seccomp=unconfined --security-opt
