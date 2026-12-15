@@ -178,6 +178,14 @@ export class Runner {
   // Issues this run has already taken up, so their failure budget resets once per run.
   retried = new Set<number>();
   started = new Date().toISOString();
+  // Set when a run rebuilt its state from the forge: what it adopted, deleted and started again.
+  private resumed?: {
+    adopted: number[];
+    deleted: string[];
+    restarted: number[];
+  };
+  // Issues open when a resumed run began; only these count as started again.
+  private resumeKnown?: Set<number>;
   // hasRequest answers, asked once per issue per run.
   private requested = new Map<number, boolean | undefined>();
   get clock(): Clock {
@@ -602,14 +610,33 @@ export class Runner {
     resumed = false,
   ): Promise<StageResult> {
     let renewed = false;
-    // A login with under 2 h left is renewed first; a renewal that fails or changes nothing still lets the stage start.
+    // A login with under 2 h left (Codex: under the stage timeout) is renewed first. A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
+    const need =
+      provider === "codex"
+        ? this.config.stageTimeoutMinutes * 60_000
+        : 2 * 3_600_000;
     const left = await providerAdapters[provider]
       .loginLeft()
       .catch(() => undefined);
-    if (left !== undefined && left < 2 * 3_600_000)
-      await this.renew(provider, this.renewals.get(provider)?.generation ?? 0);
+    if (left !== undefined && left < need) {
+      const ok = await this.renew(
+        provider,
+        this.renewals.get(provider)?.generation ?? 0,
+        need,
+      );
+      if (!ok && provider === "codex") {
+        this.scheduler.quotas.loginStop(provider, "login renewal failed");
+        throw await this.failed(
+          new StageFailure("Codex login renewal failed"),
+          provider,
+          reservation,
+        );
+      }
+    }
     while (true) {
       const seen = this.renewals.get(provider)?.generation ?? 0;
+      // On the quota readers' clock, which is not this.clock.
+      let started: number | undefined;
       try {
         return await this.scheduler.run(reservation, async (signal) => {
           if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
@@ -626,6 +653,7 @@ export class Runner {
             }),
           });
           try {
+            started = this.scheduler.quotas.now();
             const result = await this.stages.run({
               job,
               provider,
@@ -674,7 +702,7 @@ export class Runner {
           }
           this.scheduler.quotas.loginStop(provider, "login expired");
         }
-        throw await this.failed(error, provider, reservation);
+        throw await this.failed(error, provider, reservation, started);
       }
     }
   }
@@ -684,12 +712,16 @@ export class Runner {
     { running?: Promise<boolean>; generation: number }
   >();
   // One host renewal at a time, shared by every stage waiting on it. A stage that started before a renewal finished already has its answer and retries without renewing again.
-  private async renew(provider: Provider, seen: number): Promise<boolean> {
+  private async renew(
+    provider: Provider,
+    seen: number,
+    minLeftMs?: number,
+  ): Promise<boolean> {
     const state = this.renewals.get(provider) ?? { generation: 0 };
     this.renewals.set(provider, state);
     if (state.generation > seen) return true;
     state.running ??= providerAdapters[provider]
-      .renewLogin()
+      .renewLogin(minLeftMs)
       .catch(() => false)
       .then((ok) => {
         state.running = undefined;
@@ -705,11 +737,18 @@ export class Runner {
     error: unknown,
     provider: Provider,
     reservation: Reservation,
+    started?: number,
   ): Promise<StageFailure> {
-    const { limit, log, plain, note } = error as StageFailure;
-    // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
+    const { limit, log, plain, note, agentFailed } = error as StageFailure;
+    // A limit refusal stops the provider; with no signal a reading decides. The callers then see it unavailable and put the job back to ready.
+    // An agent's own exit is judged only by a reading begun after the stage started: the kept one may predate a limit reached since.
     if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
-    else if (!reservation.signal.aborted) await this.scheduler.refresh();
+    else if (!reservation.signal.aborted)
+      await this.scheduler.refresh(
+        agentFailed && started !== undefined
+          ? { provider, since: started }
+          : undefined,
+      );
     const failure = new StageFailure(
       (error as Error).message,
       log,
@@ -817,10 +856,13 @@ export class Runner {
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
+      if (this.resumeKnown?.has(issue.number))
+        this.resumed?.restarted.push(issue.number);
       try {
         this.store.save();
       } catch (error) {
         delete this.state.jobs[issue.number];
+        if (this.resumeKnown?.has(issue.number)) this.resumed?.restarted.pop();
         throw error;
       }
     }
@@ -1604,6 +1646,94 @@ export class Runner {
       console.error(`[cleanup] leftovers: ${(error as Error).message}`);
     }
   }
+  // A fresh checkout has no state: adopt each open toddler request as an approved job, and delete a toddler branch
+  // on the remote that has no request (a plain delete, never a force push). Best effort: a failed read resumes nothing.
+  async resume(baseBranch: string): Promise<void> {
+    if (
+      Object.keys(this.state.jobs).length ||
+      !this.forge.request ||
+      !this.forge.openRequests
+    )
+      return;
+    const resumed = {
+      adopted: [] as number[],
+      deleted: [] as string[],
+      restarted: [] as number[],
+    };
+    this.resumed = resumed;
+    this.resumeKnown = new Set(
+      (await this.tracker.issues().catch(() => [])).map((i) => i.number),
+    );
+    try {
+      const { remote } = this.config;
+      // The number of a branch named exactly as toddler names its own, else undefined.
+      const toddlerNumber = (branch: string) => {
+        const number = Number(
+          /^toddler\/(?:issue|local)-(\d+)$/.exec(branch)?.[1],
+        );
+        return number && branch === this.branch(number) ? number : undefined;
+      };
+      const open = await this.forge.openRequests();
+      const requested = new Set(open.map((item) => item.branch));
+      for (const item of open) {
+        const number = toddlerNumber(item.branch);
+        if (!number) continue;
+        // One request failing to adopt must not abandon the rest.
+        try {
+          // Best effort, never forced: lets landing build on the pushed head.
+          await this.gitCommand(
+            "git",
+            [
+              "fetch",
+              remote,
+              `refs/heads/${item.branch}:refs/heads/${item.branch}`,
+            ],
+            { cwd: this.root },
+          ).catch(() => "");
+          const baseBranch_ = item.base || baseBranch;
+          const baseRef = (await this.base(`base #${number}`, baseBranch_)).ref;
+          // Where the request forked from the base; the tip only if that fails.
+          const forkPoint = await this.git(["merge-base", baseRef, item.head])
+            .then((sha) => sha.trim())
+            .catch(() => "");
+          this.state.jobs[number] = {
+            number,
+            branch: item.branch,
+            baseBranch: baseBranch_,
+            baseSha: forkPoint || (await this.git(["rev-parse", baseRef])),
+            status: "approved",
+            reviewRounds: 0,
+            failedStages: 0,
+            mergeFixRounds: 0,
+            reviewedSha: item.head,
+            deliveredSha: item.head,
+            pr: item.url,
+          };
+          resumed.adopted.push(number);
+        } catch (error) {
+          console.error(`[resume] #${number}: ${(error as Error).message}`);
+        }
+      }
+      if (resumed.adopted.length) this.store.save();
+      const listed = await this.gitCommand(
+        "git",
+        ["ls-remote", "--heads", remote, "refs/heads/toddler/*"],
+        { cwd: this.root },
+      );
+      for (const line of listed.split("\n")) {
+        const branch = line.split("\t")[1]?.replace(/^refs\/heads\//, "");
+        if (!branch || requested.has(branch) || !toddlerNumber(branch))
+          continue;
+        if (await this.forge.hasRequest(branch)) continue;
+        await this.gitCommand("git", ["push", remote, "--delete", branch], {
+          cwd: this.root,
+        });
+        resumed.deleted.push(branch);
+      }
+    } catch (error) {
+      console.error(`[resume] ${(error as Error).message}`);
+    }
+  }
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     this.baseBranch = baseBranch;
     this.timing?.record("run-start", undefined, { base: baseBranch });
@@ -1625,6 +1755,7 @@ export class Runner {
     try {
       await this.removeLeftovers();
       if (!swept) await this.sweep();
+      await this.resume(baseBranch);
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         try {
@@ -1765,6 +1896,7 @@ export class Runner {
           needsDecision: this.leftovers.needsDecision.map((l) => l.path),
         },
       }),
+      ...(this.resumed && { resumed: this.resumed }),
       sleptMs: slept,
       offlineMs:
         this.offlineMs +

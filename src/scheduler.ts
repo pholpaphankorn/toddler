@@ -209,9 +209,12 @@ export class Scheduler {
   }
   // Any refresh (poll, pick-time or wake re-read) restarts the poll interval.
   private refreshedAt?: number;
-  async refresh(): Promise<void[]> {
+  async refresh(fresh?: {
+    provider: Provider;
+    since: number;
+  }): Promise<void[]> {
     try {
-      return await this.quotas.refresh();
+      return await this.quotas.refresh(fresh);
     } finally {
       this.refreshedAt = this.clock.now();
     }
