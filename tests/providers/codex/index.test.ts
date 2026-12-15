@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { weeklyLeft } from "../../../src/quota.ts";
-import type { LimitSignal } from "../../../src/providers/shared.ts";
+import type { LimitSignal } from "../../../src/providers/adapter.ts";
 const now = Date.now();
 const dir = fileURLToPath(new URL("../../fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>

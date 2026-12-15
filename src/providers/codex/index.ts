@@ -8,9 +8,9 @@ import {
   skillPaths,
   type AgentRequest,
   type BuiltAgent,
-  type LimitSignal,
   type StreamLimit,
 } from "../shared.ts";
+import type { LimitSignal } from "../adapter.ts";
 import { codexUsage, type CodexRateLimits } from "./usage.ts";
 import { codexAuth, codexLoginLeft } from "./login.ts";
 import { codexRpc } from "./rpc.ts";

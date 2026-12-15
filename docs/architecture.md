@@ -36,7 +36,8 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/smoke-forge.ts`           | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                            | Normal runs and tests                       |
 | `src/tracker.ts`               | Adapters       | Issue and spec tracker, including local files, closing issues                                | Choosing which issue to work on             |
 | `src/providers/index.ts`       | Adapters       | Table of provider adapters                                                                   | Adapter details                             |
-| `src/providers/shared.ts`      | Adapters       | Types and helpers shared by providers: agent requests, limit signals, skill paths            | Provider-specific calls                     |
+| `src/providers/adapter.ts`     | Adapters       | LimitSignal, the limit a provider adapter reports                                            | Adapters, shared helpers                    |
+| `src/providers/shared.ts`      | Adapters       | Types and helpers shared by providers: agent requests, skill paths                           | Provider-specific calls                     |
 | `src/providers/claude.ts`      | Adapters       | Claude credentials, usage reading and agent construction                                     | Codex, quota decisions                      |
 | `src/providers/codex/index.ts` | Adapters       | Codex adapter: agent construction, limit and login signals                                   | Login files, RPC, usage parsing             |
 | `src/providers/codex/usage.ts` | Adapters       | Codex rate limits read into a quota reading                                                  | Fetching them                               |

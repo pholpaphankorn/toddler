@@ -14,7 +14,8 @@ import {
 } from "./config/index.ts";
 import { stopAgent } from "./sandbox/agent.ts";
 import { stripSignalListeners, sweepSandbox } from "./sandbox/sweep.ts";
-import type { LimitSignal, StreamLimit } from "./providers/shared.ts";
+import type { LimitSignal } from "./providers/adapter.ts";
+import type { StreamLimit } from "./providers/shared.ts";
 import { fence, logTail, verifyTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
