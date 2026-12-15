@@ -1,5 +1,5 @@
 import { weeklyLeft } from "../quota.ts";
-import type { Ranker } from "../policy.ts";
+import type { Ranker } from "./index.ts";
 
 // Weekly left for the model, then five-hour, then a coin flip; `running` is ignored.
 const ranker: Ranker = ({ candidates }) =>

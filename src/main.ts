@@ -8,13 +8,20 @@ import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { readUsage, Quotas, loadStopConditions, type Window } from "./quota.ts";
+import { MachineStore } from "./machine.ts";
+import {
+  readUsage,
+  sharedUsage,
+  Quotas,
+  loadStopConditions,
+  type Window,
+} from "./quota.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
-import { builtinRankers, loadRanker } from "./policy.ts";
+import { builtinRankers, loadRanker } from "./rankers/index.ts";
 import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
@@ -329,7 +336,11 @@ async function main() {
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
-  const quotas = new Quotas(config, undefined, stopConditions);
+  const quotas = new Quotas(
+    config,
+    sharedUsage(new MachineStore()),
+    stopConditions,
+  );
   const clock = { ...realClock };
   const runner = new Runner({
     root,

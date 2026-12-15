@@ -158,7 +158,8 @@ export class MachineStore {
     });
   }
 
-  private readLocked<T>(name: string): T | undefined {
+  // Only inside withLock.
+  readLocked<T>(name: string): T | undefined {
     try {
       return JSON.parse(readFileSync(join(this.dir, name), "utf8"));
     } catch (error) {
@@ -167,7 +168,7 @@ export class MachineStore {
     }
   }
 
-  private writeLocked(name: string, value: unknown) {
+  writeLocked(name: string, value: unknown) {
     const path = join(this.dir, name);
     const tmp = `${path}.tmp`;
     try {

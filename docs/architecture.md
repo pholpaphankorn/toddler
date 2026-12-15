@@ -22,7 +22,9 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/machine.ts`            | Domain         | Machine-wide shared settings file and directory                                   | Per-repository config                       |
 | `src/jobs.ts`               | Domain         | Job and state records, `state.json` load/save, attention errors                   | Running jobs                                |
 | `src/quota.ts`              | Domain         | Usage windows, readings, stop conditions                                          | Fetching usage from a provider              |
-| `src/policy.ts`             | Domain         | Ranker contract, loading rankers, issue and review report shapes                  | The rankers themselves                      |
+| `src/issues/index.ts`       | Domain         | The issue shape, labels and readiness                                             | Fetching issues, ordering them              |
+| `src/review/verdict.ts`     | Domain         | The review verdict shape and parsing it from review output                        | Running the review, acting on the verdict   |
+| `src/rankers/index.ts`      | Domain         | Ranker contract, loading built-in and project rankers                             | The rankers' own ordering logic             |
 | `src/outcome.ts`            | Domain         | What a run hands back: stop reason, job standing, end-of-run summary lines        | Printing or storing them                    |
 | `src/timing.ts`             | Domain         | When issues were picked, stages ran, waits happened and landing happened          | Deciding when to do any of it               |
 | `src/rankers/balanced.ts`   | Domain         | The `balanced` ranking of candidate issues                                        | Loading and choosing a ranker               |

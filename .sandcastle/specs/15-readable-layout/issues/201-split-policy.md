@@ -3,7 +3,7 @@ title: Split policy.ts into issues, review and rankers
 labels: [toddler]
 blocked_by: [200]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

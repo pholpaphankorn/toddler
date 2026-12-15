@@ -9,7 +9,7 @@ import {
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Issue } from "./policy.ts";
+import { type Issue } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
 
 export interface AdultHistory {

@@ -36,7 +36,7 @@ test("hasRequest is asked once per issue across fill passes", async () => {
   assert.deepEqual(asked.sort(), ["toddler/issue-1", "toddler/issue-2"]);
 });
 
-test("a 429 waits for Retry-After (else 240 s), says rate limited and logs headers once", async () => {
+test("a 429 waits for Retry-After (else 300 s), says rate limited and logs headers once", async () => {
   const run = async (headers: Record<string, string>) => {
     let now = 1_000_000_000_000;
     let reads = 0;
@@ -90,7 +90,7 @@ test("a 429 waits for Retry-After (else 240 s), says rate limited and logs heade
   without.advance(170_000); // 230 s since the 429: still held
   await without.quotas.refresh();
   assert.equal(without.readsNow(), 1);
-  without.advance(11_000); // 241 s
+  without.advance(71_000); // 301 s
   await without.quotas.refresh();
   assert.equal(without.readsNow(), 2);
 });

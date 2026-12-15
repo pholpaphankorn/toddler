@@ -9,13 +9,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "./config.ts";
-import {
-  reviewReport,
-  type Issue,
-  type ReviewReport,
-  type Ranker,
-  RankingError,
-} from "./policy.ts";
+import type { Issue } from "./issues/index.ts";
+import { type Ranker, RankingError } from "./rankers/index.ts";
+import { reviewReport, type ReviewReport } from "./review/verdict.ts";
 import { fence } from "./logtail.ts";
 import { command, type Command } from "./process.ts";
 import type { Quotas } from "./quota.ts";
@@ -1778,6 +1774,9 @@ export class Runner {
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
       loginStopped: this.scheduler.quotas.loginStops(),
+      quotaBackoff: this.config.providers.filter(
+        (provider) => this.scheduler.quotas.retryAt(provider) !== undefined,
+      ),
       quotaUnverified: this.config.providers.filter((provider) =>
         this.scheduler.quotas
           .stops(provider)

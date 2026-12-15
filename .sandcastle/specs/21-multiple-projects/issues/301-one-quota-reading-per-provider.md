@@ -3,7 +3,7 @@ title: Share one quota reading per provider across every run
 labels: [toddler, parallel-safe]
 blocked_by: [300]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
