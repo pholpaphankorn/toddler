@@ -28,7 +28,8 @@ import {
   type Window,
 } from "./quota/reading.ts";
 import { ScopeError } from "./providers/shared.ts";
-import { RunLog, runSession } from "./session.ts";
+import { RunLog } from "./cli/run-log.ts";
+import { runSession } from "./cli/run-session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
 import { writeSummary } from "./summary.ts";
 import { loadState, saveState } from "./jobs.ts";

@@ -12,11 +12,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Quotas } from "../src/quota/index.ts";
-import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
-import { RunLog, runSession, type Proc } from "../src/session.ts";
-import { notifyTerminal } from "../src/terminal-notify.ts";
-import { GitHubForge, GitLabForge, NoneForge } from "../src/forge.ts";
+import { Quotas } from "../../src/quota/index.ts";
+import { config, usage, fixture, issue, stub } from "../runner-fixture.ts";
+import { runSession, type Proc } from "../../src/cli/run-session.ts";
+import { RunLog } from "../../src/cli/run-log.ts";
+import { notifyTerminal } from "../../src/terminal-notify.ts";
+import { GitHubForge, GitLabForge, NoneForge } from "../../src/forge.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
   const h = setup();
@@ -684,7 +685,8 @@ for (const mode of ["interrupt", "crash"]) {
     writeFileSync(
       script,
       `
-      import { runSession, RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/session.ts")).href)};
+      import { runSession } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-session.ts")).href)};
+      import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-log.ts")).href)};
       import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal-notify.ts")).href)};
       const log = new RunLog(${JSON.stringify(log)});
       const runner = {
@@ -725,7 +727,8 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
     child,
     `
     import { existsSync } from 'node:fs';
-    import { runSession, RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/session.ts")).href)};
+    import { runSession } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-session.ts")).href)};
+    import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-log.ts")).href)};
     import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal-notify.ts")).href)};
     const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
     const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };

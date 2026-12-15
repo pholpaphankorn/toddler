@@ -162,8 +162,8 @@ test("the process exit status is 0 for landed, 1 for attention, 2 for waiting on
   ];
   for (const [outcome, want] of cases) {
     const script = `
-      import { runSession } from ${JSON.stringify(new URL("../src/session.ts", import.meta.url).href)};
-      import { RunLog } from ${JSON.stringify(new URL("../src/session.ts", import.meta.url).href)};
+      import { runSession } from ${JSON.stringify(new URL("../src/cli/run-session.ts", import.meta.url).href)};
+      import { RunLog } from ${JSON.stringify(new URL("../src/cli/run-log.ts", import.meta.url).href)};
       const dir = ${JSON.stringify(mkdtempSync(join(tmpdir(), "toddler-exit-")))};
       await runSession({
         runner: {
