@@ -111,7 +111,7 @@ function findPrivateRoot(name: string): string | undefined {
 
 // Doctor's sandbox row.
 export const dockerSandboxFix =
-  "In a container, restart it with: docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined (see docs/docker.md)";
+  "In a container, restart it with: docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined (see docs/docker.md). On Ubuntu 24.04+ hosts also run on the host: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (apparmor_parser inside the container cannot help)";
 
 export async function checkSandbox(
   platform: string = process.platform,

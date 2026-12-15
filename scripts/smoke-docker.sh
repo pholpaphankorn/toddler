@@ -19,9 +19,12 @@ for v in $(sed -n 's/^ARG \([A-Z]*_VERSION\)=\(.*\)$/\2/p' "$(dirname "$0")/../D
 done
 
 echo "== Bubblewrap smoke (documented flags)"
-docker run --rm "${FLAGS[@]}" --entrypoint bwrap "$IMAGE" \
-  --unshare-user --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
-  sh -c 'echo "user: $(id -un) (uid $(id -u))"; touch /tmp/inside; echo "private /tmp: [$(ls /tmp)]"'
+SMOKE=$(docker run --rm "${FLAGS[@]}" --entrypoint bwrap "$IMAGE" \
+  --unshare-user --unshare-pid --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
+  sh -c 'echo "user: $(id -un) (uid $(id -u))"; touch /tmp/inside; echo "private /tmp: [$(ls /tmp)]"')
+echo "$SMOKE"
+echo "$SMOKE" | grep -qF 'user: toddler'
+echo "$SMOKE" | grep -qF 'private /tmp: [inside]'
 
 REPO='git init -q . && toddler init >/dev/null'
 echo "== doctor sandbox row with the flags"
