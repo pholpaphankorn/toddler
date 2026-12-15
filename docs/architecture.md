@@ -49,7 +49,8 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/forge/request.ts`          | Adapters       | Pushing and opening or reusing a request                                                     | The forge API calls                        |
 | `src/forge/github.ts`           | Adapters       | The GitHub forge: requests, delivery, polling CI                                             | Shared forge types, other forges           |
 | `src/forge/labels.ts`           | Adapters       | Label setup and spec-children check shared by both forges                                    | Each forge's API calls                     |
-| `src/forge.ts`                  | Adapters       | GitLab and no-forge: requests, delivery, polling CI (moving to `forge/` in issues 213, 214)  | When to deliver, landing policy            |
+| `src/forge/gitlab.ts`           | Adapters       | The GitLab forge: merge requests, delivery, polling CI                                       | Shared forge types, other forges           |
+| `src/forge.ts`                  | Adapters       | No-forge local landing (moving to `forge/` in issue 214)                                     | When to deliver, landing policy            |
 | `src/cli/smoke-forge.ts`        | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                            | Normal runs and tests                      |
 | `src/tracker/index.ts`          | Adapters       | Tracker and Spec interfaces, the errors a tracker raises                                     | Reading issue files                        |
 | `src/tracker/files.ts`          | Adapters       | Local files tracker: reading, blocking and closing issue files                               | Choosing which issue to work on            |
