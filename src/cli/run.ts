@@ -153,7 +153,7 @@ export async function run(mode: string, root: string, config: Config) {
   const version: string =
     JSON.parse(
       readFileSync(
-        fileURLToPath(new URL("../package.json", import.meta.url)),
+        fileURLToPath(new URL("../../package.json", import.meta.url)),
         "utf8",
       ),
     ).version ?? "unversioned";
