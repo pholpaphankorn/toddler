@@ -763,7 +763,10 @@ export class Runner {
               }
               const note = (error as StageFailure).note;
               if (note) this.persist(job, { implementerNote: note });
-              if (!this.scheduler.available(provider, "implementation"))
+              if (
+                this.scheduler.modelFor("implementation", provider) !==
+                reservation.model
+              )
                 continue; // Resume with the remaining provider.
               if (await this.offlineAfter(error)) continue; // Not the stage's fault: re-run as it was.
               retry(error);
@@ -801,7 +804,11 @@ export class Runner {
                 await this.recoverDisk(error);
                 continue;
               }
-              if (!this.scheduler.available(provider, "review")) continue;
+              if (
+                this.scheduler.modelFor("review", provider) !==
+                reservation.model
+              )
+                continue;
               if (await this.offlineAfter(error)) continue;
               const failure = error as StageFailure;
               if (failure.reviewStdout !== undefined) {

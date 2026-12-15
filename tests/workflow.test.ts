@@ -2599,3 +2599,69 @@ test("limit lines on a failed stage stop the provider and put the job back to re
   assert.equal(quotas.available("codex"), false);
   assert.deepEqual(waits, [30 * 60_000]);
 });
+
+test("a model-scoped limit hands the next stage to the second model without counting a failed stage", async () => {
+  const configured = {
+    ...config,
+    providers: ["claude"] as Provider[],
+    roles: {
+      ...config.roles,
+      implementation: {
+        ...config.roles.implementation,
+        models: {
+          ...config.roles.implementation.models,
+          claude: ["claude-opus-x", "claude-sonnet-x"],
+        },
+      },
+    },
+  };
+  const { runner, state } = fixture(configured);
+  runner.tracker.issues = async () => [issue(1)];
+  runner.scheduler.quotas = new Quotas(configured, async () => usage(50));
+  runner.scheduler.clock = {
+    now: () => 1_000_000,
+    wait: async () => {
+      if (runner.working.size) await turn();
+      else runner.interrupted = true;
+    },
+  };
+  const used: string[] = [];
+  let current = "";
+  const agent = (model: string) => {
+    current = model;
+    return { model, buildPrintCommand: () => ({ command: "cli", stdin: "" }) };
+  };
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async () => ({
+      worktreePath: "/fixture",
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async (options: {
+        logging: { onAgentStreamEvent: (event: unknown) => void };
+      }) => {
+        used.push(current);
+        if (used.length === 1)
+          options.logging.onAgentStreamEvent({
+            type: "raw",
+            line: JSON.stringify({
+              api_error: "usage_limit_reached",
+              api_error_params: {
+                rate_limit_info: { rateLimitType: "seven_day_opus" },
+              },
+            }),
+          });
+        else runner.interrupted = true;
+        throw new Error("claude exited with code 1");
+      },
+    }),
+  });
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) =>
+    args[0] === "branch" ? runner.branch(1) : git(file, args, options);
+  await runner.run("main");
+  assert.deepEqual(used, ["claude-opus-x", "claude-sonnet-x"]);
+  assert.equal(state.jobs[1].failedStages ?? 0, 0);
+  assert.equal(state.jobs[1].attention, undefined);
+});
