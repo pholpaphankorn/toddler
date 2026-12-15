@@ -223,11 +223,8 @@ async function doctor(config: Config, root: string) {
         if (!(error instanceof ScopeError)) throw error;
         const streams = new StreamQuota(new MachineStore());
         const known = await streams.reading(provider);
-        const blind = (await streams.saved(provider))?.blind;
-        if (blind !== undefined)
-          console.log(
-            `WARN ${provider} quota: the last stage showed no rate_limit_event (Claude Code ${blind}); a Claude Code update may have renamed it. Quota stays unknown and Claude runs quota-blind.`,
-          );
+        const warning = await streams.warning(provider);
+        if (warning) console.log(warning);
         if (!known)
           return "unknown until a Claude stage ends (login has no usage scope; read from stage streams)";
         reading = known;

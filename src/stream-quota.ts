@@ -28,11 +28,19 @@ export class StreamQuota {
       ? undefined
       : await version().catch(() => "unknown version");
     await this.store.update<Saved>(this.name(provider), (current) => {
+      // A stage with no event leaves quota unknown: the earlier limits are dropped, not reused.
+      if (blind !== undefined) return { limits: {}, blind };
       const next: Saved = { limits: { ...current?.limits } };
       for (const limit of limits) next.limits[limit.type] = limit;
-      if (blind !== undefined) next.blind = blind;
       return next;
     });
+  }
+  // Doctor's warning when the last stage showed no event, naming the CLI version.
+  async warning(provider: Provider): Promise<string | undefined> {
+    const blind = (await this.saved(provider))?.blind;
+    return blind === undefined
+      ? undefined
+      : `WARN ${provider} quota: the last stage showed no rate_limit_event (Claude Code ${blind}); a Claude Code update may have renamed it. Quota stays unknown and Claude runs quota-blind.`;
   }
   saved(provider: Provider): Promise<Saved | undefined> {
     return this.store.read<Saved>(this.name(provider));

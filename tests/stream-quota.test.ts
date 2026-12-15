@@ -124,3 +124,52 @@ test("a stage with no event records the Claude Code version and keeps quota unkn
   assert.equal((await s.saved("claude"))?.blind, undefined);
   assert.equal((await s.reading("claude"))?.fiveHour?.remainingPercent, 90);
 });
+
+test("a stage with no event drops the earlier limits, so quota is unknown again", async () => {
+  const s = new StreamQuota(store());
+  await s.record(
+    "claude",
+    [{ type: "five_hour", utilization: 10, resetsAt: null }],
+    async () => "v",
+  );
+  await s.record("claude", [], async () => "2.1.336 (Claude Code)");
+  assert.equal(await s.reading("claude"), undefined);
+});
+
+test("doctor's warning names the Claude Code version, and only after a blind stage", async () => {
+  const s = new StreamQuota(store());
+  assert.equal(await s.warning("claude"), undefined);
+  await s.record("claude", [], async () => "2.1.336 (Claude Code)");
+  assert.match(
+    (await s.warning("claude")) ?? "",
+    /^WARN claude quota:.*Claude Code 2\.1\.336 \(Claude Code\)/,
+  );
+});
+
+test("a 403 permission_error becomes ScopeError, and sharedUsage caches and rethrows it", async () => {
+  const { claudeAdapter } = await import("../src/providers/claude.ts");
+  const { sharedUsage } = await import("../src/quota.ts");
+  const adapter = claudeAdapter(async () => "tok");
+  const saved = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(
+      JSON.stringify({
+        type: "error",
+        error: { type: "permission_error", message: "scope" },
+      }),
+      { status: 403 },
+    );
+  };
+  const cfg = { ...config, quotaTimeoutMs: 5_000, quotaReadGapMs: 60_000 };
+  try {
+    await assert.rejects(adapter.readUsage(cfg), ScopeError);
+    const shared = sharedUsage(store(), async (_p, c) => adapter.readUsage(c));
+    await assert.rejects(shared("claude", cfg), ScopeError);
+    await assert.rejects(shared("claude", cfg), ScopeError);
+    assert.equal(calls, 2); // one direct, one shared; the second shared read came from the cache
+  } finally {
+    globalThis.fetch = saved;
+  }
+});
