@@ -3,7 +3,7 @@ title: toddler init has an agent propose install, format and verify commands, an
 labels: [toddler]
 blocked_by: []
 parent: 14
-status: open
+status: closed
 ---
 ## Parent
 

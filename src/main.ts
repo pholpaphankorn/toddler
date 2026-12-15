@@ -46,6 +46,31 @@ function signIn(cli: string, status: string[], login: string[]) {
   console.log(`${cli}: ${ok ? "signed in" : "not signed in"}`);
 }
 
+// Has an agent propose the empty install, format and verify commands and writes those that pass. Returns lines to print.
+async function proposeCommands(
+  root: string,
+  path: string,
+  project: { install: string; format?: string; verify: string },
+): Promise<string> {
+  try {
+    const config = loadConfig(root, { checkSkillNames: false });
+    const stage = await sandboxedStage(config, root, { ...realClock });
+    const { commands, notes } = await stage.proposeCommands({
+      install: project.install,
+      format: project.format ?? "",
+      verify: project.verify,
+    });
+    Object.assign(project, commands);
+    await writeFile(path, `${JSON.stringify(project, null, 2)}\n`);
+    const written = Object.entries(commands).map(
+      ([field, text]) => `Wrote ${field}: ${text}`,
+    );
+    return `\n${[...written, ...notes].join("\n")}`.trimEnd();
+  } catch (error) {
+    return `\nCommands not proposed: ${(error as Error).message}`;
+  }
+}
+
 async function init(root: string) {
   const path = configPath(root);
   if (existsSync(path)) {
@@ -109,6 +134,7 @@ async function init(root: string) {
     : { forge: "none", install: "", verify: "" };
   await writeFile(path, `${JSON.stringify(project, null, 2)}\n`);
   const created = [".sandcastle/config.json"];
+  const proposal = await proposeCommands(root, path, project);
   const ignore = join(root, ".sandcastle/.gitignore");
   if (!existsSync(ignore)) {
     await writeFile(
@@ -119,7 +145,7 @@ async function init(root: string) {
   }
   const committed = commitOnly(root, created, "toddler: add config", "config");
   console.log(`Wrote ${path} for ${repository ?? "local issues (no forge repository found)"}.${remotes ? `\nGit remote(s) ${remotes.replaceAll("\n", ", ")} could not be read. Log in with gh or glab and rerun toddler init (remove the generated config first).` : ""}
-${committed}
+${committed}${proposal}
 Next:${repository ? `\n  0. Label issues ${defaults.issueLabel} or set \"issues\": \"files\".` : `\n  0. Write issues as .sandcastle/specs/<spec-number>-<slug>/issues/<number>-<slug>.md files (spec in spec.md beside issues/), labelled ${defaults.issueLabel} (files without it are drafts). Nothing is pushed. Approved work is fast-forwarded into the base branch; set "autoMerge": false to stop at approved.`}
   1. Optionally set "install" to a shell command that installs dependencies in each new sandbox (e.g. "npm ci"),
      and "verify" to a shell command that checks this project inside the sandbox (e.g. "npm test").
