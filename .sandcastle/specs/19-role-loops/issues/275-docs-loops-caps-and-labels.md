@@ -18,5 +18,5 @@ The README and the glossary explain what a loop is, how `toddler run --loop` pic
 
 - [ ] The README says how to run every loop and how to run only the implement-review loop.
 - [ ] The glossary defines loop, finding, finder stage and the two caps in the words the code uses.
-- [ ] The README says the caps are 10 a local day and 10 open, and that the default is set in config.
+- [ ] The README says the new-issue cap is a count and a window set in config (default 10 per local day), and that the open-issue limit is also set in config (default 10).
 - [ ] The README says what the `toddler` and `found-by-<role>` labels mean.
