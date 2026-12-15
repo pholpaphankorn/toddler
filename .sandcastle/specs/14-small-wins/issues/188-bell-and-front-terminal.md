@@ -3,7 +3,7 @@ title: Run end and attention ring the terminal bell and bring the terminal forwa
 labels: [toddler, parallel-safe]
 blocked_by: []
 parent: 14
-status: open
+status: closed
 ---
 ## Parent
 
