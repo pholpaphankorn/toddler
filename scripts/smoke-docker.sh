@@ -4,6 +4,8 @@
 # Usage: scripts/smoke-docker.sh [image]   (default: toddler:ci)
 set -euo pipefail
 IMAGE="${1:-toddler:ci}"
+# git refuses to commit (toddler init) without an identity, and --user uids have no passwd entry.
+GITID=(-e GIT_AUTHOR_NAME=smoke -e GIT_AUTHOR_EMAIL=smoke@example.invalid -e GIT_COMMITTER_NAME=smoke -e GIT_COMMITTER_EMAIL=smoke@example.invalid)
 FLAGS=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)
 
 echo "== non-root"
@@ -28,11 +30,11 @@ echo "$SMOKE" | grep -qF 'private /tmp: [inside]'
 
 REPO='git init -q . && toddler init >/dev/null'
 echo "== doctor sandbox row with the flags"
-docker run --rm "${FLAGS[@]}" --entrypoint sh "$IMAGE" -c "$REPO; toddler doctor" | tee /tmp/doctor-with.txt || true
+docker run --rm "${GITID[@]}" "${FLAGS[@]}" --entrypoint sh "$IMAGE" -c "$REPO && toddler doctor" | tee /tmp/doctor-with.txt || true
 grep -q '^OK   Sandbox' /tmp/doctor-with.txt
 
 echo "== doctor sandbox row without the flags (must fail with the fix)"
-docker run --rm --entrypoint sh "$IMAGE" -c "$REPO; toddler doctor" | tee /tmp/doctor-without.txt || true
+docker run --rm "${GITID[@]}" --entrypoint sh "$IMAGE" -c "$REPO && toddler doctor" | tee /tmp/doctor-without.txt || true
 grep '^FAIL Sandbox' /tmp/doctor-without.txt
 grep -qF 'docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined' /tmp/doctor-without.txt
 
@@ -40,7 +42,7 @@ echo "== host-mounted checkout owned by another uid (--user)"
 HOSTREPO=$(mktemp -d)
 git init -q "$HOSTREPO" && git -C "$HOSTREPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 chmod -R a+rwX "$HOSTREPO"
-docker run --rm "${FLAGS[@]}" --user "$(id -u):$(id -g)" -v "$HOSTREPO":/work -v toddler-smoke-uid:/home/toddler/.toddler \
+docker run --rm "${GITID[@]}" "${FLAGS[@]}" --user "$(id -u):$(id -g)" -v "$HOSTREPO":/work -v toddler-smoke-uid:/home/toddler/.toddler \
   --entrypoint sh "$IMAGE" -c 'git status --short && toddler init >/dev/null && toddler doctor' | tee /tmp/doctor-mounted.txt || true
 grep -q '^OK   Sandbox' /tmp/doctor-mounted.txt
 docker volume rm toddler-smoke-uid >/dev/null

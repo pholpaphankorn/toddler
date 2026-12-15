@@ -58,7 +58,7 @@ test(
         "#!/bin/sh\necho 'bwrap: No permissions to create new namespace' >&2\nexit 1\n",
       );
       chmodSync(join(bin, "bwrap"), 0o755);
-      const row = checkIn("linux", `${bin}:${process.env.PATH}`);
+      const row = checkIn("linux", `${bin}:${process.env.PATH}`, false);
       assert.match(row, /^FAIL /);
       assert.match(row, /sudo apparmor_parser/);
       assert.doesNotMatch(row, /docker run/);
