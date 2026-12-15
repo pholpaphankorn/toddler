@@ -1,36 +1,50 @@
----
-title: PM role
-labels: [wayfinder:map, adult]
-status: open
----
-<!-- Wayfinder map. Charted as a skeleton only; tickets come once Roles in config and Trackers settle. -->
+# Planning role
 
-## Destination
+## Problem Statement
 
-A spec for a pm role that reads a spec from the project's tracker and turns it into ordered, blocked issues that toddler can work, and for how a user starts it. The spec is ready to break into toddler issues.
+`toddler` has implement-review and finder loops, but no role that turns the project's issue queue into a deliberate plan. Findings and human-written issues can compete without a shared priority, parallelism, dependency or time view. A run may also resume with unfinished work that needs judgment, while malformed tracker issues can prevent toddler from selecting work.
 
-## Notes
+## Solution
 
-- **Postponed 2026-11-20.** Don't chart tickets or work this map until phol resumes it. On resume, re-read the code (the temporary pm patch in `src/runner.ts` below may have moved) and the state of specs 2 and 3, and update these notes first.
-- **Incomplete (phol, 2026-11-16):** the scope isn't settled. phol will add more functionality (e.g. closing and reprioritising issues), so the Destination will grow. Check with phol before charting tickets or treating the Destination as final.
-- **Temporary patch standing in for pm (2026-11-20):** so toddler can work specs 2 and 3 unattended, the coordinator does pm-ish jobs in code: sends a branch that conflicts with the moved base back to the implementer before review and before publishing (`conflicted()`), merges each approved PR (`gh pr merge --auto --merge`), closes a local issue's file with a separate `pm: close issue N` commit on that PR, and re-reads issue files from `origin/<base>` each round so merged closes unblock dependents. These are `shortcut:` comments in `src/runner.ts` (`conflicted()`, `merge()`, `closeCommit()`, `issueRef`). When charting this spec, decide which of them pm owns (closing is already under **Revisit** below) and delete the patch.
-- **Note 2026-11-25**: `toddler init` will write a planning kit (per-tracker spec/issue templates + an AGENTS.md/CLAUDE.md block) so planning sessions outside toddler write valid specs and issues ([doctor, setup, init, plan and smoke](../7-harness-boundary/issues/72-cli-modes.md)). Weigh it against a pm role on resume.
-- Waits on [Roles in config](../2-roles-in-config/spec.md) (pm is a role) and [Trackers](../3-trackers/spec.md) (it reads specs from and writes issues to the tracker).
-- Check overlap with spec 1's out-of-scope "async planning mode" and "tracker doc" entries ([spec 1](../1-skills-in-the-sandbox/spec.md)) before charting.
-- Today no forge token enters the sandbox (`src/agents.ts` unsets them), so who writes the issues is an open question.
-- Tracker: these files, same conventions as [spec 1](../1-skills-in-the-sandbox/spec.md). Tickets are files with `parent: 5` and carry `adult`. Claim = `assignee:`; resolve = `## Answer` + `status: closed`; blocking = `blocked_by` (works across specs).
-- Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Role**, **Tracker**, **Skill set**).
-- Implementation issues from this spec are `blocked_by` [spec 1](../1-skills-in-the-sandbox/spec.md)'s open issues (13–17) where they touch the same code.
+The planning role is the first role called by the ordinary `toddler` command. Before work loops select issues, it reads the tracker, `toddler plan` estimates and the saved run state; it recommends priority, dependencies and safe parallel work, and normalizes eligible issues into the tracker format. It can continue a prior run when its saved state leaves a judgment unresolved. It works with the implement-review loop before selection, not as another implementation loop.
 
-## Decisions so far
+The role returns proposed issue changes and an ordered plan to toddler's host. The host is the only writer to the configured tracker. The host applies valid-format repairs automatically; changes to priority or dependency are shown for human approval before they affect selection. A planning failure leaves the queue unchanged and allows the run's existing safe behavior to proceed.
 
-## Not yet specified
+## User Stories
 
-- How it's started: its own command, or a stage inside `toddler run`.
-- Whether pm writes to the tracker itself or returns structured output that the host writes.
-- **Revisit (phol, 2026-11-16):** `Tracker` is read-only after [Trackers](../3-trackers/spec.md) (`issues`, `blocked`, `comments`, `spec`). PM may need to close issues and reprioritise them; this spec decides which write operations `Tracker` gains, and how they work on files, GitHub and GitLab. See [Publishing to a GitLab forge](../3-trackers/issues/48-gitlab-merge-requests.md).
-- What "organize tasks" means concretely: order, `parallel-safe` labels, `blocked_by`, sizing.
-- Whether a human approves the issues before toddler works them.
-- Which skills go in its skill set.
+1. As a person running `toddler`, I want planning to run first, so that implementation and review start from a considered queue.
+2. As a person with issues of different urgency, dependencies and estimated durations, I want the role to prioritize and identify independent work, so that useful work proceeds efficiently.
+3. As a person resuming an unfinished run, I want the role to inspect saved state and make a needed continuation judgment, so that work resumes coherently.
+4. As a person with a malformed issue, I want the role to repair its toddler format through the host, so that it can be selected safely.
+5. As a person whose issue order or dependencies may change, I want to approve those substantive changes, so that the role cannot silently redirect my work.
 
-## Out of scope
+## Implementation Decisions
+
+- **Start and coordination.** The default `toddler` command invokes planning before loop selection. `toddler run --loop implement-review` also invokes planning, since planning prepares the queue consumed by that loop; a future explicit bypass is outside this spec. The planner is a bounded planning stage, not a persistent loop, and has no issue implementation or review duties.
+- **Inputs.** The role receives the current tracker issues and metadata, role findings, prior run state needed for continuation, configuration and the estimates and forecast exposed by spec 18. It uses estimates as scheduling evidence, never as a guarantee or a reason to violate blockers.
+- **Plan.** Output is a structured ordered list with issue identity, priority, dependencies, parallel-safety recommendation, estimate reference when available, and a concise rationale. Existing explicit dependencies are respected. The planner may propose dependencies and parallel-safe classification, but cannot claim two issues are safe merely because they have different files.
+- **Human gate.** Toddler's host presents substantive priority and dependency changes for approval before they are applied or used to select work. The person may accept or reject the proposed plan. No response means no substantive queue changes; format-only corrections may still be applied. The approved plan is recorded with the run so resumption does not silently regenerate a different order.
+- **Tracker writes.** The planning agent has no forge token and no direct tracker write capability. The host owns writes via the configured tracker adapter for files, GitHub and GitLab. It validates the proposal, applies only the approved change set, and preserves unrelated issue fields. Invalid proposals are rejected without partial application.
+- **Issue normalization.** The host checks the configured issue schema and required toddler labels before selection. The role can suggest repairs, but the host performs schema-valid, non-substantive formatting and label repairs; missing information that changes task intent is left for a person rather than guessed.
+- **Continuation.** The planner reads prior run state and identifies unfinished or ambiguous work. It may recommend continuation or a hold for human judgment; it does not fabricate completion, reopen a closed issue or discard work.
+- **Role configuration and skills.** Planning is a built-in role using the configured planning-role model, effort and skill set conventions established by spec 2 and the role-loop framework. Its skills include issue planning, dependency/parallelism assessment and tracker issue-format validation. Its prompt requires evidence-based rationales and distinguishes estimates from facts.
+- **Ordering.** Planning runs once before eligible implementation/finder loop work is selected. Replanning occurs after a new batch of findings or tracker changes is read, and on resume when the recorded plan is absent or stale. It does not continually reorder work while an issue is running.
+
+## Testing Decisions
+
+Tests assert observable plans, tracker writes and run selection using realistic issue fixtures. Verify that planning precedes selection; estimates from `toddler plan --json` appear as references; explicit blockers prevent parallel selection; independent issues can be marked parallel-safe; substantive changes remain unapplied until approved; rejection leaves priority and dependencies unchanged; format-only repairs are host-written without changing task meaning; malformed or partial proposals cause no partial writes; and resumed runs retain the approved plan unless inputs changed. Exercise files, GitHub and GitLab tracker adapters with their existing fake-host conventions. Test that the planner receives no forge credentials and cannot write directly.
+
+## Out of Scope
+
+- Implementing issues, reviewing code or creating findings; those remain other roles' duties.
+- Time estimation and simulation, specified in [Time estimates](../18-time-estimates/spec.md).
+- The testing, refactoring and security finder roles' own discovery methods and caps.
+- Multi-project orchestration and shared cross-project resources.
+- A separate planner CLI or a manual-only planning workflow.
+- Automatic closure, reopening or semantic rewriting of issues.
+
+## Further Notes
+
+- This replaces the paused PM-role map. Its temporary-patch notes and assumptions about unsettled tracker/role infrastructure no longer describe the intended architecture.
+- Implementation depends on [Role loops](../19-role-loops/spec.md). The issues below use `blocked_by` to name the specific role-loop issues they require.
+- Issue numbers 280–289 are reserved for this spec.
