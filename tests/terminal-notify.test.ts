@@ -12,53 +12,45 @@ import { join } from "node:path";
 import { notifyTerminal as notify } from "../src/terminal-notify.ts";
 
 const notifyTerminal: typeof notify = (log, options) => {
-  const isTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  const dir = mkdtempSync(join(tmpdir(), "toddler-ps-"));
+  writeFileSync(join(dir, "ps"), "#!/bin/sh\nprintf 'S+\\n'\n");
+  chmodSync(join(dir, "ps"), 0o755);
+  const path = process.env.PATH;
   try {
-    Object.defineProperty(process.stdin, "isTTY", {
-      value: true,
-      configurable: true,
-    });
+    process.env.PATH = `${dir}:${path}`;
     notify(log, options);
   } finally {
-    if (isTTY) Object.defineProperty(process.stdin, "isTTY", isTTY);
-    else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    process.env.PATH = path;
   }
 };
 
-test("redirected standard streams do not ring even if the terminal device is available", () => {
+test("a foreground run rings with redirected streams, but a background run does not", () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
   const device = join(dir, "device");
   writeFileSync(device, "");
-  const streams = [process.stdin, process.stdout, process.stderr];
-  const descriptors = streams.map((stream) =>
-    Object.getOwnPropertyDescriptor(stream, "isTTY"),
-  );
+  const ps = join(dir, "ps");
+  writeFileSync(ps, "#!/bin/sh\nprintf 'S+\\n'\n");
+  chmodSync(ps, 0o755);
+  const path = process.env.PATH;
   try {
-    for (const stream of streams)
-      Object.defineProperty(stream, "isTTY", {
-        value: false,
-        configurable: true,
-      });
+    process.env.PATH = `${dir}:${path}`;
+    notify(() => assert.fail("unexpected error"), { device });
+    assert.equal(readFileSync(device, "utf8"), "\x07");
+    writeFileSync(device, "");
+    writeFileSync(ps, "#!/bin/sh\nprintf 'S\\n'\n");
     notify(() => assert.fail("unexpected error"), { device });
     assert.equal(readFileSync(device, "utf8"), "");
   } finally {
-    streams.forEach((stream, i) => {
-      const descriptor = descriptors[i];
-      if (descriptor) Object.defineProperty(stream, "isTTY", descriptor);
-      else delete (stream as { isTTY?: boolean }).isTTY;
-    });
+    process.env.PATH = path;
   }
 });
 
-test("discovers the attached terminal from a standard stream", () => {
+test("discovers the attached controlling terminal", () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
   const device = join(dir, "device"),
     calls = join(dir, "calls");
   writeFileSync(device, "");
-  writeFileSync(
-    join(dir, "tty"),
-    `#!/bin/sh\nif [ /dev/fd/0 -ef '${device}' ]; then exit 1; fi\nprintf '/dev/ttys007\\n'\n`,
-  );
+  writeFileSync(join(dir, "tty"), `#!/bin/sh\nprintf '/dev/ttys007\\n'\n`);
   writeFileSync(
     join(dir, "osascript"),
     `#!/bin/sh\nprintf '%s\\n' "$@" > '${calls}'\n`,
@@ -127,6 +119,7 @@ test("iTerm uses its own script; unknown terminals only ring", () => {
   assert.match(readFileSync(calls, "utf8"), /iTerm/);
   assert.match(readFileSync(calls, "utf8"), /ttys008/);
   const before = readFileSync(calls, "utf8");
+  writeFileSync(device, "");
   notifyTerminal(() => assert.fail("unexpected error"), {
     device,
     tty: "/dev/ttys008",

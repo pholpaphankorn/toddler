@@ -169,7 +169,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     log.line(`signal received: ${signal}`);
     if (stopping) {
       if (signal === "SIGHUP") return;
-      notifyEnd();
+      notified = true;
       log.line("run ended: interrupted (forced)");
       cleanup();
       return proc.exit(130);

@@ -235,7 +235,11 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
   let h: ReturnType<typeof setup>;
   h = setup(
     async () => "main",
-    () => new RunLog(h.logPath).line("terminal notification: refused"),
+    () =>
+      assert.ok(
+        h.proc.exits.length,
+        "forced exit must precede a slow notifier",
+      ),
   );
   const { start, proc, runner, logPath } = h;
   stub(runner).impl = async () => {
@@ -247,7 +251,7 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
   assert.ok(proc.exits.length && proc.exits.every((c) => c === 130));
   assert.match(
     readFileSync(logPath, "utf8"),
-    /terminal notification: refused\n.*run ended: interrupted \(forced\)/,
+    /run ended: interrupted \(forced\)/,
   );
 });
 

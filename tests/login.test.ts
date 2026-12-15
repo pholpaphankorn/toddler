@@ -101,6 +101,7 @@ function loginRun(options: {
   renewal?: Partial<Record<Provider, boolean>>;
   healthy?: (waits: number) => Provider[];
   noLogin?: Provider[];
+  onFailure?: () => void;
 }) {
   const { runner, state, events } = fixture(
     options.providers ? { providers: options.providers } : {},
@@ -127,6 +128,7 @@ function loginRun(options: {
     ran.push(`${provider} ${role}`);
     if (failing[provider]) {
       failing[provider]!--;
+      options.onFailure?.();
       throw loginFailure();
     }
     return impl(job, provider, role, prompt);
@@ -216,9 +218,15 @@ test("a second login failure after a renewal stops the provider too", async () =
 });
 
 test("two parallel stages failing on login together share one renewal and both retry", async () => {
+  let failures = 0;
+  let release!: () => void;
+  const bothFailed = new Promise<void>((resolve) => (release = resolve));
   const { runner, state, ran, renewed } = loginRun({
     providers: ["codex"],
     failing: { codex: 2 },
+    onFailure: () => {
+      if (++failures === 2) release();
+    },
   });
   runner.tracker.issues = async () => [
     issue(1, [runner.config.parallelLabel]),
@@ -226,7 +234,7 @@ test("two parallel stages failing on login together share one renewal and both r
   ];
   providerAdapters.codex.renewLogin = async () => {
     renewed.push("codex");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await bothFailed;
     return true;
   };
   const { result } = await logged(() => runner.run("main"));
