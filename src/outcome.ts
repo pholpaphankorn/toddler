@@ -26,6 +26,8 @@ export interface RunOutcome {
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
   quotaUnverified: string[];
+  // The run ended while new stages were held for low disk.
+  diskLow?: boolean;
   // Providers held by a shared usage back-off, which no stage start waits through.
   quotaBackoff?: string[];
   // Providers still stopped for a lost login, with the command that signs in again.
@@ -91,6 +93,9 @@ export function summarize(outcome: RunOutcome): {
         : []),
       ...(outcome.offlineMs
         ? [`Offline: ${Math.round(outcome.offlineMs / 60_000)} min in total`]
+        : []),
+      ...(outcome.diskLow
+        ? ["Disk low: no new stage starts until space returns"]
         : []),
       ...(outcome.quotaUnverified.length
         ? [`Quota unverified: ${outcome.quotaUnverified.join(", ")}`]

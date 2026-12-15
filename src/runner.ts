@@ -98,6 +98,8 @@ export interface RunnerOptions {
   clock?: Clock;
   pids?: Pids;
   freeSpace?: (root: string) => Promise<number>;
+  // Free bytes below which no new stage starts (the machine settings' diskFloorGb in a real run).
+  diskFloor?: number;
   // Where the timing history goes; none records nothing.
   timingPath?: string;
   // Remove week-old leftovers at the start of a run; off unless set (main turns it on).
@@ -170,6 +172,9 @@ export class Runner {
   }
   leftovers?: CleanupReport;
   freeSpace: (root: string) => Promise<number>;
+  diskFloor: number;
+  // True while the gate holds new stages for low disk.
+  diskLow = false;
   probe?: () => Promise<boolean>;
   // Set while the forge is unreachable; the time it went away.
   offlineSince?: number;
@@ -249,6 +254,7 @@ export class Runner {
     probe,
     timingPath,
     cleanLeftovers = false,
+    diskFloor = 5_000_000_000,
     deadline,
     server = false,
     freeSpace = async (path) => {
@@ -257,6 +263,7 @@ export class Runner {
     },
   }: RunnerOptions) {
     this.freeSpace = freeSpace;
+    this.diskFloor = diskFloor;
     this.deadline = deadline;
     this.server = server;
     if (timingPath)
@@ -1434,7 +1441,7 @@ export class Runner {
     )
       return false;
     try {
-      return (await this.freeSpace(this.root)) < 5_000_000_000;
+      return (await this.freeSpace(this.root)) < this.diskFloor;
     } catch {
       return false;
     }
@@ -1452,7 +1459,7 @@ export class Runner {
   async recoverDisk(error: unknown): Promise<boolean> {
     if (
       (error as NodeJS.ErrnoException)?.code === "ENOSPC" &&
-      (await this.freeSpace(this.root)) >= 5_000_000_000
+      (await this.freeSpace(this.root)) >= this.diskFloor
     ) {
       await this.sweep();
       console.log(
@@ -1475,10 +1482,13 @@ export class Runner {
     poll = false,
   ): Promise<boolean> {
     let free = await this.freeSpace(this.root);
-    if (free >= 5_000_000_000) return true;
+    if (free >= this.diskFloor) return true;
+    // The night cleanup gets its chance to free space before the gate decides.
+    await this.removeLeftovers();
     await this.sweep();
     free = await this.freeSpace(this.root);
-    while (free < 5_000_000_000 && !this.interrupted && !signal.aborted) {
+    while (free < this.diskFloor && !this.interrupted && !signal.aborted) {
+      this.diskLow = true;
       console.log(
         `[run] waiting: low disk (${(free / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} GB free)`,
       );
@@ -1493,7 +1503,9 @@ export class Runner {
         free = await this.freeSpace(this.root);
       }
     }
-    return !this.interrupted && !signal.aborted && free >= 5_000_000_000;
+    const ok = free >= this.diskFloor;
+    if (ok) this.diskLow = false;
+    return !this.interrupted && !signal.aborted && ok;
   }
   async waitUntilReady(
     signal: AbortSignal = this.stopping.signal,
@@ -1674,18 +1686,30 @@ export class Runner {
   private async removeLeftovers(): Promise<void> {
     if (!this.sweepLeftovers) return;
     try {
-      const busy = new Set([...this.working.keys(), ...this.landingJobs]);
-      const held = heldBy(await liveCwds(), (l) => {
-        const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
-        return n !== undefined && busy.has(Number(n));
-      });
-      this.leftovers = await cleanLeftovers(await findLeftovers(this.root), {
-        held,
-      });
+      const report = await this.cleanOld();
+      // Later passes find less; keep what every pass reported.
+      this.leftovers = {
+        removed: [...(this.leftovers?.removed ?? []), ...report.removed],
+        needsDecision: [
+          ...(this.leftovers?.needsDecision ?? []).filter(
+            (l) => !report.needsDecision.some((n) => n.path === l.path),
+          ),
+          ...report.needsDecision,
+        ],
+      };
     } catch (error) {
       console.error(`[cleanup] leftovers: ${(error as Error).message}`);
     }
   }
+  // The cleanup itself; tests replace it.
+  cleanOld = async (): Promise<CleanupReport> => {
+    const busy = new Set([...this.working.keys(), ...this.landingJobs]);
+    const held = heldBy(await liveCwds(), (l) => {
+      const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
+      return n !== undefined && busy.has(Number(n));
+    });
+    return cleanLeftovers(await findLeftovers(this.root), { held });
+  };
   // A fresh checkout has no state: adopt each open toddler request as an approved job, and delete a toddler branch
   // on the remote that has no request (a plain delete, never a force push). Best effort: a failed read resumes nothing.
   async resume(baseBranch: string): Promise<void> {
@@ -1975,6 +1999,7 @@ export class Runner {
       }),
       ...(this.resumed && { resumed: this.resumed }),
       sleptMs: slept,
+      ...(this.diskLow && { diskLow: true }),
       offlineMs:
         this.offlineMs +
         (this.offlineSince === undefined
