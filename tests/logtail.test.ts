@@ -324,10 +324,12 @@ test("verify preserves Node-generated multiline diagnostics with TAP-like text",
     );
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    const run = spawnSync(process.execPath, ["--test", file], {
-      encoding: "utf8",
-      env,
-    });
+    // Node 23 and later print the spec reporter by default, even to a pipe; this test is about TAP blocks.
+    const run = spawnSync(
+      process.execPath,
+      ["--test", "--test-reporter=tap", file],
+      { encoding: "utf8", env },
+    );
     assert.equal(run.status, 1);
     const result = verifyTail(`${run.stdout}\n${lines(3000)}\n# fail 1`);
     assert.match(
