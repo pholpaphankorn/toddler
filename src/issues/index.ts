@@ -1,0 +1,18 @@
+// Owns the Issue shape, labels and readiness; leaves fetching issues to the tracker and ordering them to rankers.
+import { type Defaults } from "../config.ts";
+
+export interface Issue {
+  number: number;
+  title: string;
+  body?: string | null;
+  labels: string[];
+}
+export function labels(issue: Issue): string[] {
+  return issue.labels;
+}
+export function ready(issue: Issue, config: Defaults): boolean {
+  return !labels(issue).some(
+    (label) =>
+      config.blockedLabels.includes(label) || label === config.adultLabel,
+  );
+}

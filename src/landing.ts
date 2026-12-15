@@ -8,7 +8,7 @@ import {
   type Polled,
 } from "./forge.ts";
 import { CloseRefused } from "./tracker.ts";
-import type { Issue } from "./policy.ts";
+import type { Issue } from "./issues/index.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
 import { modelList, type Config } from "./config.ts";
 import type { Forge } from "./forge.ts";

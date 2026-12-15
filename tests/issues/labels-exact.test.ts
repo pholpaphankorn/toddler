@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitHubForge, GitLabForge } from "../src/forge.ts";
-import { ready } from "../src/policy.ts";
-import { FilesTracker } from "../src/tracker.ts";
-import { defaults, type Config } from "../src/config.ts";
+import { GitHubForge, GitLabForge } from "../../src/forge.ts";
+import { ready } from "../../src/issues/index.ts";
+import { FilesTracker } from "../../src/tracker.ts";
+import { defaults, type Config } from "../../src/config.ts";
 
 const config = {
   ...defaults,

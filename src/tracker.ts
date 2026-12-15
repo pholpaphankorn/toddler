@@ -9,7 +9,7 @@ import {
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Issue } from "./policy.ts";
+import { type Issue } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
 
 // A close the host refuses: the issue file is not a real file inside the repository.

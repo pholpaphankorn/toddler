@@ -1,5 +1,6 @@
-import { type Defaults, type Provider } from "./config.ts";
-import type { Reading } from "./quota.ts";
+// Owns loading rankers (built-in or project module) and the Ranker contract; the built-in rankers' logic lives in their own files.
+import { type Defaults, type Provider } from "../config.ts";
+import type { Reading } from "../quota.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -24,7 +25,7 @@ export async function loadRanker(
   let ranker: Ranker;
   try {
     const url = builtinRankers.includes(name)
-      ? new URL(`./rankers/${name}.ts`, import.meta.url)
+      ? new URL(`./${name}.ts`, import.meta.url)
       : pathToFileURL(resolve(root, name));
     const module = await import(url.href);
     if (typeof module.default !== "function")
@@ -56,49 +57,4 @@ export async function loadRanker(
       );
     }
   };
-}
-
-export interface Issue {
-  number: number;
-  title: string;
-  body?: string | null;
-  labels: string[];
-}
-export interface ReviewReport {
-  verdict: "approved" | "changes_requested";
-  findings: string[];
-  summary: string;
-  validation: string;
-}
-
-export function labels(issue: Issue): string[] {
-  return issue.labels;
-}
-export function ready(issue: Issue, config: Defaults): boolean {
-  return !labels(issue).some(
-    (label) =>
-      config.blockedLabels.includes(label) || label === config.adultLabel,
-  );
-}
-export function reviewReport(text: string): ReviewReport {
-  const matches = [
-    // body must start with "{" (after whitespace) so a prose mention of the tag is not taken as the verdict
-    ...text.matchAll(
-      /<sandcastle-review>\s*(\{[\s\S]*?)<\/sandcastle-review>/g,
-    ),
-  ];
-  if (matches.length !== 1)
-    throw new Error("Review must contain exactly one structured verdict");
-  const value = JSON.parse(matches[0][1]);
-  if (
-    !["approved", "changes_requested"].includes(value.verdict) ||
-    !Array.isArray(value.findings) ||
-    !value.findings.every((entry: unknown) => typeof entry === "string") ||
-    typeof value.summary !== "string" ||
-    typeof value.validation !== "string" ||
-    (value.verdict === "approved" && value.findings.length) ||
-    (value.verdict === "changes_requested" && !value.findings.length)
-  )
-    throw new Error("Invalid review verdict");
-  return value;
 }

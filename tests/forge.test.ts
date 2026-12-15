@@ -21,7 +21,7 @@ import {
   NoneForge,
   PushFailed,
 } from "../src/forge.ts";
-import { ready } from "../src/policy.ts";
+import { ready } from "../src/issues/index.ts";
 import { FilesTracker } from "../src/tracker.ts";
 import { defaults, type Config } from "../src/config.ts";
 
