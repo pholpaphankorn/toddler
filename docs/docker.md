@@ -1,0 +1,55 @@
+# Running toddler in Docker
+
+The image (see `Dockerfile`) holds Node 22, git, Bubblewrap, procps, lsof, `gh`, `glab`, and
+`claude` and `codex` at pinned versions (build arguments `CLAUDE_VERSION`, `CODEX_VERSION`,
+`GH_VERSION`, `GLAB_VERSION`). It runs as the non-root user `toddler` with
+`TODDLER_LOGIN=server` and `TODDLER_HOME=/home/toddler/.toddler`, a volume.
+
+```sh
+docker build -t toddler .
+docker volume create toddler-home
+docker run --rm -it \
+  --security-opt seccomp=unconfined \
+  --security-opt apparmor=unconfined \
+  --security-opt systempaths=unconfined \
+  -v toddler-home:/home/toddler/.toddler \
+  -v "$PWD":/work \
+  -e GH_TOKEN \
+  toddler doctor
+```
+
+Run it inside a git checkout mounted at `/work`; toddler never clones.
+
+## Why the three `--security-opt` flags
+
+Bubblewrap needs unprivileged user namespaces and mounts its own `/proc`. Docker's default
+profile blocks that in three places:
+
+- `seccomp=unconfined`: the default seccomp profile refuses `unshare`/`clone` with
+  `CLONE_NEWUSER` for non-root users.
+- `apparmor=unconfined`: the default AppArmor profile (and Ubuntu 24.04's
+  restriction on user namespaces) denies the mounts Bubblewrap makes.
+- `systempaths=unconfined`: unmasks `/proc`, which Docker masks and read-only-binds, so
+  Bubblewrap can mount a fresh `/proc`.
+
+Without them `toddler doctor` prints `FAIL Sandbox: …` with the fix. The container is still
+bounded by Docker itself, and the agent runs inside Bubblewrap within it. The flags are
+documented as three options and no seccomp profile file ships: the CI job below shows the
+three are enough on GitHub's `ubuntu-24.04`. A narrower custom seccomp profile is a later
+tightening, not a requirement. The CI proof is `scripts/smoke-docker.sh`, run by the `docker`
+job in `.github/workflows/ci.yml`; its output is recorded in the issue's evidence.
+
+## Secrets
+
+Pass a secret only by name, `-e NAME` (docker reads the value from your shell), or with
+`--env-file path` (keep the file `0600` and untracked). Never `-e NAME=value`: it lands in
+shell history and the process list. Never put a secret in a `Dockerfile`, a `--build-arg`, an
+`ENV` or any image layer; the CI smoke checks `docker history` and the image environment for
+that. The image holds no credentials. Logins live in the `TODDLER_HOME` volume or arrive as
+environment variables or `*_FILE` paths.
+
+## State
+
+Everything toddler keeps for the machine lives under `TODDLER_HOME`. Mount a volume there
+(`-v toddler-home:/home/toddler/.toddler`) and it survives a container restart; without a
+volume it goes with the container.

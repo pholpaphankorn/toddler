@@ -1,0 +1,8 @@
+.git
+node_modules
+.env
+.sandcastle/.env
+.sandcastle/logs
+.sandcastle/worktrees
+.sandcastle/state.json
+evidence
