@@ -31,7 +31,7 @@ import {
   liveCwds,
   type CleanupReport,
 } from "./leftovers.ts";
-import { Landing, type LandingEvent } from "./landing.ts";
+import { Landing, type LandingEvent } from "./landing/index.ts";
 import { HostError, StageFailure } from "./stage/errors.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import { type StageResult, type StageRunner } from "./stage/index.ts";

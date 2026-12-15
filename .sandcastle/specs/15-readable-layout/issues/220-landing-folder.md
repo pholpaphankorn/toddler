@@ -3,7 +3,7 @@ title: Move landing into a landing folder
 labels: [toddler]
 blocked_by: [219]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
