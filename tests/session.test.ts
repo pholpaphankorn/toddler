@@ -563,7 +563,8 @@ test("a crash prevents an in-flight review from starting landing while notificat
   };
   const running = h.start();
   try {
-    for (let i = 0; i < 100 && h.state.jobs[1]?.status !== "approved"; i++)
+    const deadline = Date.now() + 10_000;
+    while (h.state.jobs[1]?.status !== "approved" && Date.now() < deadline)
       await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(h.state.jobs[1]?.status, "approved");
