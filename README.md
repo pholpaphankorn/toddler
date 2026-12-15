@@ -186,7 +186,8 @@ With forge issues, `toddler setup` creates any of these labels the repository la
 (`blocked`, `on-hold`). Labels that exist are left as they are, so your colours and
 descriptions survive a rerun. On GitHub a label that differs only in letter case is
 reported (`Label casing conflict: <name>`) and not created. A label that cannot be looked
-up or created is named (`Could not create label: <name>`), and `setup` carries on to
+up is named (`Could not look up label: <name>`), one that cannot be created
+(`Could not create label: <name>`), and `setup` carries on to
 `doctor`, which shows what is still missing. Nothing is created with `"issues": "files"`.
 With forge issues, `toddler doctor` checks that label exists (the `Issue label` row) and
 fails the `Spec children` row when an open spec's open children lack it, naming them
