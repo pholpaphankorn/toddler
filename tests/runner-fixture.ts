@@ -14,7 +14,7 @@ import {
   type Role,
 } from "../src/config/index.ts";
 import type { Reading } from "../src/quota/reading.ts";
-import type { Polled } from "../src/forge.ts";
+import type { Polled } from "../src/forge/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";

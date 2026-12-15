@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 test("none forge doctor reports auto-merge setting", async () => {
-  const { NoneForge } = await import("../src/forge.ts");
+  const { NoneForge } = await import("../src/forge/index.ts");
   const forge = new NoneForge(".");
   for (const autoMerge of [false, true]) {
     const [name, check] = forge.doctorChecks({ ...config, autoMerge })[0];
@@ -20,7 +20,7 @@ import {
   GitLabForge,
   NoneForge,
   PushFailed,
-} from "../src/forge.ts";
+} from "../src/forge/index.ts";
 import { ready } from "../src/issues/index.ts";
 import { FilesTracker } from "../src/tracker/files.ts";
 import { defaults, type Config } from "../src/config/index.ts";

@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { GitHubForge, fetchTiming } from "../src/forge.ts";
-import { defaults, type Config } from "../src/config/index.ts";
-import { command, type Command } from "../src/process.ts";
-import { landingRepo } from "./landing-repo.ts";
+import { GitHubForge } from "../../src/forge/index.ts";
+import { fetchTiming } from "../../src/forge/fetch.ts";
+import { defaults, type Config } from "../../src/config/index.ts";
+import { command, type Command } from "../../src/process.ts";
+import { landingRepo } from "../landing-repo.ts";
 
 const config = { ...defaults, repository: "o/r", remote: "origin" } as Config;
 const gh = async () => JSON.stringify({ defaultBranchRef: { name: "main" } });

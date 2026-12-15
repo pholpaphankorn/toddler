@@ -16,7 +16,7 @@ import { fence } from "./logtail.ts";
 import { command, type Command } from "./process.ts";
 import type { Quotas } from "./quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "./scheduler.ts";
-import { classifyForgeError, connect, type Forge } from "./forge.ts";
+import { classifyForgeError, connect, type Forge } from "./forge/index.ts";
 import { LocalInputError, type Tracker } from "./tracker/index.ts";
 import { fillPass } from "./fill.ts";
 import {

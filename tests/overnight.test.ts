@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
-import { GitHubForge, PushFailed } from "../src/forge.ts";
+import { GitHubForge, PushFailed } from "../src/forge/index.ts";
 import { StageFailure, type Job } from "../src/runner.ts";
 import { defaults, type Config } from "../src/config/index.ts";
 

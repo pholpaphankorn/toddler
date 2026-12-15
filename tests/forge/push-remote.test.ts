@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { validatePushRemote } from "../src/forge.ts";
-import { command } from "../src/process.ts";
+import { validatePushRemote } from "../../src/forge/push-remote.ts";
+import { command } from "../../src/process.ts";
 
 test("push validation checks every destination and the complete project path", async () => {
   const root = mkdtempSync(join(tmpdir(), "toddler-push-"));

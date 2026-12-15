@@ -11,7 +11,7 @@ import { loadStopConditions } from "../quota/engine.ts";
 import { readUsage, type Reading, type Window } from "../quota/reading.ts";
 import { ScopeError } from "../providers/shared.ts";
 import { builtinRankers, loadRanker } from "../rankers/index.ts";
-import { connect } from "../forge.ts";
+import { connect } from "../forge/index.ts";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
 
 export async function doctor(config: Config, root: string) {

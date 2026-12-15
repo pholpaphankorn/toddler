@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GitLabForge, PushFailed } from "../src/forge.ts";
+import { GitLabForge, PushFailed } from "../src/forge/index.ts";
 import { FilesTracker } from "../src/tracker/files.ts";
 import { defaults, type Config } from "../src/config/index.ts";
 import { Runner, type Job } from "../src/runner.ts";

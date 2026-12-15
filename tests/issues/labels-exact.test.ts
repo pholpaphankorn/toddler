@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitHubForge, GitLabForge } from "../../src/forge.ts";
+import { GitHubForge, GitLabForge } from "../../src/forge/index.ts";
 import { ready } from "../../src/issues/index.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
