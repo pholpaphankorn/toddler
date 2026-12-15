@@ -435,8 +435,13 @@ async function main() {
       for (const provider of config.providers) {
         try {
           await providerAdapters[provider].login();
-        } catch {
-          quotas.loginStop(provider, "no login");
+        } catch (error) {
+          quotas.loginStop(
+            provider,
+            loginMode() === "server" && provider === "claude"
+              ? (error as Error).message
+              : "no login",
+          );
         }
       }
     },

@@ -57,7 +57,9 @@ test("host mode on Linux reads the credentials file and auth.json from fake home
   const claude = mkdtempSync(join(tmpdir(), "claude-home-"));
   writeFileSync(
     join(claude, ".credentials.json"),
-    JSON.stringify({ claudeAiOauth: { accessToken: "tok", expiresAt: 1 } }),
+    JSON.stringify({
+      claudeAiOauth: { accessToken: "sentinel-9f3", expiresAt: 1 },
+    }),
   );
   const codex = mkdtempSync(join(tmpdir(), "codex-home-"));
   mkdirSync(codex, { recursive: true });
@@ -67,13 +69,16 @@ test("host mode on Linux reads the credentials file and auth.json from fake home
   );
   await withEnv({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex }, async () => {
     delete process.env.TODDLER_LOGIN;
-    assert.equal((await claudeCredentials(async () => ""))?.accessToken, "tok");
+    assert.equal(
+      (await claudeCredentials(async () => ""))?.accessToken,
+      "sentinel-9f3",
+    );
     assert.equal(JSON.parse(await codexAuth()).tokens.access_token, "a");
     process.env.TODDLER_LOGIN = "server";
     assert.equal(await claudeCredentials(async () => ""), undefined);
     await assert.rejects(codexAuth(), /not signed in/);
-    assert.match(claudeLoginSource(), /server/);
+    assert.match(claudeLoginSource(), /environment token/);
     assert.match(codexLoginSource(), /server/);
-    assert.ok(!claudeLoginSource().includes("tok"));
+    assert.ok(!claudeLoginSource().includes("sentinel-9f3"));
   });
 });

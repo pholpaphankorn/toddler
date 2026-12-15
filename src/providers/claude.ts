@@ -2,7 +2,7 @@ import { loginMode } from "../machine.ts";
 import { validateUsage, type Reading, type Window } from "../quota.ts";
 import type { Defaults, Efforts } from "../config.ts";
 import { command, adapter } from "../process.ts";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -105,7 +105,32 @@ export function claudeStreamReading(
     now,
   );
 }
+const missingToken =
+  "Claude server login needs a setup token in CLAUDE_CODE_OAUTH_TOKEN or in the file named by CLAUDE_CODE_OAUTH_TOKEN_FILE";
+// The operator's setup token; toddler never stores or renews it. The file wins when both are set.
+export async function serverClaudeToken(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const file = env.CLAUDE_CODE_OAUTH_TOKEN_FILE;
+  let token: string | undefined;
+  if (file) {
+    let info;
+    try {
+      info = await stat(file);
+    } catch {
+      throw new Error(`${missingToken}; ${file} cannot be read`);
+    }
+    if (info.mode & 0o077)
+      throw new Error(
+        `${file} (CLAUDE_CODE_OAUTH_TOKEN_FILE) is readable by group or others; run chmod 600 on it`,
+      );
+    token = (await readFile(file, "utf8")).trim();
+  } else token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  if (!token) throw new Error(missingToken);
+  return token;
+}
 export async function claudeToken(): Promise<string> {
+  if (loginMode() === "server") return serverClaudeToken();
   const native = await nativeClaudeToken();
   if (native) return native;
   throw new Error("Claude subscription login unavailable; run toddler setup");
@@ -117,7 +142,7 @@ interface ClaudeCredentials {
 // Where the login is read from, for doctor; never the login itself.
 export const claudeLoginSource = () =>
   loginMode() === "server"
-    ? "server login (no source configured)"
+    ? "environment token (cannot read quota until a stage has run)"
     : process.platform === "darwin" && !process.env.CLAUDE_CONFIG_DIR
       ? "host Keychain"
       : "host credentials file";
@@ -257,6 +282,11 @@ export const claudeAdapter = (
   },
   login: readLogin,
   async checkLogin(): Promise<void> {
+    // A setup token is checked by its presence; the host's `claude` login is not used.
+    if (loginMode() === "server") {
+      await readLogin();
+      return;
+    }
     await checkLogin();
     // `claude auth status` calls a stored login signed in after its access token expired.
     const left = await this.loginLeft();
@@ -286,7 +316,13 @@ export const claudeAdapter = (
     const agent = sandcastle.claudeCode(model, {
       captureSessions: false,
       effort: effort as Efforts["claude"],
-      env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+      env: {
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        // Commands the agent runs do not inherit the token.
+        ...(loginMode() === "server"
+          ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }
+          : {}),
+      },
     });
     return {
       setupCommand: `cat > ${tokenFile}`,
