@@ -3,6 +3,7 @@ import { providers, type Defaults, type Provider } from "./config.ts";
 import { adapter } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { LoginError, RateLimitedError } from "./providers/shared.ts";
+import type { MachineStore } from "./machine.ts";
 
 const HOUR_MS = 3_600_000;
 import { resolve } from "node:path";
@@ -192,6 +193,82 @@ export function throttled(read: ReadUsage, now = Date.now): ReadUsage {
   };
 }
 export const readUsage = throttled(fetchUsage);
+
+export const BACKOFF_CAP_MS = HOUR_MS;
+interface SharedQuota {
+  readAt?: number;
+  reading?: Reading;
+  // A failed read, kept for the interval so a failing endpoint is not hit by every refresh of every run.
+  error?: string;
+  backoffUntil?: number;
+  // A run is reading right now (outside the lock).
+  claimedAt?: number;
+}
+// One reading per provider in the machine's shared state: reused for quotaReadGapMs by every run, so one network read per interval.
+// A 429 or 403 sets one back-off for the provider (Retry-After, else 5 min, at most 1 h); every run's read fails with it until it ends.
+export function sharedUsage(
+  store: MachineStore,
+  read: ReadUsage = fetchUsage,
+  now: () => number = Date.now,
+): ReadUsage {
+  // The lock is held only to check and mark the entry and to write the result, never during the network read.
+  return async (provider, config) => {
+    const name = `quota-${provider}.json`;
+    const staleClaimMs = 2 * config.quotaTimeoutMs + 5_000;
+    const giveUp = Date.now() + staleClaimMs;
+    for (;;) {
+      const at = now();
+      const decision = await store.withLock(() => {
+        const entry = store.readLocked<SharedQuota>(name) ?? {};
+        const wait = (entry.backoffUntil ?? 0) - at;
+        if (wait > 0) throw new RateLimitedError(wait, "shared back-off");
+        if (
+          entry.readAt !== undefined &&
+          at - entry.readAt < config.quotaReadGapMs
+        ) {
+          if (entry.reading) return { reading: entry.reading };
+          if (entry.error !== undefined) throw new Error(entry.error);
+        }
+        // Another run is reading right now: wait for its result instead of reading too (a crashed reader's claim goes stale).
+        if (
+          entry.claimedAt !== undefined &&
+          at - entry.claimedAt < staleClaimMs &&
+          Date.now() < giveUp
+        )
+          return "wait" as const;
+        store.writeLocked(name, { ...entry, claimedAt: at });
+        return "read" as const;
+      });
+      if (typeof decision === "object") return decision.reading;
+      if (decision === "wait") {
+        await new Promise((r) => setTimeout(r, 25));
+        continue;
+      }
+      let result: SharedQuota;
+      let failure: unknown;
+      let reading: Reading | undefined;
+      try {
+        reading = await read(provider, config);
+        result = { readAt: at, reading };
+      } catch (error) {
+        failure = error;
+        if (error instanceof RateLimitedError) {
+          const ms = Math.min(error.retryAfterMs, BACKOFF_CAP_MS);
+          result = { backoffUntil: at + ms };
+          failure = new RateLimitedError(ms, error.headers);
+        } else if (error instanceof LoginError) result = {};
+        else
+          result = {
+            readAt: at,
+            error: error instanceof Error ? error.message : String(error),
+          };
+      }
+      await store.withLock(() => store.writeLocked(name, result));
+      if (reading) return reading;
+      throw failure;
+    }
+  };
+}
 async function fetchUsage(
   provider: Provider,
   config: Defaults,

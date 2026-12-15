@@ -168,7 +168,8 @@ export const claudeAdapter = (
       },
       signal: AbortSignal.timeout(config.quotaTimeoutMs),
     });
-    if (response.status === 429) throw rateLimited(response);
+    if (response.status === 429 || response.status === 403)
+      throw rateLimited(response);
     // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
     if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND)
       throw new LoginError(
