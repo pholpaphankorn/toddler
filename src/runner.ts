@@ -178,6 +178,14 @@ export class Runner {
   // Issues this run has already taken up, so their failure budget resets once per run.
   retried = new Set<number>();
   started = new Date().toISOString();
+  // Set when a run rebuilt its state from the forge: what it adopted, deleted and started again.
+  private resumed?: {
+    adopted: number[];
+    deleted: string[];
+    restarted: number[];
+  };
+  // Issues open when a resumed run began; only these count as started again.
+  private resumeKnown?: Set<number>;
   // hasRequest answers, asked once per issue per run.
   private requested = new Map<number, boolean | undefined>();
   get clock(): Clock {
@@ -838,10 +846,13 @@ export class Runner {
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
+      if (this.resumeKnown?.has(issue.number))
+        this.resumed?.restarted.push(issue.number);
       try {
         this.store.save();
       } catch (error) {
         delete this.state.jobs[issue.number];
+        if (this.resumeKnown?.has(issue.number)) this.resumed?.restarted.pop();
         throw error;
       }
     }
@@ -1625,6 +1636,94 @@ export class Runner {
       console.error(`[cleanup] leftovers: ${(error as Error).message}`);
     }
   }
+  // A fresh checkout has no state: adopt each open toddler request as an approved job, and delete a toddler branch
+  // on the remote that has no request (a plain delete, never a force push). Best effort: a failed read resumes nothing.
+  async resume(baseBranch: string): Promise<void> {
+    if (
+      Object.keys(this.state.jobs).length ||
+      !this.forge.request ||
+      !this.forge.openRequests
+    )
+      return;
+    const resumed = {
+      adopted: [] as number[],
+      deleted: [] as string[],
+      restarted: [] as number[],
+    };
+    this.resumed = resumed;
+    this.resumeKnown = new Set(
+      (await this.tracker.issues().catch(() => [])).map((i) => i.number),
+    );
+    try {
+      const { remote } = this.config;
+      // The number of a branch named exactly as toddler names its own, else undefined.
+      const toddlerNumber = (branch: string) => {
+        const number = Number(
+          /^toddler\/(?:issue|local)-(\d+)$/.exec(branch)?.[1],
+        );
+        return number && branch === this.branch(number) ? number : undefined;
+      };
+      const open = await this.forge.openRequests();
+      const requested = new Set(open.map((item) => item.branch));
+      for (const item of open) {
+        const number = toddlerNumber(item.branch);
+        if (!number) continue;
+        // One request failing to adopt must not abandon the rest.
+        try {
+          // Best effort, never forced: lets landing build on the pushed head.
+          await this.gitCommand(
+            "git",
+            [
+              "fetch",
+              remote,
+              `refs/heads/${item.branch}:refs/heads/${item.branch}`,
+            ],
+            { cwd: this.root },
+          ).catch(() => "");
+          const baseBranch_ = item.base || baseBranch;
+          const baseRef = (await this.base(`base #${number}`, baseBranch_)).ref;
+          // Where the request forked from the base; the tip only if that fails.
+          const forkPoint = await this.git(["merge-base", baseRef, item.head])
+            .then((sha) => sha.trim())
+            .catch(() => "");
+          this.state.jobs[number] = {
+            number,
+            branch: item.branch,
+            baseBranch: baseBranch_,
+            baseSha: forkPoint || (await this.git(["rev-parse", baseRef])),
+            status: "approved",
+            reviewRounds: 0,
+            failedStages: 0,
+            mergeFixRounds: 0,
+            reviewedSha: item.head,
+            deliveredSha: item.head,
+            pr: item.url,
+          };
+          resumed.adopted.push(number);
+        } catch (error) {
+          console.error(`[resume] #${number}: ${(error as Error).message}`);
+        }
+      }
+      if (resumed.adopted.length) this.store.save();
+      const listed = await this.gitCommand(
+        "git",
+        ["ls-remote", "--heads", remote, "refs/heads/toddler/*"],
+        { cwd: this.root },
+      );
+      for (const line of listed.split("\n")) {
+        const branch = line.split("\t")[1]?.replace(/^refs\/heads\//, "");
+        if (!branch || requested.has(branch) || !toddlerNumber(branch))
+          continue;
+        if (await this.forge.hasRequest(branch)) continue;
+        await this.gitCommand("git", ["push", remote, "--delete", branch], {
+          cwd: this.root,
+        });
+        resumed.deleted.push(branch);
+      }
+    } catch (error) {
+      console.error(`[resume] ${(error as Error).message}`);
+    }
+  }
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     this.baseBranch = baseBranch;
     this.timing?.record("run-start", undefined, { base: baseBranch });
@@ -1646,6 +1745,7 @@ export class Runner {
     try {
       await this.removeLeftovers();
       if (!swept) await this.sweep();
+      await this.resume(baseBranch);
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         try {
@@ -1786,6 +1886,7 @@ export class Runner {
           needsDecision: this.leftovers.needsDecision.map((l) => l.path),
         },
       }),
+      ...(this.resumed && { resumed: this.resumed }),
       sleptMs: slept,
       offlineMs:
         this.offlineMs +
