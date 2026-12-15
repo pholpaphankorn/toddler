@@ -14,6 +14,7 @@ import { stopAgent } from "../sandbox/agent.ts";
 import { sweepSandbox } from "../sandbox/sweep.ts";
 import type { LimitSignal } from "../providers/adapter.ts";
 import type { StreamLimit } from "../providers/shared.ts";
+import { runAgent, usageOf } from "./agent-run.ts";
 import { fence, logTail, verifyTail } from "../logtail.ts";
 import {
   abortUnfinished,
@@ -109,34 +110,6 @@ export interface StageOptions {
     limits: StreamLimit[],
   ) => Promise<void> | undefined;
   completionGraceMs?: number;
-}
-
-// The token counts and context size the agent reported, under the names the timing history keeps.
-function usageOf(result: unknown): Record<string, number> | undefined {
-  const last = (
-    result as {
-      iterations?: {
-        usage?: Record<string, number>;
-        contextWindow?: { tokens: number; limit?: number };
-      }[];
-    }
-  ).iterations?.at(-1);
-  if (!last?.usage && !last?.contextWindow) return undefined;
-  const { usage, contextWindow } = last;
-  return {
-    ...(usage && {
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cacheCreationInputTokens: usage.cacheCreationInputTokens,
-      cacheReadInputTokens: usage.cacheReadInputTokens,
-    }),
-    ...(contextWindow && {
-      contextTokens: contextWindow.tokens,
-      ...(contextWindow.limit !== undefined && {
-        contextLimit: contextWindow.limit,
-      }),
-    }),
-  };
 }
 
 // Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
@@ -356,94 +329,26 @@ export class Stage implements StageRunner {
           });
       }
       const before = await git(this.host, ["rev-parse", "HEAD"], cwd);
-      let result;
-      const completion = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let output = "";
-      let finalOutput = "";
-      let finish!: (result: { stdout: string }) => void;
-      const completed = new Promise<{ stdout: string }>((resolve) => {
-        finish = resolve;
+      const {
+        result,
+        usage: reported,
+        completion,
+      } = await runAgent({
+        agent,
+        adapter,
+        sandbox,
+        prompt,
+        role,
+        job,
+        provider,
+        log,
+        signal,
+        seen,
+        clock: this.clock,
+        completionGraceMs: this.completionGraceMs,
+        recordStream: this.recordStream,
       });
-      const observedAgent = {
-        ...agent,
-        parseStreamLine: (line: string) => {
-          const parsed = agent.parseStreamLine(line);
-          for (const part of parsed) {
-            if (part.type !== "text" && part.type !== "result") continue;
-            const text = part.type === "text" ? part.text : part.result;
-            if (part.type === "text") output += text;
-            else finalOutput = text;
-            const found =
-              role === "review"
-                ? text.includes("</sandcastle-review>")
-                : /(?:^|\n)SANDCASTLE_IMPLEMENTATION_COMPLETE(?:\r?\n|$)/.test(
-                    text,
-                  );
-            if (found && !timer) {
-              timer = setTimeout(() => {
-                finish({ stdout: finalOutput || output });
-              }, this.completionGraceMs);
-            }
-          }
-          return parsed;
-        },
-      };
-      const streamed = new Map<string, StreamLimit>();
-      try {
-        const running = sandbox.run({
-          agent: observedAgent,
-          prompt,
-          maxIterations: 1,
-          // Sandcastle 0.14 matches substrings and restarts its timer on every line.
-          completionSignal: randomUUID(),
-          name: `issue-${job.number}-${provider}-${role}`,
-          signal: AbortSignal.any([signal, completion.signal]),
-          logging: {
-            type: "file",
-            path: log,
-            onAgentStreamEvent: (event) => {
-              const limit =
-                event.type === "raw" && adapter.streamQuota
-                  ? adapter.streamLimit(event.line)
-                  : undefined;
-              if (limit) streamed.set(limit.type, limit);
-              const found =
-                event.type === "raw"
-                  ? adapter.limitSignal(event.line, this.clock.now())
-                  : undefined;
-              if (event.type === "raw" && adapter.loginSignal(event.line))
-                seen.login = true;
-              if (
-                found &&
-                (!seen.limit || (!seen.limit.resetsAt && found.resetsAt))
-              )
-                seen.limit = found;
-            },
-          },
-        });
-        result = await Promise.race([running, completed]);
-        usage = usageOf(result);
-      } catch (error) {
-        const failed = new StageFailure(
-          (error as Error).message,
-          log,
-          seen.limit,
-          true,
-        );
-        failed.login = seen.login;
-        failed.agentFailed = true;
-        (failed as NodeJS.ErrnoException).code = (
-          error as NodeJS.ErrnoException
-        ).code;
-        throw failed;
-      } finally {
-        if (timer) clearTimeout(timer);
-        if (adapter.streamQuota && (streamed.size || result))
-          await this.recordStream?.(provider, [...streamed.values()])?.catch(
-            () => {},
-          );
-      }
+      usage = reported;
       // A completion timeout can return while the agent and its children still run.
       await stopAgent(sandbox, adapter.stopSignal);
       completion.abort();
