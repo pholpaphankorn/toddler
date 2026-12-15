@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GitLabForge, PushFailed } from "../src/forge/index.ts";
-import { FilesTracker } from "../src/tracker/files.ts";
-import { defaults, type Config } from "../src/config/index.ts";
-import { Runner, type Job } from "../src/runner.ts";
-import type { Quotas } from "../src/quota/index.ts";
+import { PushFailed } from "../../src/forge/index.ts";
+import { GitLabForge } from "../../src/forge/gitlab.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { defaults, type Config } from "../../src/config/index.ts";
+import { Runner, type Job } from "../../src/runner.ts";
+import type { Quotas } from "../../src/quota/index.ts";
 
 const config = {
   ...defaults,
