@@ -123,12 +123,18 @@ export interface AdultLogOptions {
 export class AdultLog {
   private o: AdultLogOptions;
   private seen?: Map<number, Map<string, number>>;
-  private scanned = 0;
+  // Per issue: when its sessions were last scanned, and the commits last seen on its branch.
+  private scanned = new Map<number, number>();
+  private lastCommits = new Map<number, number[]>();
   constructor(options: AdultLogOptions) {
     this.o = options;
   }
-  // Epoch ms of each commit on the issue's branch that the base does not have.
-  private async commits(issue: number, base: string): Promise<number[]> {
+  // Which events the timing history already holds for the issue.
+  recorded(issue: number): ReadonlySet<string> {
+    const seen = (this.seen ??= this.o.timing.adultEvents());
+    return new Set(seen.get(issue)?.keys());
+  }
+  private async log(issue: number, not: string): Promise<number[]> {
     try {
       return (
         await this.o.git([
@@ -136,7 +142,7 @@ export class AdultLog {
           "--format=%ct",
           this.o.branch(issue),
           "--not",
-          base,
+          not,
         ])
       )
         .split("\n")
@@ -146,6 +152,31 @@ export class AdultLog {
     } catch {
       return []; // No such branch.
     }
+  }
+  // Epoch ms of each commit on the issue's branch that the base does not have. Once the branch is merged that is none, so the base as it stood when the issue opened is tried, then what was last seen.
+  private async commits(
+    issue: number,
+    base: string,
+    opened?: number,
+  ): Promise<number[]> {
+    let found = await this.log(issue, base);
+    if (!found.length && opened !== undefined) {
+      try {
+        const before = (
+          await this.o.git([
+            "rev-list",
+            "-1",
+            `--before=${Math.floor(opened / 1000)}`,
+            base,
+          ])
+        ).trim();
+        if (before) found = await this.log(issue, before);
+      } catch {
+        /* No such base commit. */
+      }
+    }
+    if (found.length) this.lastCommits.set(issue, found);
+    return found.length ? found : (this.lastCommits.get(issue) ?? []);
   }
   // `history` comes from the issue files' git history; without it the open list stands in: first seen is opened, gone is closed.
   async note(
@@ -183,15 +214,18 @@ export class AdultLog {
       const closing = entry.closed !== undefined;
       const scan =
         this.o.sessions !== undefined &&
-        (closing || now() - this.scanned >= 10 * MINUTE);
+        (closing ||
+          now() - (this.scanned.get(entry.number) ?? -Infinity) >= 10 * MINUTE);
       const mentions = scan
         ? sessionMentions(this.o.root, entry.number, this.o.sessions!)
         : [];
-      if (scan && !closing) this.scanned = now();
-      const commits =
-        !have.has("claimed") || closing
-          ? await this.commits(entry.number, base)
-          : [];
+      if (scan && !closing) this.scanned.set(entry.number, now());
+      // Kept up while open, so a branch merged before the issue closes is not lost.
+      const commits = await this.commits(
+        entry.number,
+        base,
+        entry.opened ?? have.get("opened"),
+      );
       let claimed: number | undefined;
       if (!have.has("claimed")) {
         const sources: [string, number | undefined][] = [

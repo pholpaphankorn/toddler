@@ -515,14 +515,32 @@ export class Runner {
     const label = this.config.adultLabel;
     try {
       const files = this.config.issues === "files";
-      const history = files
-        ? await this.tracker.adultHistory?.(label)
-        : undefined;
-      // Files issues are read from git history, never from the open list.
+      // A forge answers with real times, which cost calls: not more than every five minutes.
+      if (!files && this.tracker.adultHistory) {
+        if (
+          this.adultsAt !== undefined &&
+          this.clock.now() - this.adultsAt < 300_000
+        )
+          return;
+        this.adultsAt = this.clock.now();
+      }
+      const history = await this.tracker.adultHistory?.(label, (number) =>
+        this.adults!.recorded(number),
+      );
+      // Without any history the open list stands in; files issues are never read from it.
       if (!files || history)
         await this.adults.note(issues, label, this.baseBranch, history);
     } catch (error) {
       console.error(`[timing] adult issues: ${(error as Error).message}`);
+    }
+  }
+  private adultsAt?: number;
+  // Spec and blockers as the tracker knows them; a failed read leaves them out.
+  private async lineage(issue: Issue) {
+    try {
+      return (await this.tracker.lineage?.(issue)) ?? {};
+    } catch {
+      return {};
     }
   }
   async candidates(): Promise<Issue[]> {
@@ -607,6 +625,7 @@ export class Runner {
               prompt,
               signal,
               resumed,
+              timing: this.timing,
             });
             // The outcome is known once the caller has read the result.
             if (end)
@@ -620,10 +639,16 @@ export class Runner {
               outcome:
                 error instanceof StageCancelled
                   ? "cancelled"
-                  : plain &&
-                      (job.failedStages ?? 0) + 1 < this.config.maxFailedStages
-                    ? "failed"
-                    : "needs attention",
+                  : // A refusal or a failed login sends the job back to ready or retries the stage; no attention is set.
+                    error instanceof StageFailure && error.limit
+                    ? "limited"
+                    : error instanceof StageFailure && error.login
+                      ? "login-failed"
+                      : plain &&
+                          (job.failedStages ?? 0) + 1 <
+                            this.config.maxFailedStages
+                        ? "failed"
+                        : "needs attention",
               reason: (error as Error).message.slice(0, 300),
             });
             throw error;
@@ -795,7 +820,7 @@ export class Runner {
         .update(`${issue.title}\0${issue.body ?? ""}`)
         .digest("hex"),
       labels: issue.labels,
-      ...this.tracker.lineage?.(issue),
+      ...(await this.lineage(issue)),
       baseSha: job.baseSha,
       version: toddlerVersion(),
     });

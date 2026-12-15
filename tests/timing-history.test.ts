@@ -331,3 +331,43 @@ test("a forge adult issue with an assignee is claimed by the assignee when first
     ],
   );
 });
+
+test("every open adult issue's sessions are scanned, each on its own throttle", async () => {
+  const root = temp();
+  const sessions = { claude: temp(), codex: temp() };
+  const dir = join(sessions.claude, root.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(dir);
+  const at = (ms: number) => new Date(ms).toISOString();
+  writeFileSync(
+    join(dir, "a.jsonl"),
+    [
+      JSON.stringify({ timestamp: at(1_000), text: "issue 5" }),
+      JSON.stringify({ timestamp: at(2_000), text: "issue 6" }),
+    ].join("\n"),
+  );
+  const path = join(temp(), "t.jsonl");
+  await adultLog(root, path, sessions).note(
+    [issue(5, ["toddler", "adult"]), issue(6, ["toddler", "adult"])],
+    "adult",
+    "main",
+  );
+  const claimed = read(path).filter((line) => line.event === "claimed");
+  assert.deepEqual(claimed.map((line) => line.issue).sort(), [5, 6]);
+});
+
+test("a forge adult issue keeps the tracker's own times, not the poll's", async () => {
+  const path = join(temp(), "t.jsonl");
+  await adultLog(temp(), path).note([], "adult", "main", [
+    { number: 9, opened: 1_000, assigned: 2_000, closed: 5_000 },
+  ]);
+  const got = read(path);
+  assert.deepEqual(
+    got.map((line) => [line.event, line.at]),
+    [
+      ["opened", 1_000],
+      ["claimed", 2_000],
+      ["closed", 5_000],
+    ],
+  );
+  assert.equal(got[2].activeMs, 3_000);
+});

@@ -33,9 +33,17 @@ export interface Tracker {
   blocked(issue: Issue, done?: (number: number) => boolean): Promise<boolean>;
   comments(issue: Issue): Promise<string[]>;
   // The spec an issue belongs to and the issues blocking it, when the tracker knows them without asking.
-  lineage?(issue: Issue): { spec?: number; blockers: number[] };
+  lineage?(
+    issue: Issue,
+  ):
+    | { spec?: number; blockers: number[] }
+    | Promise<{ spec?: number; blockers: number[] }>;
   // Adult issues with when each was opened, assigned and closed, read from history.
-  adultHistory?(label: string): Promise<AdultHistory[]>;
+  // `recorded` says which events the timing history already holds for an issue, so a forge skips what it need not fetch.
+  adultHistory?(
+    label: string,
+    recorded?: (number: number) => ReadonlySet<string>,
+  ): Promise<AdultHistory[]>;
   spec(id: number): Promise<Spec>;
   requestReference(issue: Issue): { ref: string; closes: string };
   // The branch toddler works this issue on.

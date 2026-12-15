@@ -14,6 +14,7 @@ import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
 import type { Job } from "./jobs.ts";
+import type { Timing } from "./timing.ts";
 
 export type SandcastleApi = Pick<
   typeof SandcastleModule,
@@ -89,6 +90,8 @@ export interface StageRequest {
   signal: AbortSignal;
   // First stage of a job a dead run left mid-stage: git operations it left half-done are aborted first.
   resumed?: boolean;
+  // Where the verify after the stage is timed.
+  timing?: Timing;
 }
 export type Verified = { passed: true } | { passed: false; output: string };
 // What Runner and Landing need from a stage; tests give a fake.
@@ -418,6 +421,7 @@ export class Stage implements StageRunner {
       prompt,
       signal,
       resumed,
+      timing,
     }: StageRequest,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
@@ -733,13 +737,21 @@ export class Stage implements StageRunner {
           log,
           usage: usageOf(result),
         };
-      const verification = await this.check(
-        sandbox,
-        config.verify,
-        signal,
-        "Host-required verification",
-        log,
-      );
+      const ended = timing?.span("verify", job.number, { on: role });
+      let verification;
+      try {
+        verification = await this.check(
+          sandbox,
+          config.verify,
+          signal,
+          "Host-required verification",
+          log,
+        );
+      } catch (error) {
+        ended?.({ result: "error" });
+        throw error;
+      }
+      ended?.({ result: verification.exitCode ? "failed" : "passed" });
       if (verification.exitCode) {
         const tail = verifyTail(
           joined(verification.stdout, verification.stderr),
@@ -910,7 +922,9 @@ export class Stage implements StageRunner {
     const sha = await this.git(["rev-parse", "HEAD"], this.root);
     const proposed = await this.inSandbox(sha, async (sandbox) => {
       const adapter = this.providers[chosen];
-      const model = this.config.roles.implementation.models[chosen];
+      const [model] = modelList(
+        this.config.roles.implementation.models[chosen],
+      );
       const effort = this.config.roles.implementation.efforts[chosen];
       const built = await adapter.buildAgent({
         sandcastle: this.sandcastle,
