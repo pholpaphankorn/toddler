@@ -11,7 +11,8 @@ with and without flags, image history and env, volume survival).
 
 Flag proof: the documented set is `--security-opt seccomp=unconfined
 --security-opt apparmor=unconfined --security-opt systempaths=unconfined`; no
-seccomp profile file ships. This is the expected answer, not an observed one.
+seccomp profile file ships. Still the expected answer, not an observed one: Ubuntu 24.04 hosts also need the
+host sysctl (now in the CI job and docs/docker.md).
 A person must paste the `docker` job's output below, and if the three flags
 fail on `ubuntu-24.04`, replace them with a profile file.
 

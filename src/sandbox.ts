@@ -109,8 +109,20 @@ function findPrivateRoot(name: string): string | undefined {
 }
 
 // Doctor's sandbox row.
-export async function checkSandbox(platform: string = process.platform) {
-  await sandboxProvider({}, platform);
+export const dockerSandboxFix =
+  "In a container, restart it with: docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined (see docs/docker.md)";
+
+export async function checkSandbox(
+  platform: string = process.platform,
+  inContainer: boolean = existsSync("/.dockerenv"),
+) {
+  try {
+    await sandboxProvider({}, platform);
+  } catch (e) {
+    if (!inContainer) throw e;
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(`${msg}\n${dockerSandboxFix}`);
+  }
   return `${sandboxName(platform)} available (never falls back to unsandboxed execution)`;
 }
 

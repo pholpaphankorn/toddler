@@ -12,7 +12,11 @@ test "$(docker run --rm --entrypoint id "$IMAGE" -u)" != 0
 echo "== pinned tools"
 docker run --rm --entrypoint sh "$IMAGE" -c '
   git --version; lsof -v 2>&1 | head -2; ps --version; gh --version | head -1; glab --version | head -1
-  claude --version; codex --version; bwrap --version'
+  claude --version; codex --version; bwrap --version' | tee /tmp/tools.txt
+# Each pinned ARG in the Dockerfile must appear in the tools' version output.
+for v in $(sed -n 's/^ARG \([A-Z]*_VERSION\)=\(.*\)$/\2/p' "$(dirname "$0")/../Dockerfile"); do
+  grep -qF "$v" /tmp/tools.txt || { echo "pinned version $v not found in tool output"; exit 1; }
+done
 
 echo "== Bubblewrap smoke (documented flags)"
 docker run --rm "${FLAGS[@]}" --entrypoint bwrap "$IMAGE" \
@@ -27,6 +31,7 @@ grep -q '^OK   Sandbox' /tmp/doctor-with.txt
 echo "== doctor sandbox row without the flags (must fail with the fix)"
 docker run --rm --entrypoint sh "$IMAGE" -c "$REPO; toddler doctor" | tee /tmp/doctor-without.txt || true
 grep '^FAIL Sandbox' /tmp/doctor-without.txt
+grep -qF 'docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined' /tmp/doctor-without.txt
 
 echo "== image history holds no secret"
 docker history --no-trunc "$IMAGE" | tee /tmp/history.txt
