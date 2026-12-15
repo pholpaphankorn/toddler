@@ -3,7 +3,7 @@ title: Linux CI for toddler itself
 labels: [toddler]
 blocked_by: []
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent
