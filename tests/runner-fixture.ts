@@ -16,7 +16,7 @@ import {
 import type { Reading } from "../src/quota.ts";
 import type { Polled } from "../src/forge.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
-import { claudeAdapter } from "../src/providers/claude.ts";
+import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 
 // Test doubles implement only what each test exercises.

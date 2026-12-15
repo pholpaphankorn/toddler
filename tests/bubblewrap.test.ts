@@ -18,7 +18,7 @@ import "../src/quota.ts"; // loads before the providers it cycles with
 import { bubblewrapSkip as skip } from "./bubblewrap.ts";
 import { sandboxProvider } from "../src/sandbox.ts";
 import { sweepSandbox } from "../src/sandbox/sweep.ts";
-import { claudeAdapter } from "../src/providers/claude.ts";
+import { claudeAdapter } from "../src/providers/claude/index.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync(

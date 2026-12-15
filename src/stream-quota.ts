@@ -1,6 +1,6 @@
 import type { MachineStore } from "./machine.ts";
 import type { Provider } from "./config/index.ts";
-import { claudeStreamReading } from "./providers/claude.ts";
+import { claudeStreamReading } from "./providers/claude/usage.ts";
 import type { Reading } from "./quota.ts";
 import type { StreamLimit } from "./providers/shared.ts";
 

@@ -17,7 +17,7 @@ import { command } from "../src/process.ts";
 import { realClock } from "../src/scheduler.ts";
 import { Stage } from "../src/stage.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
-import { claudeAdapter } from "../src/providers/claude.ts";
+import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { fixture, issue, report } from "./runner-fixture.ts";
 
 test(

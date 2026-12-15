@@ -4,7 +4,7 @@ import { fixture, issue, usage, stub } from "./runner-fixture.ts";
 import { Quotas } from "../src/quota.ts";
 import { StageFailure } from "../src/runner.ts";
 import { providerAdapters } from "../src/providers/index.ts";
-import { claudeRenew } from "../src/providers/claude.ts";
+import { claudeRenew } from "../src/providers/claude/login.ts";
 import type { Provider } from "../src/config/index.ts";
 
 const { claude, codex } = providerAdapters;
@@ -87,7 +87,7 @@ test("a claude renewal counts only when the Keychain expiresAt moved later", asy
 // ago, and does not renew it. A login stop lifted on that check, the next usage
 // read got HTTP 401 and Claude was stopped again, on every recheck.
 test("claude's host login check fails for an expired login unless a renewal moved its expiry", async () => {
-  const { claudeAdapter } = await import("../src/providers/claude.ts");
+  const { claudeAdapter } = await import("../src/providers/claude/index.ts");
   const hour = 3_600_000;
   const check = async (left: number | undefined, renews: boolean) => {
     const renewals: string[] = [];
@@ -126,7 +126,7 @@ test("claude's host login check fails for an expired login unless a renewal move
 // two minutes and the next usage read got HTTP 401 again; Claude stages started
 // in between failed with "OAuth token revoked".
 test("after a usage read refuses claude's login, the host login check fails until the stored login changes", async () => {
-  const { claudeAdapter } = await import("../src/providers/claude.ts");
+  const { claudeAdapter } = await import("../src/providers/claude/index.ts");
   const { LoginError } = await import("../src/providers/shared.ts");
   let stored = "revoked-token";
   const adapter = claudeAdapter(

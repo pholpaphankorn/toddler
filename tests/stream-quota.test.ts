@@ -12,7 +12,7 @@ import {
   claudeStreamLimit,
   claudeStreamReading,
   claudeUsage,
-} from "../src/providers/claude.ts";
+} from "../src/providers/claude/usage.ts";
 import { StreamQuota } from "../src/stream-quota.ts";
 
 // Scale: Claude Code 2.1.336 documents the event itself (in its bundled schema text): `utilization` is "the fraction of
@@ -148,7 +148,7 @@ test("doctor's warning names the Claude Code version, and only after a blind sta
 });
 
 test("a 403 permission_error becomes ScopeError, and sharedUsage caches and rethrows it", async () => {
-  const { claudeAdapter } = await import("../src/providers/claude.ts");
+  const { claudeAdapter } = await import("../src/providers/claude/index.ts");
   const { sharedUsage } = await import("../src/quota.ts");
   const adapter = claudeAdapter(async () => "tok");
   const saved = globalThis.fetch;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { hostOnlyVariables } from "../src/sandbox/agent.ts";
+import { hostOnlyVariables } from "../../../src/sandbox/agent.ts";
 import {
   chmodSync,
   existsSync,
@@ -13,8 +13,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import "../src/quota.ts";
-import { claudeAdapter, serverClaudeToken } from "../src/providers/claude.ts";
+import "../../../src/quota.ts";
+import { claudeAdapter } from "../../../src/providers/claude/index.ts";
+import { serverClaudeToken } from "../../../src/providers/claude/login.ts";
 
 const fake = <T>(value: unknown) => value as T;
 

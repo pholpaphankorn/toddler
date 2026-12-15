@@ -21,7 +21,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import "../src/providers/index.ts"; // first: it breaks an import cycle through claude.ts
-import { claudeCredentials } from "../src/providers/claude.ts";
+import { claudeCredentials } from "../src/providers/claude/login.ts";
 
 const run = promisify(execFile);
 const checkout = fileURLToPath(new URL("..", import.meta.url));
