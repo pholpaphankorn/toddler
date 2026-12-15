@@ -121,6 +121,51 @@ test("claude's host login check fails for an expired login unless a renewal move
   });
 });
 
+// Found on a real run: the stored Claude login was revoked hours before it
+// would expire. `claude auth status` still passed, so the login stop lifted every
+// two minutes and the next usage read got HTTP 401 again; Claude stages started
+// in between failed with "OAuth token revoked".
+test("after a usage read refuses claude's login, the host login check fails until the stored login changes", async () => {
+  const { claudeAdapter } = await import("../src/providers/claude.ts");
+  const { LoginError } = await import("../src/providers/shared.ts");
+  let stored = "revoked-token";
+  const adapter = claudeAdapter(
+    async () => stored,
+    async () => {},
+    async () => false,
+    async () => 3 * 3_600_000,
+  );
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  const saved = globalThis.fetch;
+  globalThis.fetch = async (_url, init) =>
+    new Headers(init?.headers).get("Authorization") === "Bearer revoked-token"
+      ? new Response("", { status: 401 })
+      : Response.json({
+          limits: [
+            { kind: "session", percent: 50, resets_at: resetsAt },
+            { kind: "weekly_all", percent: 50, resets_at: resetsAt },
+          ],
+        });
+  const config = { quotaTimeoutMs: 5_000 } as Parameters<
+    typeof adapter.readUsage
+  >[0];
+  const passes = () =>
+    adapter.checkLogin().then(
+      () => true,
+      () => false,
+    );
+  try {
+    assert.equal(await passes(), true);
+    await assert.rejects(adapter.readUsage(config), LoginError);
+    assert.equal(await passes(), false);
+    stored = "new-sign-in";
+    assert.equal(await passes(), true);
+    await adapter.readUsage(config);
+  } finally {
+    globalThis.fetch = saved;
+  }
+});
+
 // Found on a real run with Claude Code 2.1.336: `claude auth status` left an
 // expired access token as it was; one print-mode request renewed it.
 test("an expired claude login is renewed with one minimal request; a live one only gets a status call", async () => {
