@@ -8,7 +8,7 @@ import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
 import { modelList, type Config, type Provider, type Role } from "./config.ts";
 import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
-import type { LimitSignal } from "./providers/shared.ts";
+import type { LimitSignal, StreamLimit } from "./providers/shared.ts";
 import { fence, logTail, verifyTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
@@ -119,6 +119,11 @@ export interface StageOptions {
   providers: ProviderAdapters;
   clock: Clock;
   sweep?: typeof sweepSandbox;
+  // Told after each stage of a provider that reports quota in its stream; `limits` is empty when no event was readable.
+  recordStream?: (
+    provider: Provider,
+    limits: StreamLimit[],
+  ) => Promise<void> | undefined;
   completionGraceMs?: number;
 }
 
@@ -200,6 +205,7 @@ export class Stage implements StageRunner {
   providers: ProviderAdapters;
   clock: Clock;
   sweep: typeof sweepSandbox;
+  recordStream?: StageOptions["recordStream"];
   completionGraceMs: number;
   constructor(options: StageOptions) {
     this.sandcastle = options.sandcastle;
@@ -210,6 +216,7 @@ export class Stage implements StageRunner {
     this.providers = options.providers;
     this.clock = options.clock;
     this.sweep = options.sweep ?? sweepSandbox;
+    this.recordStream = options.recordStream;
     this.completionGraceMs = options.completionGraceMs ?? 60_000;
   }
   // Host git: a failure ends the run, except the exit 1 of merge-base; in an issue's worktree it means the agent broke it.
@@ -554,6 +561,7 @@ export class Stage implements StageRunner {
           return parsed;
         },
       };
+      const streamed = new Map<string, StreamLimit>();
       try {
         const running = sandbox.run({
           agent: observedAgent,
@@ -567,6 +575,11 @@ export class Stage implements StageRunner {
             type: "file",
             path: log,
             onAgentStreamEvent: (event) => {
+              const limit =
+                event.type === "raw" && adapter.streamQuota
+                  ? adapter.streamLimit(event.line)
+                  : undefined;
+              if (limit) streamed.set(limit.type, limit);
               const found =
                 event.type === "raw"
                   ? adapter.limitSignal(event.line, this.clock.now())
@@ -598,6 +611,10 @@ export class Stage implements StageRunner {
         throw failed;
       } finally {
         if (timer) clearTimeout(timer);
+        if (adapter.streamQuota && (streamed.size || result))
+          await this.recordStream?.(provider, [...streamed.values()])?.catch(
+            () => {},
+          );
       }
       // A completion timeout can return while the agent and its children still run.
       await stopAgent(sandbox, adapter.stopSignal);

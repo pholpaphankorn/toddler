@@ -11,13 +11,16 @@ import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import { codexLoginSource } from "./providers/codex.ts";
 import { MachineStore, loginMode } from "./machine.ts";
+import { StreamQuota } from "./stream-quota.ts";
 import {
   readUsage,
   sharedUsage,
   Quotas,
   loadStopConditions,
+  type Reading,
   type Window,
 } from "./quota.ts";
+import { ScopeError } from "./providers/shared.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
 import { loadState, saveState } from "./jobs.ts";
@@ -251,7 +254,19 @@ async function doctor(config: Config, root: string) {
       return "subscription credentials available (not displayed)";
     });
     await check(`${provider} quota`, async () => {
-      const reading = await readUsage(provider, config);
+      let reading: Reading;
+      try {
+        reading = await readUsage(provider, config);
+      } catch (error) {
+        if (!(error instanceof ScopeError)) throw error;
+        const streams = new StreamQuota(new MachineStore());
+        const known = await streams.reading(provider);
+        const warning = await streams.warning(provider);
+        if (warning) console.log(warning);
+        if (!known)
+          return "unknown until a Claude stage ends (login has no usage scope; read from stage streams)";
+        reading = known;
+      }
       const describe = (window: Window | null) =>
         window
           ? `${window.remainingPercent}% remaining, resets ${window.resetsAt === null ? "unknown" : new Date(window.resetsAt * 1000).toISOString()}`
@@ -279,7 +294,12 @@ async function doctor(config: Config, root: string) {
 }
 
 // The sandbox every stage and verify runs in; only `toddler run` needs one.
-async function sandboxedStage(config: Config, root: string, clock: Clock) {
+async function sandboxedStage(
+  config: Config,
+  root: string,
+  clock: Clock,
+  streams?: StreamQuota,
+) {
   const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
   // Sandcastle imports declared .env keys into the sandbox. These belong to
   // the host only; agents use their private homes and subscription credentials.
@@ -311,6 +331,10 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
     git: serverGit(config),
     providers: providerAdapters,
     clock,
+    recordStream: (provider, limits) =>
+      streams?.record(provider, limits, () =>
+        providerAdapters[provider].version(),
+      ),
   });
 }
 
@@ -390,11 +414,10 @@ async function main() {
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
-  const quotas = new Quotas(
-    config,
-    sharedUsage(new MachineStore()),
-    stopConditions,
-  );
+  const machine = new MachineStore();
+  const streams = new StreamQuota(machine);
+  const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
+  quotas.stream = streams;
   const clock = { ...realClock };
   const runner = new Runner({
     root,
@@ -403,7 +426,9 @@ async function main() {
     config,
     quotas,
     stage:
-      mode === "run" ? await sandboxedStage(config, root, clock) : undefined,
+      mode === "run"
+        ? await sandboxedStage(config, root, clock, streams)
+        : undefined,
     clock,
     probe:
       config.forge === "none"

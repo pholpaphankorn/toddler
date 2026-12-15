@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { privateHomeAgent } from "../agents.ts";
 import {
   LoginError,
+  ScopeError,
+  type StreamLimit,
   rateLimited,
   skillPaths,
   type AgentRequest,
@@ -53,6 +55,51 @@ export function claudeUsage(result: ClaudeUsage, now = Date.now()): Reading {
       weeklyByModel[row.scope.model.display_name] = window;
   }
   if (!weekly) throw new Error("Claude did not return weekly usage");
+  return validateUsage(
+    { observedAt: now, allowed: null, fiveHour, weekly, weeklyByModel },
+    now,
+  );
+}
+export function claudeStreamLimit(line: string): StreamLimit | undefined {
+  let event: any;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (event?.type !== "rate_limit_event") return undefined;
+  const info = event.rate_limit_info;
+  if (
+    typeof info?.rateLimitType !== "string" ||
+    typeof info.utilization !== "number" ||
+    !Number.isFinite(info.utilization)
+  )
+    return undefined;
+  return {
+    type: info.rateLimitType,
+    utilization: Math.min(100, Math.max(0, info.utilization * 100)),
+    resetsAt: Number.isFinite(info.resetsAt) ? info.resetsAt : null,
+  };
+}
+// The windows the usage endpoint gives, from the latest stream event of each limit type.
+export function claudeStreamReading(
+  limits: StreamLimit[],
+  now = Date.now(),
+): Reading {
+  let fiveHour: Window | null = null,
+    weekly: Window | null = null;
+  const weeklyByModel: Record<string, Window> = {};
+  for (const limit of limits) {
+    const window = {
+      remainingPercent: 100 - limit.utilization,
+      resetsAt: limit.resetsAt,
+    };
+    const bucket = /^seven_day_(?!overage)(\w+)$/.exec(limit.type)?.[1];
+    if (limit.type === "five_hour") fiveHour = window;
+    else if (limit.type === "seven_day") weekly = window;
+    else if (bucket)
+      weeklyByModel[bucket[0].toUpperCase() + bucket.slice(1)] = window;
+  }
   return validateUsage(
     { observedAt: now, allowed: null, fiveHour, weekly, weeklyByModel },
     now,
@@ -186,8 +233,15 @@ export const claudeAdapter = (
       },
       signal: AbortSignal.timeout(config.quotaTimeoutMs),
     });
-    if (response.status === 429 || response.status === 403)
+    if (response.status === 403) {
+      const body = await response.text().catch(() => "");
+      if (/permission_error/.test(body))
+        throw new ScopeError(
+          "Claude login has no user:profile scope (a setup token)",
+        );
       throw rateLimited(response);
+    }
+    if (response.status === 429) throw rateLimited(response);
     // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
     if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
       refused.login = fingerprint(token);
@@ -272,6 +326,8 @@ export const claudeAdapter = (
         : undefined,
     };
   },
+  streamQuota: true as boolean,
+  streamLimit: claudeStreamLimit,
   loginSignal(line: string): boolean {
     let event: any;
     try {
