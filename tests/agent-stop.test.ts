@@ -11,6 +11,7 @@ import {
 } from "@ai-hero/sandcastle";
 import { nativeSandbox } from "./native-sandbox.ts";
 import {
+  hostPid,
   onStopSignal,
   privateHomeAgent,
   stopAgent,
@@ -113,7 +114,11 @@ async function withAgent(
           );
         },
       );
-    child = await readiness;
+    // READY names the sleep by its number inside the sandbox; Bubblewrap's PID
+    // namespace makes that differ from the host's.
+    const inside = await readiness;
+    child = hostPid(inside, (cmd) => cmd.includes(`sleep\0${seconds}`));
+    assert.ok(child, `no host process for sandbox pid ${inside}`);
     await check(sandbox, child, seconds, root);
   } finally {
     try {

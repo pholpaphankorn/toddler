@@ -14,9 +14,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import * as sandcastle from "@ai-hero/sandcastle";
+import "../src/quota.ts"; // loads before the providers it cycles with
 import { bubblewrapSkip as skip } from "./bubblewrap.ts";
 import { sandboxProvider } from "../src/sandbox.ts";
 import { sweepSandbox } from "../src/agents.ts";
+import { claudeAdapter } from "../src/providers/claude.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync(
@@ -139,16 +141,25 @@ test(
           "env; git remote -v; cat .git/config 2>/dev/null; true",
         );
         assert.ok(!before.stdout.includes(token));
-        const setup = await sandbox.exec(
-          'umask 077; cat > "$HOME/.token"; stat -c %a "$HOME/.token"',
-          { stdin: token },
+        // toddler's own Claude setup, run the way stage.ts runs it.
+        const built = await claudeAdapter(async () => token).buildAgent({
+          sandcastle,
+          model: "claude-fake",
+        });
+        assert.ok(!built.setupCommand.includes(token));
+        const setup = await sandbox.exec(`umask 077; ${built.setupCommand}`, {
+          stdin: built.setupStdin,
+        });
+        assert.equal(setup.exitCode, 0);
+        const files = await sandbox.exec(
+          'stat -c "%a %n" "$HOME"/.toddler-claude-token',
         );
-        assert.equal(setup.stdout.trim(), "600");
+        assert.match(files.stdout.trim(), /^600 /);
         const after = await sandbox.exec(
           "env; git remote -v; cat .git/config; true",
         );
         assert.ok(!after.stdout.includes(token));
-        const file = await sandbox.exec('cat "$HOME/.token"');
+        const file = await sandbox.exec('cat "$HOME/.toddler-claude-token"');
         assert.equal(file.stdout, token);
       });
       assert.equal(

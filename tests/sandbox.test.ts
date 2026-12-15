@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { bubblewrapSkip } from "./bubblewrap.ts";
 import { isSandboxRoot, sandboxName } from "../src/sandbox.ts";
 
 test("the sandbox is chosen by platform", () => {
@@ -59,6 +60,14 @@ test(
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
+  },
+);
+
+test(
+  "doctor's sandbox row passes on a runner where Bubblewrap works",
+  { skip: bubblewrapSkip },
+  () => {
+    assert.match(checkIn("linux"), /^OK Bubblewrap available /);
   },
 );
 
