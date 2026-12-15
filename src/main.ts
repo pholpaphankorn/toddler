@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { MachineStore } from "./machine.ts";
+import { MachineStore, loadMachineSettings } from "./machine.ts";
 import {
   readUsage,
   sharedUsage,
@@ -363,6 +363,7 @@ async function main() {
     state,
     timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
     cleanLeftovers: mode === "run",
+    diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
     save: () => saveState(statePath, state),
   });
   if (mode === "plan") {
