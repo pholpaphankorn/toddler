@@ -762,6 +762,45 @@ for (const row of deliverRows)
     assert.deepEqual(calls, row.calls);
   });
 
+test("an interrupted push cannot open a request", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const pushing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: string[] = [];
+  const forge = new GitHubForge(
+    "/repo",
+    { ...config, autoMerge: true },
+    async () => {
+      started();
+      await blocked;
+      return "";
+    },
+    async (_, args = []) => {
+      calls.push(args.join(" "));
+      return "[]";
+    },
+  );
+  const controller = new AbortController();
+  const delivery = forge.deliver({
+    branch: "branch",
+    sha: "abc",
+    base: "main",
+    title: "t",
+    body: "b",
+    signal: controller.signal,
+  });
+  await pushing;
+  controller.abort();
+  release();
+  await assert.rejects(delivery);
+  assert.deepEqual(calls, []);
+});
+
 test("an adult issue is never picked on any tracker, even with the issue label", async () => {
   const root = await mkdtemp(join(tmpdir(), "tracker-adult-"));
   try {

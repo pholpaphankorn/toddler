@@ -60,7 +60,7 @@ export interface SessionOptions {
   prepare?: () => Promise<void>;
   proc?: Proc;
   spawn?: typeof nodeSpawn;
-  notify?: () => void | Promise<void>;
+  notify?: (signal: AbortSignal) => void | Promise<void>;
 }
 
 // Takes the lock. A lock whose pid is alive with the recorded start time refuses;
@@ -135,17 +135,21 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     }
   }
   reportSilentDeath(log);
+  const notificationController = new AbortController();
   const notify =
     o.notify ??
-    (() =>
-      notifyTerminal((message) => {
-        try {
-          log.line(message);
-        } catch {}
-      }));
+    ((signal: AbortSignal) =>
+      notifyTerminal(
+        (message) => {
+          try {
+            log.line(message);
+          } catch {}
+        },
+        { signal },
+      ));
   const pending = new Set<Promise<void>>();
   const startNotification = () => {
-    const task = Promise.resolve(notify());
+    const task = Promise.resolve(notify(notificationController.signal));
     pending.add(task);
     void task.finally(() => pending.delete(task));
   };
@@ -181,22 +185,11 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       if (forced) return;
       forced = true;
       terminating = true;
-      let finished = false;
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        log.line("run ended: interrupted (forced)");
-        cleanup();
-        proc.exit(130);
-      };
-      const timeout = setTimeout(() => {
-        log.line("terminal notification: timed out during forced exit");
-        finish();
-      }, 500);
-      void notifyEnd().then(() => {
-        clearTimeout(timeout);
-        finish();
-      });
+      void notifyEnd();
+      notificationController.abort();
+      log.line("run ended: interrupted (forced)");
+      cleanup();
+      proc.exit(130);
       return;
     }
     stopping = true;

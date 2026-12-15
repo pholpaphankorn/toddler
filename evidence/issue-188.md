@@ -18,6 +18,9 @@ Rechecked during the subsequent implementation stage on 2026-12-15: `tty`
 again returned `not a tty`, and System Events again failed with error -10827.
 No interactive results can be observed from this session.
 
+Rechecked again on 2026-12-15: `tty` returned `not a tty` and System Events
+returned error -10827. The requested Terminal and iTerm checks remain unobserved.
+
 Automated tests use a fake terminal device and `osascript` for both applications,
 missing application, closed tab, and refused permission. They cannot establish
 that the real applications accept the AppleScript or move the intended tab.

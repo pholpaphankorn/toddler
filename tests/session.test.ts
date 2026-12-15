@@ -16,6 +16,7 @@ import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 import { notifyTerminal } from "../src/terminal-notify.ts";
+import { GitHubForge } from "../src/forge.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
   const h = setup();
@@ -346,6 +347,57 @@ test("Ctrl+C forces exit while crash notification is blocked", async () => {
   assert.deepEqual(exits, [130]);
 });
 
+test("a crash during push prevents request creation while notification waits", async () => {
+  let releaseNotification!: () => void;
+  let releasePush!: () => void;
+  let pushStarted!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    releaseNotification = resolve;
+  });
+  const pushing = new Promise<void>((resolve) => {
+    pushStarted = resolve;
+  });
+  const blockedPush = new Promise<void>((resolve) => {
+    releasePush = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  const calls: string[] = [];
+  const forge = new GitHubForge(
+    h.dir,
+    { ...config, autoMerge: true },
+    async () => {
+      pushStarted();
+      await blockedPush;
+      return "";
+    },
+    async (_, args = []) => {
+      calls.push(args.join(" "));
+      return "[]";
+    },
+  );
+  h.runner.forge.deliver = (input) => forge.deliver(input);
+  const running = h.start();
+  try {
+    await pushing;
+    const quiet = console.error;
+    console.error = () => {};
+    h.proc.emit("uncaughtException", new Error("boom"));
+    console.error = quiet;
+    releasePush();
+    for (let i = 0; i < 10; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, []);
+    assert.deepEqual(h.proc.exits, []);
+  } finally {
+    releasePush();
+    releaseNotification();
+    await running;
+  }
+});
+
 test("a crash prevents an in-flight review from starting landing while notification waits", async () => {
   let release!: () => void;
   const notification = new Promise<void>((resolve) => {
@@ -455,13 +507,44 @@ for (const mode of ["interrupt", "crash"]) {
     });
     assert.equal(result.status, mode === "interrupt" ? 130 : 1, result.stderr);
     assert.equal(readFileSync(device, "utf8"), "\x07");
-    assert.match(
-      readFileSync(log, "utf8"),
-      /terminal notification: refused \(-1743\)\n.*run ended: /,
-    );
+    if (mode === "crash")
+      assert.match(
+        readFileSync(log, "utf8"),
+        /terminal notification: refused \(-1743\)\n.*run ended: /,
+      );
     assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
   });
 }
+
+test("forced interrupt kills the pending terminal automation subprocess", () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-kill-notify-"));
+  const device = join(dir, "device"),
+    pidFile = join(dir, "pid"),
+    script = join(dir, "osascript"),
+    child = join(dir, "child.mjs");
+  writeFileSync(device, "");
+  writeFileSync(script, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`);
+  chmodSync(script, 0o755);
+  writeFileSync(
+    child,
+    `
+    import { existsSync } from 'node:fs';
+    import { runSession, RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/session.ts")).href)};
+    import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal-notify.ts")).href)};
+    const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
+    const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
+    await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
+  `,
+  );
+  const result = spawnSync(process.execPath, [child], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(result.status, 130, result.stderr);
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal(readFileSync(device, "utf8"), "\x07");
+});
 
 const lockedBy = (s: ReturnType<typeof setup>, alive: string | undefined) => {
   writeFileSync(s.lockPath, "999\nMon Jan 1 00:00:00 2026\n");

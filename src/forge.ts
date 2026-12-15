@@ -35,6 +35,7 @@ export async function validatePushRemote(
   }
 }
 export interface Delivery {
+  signal?: AbortSignal;
   branch: string;
   sha: string;
   base: string;
@@ -110,14 +111,17 @@ async function deliverRequest(
       reason: `Push of ${input.sha} to ${input.branch} was rejected: ${(error as Error).message}`,
     };
   }
+  input.signal?.throwIfAborted();
   let url: string;
   try {
     const existing = await forge.findRequest(input.branch);
+    input.signal?.throwIfAborted();
     url = existing?.open ? existing.url : await forge.openRequest(input);
   } catch (error) {
     throw new PushFailed(error);
   }
   if (autoMerge) {
+    input.signal?.throwIfAborted();
     try {
       await forge.enableAutoMerge(url, input.sha);
     } catch (error) {

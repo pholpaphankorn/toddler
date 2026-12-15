@@ -47,6 +47,7 @@ type Options = {
   platform?: string;
   terminal?: string;
   osascript?: string;
+  signal?: AbortSignal;
 };
 
 export async function notifyTerminal(
@@ -80,7 +81,7 @@ export async function notifyTerminal(
           terminal === "Apple_Terminal" ? terminalScript : itermScript,
           tty,
         ],
-        { timeout: 5000 },
+        { timeout: 5000, signal: options.signal },
       );
     };
     if (options.tty) await focus(options.tty);
@@ -88,7 +89,7 @@ export async function notifyTerminal(
       const { stdout } = await exec(
         "ps",
         ["-o", "tty=", "-p", String(process.pid)],
-        { timeout: 5000 },
+        { timeout: 5000, signal: options.signal },
       );
       const tty = stdout.trim();
       if (!tty || tty === "??" || tty === "?") {
@@ -100,6 +101,7 @@ export async function notifyTerminal(
       await focus(tty.startsWith("/dev/") ? tty : `/dev/${tty}`);
     }
   } catch (error) {
+    if (options.signal?.aborted) return;
     log(
       `terminal notification: ${(error as { stderr?: string }).stderr?.trim() || (error as Error).message}`,
     );
