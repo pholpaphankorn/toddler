@@ -184,6 +184,8 @@ export class Runner {
     deleted: string[];
     restarted: number[];
   };
+  // Issues open when a resumed run began; only these count as started again.
+  private resumeKnown?: Set<number>;
   // hasRequest answers, asked once per issue per run.
   private requested = new Map<number, boolean | undefined>();
   get clock(): Clock {
@@ -823,12 +825,13 @@ export class Runner {
         mergeFixRounds: 0,
       };
       this.state.jobs[issue.number] = job;
-      this.resumed?.restarted.push(issue.number);
+      if (this.resumeKnown?.has(issue.number))
+        this.resumed?.restarted.push(issue.number);
       try {
         this.store.save();
       } catch (error) {
         delete this.state.jobs[issue.number];
-        this.resumed?.restarted.pop();
+        if (this.resumeKnown?.has(issue.number)) this.resumed?.restarted.pop();
         throw error;
       }
     }
@@ -1627,6 +1630,9 @@ export class Runner {
       restarted: [] as number[],
     };
     this.resumed = resumed;
+    this.resumeKnown = new Set(
+      (await this.tracker.issues().catch(() => [])).map((i) => i.number),
+    );
     try {
       const { remote } = this.config;
       // The number of a branch named exactly as toddler names its own, else undefined.
@@ -1641,36 +1647,41 @@ export class Runner {
       for (const item of open) {
         const number = toddlerNumber(item.branch);
         if (!number) continue;
-        // Best effort, never forced: lets landing build on the pushed head.
-        await this.gitCommand(
-          "git",
-          [
-            "fetch",
-            remote,
-            `refs/heads/${item.branch}:refs/heads/${item.branch}`,
-          ],
-          { cwd: this.root },
-        ).catch(() => "");
-        const baseBranch_ = item.base || baseBranch;
-        const baseRef = (await this.base(`base #${number}`, baseBranch_)).ref;
-        // Where the request forked from the base; the tip only if that fails.
-        const forkPoint = await this.git(["merge-base", baseRef, item.head])
-          .then((sha) => sha.trim())
-          .catch(() => "");
-        this.state.jobs[number] = {
-          number,
-          branch: item.branch,
-          baseBranch: baseBranch_,
-          baseSha: forkPoint || (await this.git(["rev-parse", baseRef])),
-          status: "approved",
-          reviewRounds: 0,
-          failedStages: 0,
-          mergeFixRounds: 0,
-          reviewedSha: item.head,
-          deliveredSha: item.head,
-          pr: item.url,
-        };
-        resumed.adopted.push(number);
+        // One request failing to adopt must not abandon the rest.
+        try {
+          // Best effort, never forced: lets landing build on the pushed head.
+          await this.gitCommand(
+            "git",
+            [
+              "fetch",
+              remote,
+              `refs/heads/${item.branch}:refs/heads/${item.branch}`,
+            ],
+            { cwd: this.root },
+          ).catch(() => "");
+          const baseBranch_ = item.base || baseBranch;
+          const baseRef = (await this.base(`base #${number}`, baseBranch_)).ref;
+          // Where the request forked from the base; the tip only if that fails.
+          const forkPoint = await this.git(["merge-base", baseRef, item.head])
+            .then((sha) => sha.trim())
+            .catch(() => "");
+          this.state.jobs[number] = {
+            number,
+            branch: item.branch,
+            baseBranch: baseBranch_,
+            baseSha: forkPoint || (await this.git(["rev-parse", baseRef])),
+            status: "approved",
+            reviewRounds: 0,
+            failedStages: 0,
+            mergeFixRounds: 0,
+            reviewedSha: item.head,
+            deliveredSha: item.head,
+            pr: item.url,
+          };
+          resumed.adopted.push(number);
+        } catch (error) {
+          console.error(`[resume] #${number}: ${(error as Error).message}`);
+        }
       }
       if (resumed.adopted.length) this.store.save();
       const listed = await this.gitCommand(
