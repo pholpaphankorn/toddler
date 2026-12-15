@@ -311,12 +311,39 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
     h.proc.emit("SIGINT", "SIGINT");
     h.proc.emit("SIGINT", "SIGINT");
     assert.equal(existsSync(release), false);
+    await new Promise((resolve) => setTimeout(resolve, 800));
     exitsBeforeRelease = h.proc.exits.slice();
     writeFileSync(release, "");
     return { sha: "reviewed", stdout: "done", verification: "" };
   };
   await h.start();
   assert.deepEqual(exitsBeforeRelease, [130]);
+});
+
+test("Ctrl+C forces exit while crash notification is blocked", async () => {
+  let release!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  let exits: number[] = [];
+  stub(h.runner).impl = async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    h.proc.emit("uncaughtException", new Error("boom"));
+    console.error = quiet;
+    h.proc.emit("SIGINT", "SIGINT");
+    h.proc.emit("SIGINT", "SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    exits = h.proc.exits.slice();
+    release();
+    return { sha: "reviewed", stdout: "done", verification: "" };
+  };
+  await h.start();
+  assert.deepEqual(exits, [130]);
 });
 
 test("a crash prevents an in-flight review from starting landing while notification waits", async () => {
@@ -369,8 +396,9 @@ for (const event of ["uncaughtException", "unhandledRejection"])
       console.error = () => {};
       proc.emit(event, new Error("boom"));
       console.error = quiet;
-      while (!proc.exits.length)
+      for (let i = 0; i < 100 && !proc.exits.length; i++)
         await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(proc.exits.length, "crash did not exit within one second");
       seen.push(
         proc.exits.slice(),
         existsSync(lockPath),
@@ -427,11 +455,10 @@ for (const mode of ["interrupt", "crash"]) {
     });
     assert.equal(result.status, mode === "interrupt" ? 130 : 1, result.stderr);
     assert.equal(readFileSync(device, "utf8"), "\x07");
-    if (mode === "crash")
-      assert.match(
-        readFileSync(log, "utf8"),
-        /terminal notification: refused \(-1743\)\n.*run ended: /,
-      );
+    assert.match(
+      readFileSync(log, "utf8"),
+      /terminal notification: refused \(-1743\)\n.*run ended: /,
+    );
     assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
   });
 }

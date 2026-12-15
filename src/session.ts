@@ -173,16 +173,30 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   let reason: string | undefined;
   let stopping = false;
   let terminating = false;
+  let forced = false;
   const stop = (signal: NodeJS.Signals) => {
     log.line(`signal received: ${signal}`);
     if (stopping) {
       if (signal === "SIGHUP") return;
-      if (terminating) return;
+      if (forced) return;
+      forced = true;
       terminating = true;
-      void notifyEnd();
-      log.line("run ended: interrupted (forced)");
-      cleanup();
-      proc.exit(130);
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        log.line("run ended: interrupted (forced)");
+        cleanup();
+        proc.exit(130);
+      };
+      const timeout = setTimeout(() => {
+        log.line("terminal notification: timed out during forced exit");
+        finish();
+      }, 500);
+      void notifyEnd().then(() => {
+        clearTimeout(timeout);
+        finish();
+      });
       return;
     }
     stopping = true;
@@ -212,6 +226,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     console.error(err.stack ?? err.message);
     console.log(summarize(outcome).lines[0]);
     void notifyEnd().then(() => {
+      if (forced) return;
       log.line(`run ended: ${endReason(outcome.stop)}`);
       cleanup();
       proc.exit(1);

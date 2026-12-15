@@ -14,6 +14,10 @@ System Events for the frontmost application again failed with error -10827.
 The four requested interactive checks (attention and run end in each of
 Terminal and iTerm with another window or tab active) remain unobserved.
 
+Rechecked during the subsequent implementation stage on 2026-12-15: `tty`
+again returned `not a tty`, and System Events again failed with error -10827.
+No interactive results can be observed from this session.
+
 Automated tests use a fake terminal device and `osascript` for both applications,
 missing application, closed tab, and refused permission. They cannot establish
 that the real applications accept the AppleScript or move the intended tab.
