@@ -27,6 +27,15 @@ import { builtinRankers, loadRanker } from "./rankers/index.ts";
 import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
+import {
+  checkFirstAuthor,
+  forgeTokenVariables,
+  gitIdentity,
+  identityEnv,
+  serverGitCheck,
+  withCredentialHelper,
+} from "./gitauth.ts";
+import { command as runCommand, type Command } from "./process.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit/index.ts";
 import { createInterface } from "node:readline/promises";
@@ -212,6 +221,18 @@ async function doctor(config: Config, root: string) {
     seatbelt();
     return "available (never falls back to unsandboxed execution)";
   });
+  if (loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
+    for (const failure of report.failures) {
+      failures++;
+      console.log(`FAIL Git: ${failure}`);
+    }
+    if (!report.failures.length)
+      console.log(
+        "OK   Git: no persisted credential; token via credential helper",
+      );
+  }
   for (const [name, action] of connect(root, config).forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
@@ -269,9 +290,7 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
       OPENAI_API_KEY: "",
       CODEX_API_KEY: "",
       ANTHROPIC_API_KEY: "",
-      GH_TOKEN: "",
-      GITHUB_TOKEN: "",
-      GITLAB_TOKEN: "",
+      ...Object.fromEntries(forgeTokenVariables.map((name) => [name, ""])),
     },
   });
   return new Stage({
@@ -279,11 +298,17 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
     sandboxProvider,
     config,
     root,
-    git: command,
+    git: serverGit(config),
     providers: providerAdapters,
     clock,
   });
 }
+
+// In server mode git gets the forge token through a credential helper; host mode is untouched.
+const serverGit = (config: Config): Command =>
+  loginMode() === "server" && config.forge !== "none"
+    ? withCredentialHelper(runCommand, config.forge)
+    : runCommand;
 
 async function main() {
   const mode = process.argv[2] ?? "run";
@@ -340,6 +365,15 @@ async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
+  let guardedGh: Command | undefined;
+  if (mode === "run" && loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    if (report.failures.length) throw new Error(report.failures.join("\n"));
+    for (const warning of report.warnings) console.warn(`WARN Git: ${warning}`);
+    const id = gitIdentity();
+    if (id) Object.assign(process.env, identityEnv(id));
+    if (!report.identityKnown) guardedGh = checkFirstAuthor(runCommand, root);
+  }
   const ranker = await loadRanker(root, config);
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
@@ -352,6 +386,8 @@ async function main() {
   const clock = { ...realClock };
   const runner = new Runner({
     root,
+    git: serverGit(config),
+    gh: guardedGh,
     config,
     quotas,
     stage:
