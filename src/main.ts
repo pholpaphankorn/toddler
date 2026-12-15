@@ -24,6 +24,7 @@ import {
 import { ScopeError } from "./providers/shared.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
+import { writeSummary } from "./summary.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
@@ -31,6 +32,16 @@ import { builtinRankers, loadRanker } from "./rankers/index.ts";
 import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
+import {
+  sandboxEnv,
+  gitIdentity,
+  identityEnv,
+  serverGitCheck,
+  serverStartup,
+  withForgeCli,
+  withCredentialHelper,
+} from "./gitauth.ts";
+import { command as runCommand, type Command } from "./process.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit/index.ts";
 import { createInterface } from "node:readline/promises";
@@ -216,7 +227,28 @@ async function doctor(config: Config, root: string) {
     seatbelt();
     return "available (never falls back to unsandboxed execution)";
   });
-  for (const [name, action] of connect(root, config).forge.doctorChecks(config))
+  if (loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
+    for (const failure of report.failures) {
+      failures++;
+      console.log(`FAIL Git: ${failure}`);
+    }
+    if (!report.failures.length)
+      console.log(
+        "OK   Git: no persisted credential; token via credential helper",
+      );
+  }
+  const doctorGh =
+    loginMode() === "server" && config.forge !== "none"
+      ? withForgeCli(runCommand, config.forge)
+      : undefined;
+  for (const [name, action] of connect(
+    root,
+    config,
+    undefined,
+    doctorGh,
+  ).forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {
@@ -281,14 +313,17 @@ async function sandboxedStage(
         readonly: true,
       },
     ],
-    env: blankedSandboxEnv(),
+    env: {
+      ...blankedSandboxEnv(),
+      ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
+    },
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),
     sandboxProvider,
     config,
     root,
-    git: command,
+    git: serverGit(config),
     providers: providerAdapters,
     clock,
     recordStream: (provider, limits) =>
@@ -297,6 +332,12 @@ async function sandboxedStage(
       ),
   });
 }
+
+// In server mode git gets the forge token through a credential helper; host mode is untouched.
+const serverGit = (config: Config): Command =>
+  loginMode() === "server" && config.forge !== "none"
+    ? withCredentialHelper(runCommand, config.forge)
+    : runCommand;
 
 async function main() {
   const mode = process.argv[2] ?? "run";
@@ -353,6 +394,17 @@ async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
+  let forgeCli: Command | undefined;
+  if (mode === "run" && loginMode() === "server") {
+    forgeCli = await serverStartup({
+      root,
+      forge: config.forge,
+      run: runCommand,
+      warn: console.warn,
+    });
+    const id = gitIdentity();
+    if (id) Object.assign(process.env, identityEnv(id));
+  }
   const ranker = await loadRanker(root, config);
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
@@ -362,8 +414,19 @@ async function main() {
   const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
   quotas.stream = streams;
   const clock = { ...realClock };
+  const server = loginMode() === "server";
+  const forIndex = process.argv.indexOf("--for");
+  let deadline: number | undefined;
+  if (forIndex >= 0) {
+    const minutes = Number(process.argv[forIndex + 1]);
+    if (!(minutes > 0))
+      throw new Error("--for needs a number of minutes above 0");
+    deadline = clock.now() + minutes * 60_000;
+  }
   const runner = new Runner({
     root,
+    git: serverGit(config),
+    gh: forgeCli,
     config,
     quotas,
     stage:
@@ -385,6 +448,8 @@ async function main() {
     state,
     timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
     cleanLeftovers: mode === "run",
+    deadline,
+    server,
     save: () => saveState(statePath, state),
   });
   if (mode === "plan") {
@@ -411,7 +476,7 @@ async function main() {
       ),
     ).version ?? "unversioned";
   const stamp = new Date().toISOString().replaceAll(":", "-");
-  await runSession({
+  const outcome = await runSession({
     runner,
     quotas,
     lockPath: join(root, ".sandcastle/runner.lock"),
@@ -435,6 +500,8 @@ async function main() {
       }
     },
   });
+  if (server || deadline !== undefined)
+    console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
 }
 main().catch((error: Error) => {
   console.error(error.message);

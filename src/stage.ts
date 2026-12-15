@@ -14,6 +14,7 @@ import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
 import type { Job } from "./jobs.ts";
+import { HostError } from "./errors.ts";
 import type { Timing } from "./timing.ts";
 
 export type SandcastleApi = Pick<
@@ -33,7 +34,7 @@ class WorktreeBroken extends Error {
   }
 }
 // A host git failure: ends the run.
-export class HostError extends Error {}
+export { HostError };
 // Anything else that goes wrong in a stage: pauses the issue, with the log.
 export class StageFailure extends Error {
   log?: string;
