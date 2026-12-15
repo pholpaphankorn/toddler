@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, stub } from "./runner-fixture.ts";
-import { PushFailed } from "../src/forge.ts";
+import { PushFailed } from "../src/forge/index.ts";
 import type { Job } from "../src/runner.ts";
 
 const quiet = () => {

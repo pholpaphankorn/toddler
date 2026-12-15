@@ -7,7 +7,7 @@ import { configPath, loadConfig, providers } from "../config/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { codexLoginSource, holdsLogin } from "../providers/codex/login.ts";
 import { loginMode } from "../machine.ts";
-import { connect } from "../forge.ts";
+import { connect } from "../forge/index.ts";
 import { writeKit } from "../kit/index.ts";
 import { doctor } from "./doctor.ts";
 

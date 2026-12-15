@@ -12,7 +12,7 @@ import {
   stub,
   FakeStage,
 } from "./runner-fixture.ts";
-import { GitHubForge, NoneForge, type Polled } from "../src/forge.ts";
+import { GitHubForge, NoneForge, type Polled } from "../src/forge/index.ts";
 import { FilesTracker } from "../src/tracker/files.ts";
 import { CloseRefused } from "../src/tracker/index.ts";
 import { AttentionError } from "../src/jobs.ts";

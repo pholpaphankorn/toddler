@@ -6,12 +6,12 @@ import {
   PushFailed,
   type Delivered,
   type Polled,
-} from "./forge.ts";
+} from "./forge/index.ts";
 import { CloseRefused } from "./tracker/index.ts";
 import type { Issue } from "./issues/index.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
 import { modelList, type Config } from "./config/index.ts";
-import type { Forge } from "./forge.ts";
+import type { Forge } from "./forge/index.ts";
 import type { Tracker } from "./tracker/index.ts";
 import type { Command } from "./process.ts";
 import { HostError, type Verified } from "./stage.ts";

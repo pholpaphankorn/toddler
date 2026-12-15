@@ -7,7 +7,7 @@ import { loadConfig } from "../src/config/index.ts";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync, chmodSync } from "node:fs";
-import { connect, GitLabForge } from "../src/forge.ts";
+import { connect, GitLabForge } from "../src/forge/index.ts";
 
 test("one-host configuration defaults and rejects incompatible settings", () => {
   const root = mkdtempSync(join(tmpdir(), "config-forge-"));

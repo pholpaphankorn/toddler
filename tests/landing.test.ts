@@ -10,7 +10,7 @@ import {
   NoneForge,
   type Forge,
   type Polled,
-} from "../src/forge.ts";
+} from "../src/forge/index.ts";
 import { AttentionError, JobStore, type Job } from "../src/jobs.ts";
 import { Landing, type LandingDeps } from "../src/landing.ts";
 import { command } from "../src/process.ts";

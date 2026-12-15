@@ -42,7 +42,12 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/timing.ts`                 | Domain         | When issues were picked, stages ran, waits happened and landing happened                     | Deciding when to do any of it              |
 | `src/rankers/balanced.ts`       | Domain         | The `balanced` ranking of candidate issues                                                   | Loading and choosing a ranker              |
 | `src/rankers/most-quota.ts`     | Domain         | The `most-quota` ranking of candidate issues                                                 | Loading and choosing a ranker              |
-| `src/forge.ts`                  | Adapters       | GitHub and GitLab: requests, delivery, polling CI, push remote checks                        | When to deliver, landing policy            |
+| `src/forge/index.ts`            | Adapters       | The `Forge` interface, delivery types and `connect()`                                        | Each forge's API calls                     |
+| `src/forge/errors.ts`           | Adapters       | Forge error classification and push failure types                                            | Running forge calls                        |
+| `src/forge/fetch.ts`            | Adapters       | The locked, shared base fetch                                                                | What is done with the fetched base         |
+| `src/forge/push-remote.ts`      | Adapters       | Check that the push remote is the forge's repository                                         | Forge calls and delivery                   |
+| `src/forge/request.ts`          | Adapters       | Pushing and opening or reusing a request                                                     | The forge API calls                        |
+| `src/forge.ts`                  | Adapters       | GitHub and GitLab: requests, delivery, polling CI (moving to `forge/` in issues 212 to 214)  | When to deliver, landing policy            |
 | `src/cli/smoke-forge.ts`        | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                            | Normal runs and tests                      |
 | `src/tracker/index.ts`          | Adapters       | Tracker and Spec interfaces, the errors a tracker raises                                     | Reading issue files                        |
 | `src/tracker/files.ts`          | Adapters       | Local files tracker: reading, blocking and closing issue files                               | Choosing which issue to work on            |

@@ -1,97 +1,19 @@
-import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { type Issue, ready } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
 import { type Config } from "./config/index.ts";
 import { logTails } from "./logtail.ts";
 import { HostError } from "./errors.ts";
 import { type AdultHistory, type Spec, type Tracker } from "./tracker/index.ts";
-import { FilesTracker } from "./tracker/files.ts";
+import type { Delivered, Delivery, Forge, Polled } from "./forge/index.ts";
+import { validatePushRemote } from "./forge/push-remote.ts";
+import { errorText } from "./forge/errors.ts";
+import { fetchBase } from "./forge/fetch.ts";
+import { deliverRequest } from "./forge/request.ts";
 
-export async function validatePushRemote(
-  run: Command,
-  remote: string,
-  repository: string,
-  forge: string,
-): Promise<void> {
-  const destinations = await run("git", [
-    "remote",
-    "get-url",
-    "--push",
-    "--all",
-    remote,
-  ]);
-  for (const destination of destinations.split("\n")) {
-    let path: string;
-    try {
-      path = new URL(destination).pathname.replace(/^\//, "");
-    } catch {
-      path = destination.match(/^[^/]+:(.+)$/)?.[1] ?? "";
-    }
-    if (path.replace(/\.git\/?$/, "").replace(/\/$/, "") !== repository)
-      throw new Error(
-        `Configured push remote does not match the ${forge === "gitlab" ? "GitLab" : "GitHub"} repository`,
-      );
-  }
-}
-export interface Delivery {
-  signal?: AbortSignal;
-  branch: string;
-  sha: string;
-  base: string;
-  title: string;
-  body: string;
-}
-export type Delivered =
-  | { state: "landed" | "moved" }
-  | { state: "waiting"; url: string }
-  | { state: "refused"; reason: string }
-  // Only NoneForge: the checked-out base has uncommitted edits the landing would touch; wait for phol to commit them.
-  | { state: "uncommitted"; paths: string[] };
-// `head`: the open request's head commit where the forge reports it; landing decides whether it is toddler's.
-export type Polled = (
-  | {
-      state:
-        | "none"
-        | "landed"
-        | "closed"
-        | "review-required"
-        | "conflict"
-        | "behind"
-        | "auto-merge-off"
-        | "waiting";
-    }
-  | {
-      state: "ci-failed";
-      checks: { name: string; link: string; tail?: string }[];
-    }
-) & { head?: string };
-export interface Forge {
-  tracker?: Tracker;
-  base(branch?: string): Promise<{ branch: string; ref: string }>;
-  // Hands over one finished SHA; only NoneForge returns landed or moved.
-  deliver(job: Delivery): Promise<Delivered>;
-  // `base` is the base branch name; only NoneForge needs it.
-  poll(job: { branch: string; sha: string; base: string }): Promise<Polled>;
-  doctorChecks(config: Config): [string, () => Promise<string>][];
-  // What this forge calls its requests; none on NoneForge.
-  request?: { name: string };
-  // True when the branch has an open, merged or closed request.
-  hasRequest(branch: string): Promise<boolean>;
-  // Every open request: its branch, address, head commit and base branch. Resume adopts the toddler ones; none on NoneForge.
-  openRequests?(): Promise<
-    { branch: string; url: string; head: string; base: string }[]
-  >;
-  // `toddler setup`'s sign-in; `step` runs one CLI's status check, else its login.
-  signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
-  setupLabels?(): Promise<
-    { name: string; operation: "lookup" | "create" | "conflict" }[]
-  >;
-  // Start-of-run check that the push remote is this forge's repository; none on NoneForge.
-  validatePushRemote?(run: Command): Promise<void>;
-}
 const toddlerLabels = (config: Config) => [
   ...new Set([
     config.issueLabel,
@@ -146,167 +68,6 @@ async function setupLabels(
   }
   return failed;
 }
-// Shared by GitHub and GitLab: push the exact SHA, reuse or open the request, (re)enable auto-merge.
-async function deliverRequest(
-  forge: {
-    findRequest(
-      branch: string,
-    ): Promise<{ url: string; open: boolean } | undefined>;
-    openRequest(input: Delivery): Promise<string>;
-    enableAutoMerge(url: string, sha: string): Promise<void>;
-  },
-  push: () => Promise<unknown>,
-  autoMerge: boolean,
-  input: Delivery,
-): Promise<Delivered> {
-  // Plain push, no lease or force: a rejection (someone else pushed, protected branch) is never worked around.
-  try {
-    await push();
-  } catch (error) {
-    // Only a real rejection is refused; a rate limit or network error is the caller's to retry.
-    if (
-      classifyForgeError(error) === "rate-limit" ||
-      !isRejection((error as Error).message)
-    )
-      throw new PushFailed(error);
-    return {
-      state: "refused",
-      reason: `Push of ${input.sha} to ${input.branch} was rejected: ${(error as Error).message}`,
-    };
-  }
-  input.signal?.throwIfAborted();
-  let url: string;
-  try {
-    const existing = await forge.findRequest(input.branch);
-    input.signal?.throwIfAborted();
-    url = existing?.open ? existing.url : await forge.openRequest(input);
-  } catch (error) {
-    if (error instanceof HostError) throw error;
-    throw new PushFailed(error);
-  }
-  if (autoMerge) {
-    input.signal?.throwIfAborted();
-    try {
-      await forge.enableAutoMerge(url, input.sha);
-    } catch (error) {
-      if (
-        classifyForgeError(error) === "rate-limit" ||
-        !isRejection((error as Error).message)
-      )
-        throw new PushFailed(error, true);
-      return {
-        state: "refused",
-        reason: `Could not enable auto-merge on ${url}: ${(error as Error).message}`,
-      };
-    }
-  }
-  return { state: "waiting", url };
-}
-// What a failed command says for itself: its stderr, never its message, which repeats the arguments (a title like "bad credentials").
-export const errorText = (error: unknown): string => {
-  const stderr = (error as { stderr?: unknown })?.stderr;
-  return typeof stderr === "string"
-    ? stderr
-    : String((error as Error)?.message ?? error);
-};
-// What a failed forge call means for the run: a rate limit sleeps, an expired login ends it, anything else (5xx, timeout, unknown) backs off.
-export const classifyForgeError = (
-  error: unknown,
-): "rate-limit" | "auth" | "transient" => {
-  const text = errorText(error);
-  if (/rate limit|HTTP 429|too many requests|abuse detection/i.test(text))
-    return "rate-limit";
-  if (
-    /gh auth login|glab auth login|not logged in|HTTP 401|401 unauthorized|bad credentials|authentication (required|failed)|token.*(expired|invalid)/i.test(
-      text,
-    )
-  )
-    return "auth";
-  return "transient";
-};
-
-// One base fetch at a time per repo and branch: a caller asking while one is in flight shares its result.
-const fetching = new Map<string, Promise<void>>();
-export const fetchTiming = {
-  retryMs: 3_000,
-  giveUpMs: 60_000,
-  staleLockMs: 10 * 60_000,
-  sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
-};
-// A ref lock held by someone else (an IDE fetch) is waited out for up to 1 min; one over 10 min old is a killed git's, and deleted. Any other failure is thrown for the run's own retry policy.
-// git 2.52 and 2.53 report a held lock only as "fetching ref <ref> failed: reference already exists", naming no lock file, so `lockOf` asks git where that ref's lock lives. Other gits say "cannot lock ref ... Unable to create '<lock>'".
-async function fetchLocked(
-  run: () => Promise<string>,
-  lockOf: (ref: string) => Promise<string>,
-): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await run();
-      return;
-    } catch (error) {
-      const text = errorText(error);
-      const ref = text.match(
-        /fetching ref (\S+) failed: reference already exists/,
-      )?.[1];
-      if (!ref && !/cannot lock ref/i.test(text)) throw error;
-      const lock = ref
-        ? await lockOf(ref)
-        : text.match(/Unable to create '([^']+\.lock)'/)?.[1];
-      if (lock) {
-        const age = await stat(lock).then(
-          (info) => Date.now() - info.mtimeMs,
-          () => undefined,
-        );
-        if (age !== undefined && age > fetchTiming.staleLockMs) {
-          await rm(lock, { force: true });
-          continue;
-        }
-      }
-      if (Date.now() - started >= fetchTiming.giveUpMs) throw error;
-      await fetchTiming.sleep(fetchTiming.retryMs);
-    }
-  }
-}
-function fetchBase(
-  root: string,
-  remote: string,
-  branch: string,
-  run: Command,
-): Promise<void> {
-  const key = `${root}\0${remote}\0${branch}`;
-  let pending = fetching.get(key);
-  if (!pending) {
-    pending = fetchLocked(
-      () => run("git", ["fetch", remote, branch], { cwd: root }),
-      async (ref) =>
-        resolve(
-          root,
-          await run("git", ["rev-parse", "--git-path", `${ref}.lock`], {
-            cwd: root,
-          }),
-        ),
-    ).finally(() => fetching.delete(key));
-    fetching.set(key, pending);
-  }
-  return pending;
-}
-// A push that failed without the forge rejecting it (network, timeout): try again later.
-export class PushFailed extends Error {
-  // `enable`: the push and request went through, only turning on auto-merge failed.
-  enable: boolean;
-  constructor(cause: unknown, enable = false) {
-    super((cause as Error).message, { cause });
-    this.enable = enable;
-  }
-}
-// A forge read (the base branch) failed inside the landing lock: backed off outside it, never counted as a push failure.
-export class BaseFailed extends PushFailed {}
-// What a forge says when it turns a push or merge down.
-export const isRejection = (message: string) =>
-  /! \[(remote )?rejected\]|remote rejected|protected branch|\b403\b|\bHTTP 406\b|cannot be merged|permission denied|permission to .* denied|not allowed to push/i.test(
-    message,
-  );
 interface GitHubRequest {
   url: string;
   state: "OPEN" | "MERGED" | "CLOSED";
@@ -1491,22 +1252,4 @@ export class NoneForge implements Forge {
       ],
     ];
   }
-}
-export function connect(
-  root: string,
-  config: Config,
-  git: Command = command,
-  gh: Command = command,
-) {
-  const forge: Forge =
-    config.forge === "none"
-      ? new NoneForge(root, git)
-      : config.forge === "gitlab"
-        ? new GitLabForge(root, config, git, gh)
-        : new GitHubForge(root, config, git, gh);
-  const tracker =
-    config.issues === "files"
-      ? new FilesTracker(root, git, config.issueLabel)
-      : forge.tracker!;
-  return { forge, tracker };
 }

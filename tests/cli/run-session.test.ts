@@ -17,7 +17,7 @@ import { config, usage, fixture, issue, stub } from "../runner-fixture.ts";
 import { runSession, type Proc } from "../../src/cli/run-session.ts";
 import { RunLog } from "../../src/cli/run-log.ts";
 import { notifyTerminal } from "../../src/terminal-notify.ts";
-import { GitHubForge, GitLabForge, NoneForge } from "../../src/forge.ts";
+import { GitHubForge, GitLabForge, NoneForge } from "../../src/forge/index.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
   const h = setup();
