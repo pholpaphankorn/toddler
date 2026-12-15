@@ -23,6 +23,7 @@ Every secret reaches a sandbox only through the setup command's stdin into a pri
 - [ ] Doctor shows the sandbox row, passing on a working runner and failing with the fix command when user namespaces are blocked, using a fake Bubblewrap for the failing case.
 - [ ] Test, under Bubblewrap on the Linux CI of [issue 320](320-linux-ci-for-toddler.md): with a distinctive fake token, no argument of any command toddler starts for the sandbox and no line of the live process listing during the stage contains it.
 - [ ] Test, under Bubblewrap: the token reaches the sandbox only as stdin of the setup command into a `0600` file, and is absent from toddler flags, the exported environment before that file is read, git remote URLs and `.git/config`.
+- [ ] Test, under Bubblewrap, with the fake token also declared in the project's `.sandcastle/.env`: bwrap's command line and the process listing still hold no token.
 - [ ] The agent-stop tests (stopping a session kills its whole process group, nothing survives) pass under Bubblewrap.
 - [ ] Leftover cleanup and the agent sweep remove stale `sandcastle-bwrap-` leftovers and never touch one a live run holds.
 - [ ] The Seatbelt-specific tests still pass on macOS.

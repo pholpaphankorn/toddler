@@ -24,6 +24,8 @@ Doctor shows the Claude login as "environment token" with no value, and says the
 - [ ] With `CLAUDE_CODE_OAUTH_TOKEN_FILE` set, the token is read from that file; a file readable by group or others is refused with a message naming the file.
 - [ ] Test: with a distinctive fake token, no argument of any command toddler starts for the sandbox, and no line of the process listing taken while the stage runs, contains the token. The test runs under Seatbelt, and under Bubblewrap once [issue 321](../../22-run-on-a-linux-server/issues/321-bubblewrap-sandbox.md) lands, which owns adding the Bubblewrap case.
 - [ ] Test: the token reaches the sandbox only as stdin of the setup command and as a `0600` file that is gone after the agent starts; it is absent from every toddler flag, from the sandbox's exported environment before that file is read, from any git remote URL and from `.git/config`.
+- [ ] Test, run once with the fake token also declared in the project's `.sandcastle/.env` (Sandcastle copies every key declared there into each sandbox's environment, and on Bubblewrap into bwrap's command line): the token still never appears in a command line or the early environment.
+- [ ] `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_FILE` are added to the list of variables toddler blanks in every sandbox environment.
 - [ ] The token never appears in toddler's own logs, the run summary or doctor output.
 - [ ] A missing token stops Claude for the run with a reason naming `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_FILE`; Codex and the rest of the run carry on.
 - [ ] toddler does not try to renew the token, and nothing in host mode changes.

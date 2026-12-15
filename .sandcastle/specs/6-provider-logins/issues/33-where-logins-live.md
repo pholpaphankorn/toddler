@@ -11,7 +11,7 @@ Where and how toddler stores each provider login per machine: location (e.g. a t
 
 ## Answer
 
-Answered 2026-12-15 from the headless plan (TODD-34).
+Answered 2026-12-15 from the headless-toddler plan of 2026-12-15.
 
 - **Host mode:** toddler stores nothing. It reads Claude from the Keychain or `~/.claude` (on Linux, `~/.claude/.credentials.json`) and Codex from `~/.codex/auth.json`.
 - **Server mode, Claude:** toddler stores nothing. The setup token comes from `CLAUDE_CODE_OAUTH_TOKEN` or the file named by `CLAUDE_CODE_OAUTH_TOKEN_FILE`; it is the operator's secret, kept in their secret store.

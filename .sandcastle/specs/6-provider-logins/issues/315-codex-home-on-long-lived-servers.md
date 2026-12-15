@@ -1,7 +1,7 @@
 ---
 title: Codex home on long-lived servers
 labels: [toddler]
-blocked_by: [311]
+blocked_by: [311, 314]
 parent: 6
 status: open
 ---
@@ -19,6 +19,7 @@ Doctor shows the Codex source ("toddler home") and whether the home persists.
 ## Acceptance criteria
 
 - [ ] In server mode, Codex quota reads and stages use the toddler `CODEX_HOME`, never `~/.codex`.
+- [ ] In server mode, the `auth.json` a sandbox gets holds no refresh token (the access-token-only handoff of [issue 314](314-codex-sandboxes-get-an-access-token-only.md)), and renewal runs against the toddler `CODEX_HOME`.
 - [ ] The home folder and file are created with `0700` and `0600`.
 - [ ] Seeding from `CODEX_AUTH_JSON_FILE` happens only when the home has no login, and never overwrites one.
 - [ ] `toddler login codex` runs the device-auth sign-in with a fake `codex`, with output that shows the code and never a token.

@@ -11,7 +11,7 @@ The user-facing flows: how `toddler setup` signs each provider in to toddler's s
 
 ## Answer
 
-Answered 2026-12-15 from the headless plan (TODD-34).
+Answered 2026-12-15 from the headless-toddler plan of 2026-12-15.
 
 - **`toddler setup`:** unchanged in host mode; it runs the host `claude auth login` / `codex login`, and toddler imports nothing. In server mode there is no browser step: Claude is a secret the operator supplies; Codex is `toddler login codex`, which runs `codex login --device-auth` against the toddler `CODEX_HOME`.
 - **`toddler logout codex`:** deletes the toddler `CODEX_HOME` login and revokes it provider-side best effort. [Issue 315](315-codex-home-on-long-lived-servers.md).
