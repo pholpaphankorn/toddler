@@ -75,7 +75,10 @@ async function defaultRemove(l: Leftover) {
     }).catch(() => {});
     rmSync(l.path, { recursive: true, force: true });
     await run("git", ["worktree", "prune"], { cwd: l.root }).catch(() => {});
-    if (l.branch) await run("git", ["branch", "-D", l.branch], { cwd: l.root });
+    if (l.branch)
+      await run("git", ["branch", "-D", l.branch], { cwd: l.root }).catch(
+        () => {},
+      );
   } else rmSync(l.path, { recursive: true, force: true });
 }
 

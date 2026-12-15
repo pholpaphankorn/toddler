@@ -167,3 +167,19 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
   );
   rmSync(base, { recursive: true, force: true });
 });
+
+test("the summary lists removed leftovers and those with edits to decide", async () => {
+  const { summarize } = await import("../src/outcome.ts");
+  const outcome = {
+    stop: { kind: "done" },
+    landed: [],
+    waiting: [],
+    quotaUnverified: [],
+    leftovers: { removed: ["/a", "/b"], needsDecision: ["/c"] },
+  } as unknown as Parameters<typeof summarize>[0];
+  const { lines } = summarize(outcome);
+  assert.ok(lines.includes("Removed leftovers: /a, /b"));
+  assert.ok(
+    lines.includes("Leftovers with uncommitted edits, yours to decide: /c"),
+  );
+});
