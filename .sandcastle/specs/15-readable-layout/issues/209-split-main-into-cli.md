@@ -3,7 +3,7 @@ title: Split main.ts into the cli folder
 labels: [toddler]
 blocked_by: [208]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
