@@ -63,6 +63,8 @@ export interface Issue {
   title: string;
   body?: string | null;
   labels: string[];
+  // Who it is assigned to, when the tracker says.
+  assignees?: string[];
 }
 export interface ReviewReport {
   verdict: "approved" | "changes_requested";

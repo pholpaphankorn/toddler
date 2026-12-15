@@ -29,6 +29,8 @@ export const defaults = {
   maxParallelIssues: 10,
   blockedLabels: ["blocked", "on-hold"],
   adultLabel: "adult",
+  // Whether toddler may read the timestamps of this repository's Claude Code and Codex sessions to time adult issues; setup asks once.
+  readSessions: false,
   stopAt: {
     codex: { fiveHour: 5, weekly: 10 },
     claude: { fiveHour: 5, weekly: 10 },
@@ -190,6 +192,8 @@ export function loadConfig(
     throw new Error(`${path}: invalid autoMerge`);
   if (typeof config.adultLabel !== "string")
     throw new Error(`${path}: invalid adultLabel`);
+  if (typeof config.readSessions !== "boolean")
+    throw new Error(`${path}: invalid readSessions`);
   if (
     config.forge !== "none" &&
     !(

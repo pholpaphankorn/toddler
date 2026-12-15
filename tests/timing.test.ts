@@ -21,7 +21,9 @@ test("a run writes picked, stages, a landing wait and landed in order", async ()
   runner.tracker.issues = async () => [issue(1)];
   scripted(runner, { "toddler/issue-1": ["none", "waiting", "landed"] }, []);
   await runner.run("main");
-  const got = lines(path);
+  const all = lines(path);
+  assert.deepEqual([all[0].event, all.at(-1)!.event], ["run-start", "run-end"]);
+  const got = all.slice(1, -1);
   assert.deepEqual(
     got.map((line) => line.event),
     [
@@ -90,7 +92,7 @@ test("a quota wait names its reason and brackets the sleep", async () => {
   assert.equal(got[0].issue, 1);
 });
 
-test("forge adult issues write opened and closed; files issues write none", async () => {
+test("forge adult issues write opened and closed; files issues write none without a history", async () => {
   for (const issues of ["forge", "files"] as const) {
     const path = history();
     const { runner } = fixture(
@@ -114,12 +116,12 @@ test("forge adult issues write opened and closed; files issues write none", asyn
         ["closed", 7],
       ],
     );
-    // A later run does not open it again while the history says it is open.
+    // A later run reads the history: a closed adult issue is not opened again.
     open = [issue(7, ["toddler", "adult"])];
     runner.timing = new Timing(path);
-    (runner as unknown as { adultOpen?: Set<number> }).adultOpen = undefined;
+    (runner as unknown as { adults?: unknown }).adults = undefined;
     await runner.candidates();
-    assert.equal(lines(path).length, 3);
+    assert.equal(lines(path).length, 2);
   }
 });
 

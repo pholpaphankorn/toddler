@@ -1,11 +1,34 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Bump when a field changes meaning, so a reader can tell old lines from new.
+export const TIMING_SCHEMA = 1;
+
+// The version of toddler writing the history.
+export function toddlerVersion(): string {
+  try {
+    return (
+      JSON.parse(
+        readFileSync(
+          fileURLToPath(new URL("../package.json", import.meta.url)),
+          "utf8",
+        ),
+      ).version ?? "unversioned"
+    );
+  } catch {
+    return "unversioned";
+  }
+}
 
 // One line of the timing history: what happened to an issue, and when (UTC milliseconds).
 export interface TimingLine {
   event: string;
-  issue: number;
+  // Absent on a line about the run itself.
+  issue?: number;
   at: number;
+  // Schema version of the line.
+  v: number;
   [field: string]: unknown;
 }
 
@@ -19,45 +42,52 @@ export class Timing {
     this.path = path;
     this.now = now;
   }
-  record(event: string, issue: number, fields: Record<string, unknown> = {}) {
+  // A field `at` overrides the time, for an event found in history.
+  record(event: string, issue?: number, fields: Record<string, unknown> = {}) {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       appendFileSync(
         this.path,
-        `${JSON.stringify({ event, issue, at: this.now(), ...fields })}\n`,
+        `${JSON.stringify({ v: TIMING_SCHEMA, event, issue, at: this.now(), ...fields })}\n`,
       );
     } catch (error) {
       console.error(
-        `[timing] could not write ${event} for #${issue}: ${(error as Error).message}`,
+        `[timing] could not write ${event} for ${issue === undefined ? "the run" : `#${issue}`}: ${(error as Error).message}`,
       );
     }
   }
   // `picked` once per issue per run.
-  pick(issue: number) {
+  pick(issue: number, fields: Record<string, unknown> = {}) {
     if (this.picked.has(issue)) return;
     this.picked.add(issue);
-    this.record("picked", issue);
+    this.record("picked", issue, fields);
   }
-  // Records `<kind>-start` now and returns the function that records `<kind>-end` once.
-  span(kind: string, issue: number, fields: Record<string, unknown> = {}) {
+  // Records `<kind>-start` now and returns the function that records `<kind>-end` once, with more fields (a result).
+  span(kind: string, issue?: number, fields: Record<string, unknown> = {}) {
     this.record(`${kind}-start`, issue, fields);
     let open = true;
-    return () => {
+    return (more: Record<string, unknown> = {}) => {
       if (!open) return;
       open = false;
-      this.record(`${kind}-end`, issue, fields);
+      this.record(`${kind}-end`, issue, { ...fields, ...more });
     };
   }
-  // Adult issues opened and not yet closed in the history.
-  openAdults(): Set<number> {
-    const open = new Set<number>();
+  // Per adult issue, when the history already holds opened, claimed and closed.
+  adultEvents(): Map<number, Map<string, number>> {
+    const seen = new Map<number, Map<string, number>>();
     try {
-      if (!existsSync(this.path)) return open;
+      if (!existsSync(this.path)) return seen;
       for (const text of readFileSync(this.path, "utf8").split("\n")) {
         try {
           const line = JSON.parse(text) as TimingLine;
-          if (line.event === "opened") open.add(line.issue);
-          if (line.event === "closed") open.delete(line.issue);
+          if (
+            line.issue !== undefined &&
+            ["opened", "claimed", "closed"].includes(line.event)
+          )
+            seen.set(
+              line.issue,
+              (seen.get(line.issue) ?? new Map()).set(line.event, line.at),
+            );
         } catch {
           /* A blank or torn line is skipped. */
         }
@@ -67,6 +97,6 @@ export class Timing {
         `[timing] could not read ${this.path}: ${(error as Error).message}`,
       );
     }
-    return open;
+    return seen;
   }
 }
