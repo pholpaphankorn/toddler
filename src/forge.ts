@@ -2,7 +2,7 @@ import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Issue, ready } from "./policy.ts";
+import { type Issue, ready } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
 import { type Config } from "./config.ts";
 import { logTails } from "./logtail.ts";

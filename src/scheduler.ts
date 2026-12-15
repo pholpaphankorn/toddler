@@ -7,7 +7,8 @@ import {
   type Provider,
   type Role,
 } from "./config.ts";
-import { labels, type Issue, type Ranker } from "./policy.ts";
+import { labels, type Issue } from "./issues/index.ts";
+import type { Ranker } from "./rankers/index.ts";
 import type { LimitSignal } from "./providers/shared.ts";
 import { type Quotas, type StopCondition } from "./quota.ts";
 
