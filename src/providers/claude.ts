@@ -3,6 +3,7 @@ import type { Defaults, Efforts } from "../config.ts";
 import { command, adapter } from "../process.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { privateHomeAgent } from "../agents.ts";
 import {
@@ -139,7 +140,9 @@ export async function claudeLoginLeft(): Promise<number | undefined> {
   const at = (await claudeCredentials())?.expiresAt;
   return at === undefined ? undefined : at - Date.now();
 }
-async function claudeUsageToken(): Promise<string> {
+async function claudeUsageToken(
+  hostLogin: () => Promise<string>,
+): Promise<string> {
   if (process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
     const token = (
       await adapter(process.env.CLAUDE_USAGE_TOKEN_COMMAND, 10_000)
@@ -147,8 +150,11 @@ async function claudeUsageToken(): Promise<string> {
     if (/^sk-ant-[A-Za-z0-9_-]+$/.test(token)) return token;
     throw new Error("CLAUDE_USAGE_TOKEN_COMMAND did not return an OAuth token");
   }
-  return claudeToken();
+  return hostLogin();
 }
+// Compared, never stored: the refused login is remembered by this digest only.
+const fingerprint = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
 
 const tokenFile = '"$HOME/.toddler-claude-token"';
 export const claudeAdapter = (
@@ -158,9 +164,11 @@ export const claudeAdapter = (
     command("claude", ["auth", "status"], { timeout: 30_000 }),
   renewLogin: () => Promise<boolean> = claudeRenew,
   loginLeft: () => Promise<number | undefined> = claudeLoginLeft,
+  // The host login a usage read refused with HTTP 401, as its fingerprint.
+  refused: { login?: string } = {},
 ) => ({
   async readUsage(config: Defaults): Promise<Reading> {
-    const token = await claudeUsageToken();
+    const token = await claudeUsageToken(readLogin);
     const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -171,10 +179,12 @@ export const claudeAdapter = (
     if (response.status === 429 || response.status === 403)
       throw rateLimited(response);
     // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
-    if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND)
+    if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
+      refused.login = fingerprint(token);
       throw new LoginError(
         "Claude usage query returned HTTP 401: the login expired or was revoked; using claude once on this computer renews an expired one, claude auth login signs in again",
       );
+    }
     if (!response.ok)
       throw new Error(
         `Claude usage query returned HTTP ${response.status}; run claude auth login for user:profile scope, or configure CLAUDE_USAGE_COMMAND`,
@@ -188,6 +198,13 @@ export const claudeAdapter = (
     const left = await this.loginLeft();
     if (left !== undefined && left <= 0 && !(await this.renewLogin()))
       throw new Error("login expired");
+    // A revoked login with time left passes both checks above; only a renewal or a
+    // new sign-in, which store another token, can lift a stop the usage endpoint caused.
+    if (refused.login !== undefined) {
+      if (fingerprint(await readLogin()) === refused.login)
+        throw new Error("login refused");
+      refused.login = undefined;
+    }
   },
   renewLogin,
   loginLeft,
