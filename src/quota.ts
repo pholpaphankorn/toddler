@@ -420,9 +420,8 @@ export class Quotas {
     const entry = providerAdapters[provider].signIn;
     // Server-mode Claude has no sign-in command: the fix is the operator's setup token.
     const server = provider === "claude" && loginMode() === "server";
-    const command = server
-      ? "set CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN_FILE"
-      : [entry.command, ...entry.login].join(" ");
+    const command =
+      entry.stopCommand?.() ?? [entry.command, ...entry.login].join(" ");
     this.loginStopped.set(provider, command);
     this.loginCheckedAt.set(provider, this.now());
     const reason = server ? `${why}; ${command}` : `${why}; run ${command}`;

@@ -75,10 +75,11 @@ test("host mode on Linux reads the credentials file and auth.json from fake home
     );
     assert.equal(JSON.parse(await codexAuth()).tokens.access_token, "a");
     process.env.TODDLER_LOGIN = "server";
+    process.env.TODDLER_HOME = mkdtempSync(join(tmpdir(), "th-"));
     assert.equal(await claudeCredentials(async () => ""), undefined);
-    await assert.rejects(codexAuth(), /not signed in/);
+    await assert.rejects(codexAuth(), /no login/);
     assert.match(claudeLoginSource(), /environment token/);
-    assert.match(codexLoginSource(), /server/);
+    assert.match(codexLoginSource(), /toddler home/);
     assert.ok(!claudeLoginSource().includes("sentinel-9f3"));
   });
 });

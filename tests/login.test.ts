@@ -568,3 +568,21 @@ test("an expired login found by a usage read is renewed by the host login check,
     else process.env.CLAUDE_CONFIG_DIR = saved.home;
   }
 });
+
+test("a codex login stop names toddler login codex in server mode, codex login otherwise", () => {
+  const before = process.env.TODDLER_LOGIN;
+  try {
+    for (const [mode, command] of [
+      ["server", "toddler login codex"],
+      ["host", "codex login"],
+    ]) {
+      process.env.TODDLER_LOGIN = mode;
+      const quotas = new Quotas({} as any, async () => usage(50));
+      quotas.loginStop("codex", "login expired");
+      assert.equal(quotas.loginStops()[0].command, command);
+    }
+  } finally {
+    if (before === undefined) delete process.env.TODDLER_LOGIN;
+    else process.env.TODDLER_LOGIN = before;
+  }
+});

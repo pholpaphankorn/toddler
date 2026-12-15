@@ -342,6 +342,11 @@ export const claudeAdapter = (
     command: "claude",
     status: ["auth", "status"],
     login: ["auth", "login"],
+    // Server mode has no sign-in command: the fix is the operator's setup token.
+    stopCommand: (): string | undefined =>
+      loginMode() === "server"
+        ? "set CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN_FILE"
+        : undefined,
   },
   modelMatches: (label: string, model: string) =>
     !!label.trim() &&
