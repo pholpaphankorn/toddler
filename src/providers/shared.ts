@@ -41,6 +41,8 @@ export class RateLimitedError extends Error {
     this.headers = headers;
   }
 }
+// A usage read refused the stored login itself (HTTP 401): only a host renewal or a new sign-in helps.
+export class LoginError extends Error {}
 export const RATE_LIMIT_DEFAULT_MS = 240_000;
 // Retry-After as seconds or an HTTP date; anything else gives the default.
 export function rateLimited(response: Response, now = Date.now()) {

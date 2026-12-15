@@ -2,7 +2,7 @@ import { modelsForProvider } from "./config.ts";
 import { providers, type Defaults, type Provider } from "./config.ts";
 import { adapter } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { RateLimitedError } from "./providers/shared.ts";
+import { LoginError, RateLimitedError } from "./providers/shared.ts";
 
 const HOUR_MS = 3_600_000;
 import { resolve } from "node:path";
@@ -404,7 +404,10 @@ export class Quotas {
             this.config.quotaReadGapMs + 60_000,
           );
         } catch (error) {
-          this.failRead(provider, error);
+          // An expired login would fail every read; a login stop runs the host login check, which renews it.
+          if (error instanceof LoginError)
+            this.loginStop(provider, "login expired");
+          else this.failRead(provider, error);
           return;
         }
         // The first condition to name a stop keeps its reason.
