@@ -1,0 +1,22 @@
+---
+title: Document loops, loop selection, caps and finder labels for people using toddler
+labels: [toddler, parallel-safe]
+blocked_by: [272]
+parent: 19
+status: open
+---
+
+## Parent
+
+[Role loops](../spec.md)
+
+## What to build
+
+The README and the glossary explain what a loop is, how `toddler run --loop` picks loops, what a finding is, what the daily and open-issue caps are, and what the `toddler` and `found-by-<role>` labels mean. A person who wants only the implement-review loop reads how to run it alone.
+
+## Acceptance criteria
+
+- [ ] The README says how to run every loop and how to run only the implement-review loop.
+- [ ] The glossary defines loop, finding, finder stage and the two caps in the words the code uses.
+- [ ] The README says the caps are 10 a local day and 10 open, and that the default is set in config.
+- [ ] The README says what the `toddler` and `found-by-<role>` labels mean.
