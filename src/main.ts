@@ -17,7 +17,7 @@ import {
   codexSignIn,
   codexSignOut,
 } from "./providers/codex.ts";
-import { MachineStore, loginMode } from "./machine.ts";
+import { MachineStore, loginMode, loadMachineSettings } from "./machine.ts";
 import { StreamQuota } from "./stream-quota.ts";
 import {
   readUsage,
@@ -467,6 +467,7 @@ async function main() {
     state,
     timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
     cleanLeftovers: mode === "run",
+    diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
     deadline,
     server,
     save: () => saveState(statePath, state),
