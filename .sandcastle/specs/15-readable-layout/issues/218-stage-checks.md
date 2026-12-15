@@ -3,7 +3,7 @@ title: Move the after-agent checks into stage/checks.ts
 labels: [toddler]
 blocked_by: [217]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
