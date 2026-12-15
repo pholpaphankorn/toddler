@@ -3,16 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { command } from "../src/process.ts";
+import { command } from "../../src/process.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { defaults, providers, type Config } from "../src/config/index.ts";
-import type { Job } from "../src/runner.ts";
-import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
-import "../src/providers/index.ts";
-import { codexAdapter } from "../src/providers/codex/index.ts";
-import { claudeAdapter } from "../src/providers/claude/index.ts";
-import { bareExec, fixture } from "./runner-fixture.ts";
+import { defaults, providers, type Config } from "../../src/config/index.ts";
+import type { Job } from "../../src/runner.ts";
+import { StageFailure } from "../../src/stage/errors.ts";
+import { Stage, type StageOptions } from "../../src/stage/index.ts";
+import "../../src/providers/index.ts";
+import { codexAdapter } from "../../src/providers/codex/index.ts";
+import { claudeAdapter } from "../../src/providers/claude/index.ts";
+import { bareExec, fixture } from "../runner-fixture.ts";
 
 const fake = <T>(value: unknown) => value as T;
 const adapters = (codexLogin = "auth", claudeLogin = "t") => ({

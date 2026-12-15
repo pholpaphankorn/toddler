@@ -18,7 +18,7 @@ import { runSession } from "./run-session.ts";
 import { Runner, httpsProbe } from "../runner.ts";
 import { writeSummary } from "../summary.ts";
 import { loadState, saveState } from "../jobs.ts";
-import { Stage } from "../stage.ts";
+import { Stage } from "../stage/index.ts";
 import { realClock, type Clock } from "../scheduler.ts";
 import { loadRanker } from "../rankers/index.ts";
 import { bundledSkillsPath } from "../skills.ts";

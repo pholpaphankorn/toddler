@@ -14,7 +14,8 @@ import {
 import { AttentionError, JobStore, type Job } from "../src/jobs.ts";
 import { Landing, type LandingDeps } from "../src/landing.ts";
 import { command } from "../src/process.ts";
-import { HostError, type Verified } from "../src/stage.ts";
+import { HostError } from "../src/stage/errors.ts";
+import type { Verified } from "../src/stage/index.ts";
 import { FilesTracker } from "../src/tracker/files.ts";
 import { CloseRefused, type Tracker } from "../src/tracker/index.ts";
 import {

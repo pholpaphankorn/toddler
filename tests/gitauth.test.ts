@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostError } from "../src/errors.ts";
+import { HostError } from "../src/stage/errors.ts";
 import {
   blankedTokenEnv,
   sandboxEnv,

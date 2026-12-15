@@ -36,15 +36,15 @@ import {
   type Job,
   type RunnerOptions,
 } from "../src/runner.ts";
+import { StageFailure } from "../src/stage/errors.ts";
 import { command } from "../src/process.ts";
 import {
   Stage,
-  StageFailure,
   type StageRequest,
   type StageResult,
   type StageRunner,
   type Verified,
-} from "../src/stage.ts";
+} from "../src/stage/index.ts";
 import {
   mkdtempSync,
   mkdirSync,

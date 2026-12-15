@@ -4,7 +4,7 @@ import { elapse, fixture, issue, realStage, report } from "./runner-fixture.ts";
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Stage } from "../src/stage.ts";
+import { Stage } from "../src/stage/index.ts";
 import { defaults } from "../src/config/index.ts";
 
 const agent = (model: string) => ({

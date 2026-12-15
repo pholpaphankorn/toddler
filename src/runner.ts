@@ -32,13 +32,9 @@ import {
   type CleanupReport,
 } from "./leftovers.ts";
 import { Landing, type LandingEvent } from "./landing.ts";
+import { HostError, StageFailure } from "./stage/errors.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
-import {
-  HostError,
-  StageFailure,
-  type StageResult,
-  type StageRunner,
-} from "./stage.ts";
+import { type StageResult, type StageRunner } from "./stage/index.ts";
 
 export { HostError, StageFailure };
 export { loadState, saveState, type Job, type State } from "./jobs.ts";
