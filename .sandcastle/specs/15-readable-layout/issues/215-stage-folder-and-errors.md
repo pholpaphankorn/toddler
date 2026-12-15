@@ -3,7 +3,7 @@ title: Move the stage into a stage folder with its errors
 labels: [toddler]
 blocked_by: [214]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
