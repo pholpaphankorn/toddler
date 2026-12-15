@@ -16,7 +16,7 @@ import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 import { notifyTerminal } from "../src/terminal-notify.ts";
-import { GitHubForge } from "../src/forge.ts";
+import { GitHubForge, GitLabForge, NoneForge } from "../src/forge.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
   const h = setup();
@@ -395,6 +395,150 @@ test("a crash during push prevents request creation while notification waits", a
     releasePush();
     releaseNotification();
     await running;
+  }
+});
+
+for (const mode of ["crash", "forced"] as const) {
+  for (const target of ["request", "local", "checked-out"] as const) {
+    test(`${mode} prevents ${target} write while notification waits`, async () => {
+      let releaseNotification!: () => void;
+      let releaseOperation!: () => void;
+      let started!: () => void;
+      const notification = new Promise<void>((resolve) => {
+        releaseNotification = resolve;
+      });
+      const blocked = new Promise<void>((resolve) => {
+        releaseOperation = resolve;
+      });
+      const startedOperation = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const h = setup(
+        async () => "main",
+        () => notification,
+      );
+      const calls: string[] = [];
+      let branchChecks = 0;
+      const forge =
+        target === "request"
+          ? new GitHubForge(
+              h.dir,
+              { ...config, autoMerge: true },
+              async () => "",
+              async (_, args = []) => {
+                calls.push(args.join(" "));
+                if (args[1] === "list") return "[]";
+                if (args[1] === "create") {
+                  started();
+                  await blocked;
+                  return "created";
+                }
+                return JSON.stringify({
+                  allow_merge_commit: true,
+                  viewerDefaultMergeMethod: "MERGE",
+                });
+              },
+            )
+          : new NoneForge(h.dir, async (_, args = []) => {
+              calls.push(args.join(" "));
+              if (args[0] === "rev-parse") return "base";
+              if (args[0] === "merge-base") return "";
+              if (args[0] === "branch") {
+                if (target === "local" || ++branchChecks === 2) {
+                  started();
+                  await blocked;
+                }
+                return target === "local" ? "other" : "main";
+              }
+              return "";
+            });
+      h.runner.forge.deliver = (input) => forge.deliver(input);
+      const running = h.start();
+      try {
+        await startedOperation;
+        if (mode === "crash") {
+          const quiet = console.error;
+          console.error = () => {};
+          h.proc.emit("uncaughtException", new Error("boom"));
+          console.error = quiet;
+        } else {
+          h.proc.emit("SIGINT", "SIGINT");
+          h.proc.emit("SIGINT", "SIGINT");
+        }
+        releaseOperation();
+        for (let i = 0; i < 10; i++)
+          await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(
+          calls.some(
+            (call) =>
+              call.includes("pr merge") ||
+              call.startsWith("update-ref") ||
+              call.startsWith("merge --ff-only"),
+          ),
+          false,
+        );
+        assert.equal(h.state.jobs[1]?.attention, undefined);
+        assert.deepEqual(h.proc.exits, []);
+      } finally {
+        releaseOperation();
+        releaseNotification();
+        await running;
+      }
+    });
+  }
+}
+
+test("GitLab push interrupted gracefully restores auto-merge before restart", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const pushing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let autoMerge = true;
+  const mr = {
+    iid: 1,
+    state: "opened",
+    web_url: "https://gitlab.example/p/merge_requests/1",
+    sha: "reviewed",
+    detailed_merge_status: "mergeable",
+  };
+  const forge = new GitLabForge(
+    "/repo",
+    { ...config, autoMerge: true },
+    async () => {
+      autoMerge = false;
+      started();
+      await blocked;
+      return "";
+    },
+    async (_, args = []) => {
+      if (args.includes("--method")) {
+        autoMerge = true;
+        return "{}";
+      }
+      if (args.includes("--paginate")) return JSON.stringify(mr);
+      return JSON.stringify({ ...mr, merge_when_pipeline_succeeds: autoMerge });
+    },
+  );
+  const h = setup();
+  h.runner.forge.deliver = (input) => forge.deliver(input);
+  const running = h.start();
+  try {
+    await pushing;
+    h.proc.emit("SIGINT", "SIGINT");
+    release();
+    await running;
+    assert.equal(autoMerge, true);
+    assert.equal(
+      (await forge.poll({ branch: "branch", sha: "reviewed", base: "main" }))
+        .state,
+      "waiting",
+    );
+  } finally {
+    release();
   }
 });
 

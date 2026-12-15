@@ -41,6 +41,7 @@ export type Proc = Pick<
 export interface SessionOptions {
   runner: {
     interrupted: boolean;
+    cancelDelivery?(): void;
     notifyAttention?: () => void;
     pids: Pids;
     sweep?(): Promise<void>;
@@ -185,6 +186,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       if (forced) return;
       forced = true;
       terminating = true;
+      o.runner.cancelDelivery?.();
       let finished = false;
       const timer = setTimeout(() => {
         log.line("terminal notification: timed out during forced shutdown");
@@ -211,6 +213,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   const offStop = onStopSignal(stop, proc);
   const crash = (error: unknown) => {
     o.runner.interrupted = true;
+    o.runner.cancelDelivery?.();
     o.quotas.stop();
     const err = error instanceof Error ? error : new Error(String(error));
     const outcome: RunOutcome = {

@@ -24,3 +24,7 @@ returned error -10827. The requested Terminal and iTerm checks remain unobserved
 Automated tests use a fake terminal device and `osascript` for both applications,
 missing application, closed tab, and refused permission. They cannot establish
 that the real applications accept the AppleScript or move the intended tab.
+
+Review recheck on 2026-12-15: `tty` again returned `not a tty`, and the
+System Events frontmost-application query failed with error -10827. The four
+interactive bell-count and focus observations remain unavailable.

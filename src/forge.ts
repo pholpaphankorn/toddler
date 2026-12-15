@@ -121,6 +121,7 @@ async function deliverRequest(
     throw new PushFailed(error);
   }
   if (autoMerge) {
+    input.signal?.throwIfAborted();
     try {
       await forge.enableAutoMerge(url, input.sha);
     } catch (error) {
@@ -1152,6 +1153,7 @@ export class NoneForge implements Forge {
         if (overlap.length) return { state: "uncommitted", paths: overlap };
         if ((await this.git(["branch", "--show-current"])) !== input.base)
           return { state: "uncommitted", paths: [] };
+        input.signal?.throwIfAborted();
         try {
           await this.git([
             "merge",
@@ -1166,11 +1168,15 @@ export class NoneForge implements Forge {
             return { state: "uncommitted", paths: [] };
           throw new Error("base moved");
         }
-      } else await this.git(["update-ref", ref, input.sha, current]);
+      } else {
+        input.signal?.throwIfAborted();
+        await this.git(["update-ref", ref, input.sha, current]);
+      }
       if ((await this.git(["rev-parse", ref])) !== input.sha)
         return { state: "moved" };
       return { state: "landed" };
     } catch (error) {
+      if (input.signal?.aborted) throw error;
       // Compare-and-swap lost: the base moved since it was read.
       try {
         if ((await this.git(["rev-parse", ref])) !== current)

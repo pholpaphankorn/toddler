@@ -161,6 +161,10 @@ export class Runner {
   heldByQuota = false;
   // Aborted on interrupt, so waits end at once.
   stopping = new AbortController();
+  private fatalStop = new AbortController();
+  cancelDelivery() {
+    this.fatalStop.abort();
+  }
   get interrupted(): boolean {
     return this.stopping.signal.aborted;
   }
@@ -210,6 +214,9 @@ export class Runner {
     const runner = this;
     this.landing = new Landing({
       store: this.store,
+      get deliverySignal() {
+        return runner.fatalStop.signal;
+      },
       get config() {
         return runner.config;
       },

@@ -801,7 +801,7 @@ test("an interrupted push cannot open a request", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("an interrupt during request creation still enables auto-merge", async () => {
+test("request creation enables auto-merge when delivery is allowed to finish", async () => {
   let started!: () => void;
   let release!: () => void;
   const creating = new Promise<void>((resolve) => {
@@ -840,10 +840,56 @@ test("an interrupt during request creation still enables auto-merge", async () =
     signal: controller.signal,
   });
   await creating;
-  controller.abort();
   release();
   assert.deepEqual(await delivery, { state: "waiting", url: "created" });
   assert.ok(calls.some((call) => call.includes("pr merge created --auto")));
+});
+
+test("fatal cancellation during request creation prevents auto-merge", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const creating = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: string[] = [];
+  const forge = new GitHubForge(
+    "/repo",
+    { ...config, autoMerge: true },
+    async () => "",
+    async (_, args = []) => {
+      calls.push(args.join(" "));
+      if (args[1] === "list") return "[]";
+      if (args[1] === "create") {
+        started();
+        await blocked;
+        return "created";
+      }
+      return JSON.stringify({
+        allow_merge_commit: true,
+        viewerDefaultMergeMethod: "MERGE",
+      });
+    },
+  );
+  const controller = new AbortController();
+  const delivery = forge.deliver({
+    branch: "branch",
+    sha: "abc",
+    base: "main",
+    title: "t",
+    body: "b",
+    signal: controller.signal,
+  });
+  await creating;
+  controller.abort();
+  release();
+  await assert.rejects(delivery);
+  assert.equal(
+    calls.some((call) => call.includes("pr merge")),
+    false,
+  );
 });
 
 test("an adult issue is never picked on any tracker, even with the issue label", async () => {

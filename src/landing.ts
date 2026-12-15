@@ -33,6 +33,7 @@ export type LandingEvent =
 // What Landing needs, and no more: Runner and tests each build one.
 export interface LandingDeps {
   store: JobStore;
+  deliverySignal?: AbortSignal;
   config: Config;
   clock: Clock;
   forge: Forge;
@@ -436,7 +437,7 @@ export class Landing {
       // Recorded before the push: on resume the next round or delivery builds on it either way.
       if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
       const delivered = await forge.deliver({
-        signal,
+        signal: this.deps.deliverySignal ?? signal,
         branch: job.branch,
         sha,
         base: job.baseBranch,
