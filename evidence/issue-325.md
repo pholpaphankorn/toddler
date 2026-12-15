@@ -29,3 +29,15 @@ appends the exact `docker run --security-opt seccomp=unconfined ...` line the CI
 smoke depends on; README now links docs/docker.md.
 Open: the first CI run's `docker` job output and the flags-vs-profile verdict
 must be pasted above by whoever pushes the branch.
+
+## Update (final review round)
+
+Still no Docker daemon here (`Cannot connect to the Docker daemon`), so no image build, doctor run or flag verdict exists yet. The three review findings about them cannot be closed from this environment.
+
+Checked without Docker (network available):
+- `npm view` confirms @anthropic-ai/claude-code@2.1.347 and @openai/codex@0.177.4 exist.
+- gh 2.74.0 and glab 1.60.0 release URLs return HTTP 200 for linux amd64 and arm64.
+- Tarball listings match the Dockerfile extract paths: `gh_2.74.0_linux_<arch>/bin/gh` and `bin/glab`, both arches.
+
+docs/docker.md no longer states the flag reasons or the Ubuntu 24.04 sysctl need as observed fact; they are marked unconfirmed until the `docker` CI job runs.
+Next step for whoever pushes: run the `docker` job (or `scripts/smoke-docker.sh` on a Linux Docker host), paste its output under "CI output", and replace the flags with a profile file if they fail.
