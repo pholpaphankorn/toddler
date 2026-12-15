@@ -1,5 +1,5 @@
 import { codexAdapter } from "./codex/index.ts";
-import { claudeAdapter } from "./claude.ts";
+import { claudeAdapter } from "./claude/index.ts";
 export const providerAdapters = {
   codex: codexAdapter(),
   claude: claudeAdapter(),

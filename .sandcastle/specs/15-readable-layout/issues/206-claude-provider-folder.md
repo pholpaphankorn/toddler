@@ -3,7 +3,7 @@ title: Move the Claude provider into a folder
 labels: [toddler]
 blocked_by: [205]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

@@ -7,7 +7,7 @@ import { loginMode } from "../src/machine.ts";
 import {
   claudeCredentials,
   claudeLoginSource,
-} from "../src/providers/claude.ts";
+} from "../src/providers/claude/login.ts";
 import { codexAuth, codexLoginSource } from "../src/providers/codex/login.ts";
 
 const dirWith = (settings?: object) => {

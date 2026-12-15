@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "../src/providers/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
-import { claudeAdapter } from "../src/providers/claude.ts";
+import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { elapse, fixture, realStage } from "./runner-fixture.ts";
 
 const none = { install: "", format: "", verify: "" };

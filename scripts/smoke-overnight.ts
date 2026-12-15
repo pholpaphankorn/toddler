@@ -20,8 +20,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import "../src/providers/index.ts"; // first: it breaks an import cycle through claude.ts
-import { claudeCredentials } from "../src/providers/claude.ts";
+import "../src/providers/index.ts"; // first: it breaks an import cycle through the Claude adapter
+import { claudeCredentials } from "../src/providers/claude/index.ts";
 
 const run = promisify(execFile);
 const checkout = fileURLToPath(new URL("..", import.meta.url));

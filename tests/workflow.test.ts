@@ -56,7 +56,7 @@ import {
 } from "node:fs";
 import "../src/providers/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
-import { claudeAdapter } from "../src/providers/claude.ts";
+import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

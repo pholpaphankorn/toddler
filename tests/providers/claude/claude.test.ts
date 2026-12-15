@@ -1,3 +1,4 @@
+// Owns Claude adapter tests; leaves login and usage coverage to sibling tests.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -15,16 +16,17 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
-import { weeklyLeft } from "../src/quota.ts";
-import type { LimitSignal } from "../src/providers/adapter.ts";
-import { nativeSandbox, sandboxSkip } from "./native-sandbox.ts";
-import { blankedSandboxEnv } from "../src/sandbox/agent.ts";
+import { weeklyLeft } from "../../../src/quota.ts";
+import type { LimitSignal } from "../../../src/providers/adapter.ts";
+import { nativeSandbox, sandboxSkip } from "../../native-sandbox.ts";
+import { blankedSandboxEnv } from "../../../src/sandbox/agent.ts";
 const now = Date.now();
 const fake = <T>(value: unknown) => value as T;
-const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));
+const dir = fileURLToPath(new URL("../../fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>
   new Date(a[0], a[1] - 1, a[2], a[3], a[4]).getTime();
-import { claudeAdapter, claudeUsage } from "../src/providers/claude.ts";
+import { claudeAdapter } from "../../../src/providers/claude/index.ts";
+import { claudeUsage } from "../../../src/providers/claude/usage.ts";
 const claude = claudeAdapter(async () => "fake-oauth");
 test("Claude parses limits and ignores unrelated and surface rows", () => {
   const reset = new Date(now + 100000).toISOString();
@@ -363,7 +365,8 @@ test("server-mode renewLogin starts no command", async () => {
   }
 });
 test("the Keychain is not read when CLAUDE_CONFIG_DIR is set", async () => {
-  const { claudeCredentials } = await import("../src/providers/claude.ts");
+  const { claudeCredentials } =
+    await import("../../../src/providers/claude/login.ts");
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(join(tmpdir(), "claude-config-"));
