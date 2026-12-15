@@ -357,6 +357,12 @@ test("a retry that falls due during the same fill pass is not lost", async () =>
 
 test("a rate limit on reading the comments sleeps, then the issue goes on", async () => {
   const { runner, state } = fixture({ autoMerge: true });
+  let now = 1_700_000_000_000;
+  runner.clock.now = () => now;
+  runner.clock.wait = async (ms, signal) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!signal?.aborted) now += ms;
+  };
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.ghCommand = async () => {
