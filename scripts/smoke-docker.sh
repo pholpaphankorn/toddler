@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Proves the toddler image: non-root, pinned tools, Bubblewrap with and without the
+# documented docker flags, no secret in the image, state surviving a restart.
+# Usage: scripts/smoke-docker.sh [image]   (default: toddler:ci)
+set -euo pipefail
+IMAGE="${1:-toddler:ci}"
+FLAGS=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)
+
+echo "== non-root"
+test "$(docker run --rm --entrypoint id "$IMAGE" -u)" != 0
+
+echo "== pinned tools"
+docker run --rm --entrypoint sh "$IMAGE" -c '
+  git --version; lsof -v 2>&1 | head -2; ps --version; gh --version | head -1; glab --version | head -1
+  claude --version; codex --version; bwrap --version'
+
+echo "== Bubblewrap smoke (documented flags)"
+docker run --rm "${FLAGS[@]}" --entrypoint bwrap "$IMAGE" \
+  --unshare-user --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
+  sh -c 'echo "user: $(id -un) (uid $(id -u))"; touch /tmp/inside; echo "private /tmp: [$(ls /tmp)]"'
+
+REPO='git init -q . && toddler init >/dev/null'
+echo "== doctor sandbox row with the flags"
+docker run --rm "${FLAGS[@]}" --entrypoint sh "$IMAGE" -c "$REPO; toddler doctor" | tee /tmp/doctor-with.txt || true
+grep -q '^OK   Sandbox' /tmp/doctor-with.txt
+
+echo "== doctor sandbox row without the flags (must fail with the fix)"
+docker run --rm --entrypoint sh "$IMAGE" -c "$REPO; toddler doctor" | tee /tmp/doctor-without.txt || true
+grep '^FAIL Sandbox' /tmp/doctor-without.txt
+
+echo "== image history holds no secret"
+docker history --no-trunc "$IMAGE" | tee /tmp/history.txt
+if grep -Eiq '(token|secret|password|api[_-]?key)=' /tmp/history.txt; then echo "secret-looking text in history"; exit 1; fi
+docker image inspect "$IMAGE" --format '{{json .Config.Env}}' | tee /tmp/image-env.txt
+if grep -Eiq 'token|secret|password|key' /tmp/image-env.txt; then echo "secret-looking image env"; exit 1; fi
+
+echo "== TODDLER_HOME survives a restart"
+docker volume create toddler-smoke >/dev/null
+docker run --rm -v toddler-smoke:/home/toddler/.toddler --entrypoint sh "$IMAGE" -c 'echo kept > "$TODDLER_HOME/marker"'
+docker run --rm -v toddler-smoke:/home/toddler/.toddler --entrypoint sh "$IMAGE" -c 'test "$(cat "$TODDLER_HOME/marker")" = kept'
+docker volume rm toddler-smoke >/dev/null
+echo "all docker checks passed"
