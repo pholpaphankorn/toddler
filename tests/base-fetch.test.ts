@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { GitHubForge, fetchTiming } from "../src/forge.ts";
 import { defaults, type Config } from "../src/config.ts";
-import { command } from "../src/process.ts";
+import { command, type Command } from "../src/process.ts";
 import { landingRepo } from "./landing-repo.ts";
 
 const config = { ...defaults, repository: "o/r", remote: "origin" } as Config;
@@ -78,8 +78,39 @@ test("a lock that stays fresh stops waiting after the limit", async () => {
   fetchTiming.sleep = async () => {};
   fetchTiming.giveUpMs = 0;
   try {
-    await assert.rejects(forge.base("main"), /cannot lock ref/);
+    await assert.rejects(
+      forge.base("main"),
+      /cannot lock ref|reference already exists/,
+    );
   } finally {
     Object.assign(fetchTiming, { sleep, giveUpMs });
   }
+});
+
+test("git 2.52 and 2.53's lock message, which names no lock file, still finds and deletes a stale lock", async () => {
+  const { repo, lock } = locked();
+  const old = new Date(Date.now() - 11 * 60_000);
+  utimesSync(lock, old, old);
+  // The stderr line git 2.53.0 printed for this repo's held lock; every other git call is real.
+  const git253: Command = async (file, args = [], options) => {
+    if (args[0] === "fetch" && existsSync(lock))
+      throw Object.assign(new Error("Command failed: git fetch origin main"), {
+        stderr:
+          "error: fetching ref refs/remotes/origin/main failed: reference already exists\n",
+      });
+    return command(file, args, options);
+  };
+  const forge = new GitHubForge(repo.root, config, git253, gh);
+  const { giveUpMs } = fetchTiming;
+  fetchTiming.giveUpMs = 0; // a lock it cannot find fails at once instead of after a minute
+  try {
+    await forge.base("main");
+  } finally {
+    fetchTiming.giveUpMs = giveUpMs;
+  }
+  assert.equal(existsSync(lock), false);
+  assert.equal(
+    repo.git("rev-parse", "origin/main"),
+    repo.git("rev-parse", "main"),
+  );
 });
