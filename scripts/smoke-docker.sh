@@ -20,6 +20,11 @@ for v in $(sed -n 's/^ARG \([A-Z]*_VERSION\)=\(.*\)$/\2/p' "$(dirname "$0")/../D
   grep -qF "$v" /tmp/tools.txt || { echo "pinned version $v not found in tool output"; exit 1; }
 done
 
+# git, lsof and procps come from Debian bookworm via the digest-pinned base image; assert their series.
+grep -qE '^git version 2\.39\.' /tmp/tools.txt || { echo "unexpected git series"; exit 1; }
+grep -qE 'revision: +4\.95' /tmp/tools.txt || { echo "unexpected lsof series"; exit 1; }
+grep -qE 'procps-ng 4\.0\.' /tmp/tools.txt || { echo "unexpected procps series"; exit 1; }
+
 echo "== Bubblewrap smoke (documented flags)"
 SMOKE=$(docker run --rm "${FLAGS[@]}" --entrypoint bwrap "$IMAGE" \
   --unshare-user --unshare-pid --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
