@@ -3,7 +3,7 @@ title: Move the GitLab forge into forge/gitlab.ts
 labels: [toddler]
 blocked_by: [212]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
