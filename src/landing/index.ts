@@ -1,33 +1,29 @@
 // Owns getting a delivered change merged: CI wait, merge fixes and landing events; leaves opening the request and the forge API to the Forge.
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   BaseFailed,
   PushFailed,
   type Delivered,
   type Polled,
 } from "../forge/index.ts";
-import { CloseRefused } from "../tracker/index.ts";
+import { MergeFixNeeded, mergeFix } from "./merge-fix.ts";
+import {
+  ancestor,
+  base as forgeBase,
+  close,
+  merge,
+  prove,
+  pushed,
+  verify,
+} from "./host-merge.ts";
 import type { Issue } from "../issues/index.ts";
 import { AttentionError, type Job, type JobStore } from "../jobs.ts";
 import { modelList, type Config } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 import type { Command } from "../process.ts";
-import { HostError } from "../stage/errors.ts";
 import type { Verified } from "../stage/index.ts";
 import type { Clock } from "../scheduler.ts";
 import type { Timing } from "../timing.ts";
-
-// Something an agent can fix blocks the merge: the job goes back for a merge fix round.
-class MergeFixNeeded extends Error {
-  fix: NonNullable<Job["mergeFix"]>;
-  constructor(fix: NonNullable<Job["mergeFix"]>) {
-    super(`merge fix: ${fix.trigger}`);
-    this.fix = fix;
-  }
-}
 
 // What a job left landing as; undefined when the run was interrupted (state is left to resume).
 export type LandingEvent =
@@ -176,7 +172,7 @@ export class Landing {
   ): Promise<LandingEvent> {
     const { forge, config, clock } = this.deps;
     // Build on what was already pushed, so the next plain push fast-forwards it.
-    let sha = (await this.pushed(job)) ?? job.reviewedSha!;
+    let sha = (await pushed(this.deps, job)) ?? job.reviewedSha!;
     let pollFailed = false;
     const poll = async (): Promise<Polled> => {
       pollFailed = false;
@@ -208,17 +204,22 @@ export class Landing {
       if (!head || head === sha) return polled;
       // A head object missing locally is no push of ours.
       const is = (older: string, newer: string) =>
-        this.ancestor(older, newer).catch(() => false);
+        ancestor(this.deps, older, newer).catch(() => false);
       // Toddler's own earlier push (before a merge fix round, or a push that then failed): a plain push fast-forwards it.
       if (await is(head, sha)) return { state: "none" };
       // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
       if (await is(job.reviewedSha!, head)) {
         await this.deps.disk?.();
         if (signal.aborted) return { state: "waiting" };
-        const { ref } = await this.base(job, signal);
+        const { ref } = await forgeBase(this.deps, job, signal);
         await this.deps.disk?.();
         if (signal.aborted) return { state: "waiting" };
-        await this.prove(job, head, await this.deps.git(["rev-parse", ref]));
+        await prove(
+          this.deps,
+          job,
+          head,
+          await this.deps.git(["rev-parse", ref]),
+        );
         sha = head;
         this.deps.store.persist(job, { deliveredSha: sha });
         return polled;
@@ -276,7 +277,7 @@ export class Landing {
               console.error(
                 `[issue #${job.number}] push failed, will retry: ${error.message}`,
               );
-              sha = (await this.pushed(job)) ?? sha;
+              sha = (await pushed(this.deps, job)) ?? sha;
               const backoff = await this.deps.failed?.(
                 `${base ? "base" : "deliver"} #${job.number}`,
                 error.cause,
@@ -286,7 +287,12 @@ export class Landing {
             }
             this.uncommitted.delete(job.number);
             if (!(error instanceof MergeFixNeeded)) throw error;
-            return await this.mergeFix(job, error.fix);
+            return await mergeFix(
+              this.deps,
+              job,
+              error.fix,
+              await pushed(this.deps, job),
+            );
           }
           if (!result) return;
           failures = 0;
@@ -340,10 +346,15 @@ export class Landing {
             `auto-merge was turned off on ${job.pr ?? job.branch}`,
           );
         case "ci-failed":
-          return await this.mergeFix(job, {
-            trigger: "ci-failed",
-            checks: polled.checks,
-          });
+          return await mergeFix(
+            this.deps,
+            job,
+            {
+              trigger: "ci-failed",
+              checks: polled.checks,
+            },
+            await pushed(this.deps, job),
+          );
       }
       const started = clock.now();
       waiting.end ??= this.deps.timing?.span("wait", job.number, {
@@ -369,43 +380,6 @@ export class Landing {
         );
     }
   }
-  // The host commits last handed to the forge on top of reviewedSha (host merges, close commit), if any.
-  private async pushed(job: Job): Promise<string | undefined> {
-    const sha = job.deliveredSha;
-    if (
-      sha &&
-      sha !== job.reviewedSha &&
-      (await this.ancestor(job.reviewedSha!, sha))
-    )
-      return sha;
-  }
-  // One trigger = one round; the job leaves landing and takes a slot ahead of fresh issues.
-  // The round starts from the pushed head (`from`), so its result fast-forwards the PR branch.
-  private async mergeFix(
-    job: Job,
-    fix: NonNullable<Job["mergeFix"]>,
-  ): Promise<LandingEvent> {
-    const from = await this.pushed(job);
-    if (from) fix = { ...fix, from };
-    if (job.mergeFixRounds >= this.deps.config.maxMergeFixRounds)
-      throw new AttentionError(
-        "merge-fix-cap",
-        `Merge fix round limit reached (${fix.trigger}); needs human attention${fix.trigger === "verify" && fix.output && /^\s*not ok\b/m.test(fix.output) ? `\n\n${fix.output}` : ""}`,
-      );
-    this.deps.store.persist(job, {
-      status: "implementation",
-      mergeFix: fix,
-      sizeBase: fix.base ?? job.sizeBase,
-      mergeFixRounds: job.mergeFixRounds + 1,
-      reviewRounds: 0,
-      failedStages: 0,
-      feedback: undefined,
-    });
-    console.log(
-      `[issue #${job.number}] ${fix.trigger}: merge fix round ${job.mergeFixRounds}`,
-    );
-    return "merge-fix";
-  }
   private async serial<T>(action: () => Promise<T>): Promise<T> {
     const previous = this.turn;
     let release!: () => void;
@@ -415,31 +389,6 @@ export class Landing {
       return await action();
     } finally {
       release();
-    }
-  }
-  // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
-  // Under the landing lock (`locked`) it never waits: a failure throws BaseFailed so the caller backs off after the lock is released.
-  private async base(job: Job, signal: AbortSignal, locked = false) {
-    for (;;) {
-      try {
-        await this.deps.online?.();
-        const base = await this.deps.forge.base(job.baseBranch);
-        this.deps.recovered?.(`base #${job.number}`);
-        return base;
-      } catch (error) {
-        if (
-          signal.aborted ||
-          !this.deps.failed ||
-          error instanceof AttentionError ||
-          error instanceof HostError ||
-          (await this.deps.offlineAfter?.(error))
-        )
-          throw error;
-        if (locked) throw new BaseFailed(error);
-        const delay = await this.deps.failed(`base #${job.number}`, error);
-        if (delay) await this.deps.clock.wait(delay, signal);
-        if (signal.aborted) throw error;
-      }
     }
   }
   // Holds the landing turn: merge the base in when it moved, verify, hand the exact SHA to the forge.
@@ -457,16 +406,16 @@ export class Landing {
       );
     await this.deps.disk?.();
     if (signal.aborted) return;
-    if (sha === job.reviewedSha) sha = (await this.close(job)) ?? sha;
+    if (sha === job.reviewedSha) sha = (await close(this.deps, job)) ?? sha;
     while (!signal.aborted) {
-      const { ref } = await this.base(job, signal, true);
+      const { ref } = await forgeBase(this.deps, job, signal, true);
       const base = await this.deps.git(["rev-parse", ref]);
-      if (!(await this.ancestor(base, sha))) {
+      if (!(await ancestor(this.deps, base, sha))) {
         await this.deps.disk?.();
         if (signal.aborted) return;
         const ended = this.deps.timing?.span("host-merge", job.number);
         try {
-          sha = await this.merge(job, sha, base);
+          sha = await merge(this.deps, job, sha, base);
         } catch (error) {
           ended?.({
             result: error instanceof MergeFixNeeded ? "conflict" : "error",
@@ -476,12 +425,12 @@ export class Landing {
         ended?.({ result: "merged" });
         await this.deps.disk?.();
         if (signal.aborted) return;
-        await this.verify(job, sha, base, signal);
+        await verify(this.deps, job, sha, base, signal);
         if (signal.aborted) return;
       }
       await this.deps.disk?.();
       if (signal.aborted) return;
-      await this.prove(job, sha, base);
+      await prove(this.deps, job, sha, base);
       // Last: a sleep another call started while this one worked holds the push too.
       await this.deps.online?.();
       await this.deps.disk?.();
@@ -500,111 +449,6 @@ export class Landing {
         `[issue #${job.number}] ${job.baseBranch} moved; merging again`,
       );
     }
-  }
-  private async ancestor(older: string, newer: string): Promise<boolean> {
-    try {
-      await this.deps.git(["merge-base", "--is-ancestor", older, newer]);
-      return true;
-    } catch (error) {
-      if ((error as { code?: unknown }).code === 1) return false;
-      throw error;
-    }
-  }
-  // The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
-  private async close(job: Job): Promise<string | undefined> {
-    try {
-      return await this.deps.tracker.close(job.number, job.reviewedSha!);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
-      if (error instanceof CloseRefused)
-        throw new AttentionError("refused", error.message);
-      if (error instanceof HostError) throw error;
-      throw new HostError((error as Error).message);
-    }
-  }
-  // First-parent from sha down to reviewedSha: at most one close commit right on reviewedSha, then clean host merges
-  // of the base. Proven by recomputing each tree, never by trusting authors or messages.
-  private async prove(job: Job, sha: string, base: string): Promise<void> {
-    const git = (args: string[]) => this.deps.git(args);
-    const tree = (commit: string) => git(["rev-parse", `${commit}^{tree}`]);
-    for (let commit = sha; commit !== job.reviewedSha;) {
-      const [, first, second, ...more] = (
-        await git(["rev-list", "--parents", "-n", "1", commit])
-      ).split(" ");
-      let expected: string | undefined;
-      if (second && !more.length && (await this.ancestor(second, base)))
-        expected = await git(["merge-tree", "--write-tree", first, second])
-          .then((output) => output.split("\n")[0])
-          .catch((error) => {
-            if (error.code === 1) return undefined; // conflicted: not a clean host merge
-            throw error;
-          });
-      else if (first === job.reviewedSha && !second) {
-        const close = await this.close(job);
-        expected = close && (await tree(close));
-      }
-      if (!expected || expected !== (await tree(commit)))
-        throw new AttentionError(
-          "refused",
-          `${commit} on ${job.branch} is neither the reviewed work nor a host merge or close commit; refusing to publish`,
-        );
-      commit = first;
-    }
-  }
-  // A throwaway host worktree, so phol's checkout is never touched.
-  private async merge(job: Job, sha: string, base: string): Promise<string> {
-    const directory = await mkdtemp(join(tmpdir(), "toddler-merge-"));
-    try {
-      await this.deps.git(["worktree", "add", "--detach", directory, sha]);
-      try {
-        await this.deps.gitCommand(
-          "git",
-          [
-            "merge",
-            "--no-ff",
-            "--no-verify",
-            "-m",
-            `Merge ${job.baseBranch} into ${job.branch}`,
-            base,
-          ],
-          { cwd: directory },
-        );
-      } catch (error) {
-        if ((error as { code?: unknown }).code === 1)
-          throw new MergeFixNeeded({ trigger: "conflict", base });
-        throw new Error(
-          `Host merge of ${job.baseBranch} (${base}) into ${job.branch} failed: ${(error as Error).message}`,
-        );
-      }
-      return await this.deps.git(["rev-parse", "HEAD"], directory);
-    } finally {
-      await this.deps.git(["worktree", "remove", "--force", directory]);
-      await rm(directory, { recursive: true, force: true });
-    }
-  }
-  // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
-  private async verify(
-    job: Job,
-    sha: string,
-    base: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const ended = this.deps.timing?.span("verify", job.number, { on: "merge" });
-    let result;
-    try {
-      result = await this.deps.verify(job, sha, signal);
-    } catch (error) {
-      ended?.({ result: "error" });
-      throw error;
-    }
-    ended?.({ result: result.passed ? "passed" : "failed" });
-    // The failure is in the merged result, so the round starts from the same merge.
-    if (!result.passed)
-      throw new MergeFixNeeded({
-        trigger: "verify",
-        base,
-        output: result.output,
-      });
   }
   private request(issue: Issue, job: Job) {
     const { config, tracker } = this.deps;

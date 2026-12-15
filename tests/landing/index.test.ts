@@ -445,9 +445,13 @@ test("chain proof: a foreign commit or a hand-edited merge refuses the publish",
       }
       const evil = repo.git("rev-parse", "HEAD");
       repo.git("checkout", "-q", "main");
-      const h = build(repo);
-      (h.landing as unknown as { merge: () => Promise<string> }).merge =
-        async () => evil;
+      // The host merge lands on the tampered commit instead of a clean merge.
+      const h = build(repo, {
+        deps: {
+          gitCommand: async (file, args, options) =>
+            command(file, ["reset", "--hard", evil], options),
+        },
+      });
       await assert.rejects(
         h.land(),
         attention("refused", /neither the reviewed work/),
