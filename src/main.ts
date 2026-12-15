@@ -28,7 +28,7 @@ import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
 import {
-  blankedTokenEnv,
+  sandboxEnv,
   gitIdentity,
   identityEnv,
   serverGitCheck,
@@ -290,7 +290,7 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
       OPENAI_API_KEY: "",
       CODEX_API_KEY: "",
       ANTHROPIC_API_KEY: "",
-      ...blankedTokenEnv(),
+      ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
     },
   });
   return new Stage({

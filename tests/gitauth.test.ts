@@ -2,12 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostError } from "../src/errors.ts";
 import {
   blankedTokenEnv,
+  sandboxEnv,
   checkFirstAuthor,
   configCredentials,
   serverStartup,
@@ -93,9 +94,17 @@ test("a push succeeds with the token only from the credential helper, and leaves
   const remote = await fakeRemote(dir);
   git(work, "remote", "add", "origin", remote.url);
   const commands: string[] = [];
-  const spy: Command = (file, args, options) => {
+  const log: string[] = []; // everything toddler would write to its run log
+  const spy: Command = async (file, args, options) => {
     commands.push([file, ...(args ?? [])].join(" "));
-    return command(file, args, options);
+    try {
+      const out = await command(file, args, options);
+      log.push(out);
+      return out;
+    } catch (error) {
+      log.push(String((error as Error).message));
+      throw error;
+    }
   };
   const run = withCredentialHelper(spy, "github", {
     ...process.env,
@@ -115,6 +124,13 @@ test("a push succeeds with the token only from the credential helper, and leaves
     assert.ok(!readFileSync(join(work, ".git/config"), "utf8").includes(TOKEN));
     assert.ok(!git(work, "remote", "-v").includes(TOKEN));
     assert.ok(!commands.join("\n").includes(TOKEN));
+    assert.ok(!log.join("\n").includes(TOKEN), "token in run log");
+    // a failing push must not echo it either
+    await run("git", ["push", "origin", "nope:refs/heads/c"], {
+      cwd: work,
+    }).catch(() => {});
+    assert.ok(log.length > 1);
+    assert.ok(!log.join("\n").includes(TOKEN), "token in run log");
     // without the helper the remote refuses
     await assert.rejects(
       command("git", ["ls-remote", "origin"], {
@@ -259,7 +275,7 @@ test("the first author check ends the run: a HostError, also for a PR found alre
         ? JSON.stringify([{ url: "https://x/pull/1", state: "OPEN" }])
         : "https://x/pull/1";
   const guarded = checkFirstAuthor(gh, "/");
-  await assert.rejects(guarded("gh", ["pr", "list"]), HostError);
+  await assert.rejects(guarded("gh", ["pr", "list", "--head", "b"]), HostError);
   await assert.rejects(guarded("gh", ["pr", "create"]), HostError);
 });
 
@@ -333,19 +349,61 @@ test("server startup refuses a persisted credential and a github-actions[bot] to
 test("a token also declared in .sandcastle/.env never reaches a sandbox's environment or files", () => {
   const work = tmp();
   // sandcastle imports declared .env keys, then the provider's env overlay wins
-  const sandboxEnv = {
-    PATH: process.env.PATH,
-    GH_TOKEN: TOKEN,
-    GITHUB_TOKEN: TOKEN,
-    ...blankedTokenEnv(),
+  mkdirSync(join(work, ".sandcastle"));
+  writeFileSync(
+    join(work, ".sandcastle/.env"),
+    `GH_TOKEN=${TOKEN}\nGITHUB_TOKEN=${TOKEN}\nTODDLER_PUSH_TOKEN=${TOKEN}\n`,
+  );
+  const declared: Record<string, string> = {};
+  for (const line of readFileSync(join(work, ".sandcastle/.env"), "utf8").split(
+    "\n",
+  )) {
+    const [k, ...v] = line.split("=");
+    if (k) declared[k] = v.join("=");
+  }
+  const merged = {
+    ...declared,
+    ...sandboxEnv({ name: "bot", email: "b@x" }),
   };
+  // bwrap passes every sandbox variable as `--setenv KEY VALUE` on its command line
+  const bwrapArgs = Object.entries(merged).flatMap(([k, v]) => [
+    "--setenv",
+    k,
+    v,
+  ]);
+  assert.ok(
+    !bwrapArgs.join(" ").includes(TOKEN),
+    "token on bwrap command line",
+  );
+  // a fake sandbox: a clean process holding exactly that environment
   const r = spawnSync(
     "sh",
     ["-c", "env > out.txt; echo $GH_TOKEN$GITHUB_TOKEN$TODDLER_PUSH_TOKEN"],
-    { cwd: work, env: sandboxEnv, encoding: "utf8" },
+    { cwd: work, env: { PATH: process.env.PATH, ...merged }, encoding: "utf8" },
   );
   assert.ok(!r.stdout.includes(TOKEN));
-  assert.ok(!readFileSync(join(work, "out.txt"), "utf8").includes(TOKEN));
+  const seen = readFileSync(join(work, "out.txt"), "utf8");
+  assert.ok(!seen.includes(TOKEN));
+  // agent commits in a fresh container get an identity
+  assert.match(seen, /GIT_AUTHOR_NAME=bot/);
+  assert.match(seen, /GIT_COMMITTER_EMAIL=b@x/);
+});
+
+test("a pull request listing without --head is not the first-author check", async () => {
+  const calls: string[][] = [];
+  const gh: Command = async (_f, args = []) => {
+    calls.push(args);
+    return args[1] === "view"
+      ? JSON.stringify({ author: { login: "github-actions[bot]" } })
+      : JSON.stringify([{ url: "https://x/pull/9", state: "OPEN" }]);
+  };
+  const guarded = checkFirstAuthor(gh, "/");
+  await guarded("gh", ["pr", "list", "--state", "open"]);
+  assert.ok(!calls.some((a) => a[1] === "view"));
+  await assert.rejects(
+    guarded("gh", ["pr", "list", "--head", "toddler/x"]),
+    HostError,
+  );
 });
 
 test("commit identity comes from settings or the App, else doctor fails naming the settings", async () => {

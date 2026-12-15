@@ -247,6 +247,12 @@ export async function serverGitCheck(o: {
 export const blankedTokenEnv = () =>
   Object.fromEntries(forgeTokenVariables.map((name) => [name, ""]));
 
+// The env overlay every sandbox gets in server mode: no forge token, and the commit identity a fresh container lacks.
+export const sandboxEnv = (id?: { name: string; email: string }) => ({
+  ...blankedTokenEnv(),
+  ...(id ? identityEnv(id) : {}),
+});
+
 // `toddler run` in server mode: refuses to start on a failed check, else returns the forge CLI runner.
 export async function serverStartup(o: {
   root: string;
@@ -273,7 +279,7 @@ export function checkFirstAuthor(gh: Command, root: string): Command {
     if (verified || args[0] !== "pr") return out;
     let url: string | undefined;
     if (args[1] === "create") url = out.split("\n").pop()!.trim();
-    else if (args[1] === "list")
+    else if (args[1] === "list" && args.includes("--head"))
       try {
         url = JSON.parse(out).find((r: any) => r.state !== "CLOSED")?.url;
       } catch {}
