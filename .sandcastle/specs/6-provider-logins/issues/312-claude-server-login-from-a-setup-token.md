@@ -16,6 +16,8 @@ In server mode (the `TODDLER_LOGIN` setting of [issue 311](311-login-switch-per-
 
 This issue makes that path the written rule for every secret: a secret reaches a sandbox only through the setup command's stdin into a private `0600` file, never a command line, an environment export, a toddler flag, a git remote URL or `.git/config`. The test for it is part of this issue.
 
+In server mode toddler sets Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` (present in Claude Code 2.1.336) for every Claude stage, so commands the agent runs do not inherit the token. The Claude process itself still holds the token, and a setup token has no documented revoke command; the README (issue 328) says so.
+
 Doctor shows the Claude login as "environment token" with no value, and says the token cannot read quota until a stage has run ([issue 313](313-claude-quota-from-stage-streams.md)). A missing or empty token in server mode stops Claude for the run with a plain reason naming both variables.
 
 ## Acceptance criteria
@@ -27,5 +29,6 @@ Doctor shows the Claude login as "environment token" with no value, and says the
 - [ ] Test, run once with the fake token also declared in the project's `.sandcastle/.env` (Sandcastle copies every key declared there into each sandbox's environment, and on Bubblewrap into bwrap's command line): the token still never appears in a command line or the early environment.
 - [ ] `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_FILE` are added to the list of variables toddler blanks in every sandbox environment.
 - [ ] The token never appears in toddler's own logs, the run summary or doctor output.
+- [ ] Test, under Seatbelt and under Bubblewrap once issue 321 lands: with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` set, a tool command run inside a stage cannot print the fake token from its environment. If the scrub does not work inside a sandbox, the issue records that and the README states the limit.
 - [ ] A missing token stops Claude for the run with a reason naming `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_FILE`; Codex and the rest of the run carry on.
 - [ ] toddler does not try to renew the token, and nothing in host mode changes.
