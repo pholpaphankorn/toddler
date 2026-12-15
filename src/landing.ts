@@ -16,6 +16,7 @@ import type { Tracker } from "./tracker.ts";
 import type { Command } from "./process.ts";
 import { HostError, type Verified } from "./stage.ts";
 import type { Clock } from "./scheduler.ts";
+import type { Timing } from "./timing.ts";
 
 // Something an agent can fix blocks the merge: the job goes back for a merge fix round.
 class MergeFixNeeded extends Error {
@@ -53,6 +54,7 @@ export interface LandingDeps {
   backingOff?: (key: string) => boolean;
   // Resolves once the run is online.
   online?: () => Promise<void>;
+  timing?: Timing;
   disk?: () => Promise<unknown>;
   diskFailure?: (error: unknown) => Promise<boolean>;
 }
@@ -68,15 +70,19 @@ export class Landing {
   }
   // Only throws: Runner wraps each landing in its attention handling. Stops waiting at once when `signal` fires.
   async land(issue: Issue, signal: AbortSignal): Promise<LandingEvent> {
+    const waiting: { end?: () => void } = {};
     try {
       return await this.follow(
         issue,
         this.deps.store.state.jobs[issue.number],
         signal,
+        waiting,
       );
     } catch (error) {
       this.uncommitted.delete(issue.number);
       throw error;
+    } finally {
+      waiting.end?.();
     }
   }
   // Manual-merge rechecks already settled this run.
@@ -113,6 +119,7 @@ export class Landing {
             attention: undefined,
           });
           this.deps.store.landedThisRun.add(job.number);
+          this.deps.timing?.record("landed", job.number);
           this.rechecked.add(job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           break;
@@ -137,6 +144,7 @@ export class Landing {
     issue: Issue,
     job: Job,
     signal: AbortSignal,
+    waiting: { end?: () => void },
   ): Promise<LandingEvent> {
     const { forge, config, clock } = this.deps;
     // Build on what was already pushed, so the next plain push fast-forwards it.
@@ -211,6 +219,8 @@ export class Landing {
           this.uncommitted.delete(job.number);
           this.deps.store.persist(job, { status: "landed" });
           this.deps.store.landedThisRun.add(job.number);
+          waiting.end?.();
+          this.deps.timing?.record("landed", job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           return "landed";
         case "none":
@@ -308,6 +318,10 @@ export class Landing {
           });
       }
       const started = clock.now();
+      waiting.end ??= this.deps.timing?.span("wait", job.number, {
+        kind: "landing",
+        reason: polled.state,
+      });
       await clock.wait(config.landingPollSeconds * 1000, signal);
       if (signal.aborted) return;
       // Cap per wait so host sleep time is not counted.
