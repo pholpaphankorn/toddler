@@ -6,6 +6,7 @@ import { type Issue, ready } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
 import { type Config } from "./config.ts";
 import { logTails } from "./logtail.ts";
+import { HostError } from "./errors.ts";
 import {
   FilesTracker,
   type AdultHistory,
@@ -184,6 +185,7 @@ async function deliverRequest(
     input.signal?.throwIfAborted();
     url = existing?.open ? existing.url : await forge.openRequest(input);
   } catch (error) {
+    if (error instanceof HostError) throw error;
     throw new PushFailed(error);
   }
   if (autoMerge) {

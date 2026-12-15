@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { machineDir, settingsFile } from "./machine.ts";
 import { command, type Command } from "./process.ts";
+import { HostError } from "./errors.ts";
 
 // Server mode: the forge token comes from the environment (or a *_FILE path) and reaches git only
 // through a credential helper, in the environment of the one git process that talks to the remote.
@@ -62,6 +63,24 @@ export function withCredentialHelper(
   };
 }
 
+// A gh/glab runner whose child process gets the token (from the environment or a *_FILE path) in its own env.
+export function withForgeCli(
+  run: Command,
+  forge: ForgeName,
+  env: NodeJS.ProcessEnv = process.env,
+): Command {
+  const cli = forge === "gitlab" ? "glab" : "gh";
+  const variable = forge === "gitlab" ? "GITLAB_TOKEN" : "GH_TOKEN";
+  return (file, args = [], options = {}) => {
+    const token = file === cli ? readForgeToken(forge, env) : undefined;
+    if (!token) return run(file, args, options);
+    return run(file, args, {
+      ...options,
+      env: { ...env, ...options.env, [variable]: token },
+    });
+  };
+}
+
 // Where a commit's author comes from: toddler's settings, else the GitHub App's identity.
 export function gitIdentity(
   env: NodeJS.ProcessEnv = process.env,
@@ -91,7 +110,9 @@ export const identityEnv = (id: { name: string; email: string }) => ({
   GIT_COMMITTER_EMAIL: id.email,
 });
 
-const userinfo = /:\/\/[^/\s@]+@/;
+// A password after the user name, or a token-shaped user name; `ssh://git@host` and `https://oauth2@host` are no credential.
+const userinfo =
+  /:\/\/(?:[^/\s@:]+:[^/\s@]*@|(?:gh[pousr]_|github_pat_|glpat-)[^/\s@:]*@|[^/\s@:]{30,}@)/i;
 
 // Reads git's effective configuration (includes followed) for a credential; names where, never the value.
 export async function configCredentials(
@@ -110,8 +131,9 @@ export async function configCredentials(
       ],
       { cwd: root },
     );
-  } catch {
-    return []; // exit 1: nothing matches
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return []; // exit 1: nothing matches
+    throw error;
   }
   const found: string[] = [];
   for (const line of out.split("\n")) {
@@ -221,24 +243,46 @@ export async function serverGitCheck(o: {
   return report;
 }
 
-// After the first pull request opens, stops the run when its author is github-actions[bot].
+// The environment overlay that blanks every forge token variable in a sandbox.
+export const blankedTokenEnv = () =>
+  Object.fromEntries(forgeTokenVariables.map((name) => [name, ""]));
+
+// `toddler run` in server mode: refuses to start on a failed check, else returns the forge CLI runner.
+export async function serverStartup(o: {
+  root: string;
+  forge: ForgeName | "none";
+  run: Command;
+  env?: NodeJS.ProcessEnv;
+  dir?: string;
+  fetcher?: typeof fetch;
+  warn?: (message: string) => void;
+}): Promise<Command | undefined> {
+  const report = await serverGitCheck(o);
+  if (report.failures.length) throw new Error(report.failures.join("\n"));
+  for (const warning of report.warnings) o.warn?.(`WARN Git: ${warning}`);
+  if (o.forge === "none") return undefined;
+  const cli = withForgeCli(o.run, o.forge, o.env);
+  return report.identityKnown ? cli : checkFirstAuthor(cli, o.root);
+}
+
+// After the first pull request opens (or is found already open), stops the run when its author is github-actions[bot].
 export function checkFirstAuthor(gh: Command, root: string): Command {
   let verified = false;
-  let banned = false;
   return async (file, args = [], options = {}) => {
-    if (banned) throw new Error(actionsBotMessage);
     const out = await gh(file, args, options);
-    if (!verified && args[0] === "pr" && args[1] === "create") {
-      const url = out.split("\n").pop()!.trim();
-      const author = JSON.parse(
-        await gh("gh", ["pr", "view", url, "--json", "author"], { cwd: root }),
-      ).author?.login;
-      if (author && isActionsBot(author)) {
-        banned = true;
-        throw new Error(actionsBotMessage);
-      }
-      verified = true;
-    }
+    if (verified || args[0] !== "pr") return out;
+    let url: string | undefined;
+    if (args[1] === "create") url = out.split("\n").pop()!.trim();
+    else if (args[1] === "list")
+      try {
+        url = JSON.parse(out).find((r: any) => r.state !== "CLOSED")?.url;
+      } catch {}
+    if (!url) return out;
+    const author = JSON.parse(
+      await gh("gh", ["pr", "view", url, "--json", "author"], { cwd: root }),
+    ).author?.login;
+    if (author && isActionsBot(author)) throw new HostError(actionsBotMessage);
+    verified = true;
     return out;
   };
 }

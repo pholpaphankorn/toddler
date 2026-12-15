@@ -28,11 +28,11 @@ import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
 import {
-  checkFirstAuthor,
-  forgeTokenVariables,
+  blankedTokenEnv,
   gitIdentity,
   identityEnv,
   serverGitCheck,
+  serverStartup,
   withCredentialHelper,
 } from "./gitauth.ts";
 import { command as runCommand, type Command } from "./process.ts";
@@ -290,7 +290,7 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
       OPENAI_API_KEY: "",
       CODEX_API_KEY: "",
       ANTHROPIC_API_KEY: "",
-      ...Object.fromEntries(forgeTokenVariables.map((name) => [name, ""])),
+      ...blankedTokenEnv(),
     },
   });
   return new Stage({
@@ -365,14 +365,16 @@ async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
-  let guardedGh: Command | undefined;
+  let forgeCli: Command | undefined;
   if (mode === "run" && loginMode() === "server") {
-    const report = await serverGitCheck({ root, forge: config.forge });
-    if (report.failures.length) throw new Error(report.failures.join("\n"));
-    for (const warning of report.warnings) console.warn(`WARN Git: ${warning}`);
+    forgeCli = await serverStartup({
+      root,
+      forge: config.forge,
+      run: runCommand,
+      warn: console.warn,
+    });
     const id = gitIdentity();
     if (id) Object.assign(process.env, identityEnv(id));
-    if (!report.identityKnown) guardedGh = checkFirstAuthor(runCommand, root);
   }
   const ranker = await loadRanker(root, config);
   const stopConditions = await loadStopConditions(root, config);
@@ -387,7 +389,7 @@ async function main() {
   const runner = new Runner({
     root,
     git: serverGit(config),
-    gh: guardedGh,
+    gh: forgeCli,
     config,
     quotas,
     stage:

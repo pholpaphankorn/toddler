@@ -5,8 +5,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HostError } from "../src/errors.ts";
 import {
+  blankedTokenEnv,
   checkFirstAuthor,
+  configCredentials,
+  serverStartup,
+  withForgeCli,
   forgeTokenVariables,
   gitIdentity,
   serverGitCheck,
@@ -242,9 +247,105 @@ test("the first pull request's author is checked when identity was unknown", asy
     };
   const bad = checkFirstAuthor(gh("app/github-actions"), "/");
   await assert.rejects(bad("gh", ["pr", "create"]), /GitHub App token/);
-  await assert.rejects(bad("gh", ["pr", "list"]), /GitHub App token/);
   const good = checkFirstAuthor(gh("my-app"), "/");
   assert.equal(await good("gh", ["pr", "create"]), "https://x/pull/1");
+});
+
+test("the first author check ends the run: a HostError, also for a PR found already open", async () => {
+  const gh: Command = async (_f, args = []) =>
+    args[1] === "view"
+      ? JSON.stringify({ author: { login: "github-actions[bot]" } })
+      : args[1] === "list"
+        ? JSON.stringify([{ url: "https://x/pull/1", state: "OPEN" }])
+        : "https://x/pull/1";
+  const guarded = checkFirstAuthor(gh, "/");
+  await assert.rejects(guarded("gh", ["pr", "list"]), HostError);
+  await assert.rejects(guarded("gh", ["pr", "create"]), HostError);
+});
+
+test("the forge CLI child gets a *_FILE token in its own env, and only for its own binary", async () => {
+  const file = join(tmp(), "token");
+  writeFileSync(file, `${TOKEN}\n`);
+  const seen: (string | undefined)[] = [];
+  const spy: Command = async (_f, _a, o) => {
+    seen.push(o?.env?.GH_TOKEN);
+    return "";
+  };
+  const run = withForgeCli(spy, "github", { GH_TOKEN_FILE: file });
+  await run("gh", ["pr", "list"]);
+  await run("git", ["status"]);
+  assert.equal(seen[0], TOKEN);
+  assert.equal(seen[1], undefined);
+});
+
+test("a git config failure other than 'no match' is not a clean pass", async () => {
+  const boom: Command = async () => {
+    throw Object.assign(new Error("boom"), { code: 128 });
+  };
+  await assert.rejects(configCredentials("/", boom));
+});
+
+test("ssh and username-only remotes are not credentials", async () => {
+  for (const url of [
+    "ssh://git@github.com/o/r.git",
+    "https://oauth2@gitlab.com/o/r.git",
+  ]) {
+    const root = await repoWith((r) =>
+      git(r, "remote", "set-url", "origin", url),
+    );
+    assert.deepEqual((await check(root)).failures, [], url);
+  }
+});
+
+test("server startup refuses a persisted credential and a github-actions[bot] token", async () => {
+  const dirty = await repoWith((r) =>
+    git(
+      r,
+      "config",
+      "http.https://github.com/.extraheader",
+      `AUTHORIZATION: basic ${TOKEN}`,
+    ),
+  );
+  const o = {
+    forge: "github" as const,
+    run: command,
+    env: { GH_TOKEN: TOKEN },
+    dir: settings(),
+  };
+  await assert.rejects(
+    serverStartup({ ...o, root: dirty, fetcher: okFetch("my-app[bot]") }),
+    /holds a credential/,
+  );
+  const clean = await repoWith(() => {});
+  await assert.rejects(
+    serverStartup({
+      ...o,
+      root: clean,
+      fetcher: okFetch("github-actions[bot]"),
+    }),
+    /GitHub App token/,
+  );
+  assert.ok(
+    await serverStartup({ ...o, root: clean, fetcher: okFetch("my-app[bot]") }),
+  );
+});
+
+test("a token also declared in .sandcastle/.env never reaches a sandbox's environment or files", () => {
+  const work = tmp();
+  // sandcastle imports declared .env keys, then the provider's env overlay wins
+  const sandboxEnv = {
+    PATH: process.env.PATH,
+    GH_TOKEN: TOKEN,
+    GITHUB_TOKEN: TOKEN,
+    ...blankedTokenEnv(),
+  };
+  const r = spawnSync(
+    "sh",
+    ["-c", "env > out.txt; echo $GH_TOKEN$GITHUB_TOKEN$TODDLER_PUSH_TOKEN"],
+    { cwd: work, env: sandboxEnv, encoding: "utf8" },
+  );
+  assert.ok(!r.stdout.includes(TOKEN));
+  assert.ok(!readFileSync(join(work, "out.txt"), "utf8").includes(TOKEN));
 });
 
 test("commit identity comes from settings or the App, else doctor fails naming the settings", async () => {
