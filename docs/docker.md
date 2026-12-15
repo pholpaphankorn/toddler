@@ -34,10 +34,17 @@ profile blocks that in three places:
 
 Without them `toddler doctor` prints `FAIL Sandbox: …` with the fix. The container is still
 bounded by Docker itself, and the agent runs inside Bubblewrap within it. The flags are
-documented as three options and no seccomp profile file ships: the CI job below shows the
-three are enough on GitHub's `ubuntu-24.04`. A narrower custom seccomp profile is a later
+documented as three options and no seccomp profile file ships (the CI job runs them on
+`ubuntu-24.04`; its result is in the issue's evidence). A narrower custom seccomp profile is a later
 tightening, not a requirement. The CI proof is `scripts/smoke-docker.sh`, run by the `docker`
 job in `.github/workflows/ci.yml`; its output is recorded in the issue's evidence.
+
+## Ubuntu 24.04+ hosts
+
+The flags are not enough there: the host's `kernel.apparmor_restrict_unprivileged_userns=1`
+also applies to the now-unconfined container process. Run
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on the host (or give `bwrap`
+an AppArmor allowance). The CI `docker` job does the former.
 
 ## Secrets
 
