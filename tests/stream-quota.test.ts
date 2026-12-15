@@ -15,7 +15,9 @@ import {
 } from "../src/providers/claude.ts";
 import { StreamQuota } from "../src/stream-quota.ts";
 
-// Hand-written from Claude Code 2.1.336 `rate_limit_event` lines (not captured live: the sandbox has no login).
+// TODO(person): these fixtures are hand-written to the documented shape, NOT captured live (the sandbox has no login).
+// Replace them with real `rate_limit_event` lines from `claude -p --output-format stream-json --verbose` and confirm
+// that `utilization` is a 0-1 fraction (claudeStreamLimit multiplies by 100).
 const fixture = (name: string) =>
   readFileSync(
     fileURLToPath(new URL(`fixtures/stream/${name}`, import.meta.url)),
