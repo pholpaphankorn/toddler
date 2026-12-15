@@ -3,7 +3,7 @@ title: Keep machine-wide shared state under one lock and one settings file
 labels: [toddler]
 blocked_by: []
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
