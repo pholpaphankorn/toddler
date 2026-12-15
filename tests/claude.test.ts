@@ -225,10 +225,9 @@ while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
     const commands: string[] = [];
     // seatbelt() is built by createBindMountSandboxProvider, whose public type
     // hides the create it was given.
-    const base =
-      seatbelt({
-        env: blankedSandboxEnv(),
-      }) as unknown as sandcastle.BindMountSandboxProviderConfig;
+    const base = seatbelt({
+      env: blankedSandboxEnv(),
+    }) as unknown as sandcastle.BindMountSandboxProviderConfig;
     const recording = sandcastle.createBindMountSandboxProvider({
       ...base,
       create: async (options) => {
