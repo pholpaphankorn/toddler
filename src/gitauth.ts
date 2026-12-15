@@ -274,18 +274,26 @@ export async function serverStartup(o: {
 // After the first pull request opens, stops the run when its author is github-actions[bot].
 export function checkFirstAuthor(gh: Command, root: string): Command {
   let verified = false;
+  // A created PR whose author lookup failed: re-checked before the next gh call, so a retry cannot skip it.
+  let pending: string | undefined;
+  const verify = async (url: string) => {
+    const author = JSON.parse(
+      await gh("gh", ["pr", "view", url, "--json", "author"], { cwd: root }),
+    ).author?.login;
+    if (author && isActionsBot(author)) throw new HostError(actionsBotMessage);
+    pending = undefined;
+    verified = true;
+  };
   return async (file, args = [], options = {}) => {
+    if (pending) await verify(pending);
     const out = await gh(file, args, options);
     if (verified || args[0] !== "pr") return out;
     // Only a pull request this run opens: lists (landing polls, rechecks) may show earlier runs' work.
     if (args[1] !== "create") return out;
     const url = out.split("\n").pop()!.trim();
     if (!url) return out;
-    const author = JSON.parse(
-      await gh("gh", ["pr", "view", url, "--json", "author"], { cwd: root }),
-    ).author?.login;
-    if (author && isActionsBot(author)) throw new HostError(actionsBotMessage);
-    verified = true;
+    pending = url;
+    await verify(url);
     return out;
   };
 }

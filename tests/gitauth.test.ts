@@ -279,6 +279,20 @@ test("the first author check ends the run: a HostError, and only for a PR this r
   await assert.rejects(guarded("gh", ["pr", "create"]), HostError);
 });
 
+test("a failed first-author lookup is re-checked on the next gh call", async () => {
+  let views = 0;
+  const gh: Command = async (_f, args = []) => {
+    if (args[1] === "view") {
+      if (++views === 1) throw new Error("network");
+      return JSON.stringify({ author: { login: "github-actions[bot]" } });
+    }
+    return args[1] === "list" ? "[]" : "https://x/pull/1";
+  };
+  const guarded = checkFirstAuthor(gh, "/");
+  await assert.rejects(guarded("gh", ["pr", "create"]), /network/);
+  await assert.rejects(guarded("gh", ["pr", "list"]), HostError);
+});
+
 test("the forge CLI child gets a *_FILE token in its own env, and only for its own binary", async () => {
   const file = join(tmp(), "token");
   writeFileSync(file, `${TOKEN}\n`);
