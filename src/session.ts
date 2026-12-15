@@ -179,11 +179,10 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       if (signal === "SIGHUP") return;
       if (terminating) return;
       terminating = true;
-      void notifyEnd().then(() => {
-        log.line("run ended: interrupted (forced)");
-        cleanup();
-        proc.exit(130);
-      });
+      void notifyEnd();
+      log.line("run ended: interrupted (forced)");
+      cleanup();
+      proc.exit(130);
       return;
     }
     stopping = true;
@@ -194,6 +193,8 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   };
   const offStop = onStopSignal(stop, proc);
   const crash = (error: unknown) => {
+    o.runner.interrupted = true;
+    o.quotas.stop();
     const err = error instanceof Error ? error : new Error(String(error));
     const outcome: RunOutcome = {
       stop: { kind: "crashed", error: err },

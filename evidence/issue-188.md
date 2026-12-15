@@ -9,6 +9,11 @@ failed with macOS error -10827. Creating a pseudoterminal also failed with
 `OSError: [Errno 34] Result too large`. Neither application could be checked
 interactively here.
 
+Rechecked during review on 2026-12-15: `tty` returned `not a tty`, and asking
+System Events for the frontmost application again failed with error -10827.
+The four requested interactive checks (attention and run end in each of
+Terminal and iTerm with another window or tab active) remain unobserved.
+
 Automated tests use a fake terminal device and `osascript` for both applications,
 missing application, closed tab, and refused permission. They cannot establish
 that the real applications accept the AppleScript or move the intended tab.

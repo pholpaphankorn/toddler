@@ -302,6 +302,7 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
         osascript: script,
       }),
   );
+  let exitsBeforeRelease: number[] = [];
   stub(h.runner).impl = async () => {
     h.runner.notifyAttention!();
     for (let i = 0; i < 100 && !existsSync(started); i++)
@@ -310,13 +311,47 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
     h.proc.emit("SIGINT", "SIGINT");
     h.proc.emit("SIGINT", "SIGINT");
     assert.equal(existsSync(release), false);
+    exitsBeforeRelease = h.proc.exits.slice();
     writeFileSync(release, "");
-    while (!h.proc.exits.length)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.deepEqual(h.proc.exits, [130]);
     return { sha: "reviewed", stdout: "done", verification: "" };
   };
   await h.start();
+  assert.deepEqual(exitsBeforeRelease, [130]);
+});
+
+test("a crash prevents an in-flight review from starting landing while notification waits", async () => {
+  let release!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  const original = stub(h.runner).impl;
+  stub(h.runner).impl = async (job, provider, role, prompt) => {
+    if (role === "review") {
+      const quiet = console.error;
+      console.error = () => {};
+      h.proc.emit("uncaughtException", new Error("boom"));
+      console.error = quiet;
+    }
+    return original(job, provider, role, prompt);
+  };
+  const running = h.start();
+  try {
+    for (let i = 0; i < 100 && h.state.jobs[1]?.status !== "approved"; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.state.jobs[1]?.status, "approved");
+    assert.equal(
+      h.events.some(([event]) => event === "open"),
+      false,
+    );
+  } finally {
+    release();
+    await running;
+  }
 });
 
 for (const event of ["uncaughtException", "unhandledRejection"])
@@ -358,7 +393,7 @@ for (const event of ["uncaughtException", "unhandledRejection"])
   });
 
 for (const mode of ["interrupt", "crash"]) {
-  test(`real ${mode} exit waits for terminal automation and logs its refusal`, () => {
+  test(`real ${mode} exit rings and records the end`, () => {
     const dir = mkdtempSync(join(tmpdir(), "toddler-exit-"));
     const device = join(dir, "device");
     const log = join(dir, "run.log");
@@ -392,10 +427,11 @@ for (const mode of ["interrupt", "crash"]) {
     });
     assert.equal(result.status, mode === "interrupt" ? 130 : 1, result.stderr);
     assert.equal(readFileSync(device, "utf8"), "\x07");
-    assert.match(
-      readFileSync(log, "utf8"),
-      /terminal notification: refused \(-1743\)\n.*run ended: /,
-    );
+    if (mode === "crash")
+      assert.match(
+        readFileSync(log, "utf8"),
+        /terminal notification: refused \(-1743\)\n.*run ended: /,
+      );
     assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
   });
 }
