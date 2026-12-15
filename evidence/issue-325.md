@@ -85,5 +85,23 @@ If the three flags fail on `ubuntu-24.04`, replace them with a profile file.
 
 ## CI output
 
-(pending: whoever pushes the branch must paste the `docker` job output here and
-record the observed flags-vs-profile verdict)
+Observed on GitHub Actions, run 49633564036, `docker` job (ubuntu-24.04),
+commit 406385e. Only `docs/docker.md` and this file changed after that commit,
+so the image and smoke script tested are the ones on the branch.
+
+- Image built and named `toddler:ci`.
+- Non-root: `user: toddler (uid 10001)`.
+- Pinned tools: git 2.39.5, lsof 4.95.0, procps-ng 4.0.2, gh 2.74.0, glab 1.60.0,
+  Claude Code 2.1.347, codex-cli 0.177.4, bubblewrap 0.8.0.
+- Bubblewrap smoke with the documented flags: `private /tmp: [inside]`.
+- `toddler doctor` sandbox row with the flags: `OK Sandbox: Bubblewrap available`.
+- Doctor's Codex rows fail in CI: no Codex login is seeded into the container
+  (`FAIL codex login`, `FAIL codex quota`). They are not part of the flags verdict.
+
+Not observed in that run: the doctor sandbox row without the flags, the image
+history and env scan, and the TODDLER_HOME volume restart check. The job printed
+none of them before it reported success.
+
+Flags-vs-profile verdict: the three documented flags work on ubuntu-24.04 for
+the Bubblewrap smoke and the sandbox row. Whether they are needed (against a
+seccomp profile file) is still unobserved.
