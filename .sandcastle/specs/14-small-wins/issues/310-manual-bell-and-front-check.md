@@ -1,0 +1,23 @@
+---
+title: Check the bell and the terminal coming forward by hand on a Mac with Terminal and iTerm
+labels: [adult]
+blocked_by: [188]
+parent: 14
+status: open
+---
+
+## Parent
+
+[Small wins](../spec.md)
+
+## What to build
+
+A person checks issue 188's bell and window step by hand on a real Mac, once in Terminal and once in iTerm. The automated tests use a fake `osascript` and a fake terminal device; this check confirms the real apps behave the same way. It stays with a person because a sandboxed agent cannot drive the real terminal apps or answer macOS's permission prompt.
+
+## Acceptance criteria
+
+- [ ] In Terminal, a run that ends rings the bell and brings its window and tab to the front.
+- [ ] In Terminal, an issue newly marked as needing attention rings the bell and brings the run's window and tab to the front.
+- [ ] In iTerm, the same two moments ring the bell and bring the run's window and tab to the front.
+- [ ] With macOS's permission to control the terminal refused, the run carries on and the refusal is in its log.
+- [ ] The result is recorded in this issue, with toddler's commit, the macOS version and the Terminal and iTerm versions.
