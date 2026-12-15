@@ -174,6 +174,7 @@ test("the summary lists removed leftovers and those with edits to decide", async
     stop: { kind: "no-available-issues" },
     landed: [],
     waiting: [],
+    attention: [],
     quotaUnverified: [],
     leftovers: { removed: ["/a", "/b"], needsDecision: ["/c"] },
   } as unknown as Parameters<typeof summarize>[0];
