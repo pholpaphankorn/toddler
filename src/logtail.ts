@@ -87,12 +87,11 @@ function specFailures(all: string[]): { blocks: Block[]; lines: Set<number> } {
   for (let i = 0; i < all.length; i++) {
     if (!header(all[i]!)) continue;
     const section: Block[] = [];
-    let j = i + 1;
-    for (; j < all.length; j++) {
+    for (let j = i + 1; j < all.length; j++) {
       const line = all[j]!;
       if (!line.trim()) continue;
       if (/^\s/.test(line)) {
-        // A blank line a tool trimmed out of an error does not end its block.
+        // The reporter indents an error's blank lines too; if output lost that indent, the error goes on past them.
         if (!section.length) break;
         section.at(-1)!.end = j + 1;
         continue;
