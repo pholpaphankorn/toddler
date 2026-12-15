@@ -15,7 +15,7 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { privateHomeAgent } from "../src/sandbox/agent.ts";
 import { command } from "../src/process.ts";
 import { realClock } from "../src/scheduler.ts";
-import { Stage } from "../src/stage.ts";
+import { Stage } from "../src/stage/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { fixture, issue, report } from "./runner-fixture.ts";

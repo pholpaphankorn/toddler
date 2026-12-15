@@ -24,7 +24,8 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/scheduler.ts`              | Orchestration  | Clock, reservations, when to wake and what fits in the time left                             | What a stage does                          |
 | `src/fill.ts`                   | Orchestration  | One fill pass: which issues start now and why others wait                                    | Ranking order, running the issues          |
 | `src/plan.ts`                   | Orchestration  | Preview of a fill as text or JSON                                                            | Deciding the fill itself                   |
-| `src/stage.ts`                  | Orchestration  | One stage in a sandbox: worktree, agent call, verify, stage failures                         | Which stage runs next, delivery            |
+| `src/stage/index.ts`            | Orchestration  | One stage in a sandbox: worktree, agent call, verify                                         | Which stage runs next, delivery            |
+| `src/stage/errors.ts`           | Orchestration  | Host and stage failures, timeout errors, a broken worktree                                   | Raising and handling them                  |
 | `src/landing.ts`                | Orchestration  | Getting a delivered change merged: CI wait, merge fixes, landing events                      | Opening the request, the forge API         |
 | `src/config/index.ts`           | Domain         | Config types, loading the project config, model lists                                        | Defaults, refusing invalid values          |
 | `src/config/defaults.ts`        | Domain         | Default settings and the effort table                                                        | Loading, refusing invalid values           |

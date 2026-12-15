@@ -6,7 +6,7 @@ import {
   type StageResult,
   type StageRunner,
   type Verified,
-} from "../src/stage.ts";
+} from "../src/stage/index.ts";
 import {
   defaults,
   type Config,

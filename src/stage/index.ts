@@ -1,4 +1,5 @@
-import type { ProviderAdapters } from "./providers/index.ts";
+// Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
+import type { ProviderAdapters } from "../providers/index.ts";
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import type { WriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -11,18 +12,24 @@ import {
   type Config,
   type Provider,
   type Role,
-} from "./config/index.ts";
-import { stopAgent } from "./sandbox/agent.ts";
-import { stripSignalListeners, sweepSandbox } from "./sandbox/sweep.ts";
-import type { LimitSignal } from "./providers/adapter.ts";
-import type { StreamLimit } from "./providers/shared.ts";
-import { fence, logTail, verifyTail } from "./logtail.ts";
-import type { Command } from "./process.ts";
-import type { Clock } from "./scheduler.ts";
-import { skillLinks } from "./skills.ts";
-import type { Job } from "./jobs.ts";
-import { HostError } from "./errors.ts";
-import type { Timing } from "./timing.ts";
+} from "../config/index.ts";
+import { stopAgent } from "../sandbox/agent.ts";
+import { stripSignalListeners, sweepSandbox } from "../sandbox/sweep.ts";
+import type { LimitSignal } from "../providers/adapter.ts";
+import type { StreamLimit } from "../providers/shared.ts";
+import { fence, logTail, verifyTail } from "../logtail.ts";
+import type { Command } from "../process.ts";
+import type { Clock } from "../scheduler.ts";
+import { skillLinks } from "../skills.ts";
+import type { Job } from "../jobs.ts";
+import {
+  CommandTimedOut,
+  HostError,
+  InstallTimedOut,
+  StageFailure,
+  WorktreeBroken,
+} from "./errors.ts";
+import type { Timing } from "../timing.ts";
 
 export type SandcastleApi = Pick<
   typeof SandcastleModule,
@@ -32,48 +39,6 @@ export type SandboxProvider = CreateSandboxOptions["sandbox"];
 
 // A reviewer that committed: its commits are dropped and the review runs again.
 export const REVIEWER_MODIFIED = "Reviewer modified commits; approval rejected";
-// Git failed inside an issue's worktree, so the agent broke its state: the worktree is rebuilt from the branch.
-class WorktreeBroken extends Error {
-  path: string;
-  constructor(message: string, path: string) {
-    super(message);
-    this.path = path;
-  }
-}
-// A host git failure: ends the run.
-export { HostError };
-// Anything else that goes wrong in a stage: pauses the issue, with the log.
-export class StageFailure extends Error {
-  log?: string;
-  // Set when the provider refused the session for its own usage limit.
-  limit?: LimitSignal;
-  // Set when the agent's stream showed its login failing.
-  login?: boolean;
-  // Set when the agent run itself failed, such as a nonzero exit. Codex at its limit can exit 1 with no limit line, so only quota read afresh tells such an exit from a fault.
-  agentFailed?: boolean;
-  // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
-  plain: boolean;
-  // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
-  note?: string;
-  // Set when verify failed after a review: the reviewer's own output, kept so its report is not lost.
-  reviewStdout?: string;
-  // Tokens and context size, when the agent finished before the stage failed.
-  usage?: Record<string, number>;
-  constructor(
-    message: string,
-    log?: string,
-    limit?: LimitSignal,
-    plain = false,
-    note?: string,
-  ) {
-    super(message);
-    this.note = note;
-    this.log = log;
-    this.limit = limit;
-    this.plain = plain;
-    this.note = note;
-  }
-}
 
 export interface StageResult {
   stdout: string;
@@ -141,18 +106,6 @@ export const span = (minutes: number) =>
 const OUTPUT_CAP = 50 * 1024 * 1024;
 const TAIL_LINES = 200;
 const TAIL_LINE_CHARS = 16 * 1024;
-// A sandbox command stopped for running past commandTimeoutMinutes or printing past OUTPUT_CAP; Stage turns it into a retry, a note, or a failed verify.
-class CommandTimedOut extends Error {
-  // "ran past 1 h" or "printed over 50 MB".
-  reason: string;
-  // What it printed last; empty for a timeout.
-  tail: string;
-  constructor(command: string, reason: string, tail = "") {
-    super(`${command} ${reason}`);
-    this.reason = reason;
-    this.tail = tail;
-  }
-}
 type Sandbox = Awaited<ReturnType<SandcastleApi["createSandbox"]>>;
 type ExecResult = Awaited<ReturnType<Sandbox["exec"]>>;
 
@@ -188,13 +141,6 @@ function usageOf(result: unknown): Record<string, number> | undefined {
 }
 
 // Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
-class InstallTimedOut extends Error {
-  timeout: CommandTimedOut;
-  constructor(timeout: CommandTimedOut) {
-    super(timeout.message);
-    this.timeout = timeout;
-  }
-}
 export const INIT_FIELDS = ["install", "format", "verify"] as const;
 export type InitField = (typeof INIT_FIELDS)[number];
 const proposePrompt = (fields: readonly InitField[]) =>

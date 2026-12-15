@@ -14,7 +14,8 @@ import { modelList, type Config } from "./config/index.ts";
 import type { Forge } from "./forge/index.ts";
 import type { Tracker } from "./tracker/index.ts";
 import type { Command } from "./process.ts";
-import { HostError, type Verified } from "./stage.ts";
+import { HostError } from "./stage/errors.ts";
+import type { Verified } from "./stage/index.ts";
 import type { Clock } from "./scheduler.ts";
 import type { Timing } from "./timing.ts";
 
