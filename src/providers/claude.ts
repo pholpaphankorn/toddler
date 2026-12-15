@@ -130,6 +130,7 @@ export const claudeAdapter = (
   checkLogin: () => Promise<unknown> = () =>
     command("claude", ["auth", "status"], { timeout: 30_000 }),
   renewLogin: () => Promise<boolean> = claudeRenew,
+  loginLeft: () => Promise<number | undefined> = claudeLoginLeft,
 ) => ({
   async readUsage(config: Defaults): Promise<Reading> {
     const token = await claudeUsageToken();
@@ -144,7 +145,7 @@ export const claudeAdapter = (
     // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
     if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND)
       throw new LoginError(
-        "Claude usage query returned HTTP 401: the login expired or was revoked; claude auth status renews an expired one, claude auth login signs in again",
+        "Claude usage query returned HTTP 401: the login expired or was revoked; using claude once on this computer renews an expired one, claude auth login signs in again",
       );
     if (!response.ok)
       throw new Error(
@@ -153,9 +154,15 @@ export const claudeAdapter = (
     return claudeUsage((await response.json()) as ClaudeUsage);
   },
   login: readLogin,
-  checkLogin: async (): Promise<void> => void (await checkLogin()),
+  async checkLogin(): Promise<void> {
+    await checkLogin();
+    // `claude auth status` calls a stored login signed in after its access token expired.
+    const left = await this.loginLeft();
+    if (left !== undefined && left <= 0 && !(await this.renewLogin()))
+      throw new Error("login expired");
+  },
   renewLogin,
-  loginLeft: claudeLoginLeft,
+  loginLeft,
   // Claude kills its shell commands on SIGTERM.
   stopSignal: "SIGTERM" as NodeJS.Signals,
   async buildAgent({

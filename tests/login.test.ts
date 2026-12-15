@@ -82,6 +82,45 @@ test("a claude renewal counts only when the Keychain expiresAt moved later", asy
   );
 });
 
+// Found on a real run with Claude Code 2.1.336: `claude auth status` exits 0 and
+// reports `loggedIn: true` for a stored login whose access token expired days
+// ago, and does not renew it. A login stop lifted on that check, the next usage
+// read got HTTP 401 and Claude was stopped again, on every recheck.
+test("claude's host login check fails for an expired login unless a renewal moved its expiry", async () => {
+  const { claudeAdapter } = await import("../src/providers/claude.ts");
+  const hour = 3_600_000;
+  const check = async (left: number | undefined, renews: boolean) => {
+    const renewals: string[] = [];
+    const adapter = claudeAdapter(
+      async () => "token",
+      async () => {},
+      async () => {
+        renewals.push("renew");
+        return renews;
+      },
+      async () => left,
+    );
+    const passed = await adapter.checkLogin().then(
+      () => true,
+      () => false,
+    );
+    return { passed, renewed: renewals.length };
+  };
+  assert.deepEqual(await check(-40 * hour, false), {
+    passed: false,
+    renewed: 1,
+  });
+  assert.deepEqual(await check(-40 * hour, true), {
+    passed: true,
+    renewed: 1,
+  });
+  assert.deepEqual(await check(3 * hour, false), { passed: true, renewed: 0 });
+  assert.deepEqual(await check(undefined, false), {
+    passed: true,
+    renewed: 0,
+  });
+});
+
 const loginFailure = () => {
   const error = new StageFailure(
     "exited with code 1",
@@ -342,7 +381,7 @@ test("an expired login found by a usage read is renewed by the host login check,
   const { runner, state, ran, quotas, waits } = loginRun({
     providers: ["claude"],
   });
-  // `claude auth status` on the host renews an expired access token.
+  // A host login check that renews the expired access token, as a working renewal does.
   let renewedOnHost = false;
   quotas.checkLogin = async () => void (renewedOnHost = true);
   quotas.read = (provider, config) =>
@@ -362,10 +401,10 @@ test("an expired login found by a usage read is renewed by the host login check,
         })
       : new Response("", { status: 401 });
   process.env.CLAUDE_CONFIG_DIR = home;
-  // Without a renewal every read fails; end the run instead of sleeping forever.
+  // Without a host login check every read fails and the run would sleep forever; end it instead.
   const wait = runner.clock.wait;
   runner.clock.wait = async (ms, signal) => {
-    if (waits.length > 5) runner.interrupted = true;
+    if (waits.length > 5 && !renewedOnHost) runner.interrupted = true;
     return wait(ms, signal);
   };
   try {
