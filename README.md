@@ -271,7 +271,11 @@ code. Existing logins are retained. No API keys are needed or used.
   Usage queries require `user:profile`, obtained through the native login, or a
   separate live usage reader. The runner reads native credentials for model and
   usage calls; it does not invoke any zsh token function. It does not mount your
-  Keychain or home directory into Seatbelt.
+  Keychain or home directory into Seatbelt. `claude auth status` reports an expired
+  access token as signed in and does not renew it, so toddler renews an expired login
+  on the host with one print-mode request, `Reply with OK.` on `claude-haiku-5-5` with
+  no tools, in an empty temporary folder. That spends a few tokens about once every
+  eight hours while Claude is in use; a login with time left gets only `claude auth status`.
 - **Codex:** `codex login` uses the ChatGPT subscription; `toddler doctor` checks the
   requested models are advertised. The runner copies
   only subscription credentials from `~/.codex/auth.json` into the sandbox's private
@@ -390,8 +394,7 @@ disable that provider. A setup-token with inference-only scope cannot query it.
 When the endpoint refuses Claude's own login with HTTP 401 (an expired access token),
 Claude is login-stopped instead. The stop lifts on the quota-read timer once the host
 login check passes: `claude auth status` succeeds and the stored access token has not
-expired, or a host renewal moved its expiry later. `claude auth status` alone reports an
-expired login as signed in without renewing it.
+expired, or a host renewal moved its expiry later.
 
 To use another live usage reader, set `CLAUDE_USAGE_COMMAND` or
 `CODEX_USAGE_COMMAND` in `.sandcastle/.env` to a trusted host command. Each invocation

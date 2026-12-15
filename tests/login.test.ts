@@ -121,6 +121,62 @@ test("claude's host login check fails for an expired login unless a renewal move
   });
 });
 
+// Found on a real run with Claude Code 2.1.336: `claude auth status` left an
+// expired access token as it was; one print-mode request renewed it.
+test("an expired claude login is renewed with one minimal request; a live one only gets a status call", async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync } =
+    await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "claude-config-"));
+  const bin = mkdtempSync(join(tmpdir(), "claude-bin-"));
+  const calls = join(bin, "calls");
+  const later = Date.now() + 8 * 3_600_000;
+  // A stand-in `claude`: records where and how it ran; a print-mode request renews the stored login.
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh
+printf '%s|%s\\n' "$PWD" "$*" >> "${calls}"
+if [ "$1" = "-p" ]; then
+  printf '{"claudeAiOauth":{"accessToken":"renewed","expiresAt":${later}}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+fi
+`,
+  );
+  chmodSync(join(bin, "claude"), 0o755);
+  const saved = { path: process.env.PATH, home: process.env.CLAUDE_CONFIG_DIR };
+  process.env.PATH = `${bin}:${saved.path}`;
+  process.env.CLAUDE_CONFIG_DIR = home;
+  const login = (expiresAt: number) =>
+    writeFileSync(
+      join(home, ".credentials.json"),
+      JSON.stringify({ claudeAiOauth: { accessToken: "old", expiresAt } }),
+    );
+  const ran = () =>
+    readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("|"));
+  try {
+    login(Date.now() - 40 * 3_600_000);
+    assert.equal(await claudeRenew(), true);
+    const [[folder, args]] = ran();
+    assert.match(args, /^-p Reply with OK\. --model claude-haiku-5-5 --tools /);
+    assert.match(folder, /toddler-renew-/);
+    assert.equal(existsSync(folder), false);
+    writeFileSync(calls, "");
+    login(Date.now() + 3_600_000);
+    assert.equal(await claudeRenew(), false);
+    assert.deepEqual(
+      ran().map(([, args]) => args),
+      ["auth status"],
+    );
+  } finally {
+    process.env.PATH = saved.path;
+    if (saved.home === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved.home;
+  }
+});
+
 const loginFailure = () => {
   const error = new StageFailure(
     "exited with code 1",
