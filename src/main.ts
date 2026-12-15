@@ -511,7 +511,6 @@ async function main() {
           quotas.loginStop(
             provider,
             named ? (error as Error).message : "no login",
-            named ? "toddler login codex" : undefined,
           );
         }
       }

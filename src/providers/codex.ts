@@ -173,7 +173,9 @@ export async function codexAuth(): Promise<string> {
     await readFile(join(codexHome(), "auth.json"), "utf8"),
   );
   if (!auth.tokens?.access_token || auth.auth_mode === "apikey") {
-    throw new Error("Codex needs a file-backed ChatGPT login; run codex login");
+    throw new Error(
+      `Codex needs a file-backed ChatGPT login; run ${loginMode() === "server" ? "toddler login codex" : "codex login"}`,
+    );
   }
   const { refresh_token: _refresh, ...tokens } = auth.tokens;
   return JSON.stringify({
@@ -320,7 +322,14 @@ export const codexAdapter = (
     };
   },
   version: () => command("codex", ["--version"]),
-  signIn: { command: "codex", status: ["login", "status"], login: ["login"] },
+  signIn: {
+    command: "codex",
+    status: ["login", "status"],
+    login: ["login"],
+    // What to tell the user when the login stops a run: server mode signs into the toddler home.
+    stopCommand: (): string =>
+      loginMode() === "server" ? "toddler login codex" : "codex login",
+  },
   modelMatches: (label: string, model: string) =>
     label.toLowerCase() === model.toLowerCase(),
   limitSignal(line: string, now = Date.now()): LimitSignal | undefined {
