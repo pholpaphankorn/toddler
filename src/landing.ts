@@ -33,6 +33,7 @@ export type LandingEvent =
 // What Landing needs, and no more: Runner and tests each build one.
 export interface LandingDeps {
   store: JobStore;
+  deliverySignal?: AbortSignal;
   config: Config;
   clock: Clock;
   forge: Forge;
@@ -101,6 +102,7 @@ export class Landing {
             sha: job.deliveredSha ?? job.reviewedSha!,
             base: job.baseBranch,
           });
+          if (signal?.aborted) return;
           this.deps.recovered?.(key);
           if (polled !== "landed") {
             this.rechecked.add(job.number);
@@ -115,6 +117,7 @@ export class Landing {
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           break;
         } catch (error) {
+          if (signal?.aborted) return;
           if (await this.deps.diskFailure?.(error)) throw error;
           console.error(
             `[issue #${job.number}] could not poll ${job.pr}: ${(error as Error).message}`,
@@ -434,6 +437,7 @@ export class Landing {
       // Recorded before the push: on resume the next round or delivery builds on it either way.
       if (forge.request) this.deps.store.persist(job, { deliveredSha: sha });
       const delivered = await forge.deliver({
+        signal: this.deps.deliverySignal ?? signal,
         branch: job.branch,
         sha,
         base: job.baseBranch,
