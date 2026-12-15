@@ -14,8 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "prettier";
-import { defaults, type Config } from "../src/config.ts";
-import { end, spliceBlock, start, templates } from "../src/kit.ts";
+import { defaults, type Config } from "../../src/config.ts";
+import { end, spliceBlock, start } from "../../src/kit/block.ts";
+import { templates } from "../../src/kit/templates.ts";
 
 const block = spliceBlock("AGENTS.md", "").trimEnd();
 
@@ -126,7 +127,7 @@ test("templates carry the configured label names for each tracker", () => {
   );
 });
 
-const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const main = fileURLToPath(new URL("../../src/main.ts", import.meta.url));
 
 function repo(config: object = {}) {
   const root = mkdtempSync(join(tmpdir(), "setup-kit-"));

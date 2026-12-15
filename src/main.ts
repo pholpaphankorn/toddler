@@ -26,7 +26,7 @@ import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
 import { smokeForge } from "./smoke-forge.ts";
-import { commitOnly, writeKit } from "./kit.ts";
+import { commitOnly, writeKit } from "./kit/index.ts";
 import { createInterface } from "node:readline/promises";
 
 const usage =
