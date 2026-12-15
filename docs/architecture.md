@@ -18,7 +18,9 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/plan.ts`               | Orchestration  | Preview of a fill as text or JSON                                                  | Deciding the fill itself                    |
 | `src/stage.ts`              | Orchestration  | One stage in a sandbox: worktree, agent call, verify, stage failures               | Which stage runs next, delivery             |
 | `src/landing.ts`            | Orchestration  | Getting a delivered change merged: CI wait, merge fixes, landing events            | Opening the request, the forge API          |
-| `src/config.ts`             | Domain         | Provider, role, effort and default settings, config loading and validation         | Machine-wide settings, using the settings   |
+| `src/config/index.ts`       | Domain         | Config types, loading the project config, model lists                              | Defaults, refusing invalid values           |
+| `src/config/defaults.ts`    | Domain         | Default settings and the effort table                                              | Loading, refusing invalid values            |
+| `src/config/validate.ts`    | Domain         | Refusals for invalid config values                                                 | Loading, merging with defaults              |
 | `src/machine.ts`            | Domain         | Machine-wide shared settings file and directory                                    | Per-repository config                       |
 | `src/jobs.ts`               | Domain         | Job and state records, `state.json` load/save, attention errors                    | Running jobs                                |
 | `src/quota.ts`              | Domain         | Usage windows, readings, stop conditions                                           | Fetching usage from a provider              |

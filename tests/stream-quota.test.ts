@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { defaults } from "../src/config.ts";
+import { defaults } from "../src/config/index.ts";
 import { MachineStore } from "../src/machine.ts";
 import { Quotas, validateUsage, type Reading } from "../src/quota.ts";
 import { ScopeError, type StreamLimit } from "../src/providers/shared.ts";

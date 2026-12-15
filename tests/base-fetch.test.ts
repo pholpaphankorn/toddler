@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { GitHubForge, fetchTiming } from "../src/forge.ts";
-import { defaults, type Config } from "../src/config.ts";
+import { defaults, type Config } from "../src/config/index.ts";
 import { command, type Command } from "../src/process.ts";
 import { landingRepo } from "./landing-repo.ts";
 

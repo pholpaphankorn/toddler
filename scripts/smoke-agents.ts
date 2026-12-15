@@ -20,7 +20,7 @@ import {
   providers as allProviders,
   type Provider,
   modelList,
-} from "../src/config.ts";
+} from "../src/config/index.ts";
 
 const config = existsSync(configPath(process.cwd()))
   ? loadConfig(process.cwd())

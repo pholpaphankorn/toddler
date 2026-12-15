@@ -6,7 +6,7 @@ import {
   type Defaults,
   type Provider,
   type Role,
-} from "./config.ts";
+} from "./config/index.ts";
 import { labels, type Issue } from "./issues/index.ts";
 import type { Ranker } from "./rankers/index.ts";
 import type { LimitSignal } from "./providers/shared.ts";

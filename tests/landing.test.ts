@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Timing } from "../src/timing.ts";
 import { join } from "node:path";
-import { defaults, type Config } from "../src/config.ts";
+import { defaults, type Config } from "../src/config/index.ts";
 import {
   GitHubForge,
   NoneForge,

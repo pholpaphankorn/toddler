@@ -1,0 +1,55 @@
+// Owns the default settings and the effort table; leaves the config types, loading and refusals to other config files.
+import type { Efforts, Provider, Role } from "./index.ts";
+
+export const providers: Provider[] = ["codex", "claude"];
+// Reasoning effort each provider CLI accepts.
+export const efforts = {
+  codex: ["low", "medium", "high", "xhigh"],
+  claude: ["low", "medium", "high", "xhigh", "max"],
+} as const;
+
+export const defaults = {
+  providers: [...providers],
+  ranking: "balanced" as string,
+  stopConditions: [] as string[],
+  remote: "origin",
+  forge: "github" as "github" | "gitlab" | "none",
+  issues: "forge" as "forge" | "files",
+  autoMerge: true,
+  issueLabel: "toddler",
+  parallelLabel: "parallel-safe",
+  maxParallelIssues: 10,
+  blockedLabels: ["blocked", "on-hold"],
+  adultLabel: "adult",
+  // Whether toddler may read the timestamps of this repository's Claude Code and Codex sessions to time adult issues; setup asks once.
+  readSessions: false,
+  stopAt: {
+    codex: { fiveHour: 5, weekly: 10 },
+    claude: { fiveHour: 5, weekly: 10 },
+  } as Record<Provider, { fiveHour: number; weekly: number }>,
+  pollIntervalMs: 120_000,
+  quotaReadGapMs: 120_000,
+  quotaTimeoutMs: 12_000,
+  maxReviewRounds: 10,
+  maxMergeFixRounds: 10,
+  maxFailedStages: 6,
+  commandTimeoutMinutes: 60,
+  stageTimeoutMinutes: 180,
+  landingPollSeconds: 120,
+  landingTimeoutMinutes: 180,
+  roles: {
+    implementation: {
+      skills: ["tdd", "diagnosing-bugs", "codebase-design", "ponytail"],
+      models: { codex: "gpt-6.1-terra", claude: "claude-sonnet-5-5" },
+      efforts: { codex: "medium", claude: "medium" } as Efforts,
+    },
+    review: {
+      skills: ["code-review", "ponytail-review", "codebase-design"],
+      models: { codex: "gpt-6.2-sol", claude: "claude-opus-5-5" },
+      efforts: { codex: "medium", claude: "medium" } as Efforts,
+    },
+  } satisfies Record<
+    Role,
+    { skills: string[]; models: Record<Provider, string>; efforts: Efforts }
+  >,
+};

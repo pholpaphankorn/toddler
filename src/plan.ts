@@ -1,5 +1,5 @@
 import { providerAdapters } from "./providers/index.ts";
-import type { Provider, Role } from "./config.ts";
+import type { Provider, Role } from "./config/index.ts";
 import { fillPass, type Fill, type Wait } from "./fill.ts";
 import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";

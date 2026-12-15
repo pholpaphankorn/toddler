@@ -3,7 +3,7 @@ title: Split config.ts into a config folder
 labels: [toddler]
 blocked_by: [202]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

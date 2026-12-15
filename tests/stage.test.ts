@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { command } from "../src/process.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { defaults, providers, type Config } from "../src/config.ts";
+import { defaults, providers, type Config } from "../src/config/index.ts";
 import type { Job } from "../src/runner.ts";
 import { Stage, StageFailure, type StageOptions } from "../src/stage.ts";
 import "../src/providers/index.ts";

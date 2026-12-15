@@ -1,6 +1,6 @@
 import { loginMode } from "../machine.ts";
 import { validateUsage, type Reading, type Window } from "../quota.ts";
-import type { Defaults, Efforts } from "../config.ts";
+import type { Defaults, Efforts } from "../config/index.ts";
 import { command, adapter } from "../process.ts";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Issue, ready } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
-import { type Config } from "./config.ts";
+import { type Config } from "./config/index.ts";
 import { logTails } from "./logtail.ts";
 import { HostError } from "./errors.ts";
 import {

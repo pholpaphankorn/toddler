@@ -5,7 +5,7 @@ import { Quotas } from "../src/quota.ts";
 import { StageFailure } from "../src/runner.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import { claudeRenew } from "../src/providers/claude.ts";
-import type { Provider } from "../src/config.ts";
+import type { Provider } from "../src/config/index.ts";
 
 const { claude, codex } = providerAdapters;
 

@@ -1,4 +1,4 @@
-import type { Role } from "./config.ts";
+import type { Role } from "./config/index.ts";
 import { labels, ready, type Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
 import type { Reservation, Scheduler } from "./scheduler.ts";

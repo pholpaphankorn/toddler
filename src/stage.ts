@@ -6,7 +6,12 @@ import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
-import { modelList, type Config, type Provider, type Role } from "./config.ts";
+import {
+  modelList,
+  type Config,
+  type Provider,
+  type Role,
+} from "./config/index.ts";
 import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
 import type { LimitSignal, StreamLimit } from "./providers/shared.ts";
 import { fence, logTail, verifyTail } from "./logtail.ts";

@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { defaults } from "../src/config.ts";
+import { defaults } from "../src/config/index.ts";
 import { MachineStore } from "../src/machine.ts";
 import { Quotas, sharedUsage, type Reading } from "../src/quota.ts";
 import { RateLimitedError, rateLimited } from "../src/providers/shared.ts";

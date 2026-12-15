@@ -1,5 +1,5 @@
 import { validateUsage, type Reading, type Window } from "../quota.ts";
-import type { Defaults, Efforts } from "../config.ts";
+import type { Defaults, Efforts } from "../config/index.ts";
 import { command, subscriptionEnv } from "../process.ts";
 import { readFile } from "node:fs/promises";
 import {
