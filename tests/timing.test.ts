@@ -123,6 +123,34 @@ test("forge adult issues write opened and closed; files issues write none", asyn
   }
 });
 
+test("an issue held for quota while other work runs still gets a wait span", () => {
+  const path = history();
+  const { runner } = fixture({ forge: "none" });
+  runner.timing = new Timing(path, () => runner.clock.now());
+  const inner = runner as unknown as {
+    heldIssues: number[];
+    working: Map<number, unknown>;
+    syncQuotaSpans(): void;
+  };
+  // Issue 1 is running, issue 2 is held for quota.
+  inner.working.set(1, { issue: issue(1), provider: "codex" });
+  inner.heldIssues = [2];
+  inner.syncQuotaSpans();
+  inner.syncQuotaSpans();
+  // A later fill hands issue 2 a reservation: the span ends.
+  inner.heldIssues = [];
+  inner.syncQuotaSpans();
+  const got = lines(path);
+  assert.deepEqual(
+    got.map((line) => [line.event, line.issue, line.kind]),
+    [
+      ["wait-start", 2, "quota"],
+      ["wait-end", 2, "quota"],
+    ],
+  );
+  assert.equal(typeof got[0].reason, "string");
+});
+
 test("a write failure is logged and the run carries on", async () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-timing-"));
   const blocked = join(dir, "file");

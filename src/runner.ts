@@ -119,6 +119,8 @@ export class Runner {
   private adultOpen?: Set<number>;
   // Issues the last fill held back for quota.
   private heldIssues: number[] = [];
+  // Open quota-wait spans, one per issue held back for quota.
+  private quotaSpans = new Map<number, () => void>();
   root: string;
   config: Config;
   scheduler: Scheduler;
@@ -1409,6 +1411,7 @@ export class Runner {
     this.heldIssues = pass.waits
       .filter((wait) => wait.reason.kind === "quota")
       .map((wait) => wait.issue.number);
+    this.syncQuotaSpans();
     for (const issue of pass.landing) land(issue);
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
@@ -1426,6 +1429,27 @@ export class Runner {
           .finally(() => this.working.delete(issue.number)),
       );
     }
+  }
+  // Opens a quota wait for each newly held issue and closes it once the issue is no longer held.
+  private syncQuotaSpans(): void {
+    if (!this.timing) return;
+    const held = new Set(this.heldIssues);
+    for (const [number, end] of this.quotaSpans)
+      if (!held.has(number)) {
+        end();
+        this.quotaSpans.delete(number);
+      }
+    const busy = this.working.size + this.landingJobs.size;
+    for (const number of held)
+      if (!this.quotaSpans.has(number))
+        this.quotaSpans.set(
+          number,
+          this.timing.span("wait", number, {
+            kind: "quota",
+            reason:
+              this.scheduler.sleepPlan(busy, true)?.detail ?? "quota hold",
+          }),
+        );
   }
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     let stop: StopReason = { kind: "interrupted" };
@@ -1500,17 +1524,10 @@ export class Runner {
               `[run] ${slept ? "still stopped, " : ""}${plan.detail}`,
             );
             const from = this.clock.now();
-            const ends = this.heldIssues.map((number) =>
-              this.timing?.span("wait", number, {
-                kind: "quota",
-                reason: plan.detail,
-              }),
-            );
             await this.clock.wait(
               Math.max(0, plan.at - from),
               this.stopping.signal,
             );
-            for (const end of ends) end?.();
             slept += this.clock.now() - from;
             console.log("[run] woke");
             if (this.interrupted) {
@@ -1569,6 +1586,8 @@ export class Runner {
       // A promise settling here can still add another; wait until none is left.
       while (inflight.size) await Promise.all(inflight);
     }
+    for (const end of this.quotaSpans.values()) end();
+    this.quotaSpans.clear();
     const jobs = Object.values(this.state.jobs);
     return {
       stop,
