@@ -1,13 +1,28 @@
-# toddler
+# Issue is all you need
 
-My personal agent workflow, built on [Sandcastle](https://github.com/mattpocock/sandcastle).
-toddler is a CLI: `cd` into a project and run it there. It works the project's labeled
-issues (GitHub, GitLab, or markdown files in the repo) with Codex and Claude Code inside
-macOS Seatbelt sandboxes, has a separate review agent approve each change, and lands it
-through a pull or merge request or a local fast-forward.
+toddler is an automated agentic workflow for software development, built on
+[Sandcastle](https://github.com/mattpocock/sandcastle). You write the issues; toddler
+builds them. It is a CLI: `cd` into a project and run it there. It works the project's
+labeled issues (GitHub, GitLab, or markdown files in the repo) with Codex and Claude Code
+inside macOS Seatbelt sandboxes, has a separate review agent approve each change, and
+lands it on its own: through a pull or merge request that auto-merges, or a local
+fast-forward. It runs unattended; no one has to accept each change.
 
 Run from a normal macOS terminal. Seatbelt cannot nest inside the Codex app's own
 sandbox. The runner never falls back to unsandboxed execution.
+
+## The nightly routine
+
+1. **In the day, decide and write issues.** Say what is wrong and what done looks like,
+   label each `toddler` (see [Planning kit](#planning-kit)), and mark which can run
+   side by side.
+2. **At night, run `toddler`** in the project.
+3. **Leave the terminal and the Mac on.** The screen may lock; the run keeps the Mac
+   awake with `caffeinate` (on AC power) and carries on. When quota runs out it sleeps
+   until the reset.
+4. **In the morning**, the terminal bell has rung and, in macOS Terminal or iTerm, the
+   window is in front. The run summary lists every issue that needs attention and why;
+   the rest has landed.
 
 ## Why "toddler"?
 
@@ -20,8 +35,8 @@ Picture a toddler at the beach building a sandcastle:
   skills to build with.
 - **Another kid checks the castle.** One agent builds, a separate review agent checks
   it, and the `verify` command has to pass before anything leaves the sandbox.
-- **It shows you the castle.** Finished work comes back as a PR (or a local branch)
-  for a grown-up to accept.
+- **It lands its own castle.** Approved work is landed by toddler itself; only the
+  issues that need a person are left for one.
 - **It naps when it's tired.** When quota runs low, toddler sleeps until it resets,
   then carries on where it left off.
 
@@ -42,9 +57,9 @@ Keep it linked rather than packed: Node does not strip types from files under
 
 ```sh
 cd ~/some/project
-toddler init      # writes and commits .sandcastle/config.json and .sandcastle/.gitignore
+toddler init      # writes and commits .sandcastle/config.json and .sandcastle/.gitignore; an agent proposes install, format and verify
 # optionally edit .sandcastle/config.json (commit your edits)
-toddler setup     # write and commit the planning kit, sign in to the CLIs the config uses, then run doctor
+toddler setup     # write and commit the planning kit, sign in to the CLIs, create missing forge labels, then run doctor
 toddler doctor    # check sandbox, logins, quota and models
 toddler skill <name>   # print a bundled skill (e.g. to-spec, to-tickets), from any folder, no config
 toddler plan      # show the next stages and stops without starting agents (--json for scripts)
@@ -53,30 +68,36 @@ toddler smoke [codex|claude]   # 1 tiny model call per role (uses quota)
 toddler smoke forge github owner/scratch   # by hand, against a scratch repo only (see Verification)
 ```
 
+`toddler init` asks an agent (the first enabled provider that is signed in) to read the
+codebase and propose the `install`, `format` and `verify` commands that are still empty.
+Each one-line proposal runs once in a fresh sandbox, and only the ones that exit 0 are
+written to the config; a failing one is reported with its last output and left empty.
+With no usable agent, init still writes the config and says the commands were not proposed.
+
 `.sandcastle/config.json` (committed in the project):
 
-| Key                                       | Required     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forge`                                   | no           | `github` (default), `gitlab`, or `none` (nothing is pushed).                                                                                                                                                                                                                                                                                                                                                                           |
-| `repository`                              | with a forge | Forge repository `owner/name` (`init` fills it in).                                                                                                                                                                                                                                                                                                                                                                                    |
-| `verify`                                  | no           | Shell command run inside the sandbox worktree after each stage; must exit 0. It comes from the host config, so agents cannot weaken it. Empty or missing: no check, and only the review gates the work.                                                                                                                                                                                                                                |
-| `providers`                               | no           | Non-empty list of enabled providers (`codex`, `claude`); defaults to both. Duplicate and unknown names are errors. Unlisted providers are not used.                                                                                                                                                                                                                                                                                    |
-| `ranking`                                 | no           | `balanced` (default) scores each provider by its tighter quota (model weekly or five-hour, rounded down) divided by sessions already running plus one, best first, with a coin flip on ties. `most-quota` ignores running sessions and takes weekly then five-hour left. Any other value is a project-relative module path. Every role is ranked the same way; an implementer that is still available keeps the issue on later rounds. |
-| `install`                                 | no           | Shell command run in each new sandbox worktree before the agent starts, e.g. `npm ci`; must exit 0. Every stage starts from a fresh worktree with only committed files, so dependencies (including ones an earlier stage added to the lockfile) must be installed here. Empty or missing: nothing is installed.                                                                                                                        |
-| `format`                                  | no           | Shell command run in the sandbox worktree after each implementation stage, e.g. `npm run format`; must exit 0. Whatever it changes is committed as `style: run project formatter` before `verify` and review, so formatting never depends on the agent remembering. Never run for review. Empty or missing: not run.                                                                                                                   |
-| `maxMergeFixRounds`                       | no           | Merge fix rounds per issue (default `10`): a conflict, failing CI (GitHub) or failing `verify` found while landing goes back to implement → review ahead of new issues, one round per trigger; review rejections count from 0 each round. Past it: needs attention `merge-fix-cap`.                                                                                                                                                    |
-| `maxFailedStages`                         | no           | Stage failures an issue may collect in a row (default `6`; whole number, at least `1`), across both roles: a failed install or setup, an idle timeout or an agent error that is not a limit re-runs the stage. A passing stage or a new run resets the count. At the cap: needs attention `stage-failed`, with the last failure as detail.                                                                                             |
-| `commandTimeoutMinutes`                   | no           | Longest a sandbox command (install, setup, format, verify) may run (default `60`; whole number, at least `1`). A timed-out format or verify goes back to the implementer, an install or setup is retried, a landing verify becomes a merge fix round (it uses the `maxMergeFixRounds` budget, not `maxFailedStages`); the others count toward `maxFailedStages`. An interrupt kills running commands.                                  |
-| `stageTimeoutMinutes`                     | no           | Longest one stage may run (default `180`; whole number, at least `1`). A stage past it is stopped, counts as one failure and re-runs with a note to finish in smaller steps.                                                                                                                                                                                                                                                           |
-| `maxParallelIssues`                       | no           | Most issues worked by agents at once (default `10`; whole number, at least `1`). An issue without the `parallel-safe` label runs only when nothing else runs and blocks other starts while it runs; labelled issues share the cap.                                                                                                                                                                                                     |
-| `landingTimeoutMinutes`                   | no           | How long a request may sit waiting to land (CI unfinished, auto-merge not firing), counting only online time, before the issue needs attention as `landing-stuck` (default `180`; whole number, at least 1). Restarts on each delivery and every run.                                                                                                                                                                                  |
-| `landingPollSeconds`                      | no           | How often landing polls each open auto-merge pull request, all of them concurrently (default `120`; below `30` is refused). Ignored with `forge: "none"`.                                                                                                                                                                                                                                                                              |
-| `GH_HOST` environment variable            | no           | Selects the GitHub host used by the GitHub CLI.                                                                                                                                                                                                                                                                                                                                                                                        |
-| `GITLAB_HOST` environment variable        | no           | Selects the GitLab host used by `glab`; otherwise `glab` uses the git remote.                                                                                                                                                                                                                                                                                                                                                          |
-| `adultLabel`                              | no           | Label of an issue meant for a person, not toddler (default `adult`). Toddler never picks an issue carrying it on any tracker, whatever its other labels, even with `issueLabel`.                                                                                                                                                                                                                                                       |
-| `issues`                                  | no           | `"forge"` (default with a forge): labeled forge issues. `"files"` (default with none): markdown files in `.sandcastle/specs/<spec>/issues/`; files need the `toddler` label too (unlabelled files are drafts).                                                                                                                                                                                                                         |
-| `roles`                                   | no           | Per-role settings: `roles.<role>.skills` replaces the vendored skill list (`[]` disables skills), and `roles.<role>.models.<provider>` overrides a provider's model, and `roles.<role>.efforts.<provider>` sets its reasoning effort (codex: `low`, `medium`, `high`, `xhigh`; claude: those or `max`; both roles default to `medium`). Omitted roles, fields, and providers keep their defaults.                                      |
-| anything in `defaults` in `src/config.ts` | no           | Overrides, e.g. `stopAt`, `issueLabel`, `roles`.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Key                                       | Required     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forge`                                   | no           | `github` (default), `gitlab`, or `none` (nothing is pushed).                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `repository`                              | with a forge | Forge repository `owner/name` (`init` fills it in).                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `verify`                                  | no           | Shell command run inside the sandbox worktree after each stage; must exit 0. It comes from the host config, so agents cannot weaken it. Empty or missing: no check, and only the review gates the work.                                                                                                                                                                                                                                                                                                                           |
+| `providers`                               | no           | Non-empty list of enabled providers (`codex`, `claude`); defaults to both. Duplicate and unknown names are errors. Unlisted providers are not used.                                                                                                                                                                                                                                                                                                                                                                               |
+| `ranking`                                 | no           | `balanced` (default) scores each provider by its tighter quota (model weekly or five-hour, rounded down) divided by sessions already running plus one, best first, with a coin flip on ties. `most-quota` ignores running sessions and takes weekly then five-hour left. Any other value is a project-relative module path. Every role is ranked the same way; an implementer that is still available keeps the issue on later rounds.                                                                                            |
+| `install`                                 | no           | Shell command run in each new sandbox worktree before the agent starts, e.g. `npm ci`; must exit 0. Every stage starts from a fresh worktree with only committed files, so dependencies (including ones an earlier stage added to the lockfile) must be installed here. Empty or missing: nothing is installed.                                                                                                                                                                                                                   |
+| `format`                                  | no           | Shell command run in the sandbox worktree after each implementation stage, e.g. `npm run format`; must exit 0. Whatever it changes is committed as `style: run project formatter` before `verify` and review, so formatting never depends on the agent remembering. Never run for review. Empty or missing: not run.                                                                                                                                                                                                              |
+| `maxMergeFixRounds`                       | no           | Merge fix rounds per issue (default `10`): a conflict, failing CI (GitHub) or failing `verify` found while landing goes back to implement → review ahead of new issues, one round per trigger; review rejections count from 0 each round. Past it: needs attention `merge-fix-cap`.                                                                                                                                                                                                                                               |
+| `maxFailedStages`                         | no           | Stage failures an issue may collect in a row (default `6`; whole number, at least `1`), across both roles: a failed install or setup, an idle timeout or an agent error that is not a limit re-runs the stage. A passing stage or a new run resets the count. At the cap: needs attention `stage-failed`, with the last failure as detail.                                                                                                                                                                                        |
+| `commandTimeoutMinutes`                   | no           | Longest a sandbox command (install, setup, format, verify) may run (default `60`; whole number, at least `1`). A timed-out format or verify goes back to the implementer, an install or setup is retried, a landing verify becomes a merge fix round (it uses the `maxMergeFixRounds` budget, not `maxFailedStages`); the others count toward `maxFailedStages`. An interrupt kills running commands.                                                                                                                             |
+| `stageTimeoutMinutes`                     | no           | Longest one stage may run (default `180`; whole number, at least `1`). A stage past it is stopped, counts as one failure and re-runs with a note to finish in smaller steps.                                                                                                                                                                                                                                                                                                                                                      |
+| `maxParallelIssues`                       | no           | Most issues worked by agents at once (default `10`; whole number, at least `1`). An issue without the `parallel-safe` label runs only when nothing else runs and blocks other starts while it runs; labelled issues share the cap.                                                                                                                                                                                                                                                                                                |
+| `landingTimeoutMinutes`                   | no           | How long a request may sit waiting to land (CI unfinished, auto-merge not firing), counting only online time, before the issue needs attention as `landing-stuck` (default `180`; whole number, at least 1). Restarts on each delivery and every run.                                                                                                                                                                                                                                                                             |
+| `landingPollSeconds`                      | no           | How often landing polls each open auto-merge pull request, all of them concurrently (default `120`; below `30` is refused). Ignored with `forge: "none"`.                                                                                                                                                                                                                                                                                                                                                                         |
+| `GH_HOST` environment variable            | no           | Selects the GitHub host used by the GitHub CLI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GITLAB_HOST` environment variable        | no           | Selects the GitLab host used by `glab`; otherwise `glab` uses the git remote.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `adultLabel`                              | no           | Label of an issue meant for a person, not toddler (default `adult`). Toddler never picks an issue carrying it on any tracker, whatever its other labels, even with `issueLabel`.                                                                                                                                                                                                                                                                                                                                                  |
+| `issues`                                  | no           | `"forge"` (default with a forge): labeled forge issues. `"files"` (default with none): markdown files in `.sandcastle/specs/<spec>/issues/`; files need the `toddler` label too (unlabelled files are drafts).                                                                                                                                                                                                                                                                                                                    |
+| `roles`                                   | no           | Per-role settings: `roles.<role>.skills` replaces the vendored skill list (`[]` disables skills), and `roles.<role>.models.<provider>` overrides a provider's model (a name, or a list of distinct names in preference order: when one is stopped its stages move to the next; see Queue and roles), and `roles.<role>.efforts.<provider>` sets its reasoning effort (codex: `low`, `medium`, `high`, `xhigh`; claude: those or `max`; both roles default to `medium`). Omitted roles, fields, and providers keep their defaults. |
+| anything in `defaults` in `src/config.ts` | no           | Overrides, e.g. `stopAt`, `issueLabel`, `roles`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Example:
 
@@ -157,8 +178,16 @@ Shared workflow rules live in `prompts/shared-rules.md`, with role-specific rule
 `prompts/implementation/rules.md` and `prompts/review/rules.md`.
 
 The project's `.sandcastle/` also holds the ignored runtime files: `.env`, `state.json`,
-`logs/`, `worktrees/` and `runner.lock`. The repo must have the `toddler`,
-`parallel-safe` and `blocked` labels (`gh label create <name>`).
+`logs/`, `worktrees/` and `runner.lock`.
+
+With forge issues, `toddler setup` creates any of these labels the repository lacks
+(grey, on GitHub and GitLab alike), using the configured names: `issueLabel` (`toddler`),
+`parallelLabel` (`parallel-safe`), `adultLabel` (`adult`) and each `blockedLabels` entry
+(`blocked`, `on-hold`). Labels that exist are left as they are, so your colours and
+descriptions survive a rerun. On GitHub a label that differs only in letter case is
+reported (`Label casing conflict: <name>`) and not created. A label that cannot be looked
+up or created is named (`Could not create label: <name>`), and `setup` carries on to
+`doctor`, which shows what is still missing. Nothing is created with `"issues": "files"`.
 With forge issues, `toddler doctor` checks that label exists (the `Issue label` row) and
 fails the `Spec children` row when an open spec's open children lack it, naming them
 (at most 10, then `(+N more)`): `Spec children: 3 missing toddler: #41, #42, #57`.
@@ -172,7 +201,31 @@ synchronous write per line. It starts with the toddler version, PID, providers a
 base branch, records every stop (with any signal received and the summary), and ends
 with `run ended: <reason>`. A run keeps the Mac awake with `caffeinate -is -w <toddler pid>`
 for as long as it runs. `caffeinate -s` holds only on AC power: a closed lid with no
-external display still sleeps.
+external display still sleeps. A locked screen does not stop the run.
+
+When the run ends, for any reason, and whenever an issue needs attention, toddler rings
+the terminal bell (it writes a bell character to `/dev/tty`). On macOS in Terminal or
+iTerm (`TERM_PROGRAM` is `Apple_Terminal` or `iTerm.app`) it also brings the window and
+tab running toddler to the front, which needs the Mac to let your terminal control that
+app. Other terminals get the bell only. If there is no terminal or the window cannot be
+found, the reason goes to the run log and the run carries on. A second Ctrl+C waits at
+most half a second for this.
+
+### Timing history
+
+`.sandcastle/logs/timing.jsonl` (ignored by git) gets one JSON line per event, each with
+`event`, `issue` and `at` (UTC milliseconds), kept so a time estimate can later be built
+from real history:
+
+- `picked`: the issue was first picked in a run.
+- `stage-start` / `stage-end`: one stage, with its `role`, `provider` and `model`.
+- `wait-start` / `wait-end`: time not spent working, with `kind` `quota` (and the reason)
+  or `landing` (and the poll state).
+- `landed`: the work landed.
+- `opened` / `closed`: for forge issues labelled `adultLabel`, when first seen open and
+  when seen gone from the open list (a person's work; not recorded with `"issues": "files"`).
+
+A failure to write is logged and never stops the run.
 
 Ctrl+C (or SIGTERM) and closing the terminal (SIGHUP, logged as `stopped: terminal closed`)
 are clean stops: state is saved to resume and the lock is removed. A run meant to outlive
@@ -181,7 +234,7 @@ uncaught, the run ends as `crashed: toddler bug` with exit 1, the stack in the l
 
 ## Planning kit
 
-`toddler setup` writes the planning kit, so planning sessions run outside toddler
+`toddler setup` writes the planning kit (after it, it creates the forge labels), so planning sessions run outside toddler
 (by hand, or with the to-spec / to-tickets skills) write specs and issues toddler picks up:
 
 - `.sandcastle/templates/spec.md` and `issue.md` for the configured tracker only
