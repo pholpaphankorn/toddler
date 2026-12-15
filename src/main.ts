@@ -11,6 +11,7 @@ import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import {
   codexLoginSource,
+  holdsLogin,
   codexSignIn,
   codexSignOut,
 } from "./providers/codex.ts";
@@ -90,9 +91,7 @@ function signIn(cli: string, status: string[], login: string[]) {
 
 // Server mode keeps Codex's login in the toddler home, so setup checks that, never ~/.codex.
 function codexServerSetup() {
-  const source = codexLoginSource();
-  if (source.includes("holds a login"))
-    console.log(`codex: signed in (${source})`);
+  if (holdsLogin()) console.log(`codex: signed in (${codexLoginSource()})`);
   else
     console.log(
       "codex: no login in the toddler home; run toddler login codex (or set CODEX_AUTH_JSON_FILE to seed it)",

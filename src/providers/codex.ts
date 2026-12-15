@@ -81,7 +81,17 @@ export const codexHome = () =>
   loginMode() === "server"
     ? join(machineDir(), "codex")
     : (process.env.CODEX_HOME ?? join(homedir(), ".codex"));
-const holdsLogin = () => existsSync(join(codexHome(), "auth.json"));
+// True only for a file-backed ChatGPT login that codexAuth would accept.
+export const holdsLogin = () => {
+  try {
+    const auth = JSON.parse(
+      readFileSync(join(codexHome(), "auth.json"), "utf8"),
+    );
+    return Boolean(auth.tokens?.access_token) && auth.auth_mode !== "apikey";
+  } catch {
+    return false;
+  }
+};
 export const codexLoginSource = () =>
   loginMode() === "server"
     ? `toddler home (${codexHome()}; ${holdsLogin() ? "holds a login" : "holds no login"})`
@@ -155,7 +165,8 @@ export function codexSignOut(): string {
       "toddler logout codex is for server mode (TODDLER_LOGIN=server); in host mode run codex logout",
     );
   const home = codexHome();
-  if (!holdsLogin()) return `No Codex login in the toddler home (${home})`;
+  if (!existsSync(join(home, "auth.json")))
+    return `No Codex login in the toddler home (${home})`;
   const result = spawnSync("codex", ["logout"], {
     stdio: "ignore",
     env: { ...subscriptionEnv(), CODEX_HOME: home },
@@ -169,13 +180,17 @@ export function codexSignOut(): string {
 // A sandbox gets the access token only: a second holder of the refresh token would rotate it and break the host login.
 export async function codexAuth(): Promise<string> {
   if (loginMode() === "server") seedServerHome();
-  const auth = JSON.parse(
-    await readFile(join(codexHome(), "auth.json"), "utf8"),
-  );
+  const needs = `Codex needs a file-backed ChatGPT login; run ${loginMode() === "server" ? "toddler login codex" : "codex login"}`;
+  let auth;
+  try {
+    auth = JSON.parse(await readFile(join(codexHome(), "auth.json"), "utf8"));
+  } catch (error) {
+    // A JSON parse error quotes part of the file, which holds the login.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+    throw new Error(`${needs} (auth.json is not valid JSON)`);
+  }
   if (!auth.tokens?.access_token || auth.auth_mode === "apikey") {
-    throw new Error(
-      `Codex needs a file-backed ChatGPT login; run ${loginMode() === "server" ? "toddler login codex" : "codex login"}`,
-    );
+    throw new Error(needs);
   }
   const { refresh_token: _refresh, ...tokens } = auth.tokens;
   return JSON.stringify({

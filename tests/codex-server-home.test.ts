@@ -9,6 +9,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
@@ -17,6 +19,7 @@ import {
   codexHome,
   codexLoginSource,
   codexSignIn,
+  ensureServerHome,
   codexSignOut,
 } from "../src/providers/codex.ts";
 
@@ -131,20 +134,34 @@ test("a refused seed never puts its contents in the error", () =>
     );
   }));
 
-test("toddler login codex runs device auth against the toddler home and shows no token", () =>
+test("a login that is not valid JSON is refused without quoting it", () =>
+  server({}, async (home) => {
+    ensureServerHome();
+    writeFileSync(join(home, "codex", "auth.json"), "eyJSECRETTOKEN");
+    await assert.rejects(
+      codexAuth(),
+      (e: Error) =>
+        !/eyJ|SECRET/.test(e.message) && /toddler login codex/.test(e.message),
+    );
+    assert.match(codexLoginSource(), /holds no login/);
+  }));
+
+test("toddler login codex runs device auth against the toddler home and shows the code, no token", () =>
   server({}, async (home) => {
     const { path, record } = fakeCodex();
-    process.env.PATH = path;
-    const out: string[] = [];
-    const write = process.stdout.write;
-    process.stdout.write = ((c: string) => (out.push(String(c)), true)) as any;
-    let status;
-    try {
-      status = codexSignIn();
-    } finally {
-      process.stdout.write = write;
-    }
-    assert.equal(status, 0);
+    // codex inherits stdio, so run the sign-in in a child to capture what it prints.
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/machine.ts")).href)}; import { codexSignIn } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/providers/codex.ts")).href)}; process.exitCode = codexSignIn();`,
+      ],
+      { env: { ...process.env, PATH: path }, encoding: "utf8" },
+    );
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stdout, /ABCD-1234/);
+    assert.ok(!/SEED-REFRESH|access_token/.test(child.stdout + child.stderr));
     const line = readFileSync(record, "utf8");
     assert.match(line, /login --device-auth .* @ .*codex\n/);
     assert.ok(line.endsWith(`${join(home, "codex")}\n`));
