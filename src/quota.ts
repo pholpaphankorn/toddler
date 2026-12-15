@@ -9,7 +9,7 @@ import {
   type StreamLimit,
 } from "./providers/shared.ts";
 import { claudeStreamReading } from "./providers/claude.ts";
-import type { MachineStore } from "./machine.ts";
+import { loginMode, type MachineStore } from "./machine.ts";
 
 const HOUR_MS = 3_600_000;
 import { resolve } from "node:path";
@@ -418,10 +418,14 @@ export class Quotas {
   loginStop(provider: Provider, why: string): void {
     if (this.loginStopped.has(provider)) return;
     const entry = providerAdapters[provider].signIn;
-    const command = [entry.command, ...entry.login].join(" ");
+    // Server-mode Claude has no sign-in command: the fix is the operator's setup token.
+    const server = provider === "claude" && loginMode() === "server";
+    const command = server
+      ? "set CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN_FILE"
+      : [entry.command, ...entry.login].join(" ");
     this.loginStopped.set(provider, command);
     this.loginCheckedAt.set(provider, this.now());
-    const reason = `${why}; run ${command}`;
+    const reason = server ? `${why}; ${command}` : `${why}; run ${command}`;
     console.log(`[login] ${provider} stopped: ${reason}`);
     // Replaces any earlier stop (a quota hold, a failed read): the login is what matters now.
     this.disabled.delete(provider);

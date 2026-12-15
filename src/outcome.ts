@@ -84,7 +84,7 @@ export function summarize(outcome: RunOutcome): {
         : []),
       ...(outcome.loginStopped?.length
         ? [
-            `Login stopped: ${outcome.loginStopped!.map((s) => `${s.provider} (run ${s.command})`).join(", ")}`,
+            `Login stopped: ${outcome.loginStopped!.map((s) => `${s.provider} (${s.command.startsWith("set ") ? "" : "run "}${s.command})`).join(", ")}`,
           ]
         : []),
       ...(outcome.rateLimitedMs
