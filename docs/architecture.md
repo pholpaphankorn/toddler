@@ -44,7 +44,8 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/rankers/most-quota.ts`     | Domain         | The `most-quota` ranking of candidate issues                                                 | Loading and choosing a ranker              |
 | `src/forge.ts`                  | Adapters       | GitHub and GitLab: requests, delivery, polling CI, push remote checks                        | When to deliver, landing policy            |
 | `src/cli/smoke-forge.ts`        | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                            | Normal runs and tests                      |
-| `src/tracker.ts`                | Adapters       | Issue and spec tracker, including local files, closing issues                                | Choosing which issue to work on            |
+| `src/tracker/index.ts`          | Adapters       | Tracker and Spec interfaces, the errors a tracker raises                                     | Reading issue files                        |
+| `src/tracker/files.ts`          | Adapters       | Local files tracker: reading, blocking and closing issue files                               | Choosing which issue to work on            |
 | `src/providers/index.ts`        | Adapters       | Table of provider adapters                                                                   | Adapter details                            |
 | `src/providers/adapter.ts`      | Adapters       | LimitSignal, the limit a provider adapter reports                                            | Adapters, shared helpers                   |
 | `src/providers/shared.ts`       | Adapters       | Types and helpers shared by providers: agent requests, skill paths                           | Provider-specific calls                    |

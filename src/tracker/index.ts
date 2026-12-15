@@ -1,0 +1,48 @@
+// Owns the Tracker and Spec interfaces and the errors a tracker raises; leaves reading issue files to files.ts.
+import { type Issue } from "../issues/index.ts";
+export interface AdultHistory {
+  number: number;
+  opened?: number;
+  assigned?: number;
+  closed?: number;
+}
+// A close the host refuses: the issue file is not a real file inside the repository.
+export class CloseRefused extends Error {}
+export interface Spec {
+  id: number;
+  title: string;
+  body: string;
+  issues: { number: number; title: string; state: "open" | "closed" }[];
+}
+export interface Tracker {
+  issues(): Promise<Issue[]>;
+  // Read issues and specs from this git ref (the base ref new worktrees start from), never the working tree.
+  readFrom?(ref: string): void;
+  blocked(issue: Issue, done?: (number: number) => boolean): Promise<boolean>;
+  comments(issue: Issue): Promise<string[]>;
+  // The spec an issue belongs to and the issues blocking it, when the tracker knows them without asking.
+  lineage?(
+    issue: Issue,
+  ):
+    | { spec?: number; blockers: number[] }
+    | Promise<{ spec?: number; blockers: number[] }>;
+  // Adult issues with when each was opened, assigned and closed, read from history.
+  // `recorded` says which events the timing history already holds for an issue, so a forge skips what it need not fetch.
+  adultHistory?(
+    label: string,
+    recorded?: (number: number) => ReadonlySet<string>,
+  ): Promise<AdultHistory[]>;
+  spec(id: number): Promise<Spec>;
+  requestReference(issue: Issue): { ref: string; closes: string };
+  // The branch toddler works this issue on.
+  branch(number: number): string;
+  // The SHA to deliver for reviewedSha: a host commit that closes the issue, or undefined when the request's merge closes it.
+  // Throws CloseRefused when the issue file is not a real file in the repository.
+  close(number: number, reviewedSha: string): Promise<string | undefined>;
+}
+// A problem in the local issue files: no retry fixes it.
+export class LocalInputError extends Error {
+  constructor(cause: unknown) {
+    super((cause as Error).message, { cause });
+  }
+}

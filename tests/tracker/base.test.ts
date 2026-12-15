@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { command } from "../src/process.ts";
-import { FilesTracker } from "../src/tracker.ts";
-import { issueFile, landingRepo, type LandingRepo } from "./landing-repo.ts";
+import { command } from "../../src/process.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { issueFile, landingRepo, type LandingRepo } from "../landing-repo.ts";
 
 const text = (status: string) =>
   `---\ntitle: Thing\nlabels: [toddler]\nstatus: ${status}\nblocked_by: []\n---\nBody\n`;

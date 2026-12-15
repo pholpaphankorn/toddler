@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, stub } from "./runner-fixture.ts";
 import { classifyForgeError, PushFailed } from "../src/forge.ts";
-import { LocalInputError } from "../src/tracker.ts";
+import { LocalInputError } from "../src/tracker/index.ts";
 import type { Job } from "../src/runner.ts";
 import { summarize } from "../src/outcome.ts";
 
