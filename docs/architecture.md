@@ -37,7 +37,9 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/providers/claude.ts`   | Adapters       | Claude credentials, usage reading and agent construction                          | Codex, quota decisions                      |
 | `src/providers/codex.ts`    | Adapters       | Codex credentials, usage reading and agent construction                           | Claude, quota decisions                     |
 | `src/terminal-notify.ts`    | Adapters       | Notifying Terminal and iTerm                                                      | When to notify                              |
-| `src/kit.ts`                | Adapters       | The templates and marked block `toddler setup` writes into a repository           | Running setup                               |
+| `src/kit/index.ts`          | Adapters       | Writing and committing the planning kit `toddler setup` writes                    | The block text, the templates               |
+| `src/kit/block.ts`          | Adapters       | The marked toddler block in agent files                                           | The templates, writing files                |
+| `src/kit/templates.ts`      | Adapters       | The spec and issue templates                                                      | The agent-file block, writing files         |
 | `src/skills.ts`             | Infrastructure | Finding bundled skills and linking them into a sandbox                            | Deciding which skills a role gets           |
 | `src/agents.ts`             | Infrastructure | Private agent home, stopping agents, stop-signal listeners                        | Running an agent's work                     |
 | `src/process.ts`            | Infrastructure | Running commands, the command type, subscription environment                      | What the commands are for                   |
