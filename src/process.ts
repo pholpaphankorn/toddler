@@ -6,6 +6,7 @@ export interface CommandOptions {
   cwd?: string;
   timeout?: number;
   raw?: boolean;
+  env?: NodeJS.ProcessEnv;
 }
 export type Command = (
   file: string,

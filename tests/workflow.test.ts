@@ -25,8 +25,10 @@ import {
   weeklyLeft,
   readUsage,
   loadStopConditions,
+  sharedUsage,
   type Reading,
 } from "../src/quota.ts";
+import { MachineStore } from "../src/machine.ts";
 import { Scheduler } from "../src/scheduler.ts";
 import {
   HostError,
@@ -66,7 +68,7 @@ import {
   type Provider,
   type Role,
   modelList,
-} from "../src/config.ts";
+} from "../src/config/index.ts";
 import { indexSkills } from "../src/skills.ts";
 import {
   issueFile,
@@ -2598,6 +2600,107 @@ test("limit lines on a failed stage stop the provider and put the job back to re
   assert.equal(state.jobs[1].attention, undefined);
   assert.equal(quotas.available("codex"), false);
   assert.deepEqual(waits, [30 * 60_000]);
+});
+
+// Codex exits 1 at once with no limit line, as it does once its limit is reached; usage is read through the shared store.
+function silentCodexExit(
+  allowed: (reads: number) => boolean,
+  overrides: Partial<Config> = {},
+) {
+  const configured = {
+    ...config,
+    providers: ["codex"] as Provider[],
+    ...overrides,
+  };
+  const { runner, state } = fixture(configured);
+  runner.tracker.issues = async () => [issue(1)];
+  const store = new MachineStore({
+    dir: mkdtempSync(join(tmpdir(), "quota-")),
+    pids: { startTime: async () => "t" },
+  });
+  let reads = 0;
+  const quotas = new Quotas(
+    configured,
+    sharedUsage(store, async () => ({
+      ...usage(50),
+      allowed: allowed(++reads),
+    })),
+  );
+  runner.scheduler.quotas = quotas;
+  const waits: number[] = [];
+  runner.scheduler.clock = {
+    now: () => 1_000_000,
+    wait: async (ms) => {
+      if (runner.working.size) {
+        await turn();
+        return;
+      }
+      waits.push(ms);
+      runner.interrupted = true;
+    },
+  };
+  const agent = (model: string) => ({
+    model,
+    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+  });
+  let stages = 0;
+  realStage(runner, {
+    codex: agent,
+    claudeCode: agent,
+    createSandbox: async () => ({
+      worktreePath: "/fixture",
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async () => {
+        stages++;
+        throw new Error(
+          "codex exited with code 1:\nReading prompt from stdin...\n",
+        );
+      },
+    }),
+  });
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) =>
+    args[0] === "branch" ? runner.branch(1) : git(file, args, options);
+  return {
+    runner,
+    state,
+    quotas,
+    waits,
+    reads: () => reads,
+    stages: () => stages,
+  };
+}
+
+test("a Codex exit with no limit line stops Codex on a reading taken after the stage started, without counting a failed stage", async () => {
+  // The run's first reading allows usage; Codex reaches its limit before the stage, and later readings say so.
+  const run = silentCodexExit((reads) => reads === 1);
+  await run.runner.run("main");
+  assert.equal(run.stages(), 1);
+  assert.equal(run.reads(), 2);
+  assert.equal(run.state.jobs[1].attention, undefined);
+  assert.equal(run.state.jobs[1].failedStages ?? 0, 0);
+  assert.equal(run.state.jobs[1].status, "implementation");
+  assert.equal(run.quotas.available("codex"), false);
+  assert.match(
+    run.quotas.stops("codex")[0].reason,
+    /ordinary usage not allowed/,
+  );
+  assert.equal(run.waits.length, 1);
+});
+
+test("an agent exit with no limit line still counts a failed stage when a reading taken after it allows usage", async () => {
+  const run = silentCodexExit(() => true, { maxFailedStages: 2 });
+  await run.runner.run("main");
+  assert.equal(run.stages(), 2);
+  // One read at the start, then one per failed stage; the reading cached at the start never judges a failure.
+  assert.equal(run.reads(), 3);
+  assert.equal(run.state.jobs[1].attention?.reason, "stage-failed");
+  assert.match(
+    run.state.jobs[1].attention!.detail,
+    /Reading prompt from stdin/,
+  );
+  assert.equal(run.quotas.available("codex"), true);
 });
 
 test("a model-scoped limit hands the next stage to the second model without counting a failed stage", async () => {

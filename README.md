@@ -4,12 +4,12 @@ toddler is an automated agentic workflow for software development, built on
 [Sandcastle](https://github.com/mattpocock/sandcastle). You write the issues; toddler
 builds them. It is a CLI: `cd` into a project and run it there. It works the project's
 labeled issues (GitHub, GitLab, or markdown files in the repo) with Codex and Claude Code
-inside macOS Seatbelt sandboxes, has a separate review agent approve each change, and
+inside sandboxes (Seatbelt on macOS, Bubblewrap on Linux and WSL2), has a separate review agent approve each change, and
 lands it on its own: through a pull or merge request that auto-merges, or a local
 fast-forward. It runs unattended; no one has to accept each change.
 
-Run from a normal macOS terminal. Seatbelt cannot nest inside the Codex app's own
-sandbox. The runner never falls back to unsandboxed execution.
+On macOS, run from a normal terminal: Seatbelt cannot nest inside the Codex app's own
+sandbox. On Linux, Bubblewrap needs user namespaces; `toddler doctor`'s `Sandbox` row says whether it works and prints the fix. The runner never falls back to unsandboxed execution.
 
 ## The nightly routine
 
@@ -29,7 +29,7 @@ sandbox. The runner never falls back to unsandboxed execution.
 Picture a toddler at the beach building a sandcastle:
 
 - **It stays in the sandbox.** Each agent works in its own fresh worktree inside a
-  Seatbelt sandbox. It can make as much mess as it likes in there; the rest of your
+  Seatbelt (macOS) or Bubblewrap (Linux) sandbox. It can make as much mess as it likes in there; the rest of your
   machine stays clean.
 - **It brings its own bucket and spade.** Each role gets a small set of vendored
   skills to build with.
@@ -86,7 +86,7 @@ With no usable agent, init still writes the config and says the commands were no
 | `install`                                 | no           | Shell command run in each new sandbox worktree before the agent starts, e.g. `npm ci`; must exit 0. Every stage starts from a fresh worktree with only committed files, so dependencies (including ones an earlier stage added to the lockfile) must be installed here. Empty or missing: nothing is installed.                                                                                                                                                                                                                   |
 | `format`                                  | no           | Shell command run in the sandbox worktree after each implementation stage, e.g. `npm run format`; must exit 0. Whatever it changes is committed as `style: run project formatter` before `verify` and review, so formatting never depends on the agent remembering. Never run for review. Empty or missing: not run.                                                                                                                                                                                                              |
 | `maxMergeFixRounds`                       | no           | Merge fix rounds per issue (default `10`): a conflict, failing CI (GitHub) or failing `verify` found while landing goes back to implement → review ahead of new issues, one round per trigger; review rejections count from 0 each round. Past it: needs attention `merge-fix-cap`.                                                                                                                                                                                                                                               |
-| `maxFailedStages`                         | no           | Stage failures an issue may collect in a row (default `6`; whole number, at least `1`), across both roles: a failed install or setup, an idle timeout or an agent error that is not a limit re-runs the stage. A passing stage or a new run resets the count. At the cap: needs attention `stage-failed`, with the last failure as detail.                                                                                                                                                                                        |
+| `maxFailedStages`                         | no           | Stage failures an issue may collect in a row (default `6`; whole number, at least `1`), across both roles: a failed install or setup, an idle timeout or an agent error that is not a limit re-runs the stage. An agent error with no limit line counts only once a usage reading taken after the stage started still allows its provider. A passing stage or a new run resets the count. At the cap: needs attention `stage-failed`, with the last failure as detail.                                                            |
 | `commandTimeoutMinutes`                   | no           | Longest a sandbox command (install, setup, format, verify) may run (default `60`; whole number, at least `1`). A timed-out format or verify goes back to the implementer, an install or setup is retried, a landing verify becomes a merge fix round (it uses the `maxMergeFixRounds` budget, not `maxFailedStages`); the others count toward `maxFailedStages`. An interrupt kills running commands.                                                                                                                             |
 | `stageTimeoutMinutes`                     | no           | Longest one stage may run (default `180`; whole number, at least `1`). A stage past it is stopped, counts as one failure and re-runs with a note to finish in smaller steps.                                                                                                                                                                                                                                                                                                                                                      |
 | `maxParallelIssues`                       | no           | Most issues worked by agents at once (default `10`; whole number, at least `1`). An issue without the `parallel-safe` label runs only when nothing else runs and blocks other starts while it runs; labelled issues share the cap.                                                                                                                                                                                                                                                                                                |
@@ -271,7 +271,7 @@ code. Existing logins are retained. No API keys are needed or used.
   Usage queries require `user:profile`, obtained through the native login, or a
   separate live usage reader. The runner reads native credentials for model and
   usage calls; it does not invoke any zsh token function. It does not mount your
-  Keychain or home directory into Seatbelt. `claude auth status` reports an expired
+  Keychain or home directory into the sandbox. `claude auth status` reports an expired
   access token as signed in and does not renew it, so toddler renews an expired login
   on the host with one print-mode request, `Reply with OK.` on `claude-haiku-5-5` with
   no tools, in an empty temporary folder. That spends a few tokens about once every
@@ -359,6 +359,14 @@ issue needs attention. Failed verification sends the job back to the implementer
 the verify output (after a review too, noting the test is likely flaky); each time
 counts toward `maxFailedStages`. The run ends with a summary that lists
 every issue needing attention and why, and exits 1 when there are any.
+
+A provider can refuse a stage at its limit without saying so: Codex has exited with
+code 1 after printing only `Reading prompt from stdin...`. Usage readings are otherwise
+reused for `quotaReadGapMs` (two minutes by default), so a reading from before the
+stage could still allow the provider. When an agent exits with an error and printed no
+limit line, toddler reads that provider's usage again unless a reading started after
+the stage did. If that reading stops the provider, the stage is handed back like a
+limit: it does not count toward `maxFailedStages`, and the issue waits for the reset.
 
 **Limits:** this is a polling guard, not a provider-enforced spending cap. Server
 reporting lag and in-flight calls can consume additional quota before cancellation.
@@ -469,8 +477,8 @@ outside the worktree. Tests cover scheduling, review gates, quota cancellation,
 fallback, and PR delivery using fake agents. Actual issue implementation still
 requires model calls and the project's own verification.
 
-The agent-stop tests and the Claude token test start real Seatbelt sandboxes,
-which macOS cannot nest, so they skip inside toddler's own `verify` and run only
+The agent-stop tests and the Claude token test start real sandboxes (Seatbelt on macOS, Bubblewrap on Linux),
+which cannot nest, so they skip inside toddler's own `verify` and run only
 when `npm test` runs on the host. Run it by hand after changing how agents are
 stopped or swept, or how the Claude token reaches the agent.
 

@@ -12,7 +12,7 @@ import {
   type Config,
   type Provider,
   type Role,
-} from "../src/config.ts";
+} from "../src/config/index.ts";
 import type { Reading } from "../src/quota.ts";
 import type { Polled } from "../src/forge.ts";
 import { codexAdapter } from "../src/providers/codex.ts";
@@ -193,6 +193,7 @@ export function fixture(
     stops: (_name: Provider) => [],
     retryAt: (_name: Provider) => undefined,
     loginStops: () => [],
+    now: () => Date.now(),
   };
   // Runner scenarios never read the host's real login.
   for (const adapter of Object.values(providerAdapters))

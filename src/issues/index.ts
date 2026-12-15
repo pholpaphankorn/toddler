@@ -1,5 +1,5 @@
 // Owns the Issue shape, labels and readiness; leaves fetching issues to the tracker and ordering them to rankers.
-import { type Defaults } from "../config.ts";
+import { type Defaults } from "../config/index.ts";
 
 export interface Issue {
   number: number;

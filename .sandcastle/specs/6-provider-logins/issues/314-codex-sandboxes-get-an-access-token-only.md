@@ -3,7 +3,7 @@ title: Codex sandboxes get an access token only
 labels: [toddler, parallel-safe]
 blocked_by: []
 parent: 6
-status: open
+status: closed
 ---
 
 ## Parent

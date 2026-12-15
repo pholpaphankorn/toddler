@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
-import type { Provider } from "./config.ts";
+import type { Provider } from "./config/index.ts";
 import type { ReviewReport } from "./review/verdict.ts";
 
 export interface Job {

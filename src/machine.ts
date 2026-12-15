@@ -32,6 +32,34 @@ export function machineDir(
   );
 }
 
+export type LoginMode = "host" | "server";
+export const loginModes: LoginMode[] = ["host", "server"];
+
+// Where provider logins come from: TODDLER_LOGIN in the environment, else "login" in the machine settings file, else host. No other variable (CI included) changes it.
+export function loginMode(
+  env: NodeJS.ProcessEnv = process.env,
+  dir = machineDir(env),
+): LoginMode {
+  let value: unknown = env.TODDLER_LOGIN;
+  let from = "TODDLER_LOGIN";
+  if (value === undefined || value === "") {
+    value = undefined;
+    try {
+      const file = JSON.parse(readFileSync(settingsFile(dir), "utf8"));
+      value = file.login ?? file.TODDLER_LOGIN;
+      from = `login in ${settingsFile(dir)}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  if (value === undefined) return "host";
+  if (!loginModes.includes(value as LoginMode))
+    throw new Error(
+      `${from} must be one of ${loginModes.join(", ")}, not ${JSON.stringify(value)}`,
+    );
+  return value as LoginMode;
+}
+
 export const settingsFile = (dir = machineDir()) => join(dir, "settings.json");
 
 // The machine settings with defaults filled in; a missing file is just the defaults.

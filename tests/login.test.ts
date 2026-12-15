@@ -5,7 +5,7 @@ import { Quotas } from "../src/quota.ts";
 import { StageFailure } from "../src/runner.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import { claudeRenew } from "../src/providers/claude.ts";
-import type { Provider } from "../src/config.ts";
+import type { Provider } from "../src/config/index.ts";
 
 const { claude, codex } = providerAdapters;
 
@@ -429,12 +429,27 @@ test("a login with under 2 h left is renewed before the stage; one with more is 
   }
 });
 
-test("a renewal that changes nothing still starts the stage", async () => {
+test("Codex renews when it has less than the stage timeout left, not the 2 h Claude uses", async () => {
+  const hour = 3_600_000;
+  for (const [left, minutes, expected] of [
+    [2.5 * hour, 180, true],
+    [1.5 * hour, 60, false],
+  ] as const) {
+    const { runner, ran, renewed } = loginRun({});
+    runner.config.stageTimeoutMinutes = minutes;
+    providerAdapters.codex.loginLeft = async () => left;
+    await runner.run("main");
+    assert.equal(ran[0], "codex implementation");
+    assert.equal(renewed.includes("codex"), expected);
+  }
+});
+
+test("a failed Codex renewal before the stage stops Codex and the run goes on with Claude", async () => {
   const { runner, ran, renewed } = loginRun({ renewal: { codex: false } });
   providerAdapters.codex.loginLeft = async () => 1000;
   await runner.run("main");
   assert.equal(renewed[0], "codex");
-  assert.equal(ran[0], "codex implementation");
+  assert.equal(ran[0], "claude implementation");
 });
 
 test("a provider with no login at startup lifts the same way", async () => {
@@ -448,6 +463,34 @@ test("a provider with no login at startup lifts the same way", async () => {
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(ran[0], "claude implementation");
   assert.deepEqual(result.loginStopped, []);
+});
+
+test("server-mode Claude login stop names both token variables, Codex carries on", async () => {
+  const saved = process.env.TODDLER_LOGIN;
+  process.env.TODDLER_LOGIN = "server";
+  try {
+    const start = await logged(async () =>
+      loginRun({ noLogin: ["claude"], healthy: () => [] }),
+    );
+    const { runner, ran } = start.result;
+    const run = await logged(() => runner.run("main"));
+    const result = run.result;
+    const lines = [...start.lines, ...run.lines];
+    const names = /CLAUDE_CODE_OAUTH_TOKEN\b.*CLAUDE_CODE_OAUTH_TOKEN_FILE/;
+    const line = lines.find((l) => l.startsWith("[login] claude stopped"))!;
+    assert.match(line, names);
+    assert.ok(!line.includes("claude auth login"));
+    assert.ok(ran.length > 0 && ran.every((r) => r.startsWith("codex")));
+    const { summarize } = await import("../src/outcome.ts");
+    const summary = summarize(result).lines.find((l) =>
+      l.startsWith("Login stopped"),
+    )!;
+    assert.match(summary, names);
+    assert.ok(!summary.includes("claude auth login"));
+  } finally {
+    if (saved === undefined) delete process.env.TODDLER_LOGIN;
+    else process.env.TODDLER_LOGIN = saved;
+  }
 });
 
 test("every provider stopped sleeps with no limit and resumes when one lifts", async () => {
@@ -523,5 +566,23 @@ test("an expired login found by a usage read is renewed by the host login check,
     globalThis.fetch = saved.fetch;
     if (saved.home === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = saved.home;
+  }
+});
+
+test("a codex login stop names toddler login codex in server mode, codex login otherwise", () => {
+  const before = process.env.TODDLER_LOGIN;
+  try {
+    for (const [mode, command] of [
+      ["server", "toddler login codex"],
+      ["host", "codex login"],
+    ]) {
+      process.env.TODDLER_LOGIN = mode;
+      const quotas = new Quotas({} as any, async () => usage(50));
+      quotas.loginStop("codex", "login expired");
+      assert.equal(quotas.loginStops()[0].command, command);
+    }
+  } finally {
+    if (before === undefined) delete process.env.TODDLER_LOGIN;
+    else process.env.TODDLER_LOGIN = before;
   }
 });

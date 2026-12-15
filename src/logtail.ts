@@ -39,6 +39,10 @@ function clean(text: string): string[] {
   );
 }
 
+// Masks known token shapes in one piece of text.
+export const redact = (text: string) =>
+  SECRETS.reduce((s, re) => s.replace(re, "[redacted]"), text);
+
 const bytes = (text: string) => Buffer.byteLength(text);
 
 // Last `limit` bytes of one line, without splitting a multibyte character.

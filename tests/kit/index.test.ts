@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "prettier";
-import { defaults, type Config } from "../../src/config.ts";
+import { defaults, type Config } from "../../src/config/index.ts";
 import { end, spliceBlock, start } from "../../src/kit/block.ts";
 import { templates } from "../../src/kit/templates.ts";
 

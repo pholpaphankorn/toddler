@@ -1,9 +1,15 @@
-import { modelsForProvider } from "./config.ts";
-import { providers, type Defaults, type Provider } from "./config.ts";
+import { modelsForProvider } from "./config/index.ts";
+import { providers, type Defaults, type Provider } from "./config/index.ts";
 import { adapter } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { LoginError, RateLimitedError } from "./providers/shared.ts";
-import type { MachineStore } from "./machine.ts";
+import {
+  LoginError,
+  RateLimitedError,
+  ScopeError,
+  type StreamLimit,
+} from "./providers/shared.ts";
+import { claudeStreamReading } from "./providers/claude.ts";
+import { loginMode, type MachineStore } from "./machine.ts";
 
 const HOUR_MS = 3_600_000;
 import { resolve } from "node:path";
@@ -21,9 +27,11 @@ export interface Reading {
   // The provider's own yes/no on ordinary usage; null when it gives none.
   allowed: boolean | null;
 }
+// With `since` (ms epoch), only a read begun after that time will do: a kept reading begun earlier is read again.
 export type ReadUsage = (
   provider: Provider,
   config: Defaults,
+  since?: number,
 ) => Promise<Reading>;
 
 export type StopCondition = (input: {
@@ -184,9 +192,14 @@ export function weeklyLeft(
 // One network read per provider per quotaReadGapMs: every stage start, fill and poll refreshes, and the Claude endpoint answers 429 when hit that often.
 export function throttled(read: ReadUsage, now = Date.now): ReadUsage {
   const last = new Map<Provider, { at: number; reading: Promise<Reading> }>();
-  return (provider, config) => {
+  return (provider, config, since) => {
     const hit = last.get(provider);
-    if (hit && now() - hit.at < config.quotaReadGapMs) return hit.reading;
+    if (
+      hit &&
+      now() - hit.at < config.quotaReadGapMs &&
+      (since === undefined || hit.at > since)
+    )
+      return hit.reading;
     const reading = read(provider, config);
     last.set(provider, { at: now(), reading });
     return reading;
@@ -200,6 +213,8 @@ interface SharedQuota {
   reading?: Reading;
   // A failed read, kept for the interval so a failing endpoint is not hit by every refresh of every run.
   error?: string;
+  // The endpoint refuses this login's scope; every run reads its quota from stage streams instead.
+  scope?: boolean;
   backoffUntil?: number;
   // A run is reading right now (outside the lock).
   claimedAt?: number;
@@ -212,7 +227,7 @@ export function sharedUsage(
   now: () => number = Date.now,
 ): ReadUsage {
   // The lock is held only to check and mark the entry and to write the result, never during the network read.
-  return async (provider, config) => {
+  return async (provider, config, since) => {
     const name = `quota-${provider}.json`;
     const staleClaimMs = 2 * config.quotaTimeoutMs + 5_000;
     const giveUp = Date.now() + staleClaimMs;
@@ -224,9 +239,11 @@ export function sharedUsage(
         if (wait > 0) throw new RateLimitedError(wait, "shared back-off");
         if (
           entry.readAt !== undefined &&
-          at - entry.readAt < config.quotaReadGapMs
+          at - entry.readAt < config.quotaReadGapMs &&
+          (since === undefined || entry.readAt > since)
         ) {
           if (entry.reading) return { reading: entry.reading };
+          if (entry.scope) throw new ScopeError("login has no usage scope");
           if (entry.error !== undefined) throw new Error(entry.error);
         }
         // Another run is reading right now: wait for its result instead of reading too (a crashed reader's claim goes stale).
@@ -256,7 +273,9 @@ export function sharedUsage(
           const ms = Math.min(error.retryAfterMs, BACKOFF_CAP_MS);
           result = { backoffUntil: at + ms };
           failure = new RateLimitedError(ms, error.headers);
-        } else if (error instanceof LoginError) result = {};
+        } else if (error instanceof ScopeError)
+          result = { readAt: at, scope: true };
+        else if (error instanceof LoginError) result = {};
         else
           result = {
             readAt: at,
@@ -304,6 +323,8 @@ export class Quotas {
   private unverifiedSince = new Map<Provider, { at: number; logged: number }>();
   // 429 holds: no read of the provider before this time.
   private rateLimitedUntil = new Map<Provider, number>();
+  // Stage-stream readings, for a login the usage endpoint refuses.
+  stream?: { reading(provider: Provider): Promise<Reading | undefined> };
   now: () => number = Date.now;
   // Run-level interrupt: starts nothing new, outside the stop map, never lifts.
   interrupted = false;
@@ -397,10 +418,13 @@ export class Quotas {
   loginStop(provider: Provider, why: string): void {
     if (this.loginStopped.has(provider)) return;
     const entry = providerAdapters[provider].signIn;
-    const command = [entry.command, ...entry.login].join(" ");
+    // Server-mode Claude has no sign-in command: the fix is the operator's setup token.
+    const server = provider === "claude" && loginMode() === "server";
+    const command =
+      entry.stopCommand?.() ?? [entry.command, ...entry.login].join(" ");
     this.loginStopped.set(provider, command);
     this.loginCheckedAt.set(provider, this.now());
-    const reason = `${why}; run ${command}`;
+    const reason = server ? `${why}; ${command}` : `${why}; run ${command}`;
     console.log(`[login] ${provider} stopped: ${reason}`);
     // Replaces any earlier stop (a quota hold, a failed read): the login is what matters now.
     this.disabled.delete(provider);
@@ -449,8 +473,16 @@ export class Quotas {
       false,
     );
   }
-  async refresh(): Promise<void[]> {
-    if (this.refreshing) return this.refreshing;
+  // `fresh` asks for a reading of one provider begun after `since`; the others may use a kept reading.
+  async refresh(fresh?: {
+    provider: Provider;
+    since: number;
+  }): Promise<void[]> {
+    // A refresh already running may use a reading begun before `since`, so a fresh one waits for it and reads again.
+    while (this.refreshing) {
+      if (!fresh) return this.refreshing;
+      await this.refreshing.catch(() => {});
+    }
     this.refreshing = Promise.all(
       this.config.providers.map(async (provider) => {
         if (this.loginStopped.has(provider)) {
@@ -476,7 +508,23 @@ export class Quotas {
         let usage: Reading;
         try {
           usage = validateUsage(
-            await this.read(provider, this.config),
+            await this.read(
+              provider,
+              this.config,
+              fresh?.provider === provider ? fresh.since : undefined,
+            ).catch(async (error) => {
+              if (!(error instanceof ScopeError)) throw error;
+              // Unknown until a stage has shown a reading; a stage starts anyway.
+              return (
+                (await this.stream?.reading(provider)) ?? {
+                  observedAt: Date.now(),
+                  allowed: null,
+                  fiveHour: null,
+                  weekly: null,
+                  weeklyByModel: {},
+                }
+              );
+            }),
             Date.now(),
             this.config.quotaReadGapMs + 60_000,
           );

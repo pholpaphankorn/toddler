@@ -3,7 +3,11 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaults, loadConfig, modelsForProvider } from "../src/config.ts";
+import {
+  defaults,
+  loadConfig,
+  modelsForProvider,
+} from "../../src/config/index.ts";
 
 test("role overrides merge by role, field and provider", () => {
   const root = mkdtempSync(join(tmpdir(), "roles-"));

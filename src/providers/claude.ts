@@ -1,13 +1,16 @@
+import { loginMode } from "../machine.ts";
 import { validateUsage, type Reading, type Window } from "../quota.ts";
-import type { Defaults, Efforts } from "../config.ts";
+import type { Defaults, Efforts } from "../config/index.ts";
 import { command, adapter } from "../process.ts";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { privateHomeAgent } from "../agents.ts";
 import {
   LoginError,
+  ScopeError,
+  type StreamLimit,
   rateLimited,
   skillPaths,
   type AgentRequest,
@@ -57,7 +60,77 @@ export function claudeUsage(result: ClaudeUsage, now = Date.now()): Reading {
     now,
   );
 }
+export function claudeStreamLimit(line: string): StreamLimit | undefined {
+  let event: any;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (event?.type !== "rate_limit_event") return undefined;
+  const info = event.rate_limit_info;
+  if (
+    typeof info?.rateLimitType !== "string" ||
+    typeof info.utilization !== "number" ||
+    !Number.isFinite(info.utilization)
+  )
+    return undefined;
+  return {
+    type: info.rateLimitType,
+    utilization: Math.min(100, Math.max(0, info.utilization * 100)),
+    resetsAt: Number.isFinite(info.resetsAt) ? info.resetsAt : null,
+  };
+}
+// The windows the usage endpoint gives, from the latest stream event of each limit type.
+export function claudeStreamReading(
+  limits: StreamLimit[],
+  now = Date.now(),
+): Reading {
+  let fiveHour: Window | null = null,
+    weekly: Window | null = null;
+  const weeklyByModel: Record<string, Window> = {};
+  for (const limit of limits) {
+    const window = {
+      remainingPercent: 100 - limit.utilization,
+      resetsAt: limit.resetsAt,
+    };
+    const bucket = /^seven_day_(?!overage)(\w+)$/.exec(limit.type)?.[1];
+    if (limit.type === "five_hour") fiveHour = window;
+    else if (limit.type === "seven_day") weekly = window;
+    else if (bucket)
+      weeklyByModel[bucket[0].toUpperCase() + bucket.slice(1)] = window;
+  }
+  return validateUsage(
+    { observedAt: now, allowed: null, fiveHour, weekly, weeklyByModel },
+    now,
+  );
+}
+const missingToken =
+  "Claude server login needs a setup token in CLAUDE_CODE_OAUTH_TOKEN or in the file named by CLAUDE_CODE_OAUTH_TOKEN_FILE";
+// The operator's setup token; toddler never stores or renews it. The file wins when both are set.
+export async function serverClaudeToken(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const file = env.CLAUDE_CODE_OAUTH_TOKEN_FILE;
+  let token: string | undefined;
+  if (file) {
+    let info;
+    try {
+      info = await stat(file);
+    } catch {
+      throw new Error(`${missingToken}; ${file} cannot be read`);
+    }
+    if (info.mode & 0o077)
+      throw new Error(
+        `${file} (CLAUDE_CODE_OAUTH_TOKEN_FILE) is readable by group or others; run chmod 600 on it`,
+      );
+    token = (await readFile(file, "utf8")).trim();
+  } else token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  if (!token) throw new Error(missingToken);
+  return token;
+}
 export async function claudeToken(): Promise<string> {
+  if (loginMode() === "server") return serverClaudeToken();
   const native = await nativeClaudeToken();
   if (native) return native;
   throw new Error("Claude subscription login unavailable; run toddler setup");
@@ -66,6 +139,13 @@ interface ClaudeCredentials {
   accessToken?: string;
   expiresAt?: number;
 }
+// Where the login is read from, for doctor; never the login itself.
+export const claudeLoginSource = () =>
+  loginMode() === "server"
+    ? "environment token (cannot read quota until a stage has run)"
+    : process.platform === "darwin" && !process.env.CLAUDE_CONFIG_DIR
+      ? "host Keychain"
+      : "host credentials file";
 const readKeychain = () =>
   command(
     "/usr/bin/security",
@@ -76,6 +156,8 @@ const readKeychain = () =>
 export async function claudeCredentials(
   keychain: () => Promise<string> = readKeychain,
 ): Promise<ClaudeCredentials | undefined> {
+  // Server logins come from other sources, not the host's Keychain or ~/.claude.
+  if (loginMode() === "server") return undefined;
   if (!process.env.CLAUDE_CONFIG_DIR) {
     try {
       const found = JSON.parse(await keychain()).claudeAiOauth;
@@ -162,7 +244,7 @@ export const claudeAdapter = (
   // Host login check: throws when `claude` is not signed in.
   checkLogin: () => Promise<unknown> = () =>
     command("claude", ["auth", "status"], { timeout: 30_000 }),
-  renewLogin: () => Promise<boolean> = claudeRenew,
+  renewLogin: (minLeftMs?: number) => Promise<boolean> = () => claudeRenew(),
   loginLeft: () => Promise<number | undefined> = claudeLoginLeft,
   // The host login a usage read refused with HTTP 401, as its fingerprint.
   refused: { login?: string } = {},
@@ -176,8 +258,15 @@ export const claudeAdapter = (
       },
       signal: AbortSignal.timeout(config.quotaTimeoutMs),
     });
-    if (response.status === 429 || response.status === 403)
+    if (response.status === 403) {
+      const body = await response.text().catch(() => "");
+      if (/permission_error/.test(body))
+        throw new ScopeError(
+          "Claude login has no user:profile scope (a setup token)",
+        );
       throw rateLimited(response);
+    }
+    if (response.status === 429) throw rateLimited(response);
     // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
     if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
       refused.login = fingerprint(token);
@@ -193,6 +282,11 @@ export const claudeAdapter = (
   },
   login: readLogin,
   async checkLogin(): Promise<void> {
+    // A setup token is checked by its presence; the host's `claude` login is not used.
+    if (loginMode() === "server") {
+      await readLogin();
+      return;
+    }
     await checkLogin();
     // `claude auth status` calls a stored login signed in after its access token expired.
     const left = await this.loginLeft();
@@ -206,7 +300,10 @@ export const claudeAdapter = (
       refused.login = undefined;
     }
   },
-  renewLogin,
+  // A setup token is never renewed by toddler; the operator supplies a new one.
+  async renewLogin(minLeftMs?: number): Promise<boolean> {
+    return loginMode() === "server" ? false : renewLogin(minLeftMs);
+  },
   loginLeft,
   // Claude kills its shell commands on SIGTERM.
   stopSignal: "SIGTERM" as NodeJS.Signals,
@@ -222,7 +319,13 @@ export const claudeAdapter = (
     const agent = sandcastle.claudeCode(model, {
       captureSessions: false,
       effort: effort as Efforts["claude"],
-      env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+      env: {
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        // Commands the agent runs do not inherit the token.
+        ...(loginMode() === "server"
+          ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }
+          : {}),
+      },
     });
     return {
       setupCommand: `cat > ${tokenFile}`,
@@ -239,6 +342,11 @@ export const claudeAdapter = (
     command: "claude",
     status: ["auth", "status"],
     login: ["auth", "login"],
+    // Server mode has no sign-in command: the fix is the operator's setup token.
+    stopCommand: (): string | undefined =>
+      loginMode() === "server"
+        ? "set CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN_FILE"
+        : undefined,
   },
   modelMatches: (label: string, model: string) =>
     !!label.trim() &&
@@ -262,6 +370,8 @@ export const claudeAdapter = (
         : undefined,
     };
   },
+  streamQuota: true as boolean,
+  streamLimit: claudeStreamLimit,
   loginSignal(line: string): boolean {
     let event: any;
     try {

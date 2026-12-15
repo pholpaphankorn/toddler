@@ -3,7 +3,7 @@ title: Resume from the forge on a fresh checkout
 labels: [toddler, parallel-safe]
 blocked_by: []
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent

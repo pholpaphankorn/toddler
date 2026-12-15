@@ -1,23 +1,36 @@
 #!/usr/bin/env node
-import { defaults, modelsForProvider, providers } from "./config.ts";
+import { defaults, modelsForProvider, providers } from "./config/index.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { configPath, loadConfig, type Config } from "./config.ts";
+import { configPath, loadConfig, type Config } from "./config/index.ts";
 import { command } from "./process.ts";
+import { checkSandbox, sandboxProvider } from "./sandbox.ts";
+import { blankedSandboxEnv } from "./agents.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { MachineStore, loadMachineSettings } from "./machine.ts";
+import { claudeLoginSource } from "./providers/claude.ts";
+import {
+  codexLoginSource,
+  holdsLogin,
+  codexSignIn,
+  codexSignOut,
+} from "./providers/codex.ts";
+import { MachineStore, loginMode, loadMachineSettings } from "./machine.ts";
+import { StreamQuota } from "./stream-quota.ts";
 import {
   readUsage,
   sharedUsage,
   Quotas,
   loadStopConditions,
+  type Reading,
   type Window,
 } from "./quota.ts";
+import { ScopeError } from "./providers/shared.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
+import { writeSummary } from "./summary.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
@@ -25,12 +38,22 @@ import { builtinRankers, loadRanker } from "./rankers/index.ts";
 import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
+import {
+  sandboxEnv,
+  gitIdentity,
+  identityEnv,
+  serverGitCheck,
+  serverStartup,
+  withForgeCli,
+  withCredentialHelper,
+} from "./gitauth.ts";
+import { command as runCommand, type Command } from "./process.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit/index.ts";
 import { createInterface } from "node:readline/promises";
 
 const usage =
-  "Usage: toddler [init|setup|doctor|plan|run|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
+  "Usage: toddler [init|setup|doctor|plan|run|login codex|logout codex|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
 // This runner uses subscriptions exclusively; avoid accidental metered API use.
 for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY"])
   delete process.env[key];
@@ -66,6 +89,15 @@ function signIn(cli: string, status: string[], login: string[]) {
   console.log(`${cli}: signing in…`);
   const ok = spawnSync(cli, login, { stdio: "inherit" }).status === 0;
   console.log(`${cli}: ${ok ? "signed in" : "not signed in"}`);
+}
+
+// Server mode keeps Codex's login in the toddler home, so setup checks that, never ~/.codex.
+function codexServerSetup() {
+  if (holdsLogin()) console.log(`codex: signed in (${codexLoginSource()})`);
+  else
+    console.log(
+      "codex: no login in the toddler home; run toddler login codex (or set CODEX_AUTH_JSON_FILE to seed it)",
+    );
 }
 
 // Has an agent propose the empty install, format and verify commands and writes those that pass. Returns lines to print.
@@ -185,6 +217,11 @@ async function doctor(config: Config, root: string) {
       console.log(`FAIL ${name}: ${(error as Error).message}`);
     }
   };
+  await check(
+    "Login",
+    async () =>
+      `${loginMode()} (Claude: ${claudeLoginSource()}; Codex: ${codexLoginSource()})`,
+  );
   await check("Ranking", async () => {
     await loadRanker(root, config);
     return builtinRankers.includes(config.ranking)
@@ -200,12 +237,29 @@ async function doctor(config: Config, root: string) {
     await import("@ai-hero/sandcastle");
     return "installed";
   });
-  await check("Seatbelt", async () => {
-    const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
-    seatbelt();
-    return "available (never falls back to unsandboxed execution)";
-  });
-  for (const [name, action] of connect(root, config).forge.doctorChecks(config))
+  await check("Sandbox", () => checkSandbox());
+  if (loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
+    for (const failure of report.failures) {
+      failures++;
+      console.log(`FAIL Git: ${failure}`);
+    }
+    if (!report.failures.length)
+      console.log(
+        "OK   Git: no persisted credential; token via credential helper",
+      );
+  }
+  const doctorGh =
+    loginMode() === "server" && config.forge !== "none"
+      ? withForgeCli(runCommand, config.forge)
+      : undefined;
+  for (const [name, action] of connect(
+    root,
+    config,
+    undefined,
+    doctorGh,
+  ).forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {
@@ -213,7 +267,19 @@ async function doctor(config: Config, root: string) {
       return "subscription credentials available (not displayed)";
     });
     await check(`${provider} quota`, async () => {
-      const reading = await readUsage(provider, config);
+      let reading: Reading;
+      try {
+        reading = await readUsage(provider, config);
+      } catch (error) {
+        if (!(error instanceof ScopeError)) throw error;
+        const streams = new StreamQuota(new MachineStore());
+        const known = await streams.reading(provider);
+        const warning = await streams.warning(provider);
+        if (warning) console.log(warning);
+        if (!known)
+          return "unknown until a Claude stage ends (login has no usage scope; read from stage streams)";
+        reading = known;
+      }
       const describe = (window: Window | null) =>
         window
           ? `${window.remainingPercent}% remaining, resets ${window.resetsAt === null ? "unknown" : new Date(window.resetsAt * 1000).toISOString()}`
@@ -241,11 +307,15 @@ async function doctor(config: Config, root: string) {
 }
 
 // The sandbox every stage and verify runs in; only `toddler run` needs one.
-async function sandboxedStage(config: Config, root: string, clock: Clock) {
-  const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
+async function sandboxedStage(
+  config: Config,
+  root: string,
+  clock: Clock,
+  streams?: StreamQuota,
+) {
   // Sandcastle imports declared .env keys into the sandbox. These belong to
   // the host only; agents use their private homes and subscription credentials.
-  const sandboxProvider = seatbelt({
+  const provider = await sandboxProvider({
     mounts: [
       {
         hostPath: bundledSkillsPath,
@@ -254,29 +324,30 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
       },
     ],
     env: {
-      CODEX_HOME: "",
-      CLAUDE_CONFIG_DIR: "",
-      CODEX_USAGE_COMMAND: "",
-      CLAUDE_USAGE_COMMAND: "",
-      CLAUDE_USAGE_TOKEN_COMMAND: "",
-      OPENAI_API_KEY: "",
-      CODEX_API_KEY: "",
-      ANTHROPIC_API_KEY: "",
-      GH_TOKEN: "",
-      GITHUB_TOKEN: "",
-      GITLAB_TOKEN: "",
+      ...blankedSandboxEnv(),
+      ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
     },
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),
-    sandboxProvider,
+    sandboxProvider: provider,
     config,
     root,
-    git: command,
+    git: serverGit(config),
     providers: providerAdapters,
     clock,
+    recordStream: (provider, limits) =>
+      streams?.record(provider, limits, () =>
+        providerAdapters[provider].version(),
+      ),
   });
 }
+
+// In server mode git gets the forge token through a credential helper; host mode is untouched.
+const serverGit = (config: Config): Command =>
+  loginMode() === "server" && config.forge !== "none"
+    ? withCredentialHelper(runCommand, config.forge)
+    : runCommand;
 
 async function main() {
   const mode = process.argv[2] ?? "run";
@@ -289,6 +360,13 @@ async function main() {
       return;
     }
     process.stdout.write(readFileSync(join(folder, "SKILL.md"), "utf8"));
+    return;
+  }
+  if (mode === "login" || mode === "logout") {
+    if (process.argv[3] !== "codex")
+      throw new Error(`Usage: toddler ${mode} codex`);
+    if (mode === "login") process.exitCode = codexSignIn();
+    else console.log(codexSignOut());
     return;
   }
   if (mode === "smoke" && process.argv[3] === "forge")
@@ -305,6 +383,7 @@ async function main() {
   process.chdir(root);
   if (existsSync(join(root, ".sandcastle/.env")))
     process.loadEnvFile(join(root, ".sandcastle/.env"));
+  loginMode(); // an unknown TODDLER_LOGIN stops here
   if (mode === "init") return init(root);
   if (mode === "setup") {
     if (!existsSync(configPath(root)))
@@ -319,7 +398,9 @@ async function main() {
         console.log(`${provider}: skipped (no role uses it)`);
       else {
         const entry = providerAdapters[provider].signIn;
-        signIn(entry.command, entry.status, entry.login);
+        if (provider === "codex" && loginMode() === "server")
+          codexServerSetup();
+        else signIn(entry.command, entry.status, entry.login);
       }
     if (config.issues === "forge")
       for (const label of (await forge.setupLabels?.()) ?? [])
@@ -332,22 +413,45 @@ async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
+  let forgeCli: Command | undefined;
+  if (mode === "run" && loginMode() === "server") {
+    forgeCli = await serverStartup({
+      root,
+      forge: config.forge,
+      run: runCommand,
+      warn: console.warn,
+    });
+    const id = gitIdentity();
+    if (id) Object.assign(process.env, identityEnv(id));
+  }
   const ranker = await loadRanker(root, config);
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
-  const quotas = new Quotas(
-    config,
-    sharedUsage(new MachineStore()),
-    stopConditions,
-  );
+  const machine = new MachineStore();
+  const streams = new StreamQuota(machine);
+  const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
+  quotas.stream = streams;
   const clock = { ...realClock };
+  const server = loginMode() === "server";
+  const forIndex = process.argv.indexOf("--for");
+  let deadline: number | undefined;
+  if (forIndex >= 0) {
+    const minutes = Number(process.argv[forIndex + 1]);
+    if (!(minutes > 0))
+      throw new Error("--for needs a number of minutes above 0");
+    deadline = clock.now() + minutes * 60_000;
+  }
   const runner = new Runner({
     root,
+    git: serverGit(config),
+    gh: forgeCli,
     config,
     quotas,
     stage:
-      mode === "run" ? await sandboxedStage(config, root, clock) : undefined,
+      mode === "run"
+        ? await sandboxedStage(config, root, clock, streams)
+        : undefined,
     clock,
     probe:
       config.forge === "none"
@@ -364,6 +468,8 @@ async function main() {
     timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
     cleanLeftovers: mode === "run",
     diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
+    deadline,
+    server,
     save: () => saveState(statePath, state),
   });
   if (mode === "plan") {
@@ -390,7 +496,7 @@ async function main() {
       ),
     ).version ?? "unversioned";
   const stamp = new Date().toISOString().replaceAll(":", "-");
-  await runSession({
+  const outcome = await runSession({
     runner,
     quotas,
     lockPath: join(root, ".sandcastle/runner.lock"),
@@ -403,12 +509,17 @@ async function main() {
       for (const provider of config.providers) {
         try {
           await providerAdapters[provider].login();
-        } catch {
-          quotas.loginStop(provider, "no login");
+        } catch (error) {
+          quotas.loginStop(
+            provider,
+            loginMode() === "server" ? (error as Error).message : "no login",
+          );
         }
       }
     },
   });
+  if (server || deadline !== undefined)
+    console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
 }
 main().catch((error: Error) => {
   console.error(error.message);

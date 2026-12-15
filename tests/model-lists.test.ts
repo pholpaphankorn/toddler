@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaults, loadConfig, modelsForProvider } from "../src/config.ts";
+import {
+  defaults,
+  loadConfig,
+  modelsForProvider,
+} from "../src/config/index.ts";
 import { Quotas, type Reading } from "../src/quota.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
 import { planText, previewFill } from "../src/plan.ts";
