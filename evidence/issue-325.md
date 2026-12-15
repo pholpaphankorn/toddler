@@ -17,10 +17,11 @@ versions, Bubblewrap smoke (`user: toddler`, `private /tmp: [inside]`, run with
 without the flags, image history and env free of secrets, `TODDLER_HOME` volume
 surviving a restart, and doctor on a host-mounted checkout under the caller uid.
 
-Note on the doctor row: Sandcastle's probe only runs `bwrap --ro-bind / / true`,
-so it cannot show `systempaths=unconfined` is needed. That is covered only by
-the separate Bubblewrap smoke step in the script, which must pass before the
-three-flag answer is accepted.
+Note on the doctor row: Sandcastle's own probe only runs `bwrap --ro-bind / / true`,
+so `checkSandbox` (src/sandbox.ts) now also runs bwrap with `--unshare-pid --dev
+--proc`, making the row fail without `systempaths=unconfined` like real runs.
+The Bubblewrap smoke step in the script still must pass before the three-flag
+answer is accepted.
 
 Checked without Docker:
 
