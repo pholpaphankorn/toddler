@@ -1,4 +1,4 @@
-import { codexAdapter } from "./codex.ts";
+import { codexAdapter } from "./codex/index.ts";
 import { claudeAdapter } from "./claude.ts";
 export const providerAdapters = {
   codex: codexAdapter(),

@@ -16,7 +16,7 @@ import {
   holdsLogin,
   codexSignIn,
   codexSignOut,
-} from "./providers/codex.ts";
+} from "./providers/codex/login.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "./machine.ts";
 import { StreamQuota } from "./stream-quota.ts";
 import {

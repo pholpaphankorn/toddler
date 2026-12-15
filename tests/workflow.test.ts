@@ -55,7 +55,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import "../src/providers/index.ts";
-import { codexAdapter } from "../src/providers/codex.ts";
+import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude.ts";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";

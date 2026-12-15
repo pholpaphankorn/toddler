@@ -15,8 +15,8 @@ import {
   skillPaths,
   type AgentRequest,
   type BuiltAgent,
-  type LimitSignal,
 } from "./shared.ts";
+import type { LimitSignal } from "./adapter.ts";
 interface ClaudeLimit {
   kind: string;
   percent?: number | null;

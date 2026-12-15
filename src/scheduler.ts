@@ -9,7 +9,7 @@ import {
 } from "./config/index.ts";
 import { labels, type Issue } from "./issues/index.ts";
 import type { Ranker } from "./rankers/index.ts";
-import type { LimitSignal } from "./providers/shared.ts";
+import type { LimitSignal } from "./providers/adapter.ts";
 import { type Quotas, type StopCondition } from "./quota.ts";
 
 const SLACK_MS = 60_000;

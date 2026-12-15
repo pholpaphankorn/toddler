@@ -1,4 +1,4 @@
-import { MachineStore as _ } from "../src/machine.ts";
+import { MachineStore as _ } from "../../../src/machine.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -14,14 +14,14 @@ import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
-  codexAdapter,
   codexAuth,
   codexHome,
   codexLoginSource,
   codexSignIn,
   ensureServerHome,
   codexSignOut,
-} from "../src/providers/codex.ts";
+} from "../../../src/providers/codex/login.ts";
+import { codexAdapter } from "../../../src/providers/codex/index.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "codex-server-"));
 const seedText = JSON.stringify({
@@ -155,7 +155,7 @@ test("toddler login codex runs device auth against the toddler home and shows th
       [
         "--input-type=module",
         "-e",
-        `import ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/machine.ts")).href)}; import { codexSignIn } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/providers/codex.ts")).href)}; process.exitCode = codexSignIn();`,
+        `import ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/machine.ts")).href)}; import { codexSignIn } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/providers/codex/login.ts")).href)}; process.exitCode = codexSignIn();`,
       ],
       { env: { ...process.env, PATH: path }, encoding: "utf8" },
     );

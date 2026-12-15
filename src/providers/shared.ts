@@ -26,10 +26,6 @@ export interface BuiltAgent {
   // Already wrapped with the private-home fixes.
   agent: AgentProvider;
 }
-export interface LimitSignal {
-  type?: string;
-  resetsAt?: number;
-}
 
 // A usage read answered 429: wait `retryAfterMs` (the Retry-After header, else 5 min) before reading again.
 export class RateLimitedError extends Error {
