@@ -43,7 +43,7 @@ function clean(text: string): string[] {
 export const redact = (text: string) =>
   SECRETS.reduce((s, re) => s.replace(re, "[redacted]"), text);
 
-const bytes =(text: string) => Buffer.byteLength(text);
+const bytes = (text: string) => Buffer.byteLength(text);
 
 // Last `limit` bytes of one line, without splitting a multibyte character.
 function tailBytes(line: string, limit: number): string {
