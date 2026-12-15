@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanLeftovers, type Leftover } from "../src/leftovers.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  cleanLeftovers,
+  findLeftovers,
+  heldBy,
+  type Leftover,
+} from "../src/leftovers.ts";
 
 const DAY = 86_400_000;
 const mk = (
@@ -60,4 +79,91 @@ test("a dirty verify worktree is removed", async () => {
   });
   assert.deepEqual(gone, ["v"]);
   assert.equal(report.needsDecision.length, 0);
+});
+
+// Real git, real folders, real age/dirty/remove: only the live-process list is passed in.
+test("a fixture of real leftovers: old and clean go, young, held and edited stay", async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "leftover-fixture-")));
+  const root = join(base, "repo");
+  const tmp = join(base, "tmp");
+  mkdirSync(tmp);
+  mkdirSync(root);
+  const git = (cwd: string, ...a: string[]) =>
+    execFileSync("git", a, { cwd, stdio: "pipe" });
+  git(root, "init", "-q", "-b", "main");
+  git(
+    root,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "x",
+  );
+  const wt = (name: string, branch?: string) => {
+    const p = join(root, ".sandcastle", "worktrees", name);
+    git(
+      root,
+      "worktree",
+      "add",
+      "-q",
+      ...(branch ? ["-b", branch, p] : ["--detach", p]),
+    );
+    return p;
+  };
+  const age = (p: string, days: number) => {
+    const t = new Date(Date.now() - days * DAY);
+    const walk = (q: string) => {
+      if (lstatSync(q).isDirectory())
+        for (const n of readdirSync(q)) walk(join(q, n));
+      utimesSync(q, t, t);
+    };
+    walk(p);
+  };
+  const old = wt("toddler-local-1");
+  const young = wt("toddler-local-2");
+  const heldWt = wt("toddler-local-3");
+  const dirty = wt("toddler-local-4");
+  writeFileSync(join(dirty, "edit.txt"), "uncommitted");
+  const verify = wt("toddler-verify-5-abc", "toddler/verify-5-abc");
+  const sandbox = join(tmp, "sandcastle-seatbelt-xyz");
+  mkdirSync(sandbox);
+  writeFileSync(join(sandbox, "f"), "x");
+  const merge = join(tmp, "toddler-merge-abc");
+  mkdirSync(merge);
+  for (const p of [old, heldWt, dirty, verify, sandbox, merge]) age(p, 8);
+  age(young, 6);
+
+  const found = await findLeftovers(root, tmp);
+  assert.deepEqual(found.map((l) => l.kind).sort(), [
+    "host-temp-worktree",
+    "preserved-worktree",
+    "preserved-worktree",
+    "preserved-worktree",
+    "preserved-worktree",
+    "sandbox-root",
+    "verify-worktree",
+  ]);
+  const report = await cleanLeftovers(found, {
+    held: heldBy([join(heldWt, "src")]),
+  });
+  assert.deepEqual(
+    report.removed.map((l) => l.path).sort(),
+    [old, verify, sandbox, merge].sort(),
+  );
+  assert.deepEqual(
+    report.needsDecision.map((l) => l.path),
+    [dirty],
+  );
+  for (const p of [old, verify, sandbox, merge])
+    assert.equal(existsSync(p), false);
+  for (const p of [young, heldWt, dirty]) assert.equal(existsSync(p), true);
+  assert.equal(
+    git(root, "branch", "--list", "toddler/verify-5-abc").toString().trim(),
+    "",
+  );
+  rmSync(base, { recursive: true, force: true });
 });

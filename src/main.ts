@@ -351,6 +351,7 @@ async function main() {
     ranker,
     state,
     timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
+    cleanLeftovers: mode === "run",
     save: () => saveState(statePath, state),
   });
   if (mode === "plan") {
