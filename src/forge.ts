@@ -79,7 +79,7 @@ export interface Forge {
   hasRequest(branch: string): Promise<boolean>;
   // `toddler setup`'s sign-in; `step` runs one CLI's status check, else its login.
   signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
-  setupLabels?(): Promise<string[]>;
+  setupLabels?(): Promise<{ name: string; operation: "lookup" | "create" }[]>;
   // Start-of-run check that the push remote is this forge's repository; none on NoneForge.
   validatePushRemote?(run: Command): Promise<void>;
 }
@@ -97,13 +97,16 @@ async function setupLabels(
   run: (args: string[]) => Promise<unknown>,
   path: string,
   color: string,
-): Promise<string[]> {
-  const failed: string[] = [];
+  exists: (name: string) => Promise<boolean>,
+): Promise<{ name: string; operation: "lookup" | "create" }[]> {
+  const failed: { name: string; operation: "lookup" | "create" }[] = [];
   for (const name of toddlerLabels(config)) {
     try {
-      await run(["api", `${path}/${encodeURIComponent(name)}`]);
+      if (await exists(name)) continue;
+    } catch {
+      failed.push({ name, operation: "lookup" });
       continue;
-    } catch {}
+    }
     try {
       await run([
         "api",
@@ -116,7 +119,7 @@ async function setupLabels(
         `color=${color}`,
       ]);
     } catch {
-      failed.push(name);
+      failed.push({ name, operation: "create" });
     }
   }
   return failed;
@@ -329,6 +332,19 @@ export class GitHubForge implements Forge {
       (args) => this.gh(args),
       `repos/${this.config.repository}/labels`,
       "ededed",
+      async (name) => {
+        const output = await this.gh([
+          "api",
+          `repos/${this.config.repository}/labels?per_page=100`,
+          "--paginate",
+          "--jq",
+          ".[] | @json",
+        ]);
+        return output
+          .split("\n")
+          .filter(Boolean)
+          .some((line) => JSON.parse(line).name === name);
+      },
     );
   }
   signIn(step: (cli: string, status: string[], login: string[]) => void) {
@@ -784,6 +800,12 @@ export class GitLabForge implements Forge {
       (args) => this.glabCommand("glab", args, { cwd: this.root }),
       `${this.project}/labels`,
       "#ededed",
+      (name) => this.labelExists(name),
+    );
+  }
+  private async labelExists(name: string) {
+    return (await this.list(`${this.project}/labels?per_page=100`)).some(
+      (label) => label.name === name,
     );
   }
   signIn(step: (cli: string, status: string[], login: string[]) => void) {
@@ -1103,9 +1125,8 @@ export class GitLabForge implements Forge {
             [
               "Issue label",
               async () => {
-                await this.api(
-                  `${this.project}/labels/${encodeURIComponent(config.issueLabel)}`,
-                );
+                if (!(await this.labelExists(config.issueLabel)))
+                  throw new Error(`Label not found: ${config.issueLabel}`);
                 return config.issueLabel;
               },
             ] as [string, () => Promise<string>],
@@ -1149,9 +1170,8 @@ export class GitLabForge implements Forge {
             .map((name): [string, () => Promise<string>] => [
               `Label ${name}`,
               async () => {
-                await this.api(
-                  `${this.project}/labels/${encodeURIComponent(name)}`,
-                );
+                if (!(await this.labelExists(name)))
+                  throw new Error(`Label not found: ${name}`);
                 return name;
               },
             ])

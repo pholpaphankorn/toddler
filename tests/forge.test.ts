@@ -48,9 +48,11 @@ test("forge setup creates missing labels, reports failures, and is idempotent", 
         existing.set(name, "new");
         return "{}";
       }
-      const name = decodeURIComponent(args[1].split("/labels/")[1]);
-      if (!existing.has(name)) throw new Error("missing");
-      return "{}";
+      return kind === "github"
+        ? [...existing.keys()]
+            .map((name) => JSON.stringify({ name }))
+            .join("\n")
+        : JSON.stringify([...existing.keys()].map((name) => ({ name })));
     };
     const cfg = {
       ...config,
@@ -62,7 +64,9 @@ test("forge setup creates missing labels, reports failures, and is idempotent", 
       kind === "github"
         ? new GitHubForge(".", cfg, async () => "", run)
         : new GitLabForge(".", cfg, async () => "", run);
-    assert.deepEqual(await forge.setupLabels!(), ["adult"]);
+    assert.deepEqual(await forge.setupLabels!(), [
+      { name: "adult", operation: "create" },
+    ]);
     assert.deepEqual(
       created,
       kind === "github"
@@ -78,6 +82,56 @@ test("forge setup creates missing labels, reports failures, and is idempotent", 
     created.length = 0;
     assert.deepEqual(await forge.setupLabels!(), []);
     assert.deepEqual(created, []);
+  }
+});
+
+test("GitLab setup and doctor match numeric labels by name, not ID", async () => {
+  const cfg = {
+    ...config,
+    issueLabel: "123",
+    adultLabel: "456",
+    issues: "forge",
+  } as Config;
+  const created: string[] = [];
+  const run = async (_: string, args: string[] = []) => {
+    if (args.includes("POST")) {
+      created.push(args.find((arg) => arg.startsWith("name="))!.slice(5));
+      return "{}";
+    }
+    if (args[1].includes("/labels/"))
+      return JSON.stringify({ id: 123, name: "unrelated" });
+    return JSON.stringify([{ id: 123, name: "unrelated" }]);
+  };
+  const forge = new GitLabForge(".", cfg, async () => "", run);
+  const checks = forge.doctorChecks(cfg);
+  await assert.rejects(checks.find(([name]) => name === "Issue label")![1]());
+  await assert.rejects(checks.find(([name]) => name === "Label 456")![1]());
+  await forge.setupLabels!();
+  assert.ok(created.includes("123"));
+  assert.ok(created.includes("456"));
+});
+
+test("setup reports lookup failures without attempting creation", async () => {
+  for (const kind of ["github", "gitlab"] as const) {
+    const calls: string[][] = [];
+    const run = async (_: string, args: string[] = []) => {
+      calls.push(args);
+      if (args.includes("POST")) return "{}";
+      throw new Error("503 unavailable");
+    };
+    const cfg = { ...config, forge: kind, issues: "forge" } as Config;
+    const forge =
+      kind === "github"
+        ? new GitHubForge(".", cfg, async () => "", run)
+        : new GitLabForge(".", cfg, async () => "", run);
+    const failures = await forge.setupLabels!();
+    assert.ok(
+      failures.some((failure) => JSON.stringify(failure).includes("ready now")),
+    );
+    assert.ok(
+      failures.some((failure) => JSON.stringify(failure).includes("lookup")),
+    );
+    assert.equal(calls.filter((args) => args.includes("POST")).length, 0);
   }
 });
 

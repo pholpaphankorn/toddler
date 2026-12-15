@@ -94,7 +94,8 @@ test("GitLab doctor requires Developer access and checks the issue label", async
     async () => "",
     async (_, args = []) => {
       calls.push(args[1]);
-      if (args[1].includes("/labels/")) return "{}";
+      if (args[1].includes("/labels?"))
+        return JSON.stringify([{ name: "workflow::ready" }]);
       if (!project) throw new Error("glab: access denied");
       return JSON.stringify(project);
     },
@@ -104,7 +105,7 @@ test("GitLab doctor requires Developer access and checks the issue label", async
   assert.equal(await checks[1][1](), "workflow::ready");
   assert.deepEqual(calls, [
     "projects/group%2Fsub%2Fproject",
-    "projects/group%2Fsub%2Fproject/labels/workflow%3A%3Aready",
+    "projects/group%2Fsub%2Fproject/labels?per_page=100",
   ]);
   assert.equal(forge.doctorChecks({ ...config, issues: "files" }).length, 1);
   project.permissions.group_access.access_level = 20;

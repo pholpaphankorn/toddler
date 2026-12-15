@@ -274,7 +274,9 @@ async function main() {
       }
     if (config.issues === "forge")
       for (const label of (await forge.setupLabels?.()) ?? [])
-        console.log(`Could not create label: ${label}`);
+        console.log(
+          `Could not ${label.operation === "lookup" ? "look up" : "create"} label: ${label.name}`,
+        );
     return doctor(config, root);
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
