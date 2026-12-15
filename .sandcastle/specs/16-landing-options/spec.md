@@ -23,7 +23,7 @@ Two changes, each its own issue:
 
 **Can the merge be configured, as rebase or squash?** Requests can, through the merge method setting. A push cannot be squashed or rebased without rewriting commits that `verify` has already checked against the exact SHA, so the setting does not apply to it.
 
-**Should the branch be deleted after merging?** toddler already deletes the issue's remote branch after it lands, and its local branch when cleanup runs. Whether that stays fixed or becomes a setting is the captain's choice on the card in Further Notes.
+**Should the branch be deleted after merging?** toddler already deletes the issue's remote branch after it lands, and its local branch when cleanup runs. Whether that stays fixed or becomes a setting is phol's choice (see Further Notes).
 
 ## User Stories
 
@@ -37,10 +37,10 @@ Two changes, each its own issue:
 
 ## Implementation Decisions
 
-- **The landing setting.** One setting, `landing`, with three values. `request` opens a request and enables auto-merge; it replaces `autoMerge: true`. `hold` opens a request and leaves the merge to phol; it replaces `autoMerge: false`. `push` pushes the verified commit to the base branch with no request. Its default is `request`, so an existing config lands as it does today. This shape is the proposal the captain is answering on the card in Further Notes; the issues follow the answer.
+- **The landing setting.** One setting, `landing`, with three values. `request` opens a request and enables auto-merge; it replaces `autoMerge: true`. `hold` opens a request and leaves the merge to phol; it replaces `autoMerge: false`. `push` pushes the verified commit to the base branch with no request. Its default is `request`, so an existing config lands as it does today. This shape is the proposal phol is deciding (see Further Notes); the issues follow phol's answer.
 - **Migration.** A config that sets only `autoMerge` still loads: `true` reads as `request` and `false` as `hold`. A config that sets both is refused. `doctor` names the replacement. The old key is removed after one version.
 - **The push path.** A push uses the landing path that already exists: when the base has moved, the host merges it into the issue's branch; `verify` runs with no agent; the exact verified SHA is pushed. The push is a plain push with no force and no lease. A rejection by the base is a refusal, and it becomes needs attention with the forge's words. It is never retried, and never worked around with a rebase. A push that finds the base moved starts the host merge again.
-- **What a push skips.** A push is done once the base accepts it. The forge's checks then run on the base, and toddler does not wait for them. `request` waits for its checks to pass before it merges, as it does today. The landing spec records this as a difference, and the card in Further Notes asks the captain to weigh it.
+- **What a push skips.** A push is done once the base accepts it. The forge's checks then run on the base, and toddler does not wait for them. `request` waits for its checks to pass before it merges, as it does today. This difference is open for phol to weigh (see Further Notes).
 - **Combinations.** One table is the single source for the valid combinations of `forge`, `issues` and `landing`. Config loading and `doctor` both read it, so a refused combination gets the same message in both.
 - **Merge method.** A `mergeMethod` setting takes `merge`, `squash` or `rebase`. When it is absent, the forge's default for the signed-in user applies, which is today's behaviour. It applies to the requests toddler merges (`request`). It does not apply to `hold`, where phol merges by hand, or to `push`. On GitHub the method is passed when auto-merge is enabled and when the merge is made directly. On GitLab, squash is a flag on the merge call; rebase needs its own call, and the issue checks that call's behaviour on a real project before it is built.
 - **Doctor.** The forge row shows the landing mode. A chosen method the repository does not allow is refused. `doctor` does not read the base's branch protection: a refused push is handled when it happens, as needs attention.
@@ -67,7 +67,7 @@ Two changes, each its own issue:
 ## Further Notes
 
 - Spec 15 (readable layout, issues 200 to 229) comes first. Issue 230 lists 229 in `blocked_by`, so no landing issue starts before the layout is in place.
-- The captain is answering three questions on the card "Choose how approved issues land: setting shape, merge method and branch deletion". The first answer sets the shape of the landing setting above; the second sets whether the merge method exists; the third sets whether branch deletion becomes a setting. The issues are written to match the proposal, and are revised if the answers differ.
+- Three questions are open for phol: the shape of the landing setting (one setting with three values, or the existing `autoMerge` kept with a separate `openRequest` switch); whether the merge method is configurable; and whether branch deletion becomes a setting. The issues follow the proposal above and are revised if phol's answers differ.
 - Issues 232 to 239 are reserved for this spec.
 - Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Landing**, **Request**, **Host merge**, **Merge fix round**, **Needs attention**).
 - Prior decisions still hold: [spec 8](../8-landing/spec.md), in particular that a forge's `deliver` pushes the exact SHA and never reports an issue landed until the forge confirms it.
