@@ -9,7 +9,12 @@ import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
-import { codexLoginSource } from "./providers/codex.ts";
+import {
+  codexLoginSource,
+  holdsLogin,
+  codexSignIn,
+  codexSignOut,
+} from "./providers/codex.ts";
 import { MachineStore, loginMode } from "./machine.ts";
 import { StreamQuota } from "./stream-quota.ts";
 import {
@@ -46,7 +51,7 @@ import { commitOnly, writeKit } from "./kit/index.ts";
 import { createInterface } from "node:readline/promises";
 
 const usage =
-  "Usage: toddler [init|setup|doctor|plan|run|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
+  "Usage: toddler [init|setup|doctor|plan|run|login codex|logout codex|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
 // This runner uses subscriptions exclusively; avoid accidental metered API use.
 for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY"])
   delete process.env[key];
@@ -82,6 +87,15 @@ function signIn(cli: string, status: string[], login: string[]) {
   console.log(`${cli}: signing in…`);
   const ok = spawnSync(cli, login, { stdio: "inherit" }).status === 0;
   console.log(`${cli}: ${ok ? "signed in" : "not signed in"}`);
+}
+
+// Server mode keeps Codex's login in the toddler home, so setup checks that, never ~/.codex.
+function codexServerSetup() {
+  if (holdsLogin()) console.log(`codex: signed in (${codexLoginSource()})`);
+  else
+    console.log(
+      "codex: no login in the toddler home; run toddler login codex (or set CODEX_AUTH_JSON_FILE to seed it)",
+    );
 }
 
 // Has an agent propose the empty install, format and verify commands and writes those that pass. Returns lines to print.
@@ -358,6 +372,13 @@ async function main() {
     process.stdout.write(readFileSync(join(folder, "SKILL.md"), "utf8"));
     return;
   }
+  if (mode === "login" || mode === "logout") {
+    if (process.argv[3] !== "codex")
+      throw new Error(`Usage: toddler ${mode} codex`);
+    if (mode === "login") process.exitCode = codexSignIn();
+    else console.log(codexSignOut());
+    return;
+  }
   if (mode === "smoke" && process.argv[3] === "forge")
     return smokeForge(process.argv.slice(4));
   if (mode === "smoke") return script("smoke-agents.ts", process.argv.slice(3));
@@ -387,7 +408,9 @@ async function main() {
         console.log(`${provider}: skipped (no role uses it)`);
       else {
         const entry = providerAdapters[provider].signIn;
-        signIn(entry.command, entry.status, entry.login);
+        if (provider === "codex" && loginMode() === "server")
+          codexServerSetup();
+        else signIn(entry.command, entry.status, entry.login);
       }
     if (config.issues === "forge")
       for (const label of (await forge.setupLabels?.()) ?? [])
@@ -495,8 +518,12 @@ async function main() {
       for (const provider of config.providers) {
         try {
           await providerAdapters[provider].login();
-        } catch {
-          quotas.loginStop(provider, "no login");
+        } catch (error) {
+          const named = loginMode() === "server" && provider === "codex";
+          quotas.loginStop(
+            provider,
+            named ? (error as Error).message : "no login",
+          );
         }
       }
     },

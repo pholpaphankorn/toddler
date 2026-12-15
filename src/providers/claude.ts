@@ -303,6 +303,7 @@ export const claudeAdapter = (
     command: "claude",
     status: ["auth", "status"],
     login: ["auth", "login"],
+    stopCommand: undefined as (() => string) | undefined,
   },
   modelMatches: (label: string, model: string) =>
     !!label.trim() &&
