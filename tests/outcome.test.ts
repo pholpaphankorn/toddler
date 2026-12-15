@@ -104,3 +104,8 @@ test("the summary lists jobs waiting on uncommitted base edits", () => {
   assert.ok(lines.includes("Waiting on uncommitted base edits: #7 (work)"));
   assert.equal(exitCode, 0);
 });
+
+test("the summary names the provider waiting on a quota back-off", () => {
+  const { lines } = summarize(outcome({ quotaBackoff: ["claude"] }));
+  assert.ok(lines.includes("Waiting for quota back-off: claude"));
+});

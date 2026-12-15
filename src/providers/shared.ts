@@ -31,7 +31,7 @@ export interface LimitSignal {
   resetsAt?: number;
 }
 
-// A usage read answered 429: wait `retryAfterMs` (the Retry-After header, else 240 s) before reading again.
+// A usage read answered 429: wait `retryAfterMs` (the Retry-After header, else 5 min) before reading again.
 export class RateLimitedError extends Error {
   retryAfterMs: number;
   headers: string;
@@ -43,7 +43,7 @@ export class RateLimitedError extends Error {
 }
 // A usage read refused the stored login itself (HTTP 401): only a host renewal or a new sign-in helps.
 export class LoginError extends Error {}
-export const RATE_LIMIT_DEFAULT_MS = 240_000;
+export const RATE_LIMIT_DEFAULT_MS = 300_000;
 // Retry-After as seconds or an HTTP date; anything else gives the default.
 export function rateLimited(response: Response, now = Date.now()) {
   const raw = response.headers.get("retry-after")?.trim();

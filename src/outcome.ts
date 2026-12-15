@@ -22,6 +22,8 @@ export interface RunOutcome {
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
   quotaUnverified: string[];
+  // Providers held by a shared usage back-off, which no stage start waits through.
+  quotaBackoff?: string[];
   // Providers still stopped for a lost login, with the command that signs in again.
   loginStopped?: { provider: string; command: string }[];
   // Milliseconds slept on forge rate limits across the run.
@@ -72,6 +74,9 @@ export function summarize(outcome: RunOutcome): {
         : []),
       ...(outcome.quotaUnverified.length
         ? [`Quota unverified: ${outcome.quotaUnverified.join(", ")}`]
+        : []),
+      ...(outcome.quotaBackoff?.length
+        ? [`Waiting for quota back-off: ${outcome.quotaBackoff.join(", ")}`]
         : []),
       ...(outcome.loginStopped?.length
         ? [

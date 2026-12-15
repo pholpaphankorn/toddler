@@ -1742,6 +1742,9 @@ export class Runner {
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
       loginStopped: this.scheduler.quotas.loginStops(),
+      quotaBackoff: this.config.providers.filter(
+        (provider) => this.scheduler.quotas.retryAt(provider) !== undefined,
+      ),
       quotaUnverified: this.config.providers.filter((provider) =>
         this.scheduler.quotas
           .stops(provider)
