@@ -210,13 +210,13 @@ code. Existing logins are retained. No API keys are needed or used.
 
 - **Claude:** `claude auth login` stores subscription OAuth credentials in Claude
   Code's native Keychain entry. No manually generated `setup-token` is necessary.
+  Each sandbox gets the access token through stdin into a file in its private home,
+  which the agent's shell reads into `CLAUDE_CODE_OAUTH_TOKEN` and deletes, so the
+  token never appears on a command line or in a process listing.
   Usage queries require `user:profile`, obtained through the native login, or a
   separate live usage reader. The runner reads native credentials for model and
   usage calls; it does not invoke any zsh token function. It does not mount your
-  Keychain or home directory into Seatbelt. The access token reaches each sandbox
-  through stdin into a file in its private home, which the agent's shell reads into
-  `CLAUDE_CODE_OAUTH_TOKEN` and deletes, so it never appears on a command line or
-  in a process listing.
+  Keychain or home directory into Seatbelt.
 - **Codex:** `codex login` uses the ChatGPT subscription; `toddler doctor` checks the
   requested models are advertised. The runner copies
   only subscription credentials from `~/.codex/auth.json` into the sandbox's private
