@@ -1,5 +1,5 @@
 import { weeklyLeft } from "../quota.ts";
-import type { Ranker } from "../policy.ts";
+import type { Ranker } from "./index.ts";
 
 // Quota left (tighter of weekly-for-the-model and five-hour, rounded down) per session, plus one.
 const ranker: Ranker = ({ candidates }) =>

@@ -18,7 +18,7 @@ import { AttentionError } from "../src/jobs.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { reviewReport } from "../src/policy.ts";
+import { reviewReport } from "../src/review/verdict.ts";
 import {
   Quotas,
   validateUsage,
@@ -737,7 +737,7 @@ test("doctor reports configured stop modules", () => {
 });
 
 test("project ranker drives the implementer choice", async () => {
-  const { loadRanker } = await import("../src/policy.ts");
+  const { loadRanker } = await import("../src/rankers/index.ts");
   const configured = {
     ...config,
     ranking: "tests/fixtures/ranking/reverse.ts",
@@ -755,7 +755,7 @@ test("project ranker drives the implementer choice", async () => {
 });
 
 test("project ranker rejects missing modules and non-function exports", async () => {
-  const { loadRanker } = await import("../src/policy.ts");
+  const { loadRanker } = await import("../src/rankers/index.ts");
   for (const name of ["missing.js", "invalid.js"]) {
     const path = `tests/fixtures/ranking/${name}`;
     await assert.rejects(
@@ -766,7 +766,7 @@ test("project ranker rejects missing modules and non-function exports", async ()
 });
 
 test("project ranker failures stop scheduling and identify the module", async () => {
-  const { loadRanker } = await import("../src/policy.ts");
+  const { loadRanker } = await import("../src/rankers/index.ts");
   for (const name of [
     "throw.js",
     "drop.js",
@@ -791,7 +791,7 @@ test("project ranker failures stop scheduling and identify the module", async ()
 });
 
 test("project ranker is not called with one available candidate", async () => {
-  const { loadRanker } = await import("../src/policy.ts");
+  const { loadRanker } = await import("../src/rankers/index.ts");
   const configured = {
     ...config,
     providers: ["codex"] as Provider[],
@@ -2275,7 +2275,7 @@ test("malformed review and changed reviewed SHA cannot push or open a PR", async
   }
 });
 test("a ranking failure while filling stops the run and releases every reservation", async () => {
-  const { loadRanker } = await import("../src/policy.ts");
+  const { loadRanker } = await import("../src/rankers/index.ts");
   const path = "tests/fixtures/ranking/throw.js";
   const configured = { ...config, ranking: path };
   const throwingRanker = await loadRanker(process.cwd(), configured);

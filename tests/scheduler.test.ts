@@ -8,7 +8,7 @@ import {
   type ReadUsage,
   type Reading,
 } from "../src/quota.ts";
-import type { Ranker } from "../src/policy.ts";
+import type { Ranker } from "../src/rankers/index.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
 
 const reading = ({

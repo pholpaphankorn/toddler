@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AdultHistory } from "./tracker.ts";
 import type { Timing } from "./timing.ts";
-import type { Issue } from "./policy.ts";
+import type { Issue } from "./issues/index.ts";
 
 // Where the agent CLIs keep their sessions; only timestamps are read from them.
 export interface SessionRoots {

@@ -14,7 +14,7 @@ import { Runner, httpsProbe } from "./runner.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
-import { builtinRankers, loadRanker } from "./policy.ts";
+import { builtinRankers, loadRanker } from "./rankers/index.ts";
 import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";

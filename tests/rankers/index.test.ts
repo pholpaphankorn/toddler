@@ -1,10 +1,10 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import balanced from "../src/rankers/balanced.ts";
-import mostQuota from "../src/rankers/most-quota.ts";
-import { loadRanker } from "../src/policy.ts";
-import { defaults, type Provider } from "../src/config.ts";
-import type { Reading } from "../src/quota.ts";
+import balanced from "../../src/rankers/balanced.ts";
+import mostQuota from "../../src/rankers/most-quota.ts";
+import { loadRanker } from "../../src/rankers/index.ts";
+import { defaults, type Provider } from "../../src/config.ts";
+import type { Reading } from "../../src/quota.ts";
 
 const reading = (
   weekly: number,
