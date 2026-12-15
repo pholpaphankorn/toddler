@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import type { Pids } from "./runner.ts";
 import { onStopSignal } from "./agents.ts";
 import { endReason, summarize, type RunOutcome } from "./outcome.ts";
+import { notifyTerminal } from "./terminal-notify.ts";
 
 // Keep lines in memory while the disk is full, then append them when it recovers.
 export class RunLog {
@@ -40,6 +41,7 @@ export type Proc = Pick<
 export interface SessionOptions {
   runner: {
     interrupted: boolean;
+    notifyAttention?: () => void;
     pids: Pids;
     sweep?(): Promise<void>;
     waitUntilReady(): Promise<boolean>;
@@ -58,6 +60,7 @@ export interface SessionOptions {
   prepare?: () => Promise<void>;
   proc?: Proc;
   spawn?: typeof nodeSpawn;
+  notify?: () => void;
 }
 
 // Takes the lock. A lock whose pid is alive with the recorded start time refuses;
@@ -132,6 +135,22 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     }
   }
   reportSilentDeath(log);
+  const notify =
+    o.notify ??
+    (() =>
+      notifyTerminal((message) => {
+        try {
+          log.line(message);
+        } catch {}
+      }));
+  o.runner.notifyAttention = notify;
+  let notified = false;
+  const notifyEnd = () => {
+    if (!notified) {
+      notified = true;
+      notify();
+    }
+  };
   const caffeinate = (o.spawn ?? nodeSpawn)(
     "caffeinate",
     ["-is", "-w", String(proc.pid)],
@@ -151,6 +170,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     if (stopping) {
       if (signal === "SIGHUP") return;
       log.line("run ended: interrupted (forced)");
+      notifyEnd();
       cleanup();
       return proc.exit(130);
     }
@@ -175,6 +195,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     };
     log.line(`crash: ${err.stack ?? err.message}`);
     log.line(`run ended: ${endReason(outcome.stop)}`);
+    notifyEnd();
     console.error(err.stack ?? err.message);
     console.log(summarize(outcome).lines[0]);
     cleanup();
@@ -216,6 +237,8 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     log.line(`run ended: ${(error as Error).message}`);
     throw error;
   } finally {
+    notifyEnd();
+    o.runner.notifyAttention = undefined;
     offStop();
     proc.removeListener("uncaughtException", crash);
     proc.removeListener("unhandledRejection", crash);

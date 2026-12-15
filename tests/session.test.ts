@@ -82,7 +82,10 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 });
 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
-function setup(baseBranch: () => Promise<string> = async () => "main") {
+function setup(
+  baseBranch: () => Promise<string> = async () => "main",
+  notify?: () => void,
+) {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
     pid: 4242,
@@ -113,6 +116,7 @@ function setup(baseBranch: () => Promise<string> = async () => "main") {
       version: "1.2.3",
       providers: ["codex", "claude"],
       baseBranch,
+      notify,
       proc: proc as unknown as Proc,
       spawn: ((_cmd: string, args: string[]) => {
         spawned.push({ args });
@@ -121,6 +125,21 @@ function setup(baseBranch: () => Promise<string> = async () => "main") {
     });
   return { ...f, proc, caffeinate, spawned, lockPath, logPath, start, dir };
 }
+
+test("a run ending and a newly attentive issue each notify once", async () => {
+  let notifications = 0;
+  const h = setup(
+    async () => "main",
+    () => notifications++,
+  );
+  stub(h.runner).impl = async () => {
+    throw new Error("needs help");
+  };
+  h.runner.config.maxFailedStages = 1;
+  await h.start();
+  assert.equal(h.state.jobs[1].attention?.reason, "stage-failed");
+  assert.equal(notifications, 2);
+});
 
 test("startup sweeps after locking even when the base lookup fails", async () => {
   const h = setup(async () => {
