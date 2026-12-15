@@ -162,7 +162,7 @@ export const claudeAdapter = (
   // Host login check: throws when `claude` is not signed in.
   checkLogin: () => Promise<unknown> = () =>
     command("claude", ["auth", "status"], { timeout: 30_000 }),
-  renewLogin: () => Promise<boolean> = claudeRenew,
+  renewLogin: (minLeftMs?: number) => Promise<boolean> = () => claudeRenew(),
   loginLeft: () => Promise<number | undefined> = claudeLoginLeft,
   // The host login a usage read refused with HTTP 401, as its fingerprint.
   refused: { login?: string } = {},

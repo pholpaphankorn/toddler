@@ -610,12 +610,29 @@ export class Runner {
     resumed = false,
   ): Promise<StageResult> {
     let renewed = false;
-    // A login with under 2 h left is renewed first; a renewal that fails or changes nothing still lets the stage start.
+    // A login with under 2 h left (Codex: under the stage timeout) is renewed first. A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
+    const need =
+      provider === "codex"
+        ? this.config.stageTimeoutMinutes * 60_000
+        : 2 * 3_600_000;
     const left = await providerAdapters[provider]
       .loginLeft()
       .catch(() => undefined);
-    if (left !== undefined && left < 2 * 3_600_000)
-      await this.renew(provider, this.renewals.get(provider)?.generation ?? 0);
+    if (left !== undefined && left < need) {
+      const ok = await this.renew(
+        provider,
+        this.renewals.get(provider)?.generation ?? 0,
+        need,
+      );
+      if (!ok && provider === "codex") {
+        this.scheduler.quotas.loginStop(provider, "login renewal failed");
+        throw await this.failed(
+          new StageFailure("Codex login renewal failed"),
+          provider,
+          reservation,
+        );
+      }
+    }
     while (true) {
       const seen = this.renewals.get(provider)?.generation ?? 0;
       try {
@@ -692,12 +709,16 @@ export class Runner {
     { running?: Promise<boolean>; generation: number }
   >();
   // One host renewal at a time, shared by every stage waiting on it. A stage that started before a renewal finished already has its answer and retries without renewing again.
-  private async renew(provider: Provider, seen: number): Promise<boolean> {
+  private async renew(
+    provider: Provider,
+    seen: number,
+    minLeftMs?: number,
+  ): Promise<boolean> {
     const state = this.renewals.get(provider) ?? { generation: 0 };
     this.renewals.set(provider, state);
     if (state.generation > seen) return true;
     state.running ??= providerAdapters[provider]
-      .renewLogin()
+      .renewLogin(minLeftMs)
       .catch(() => false)
       .then((ok) => {
         state.running = undefined;
