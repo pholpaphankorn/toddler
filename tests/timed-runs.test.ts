@@ -58,6 +58,29 @@ test("at the deadline a running stage finishes and the run exits without error",
   assert.equal(outcome.attention.length, 0);
 });
 
+test("a landing still waiting when the deadline passes ends the run instead of holding it open", async () => {
+  const h = timed(stageMinutes + 60);
+  h.state.jobs[1] = {
+    number: 1,
+    status: "landing",
+    reviewRounds: 0,
+    mergeFixRounds: 0,
+  } as never;
+  let stoppedWaiting = false;
+  h.runner.landing.land = (_issue, signal) =>
+    new Promise((resolve) =>
+      signal.addEventListener("abort", () => {
+        stoppedWaiting = true;
+        resolve(undefined as never);
+      }),
+    );
+  const outcome = await h.runner.run("main");
+  assert.ok(stoppedWaiting, "the landing wait was aborted at the deadline");
+  assert.deepEqual(outcome.stop, { kind: "deadline" });
+  assert.equal(outcome.attention.length, 0);
+  assert.equal(h.state.jobs[1].status, "landing");
+});
+
 // Quota stopped for everyone, one issue held back.
 const quotaStopped = (h: ReturnType<typeof fixture>) => {
   Object.assign(h.quotas, {

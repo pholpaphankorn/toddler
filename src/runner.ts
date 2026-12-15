@@ -494,11 +494,25 @@ export class Runner {
     const job = this.state.jobs[issue.number];
     this.landingJobs.add(issue.number);
     let event: LandingEvent = "attention";
+    // Past the --for deadline a landing stops waiting; its job keeps its status for the next run to resume.
+    const ended = new AbortController();
+    const deadlineHit = new AbortController();
+    if (this.deadline !== undefined) {
+      this.clock
+        .wait(Math.max(0, this.lastStart - this.clock.now()), ended.signal)
+        .then(
+          () => {
+            if (!ended.signal.aborted) deadlineHit.abort();
+          },
+          () => {},
+        );
+    }
+    const signal = AbortSignal.any([this.stopping.signal, deadlineHit.signal]);
     try {
       for (;;) {
         try {
           await this.attend(issue, job, async () => {
-            event = await this.landing.land(issue, this.stopping.signal);
+            event = await this.landing.land(issue, signal);
           });
           break;
         } catch (error) {
@@ -508,6 +522,7 @@ export class Runner {
       }
       return event;
     } finally {
+      ended.abort();
       this.landingJobs.delete(issue.number);
     }
   }
