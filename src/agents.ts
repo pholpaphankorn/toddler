@@ -4,7 +4,7 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { isSandboxRoot } from "./sandbox.ts";
+import { bwrapRootOf, isSandboxRoot } from "./sandbox.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -106,6 +106,8 @@ export async function sweepSandbox(
     .then(({ stdout }) => stdout.trim().replace(/\/+$/, ""))
     .catch(() => "");
   if (isSandboxRoot(basename(dirname(tmp)))) roots.push(dirname(tmp));
+  const bwrapRoot = bwrapRootOf(sandbox.worktreePath);
+  if (bwrapRoot) roots.push(await realpath(bwrapRoot).catch(() => bwrapRoot));
   const listing = await execFileAsync(
     "lsof",
     ["-w", "-a", "-d", "cwd", "-u", String(process.getuid!()), "-Fn"],
