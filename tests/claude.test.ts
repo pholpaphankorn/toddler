@@ -1,10 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import * as sandcastle from "@ai-hero/sandcastle";
+import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { weeklyLeft } from "../src/quota.ts";
 import type { LimitSignal } from "../src/providers/shared.ts";
+import { seatbeltSkip } from "./seatbelt.ts";
 const now = Date.now();
 const fake = <T>(value: unknown) => value as T;
 const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));
@@ -139,7 +153,7 @@ test("skill load line and model matching", () => {
   assert.equal(claude.modelMatches("Fable 5", "claude-fable-5"), true);
 });
 
-test("Claude's agent gets its token and private temp directory, and it names its stop signal", async () => {
+test("Claude's agent gets its token through setup stdin and its private temp directory, and it names its stop signal", async () => {
   let seen: any;
   const sandcastle = {
     claudeCode: (model: string, options: object) => {
@@ -154,15 +168,149 @@ test("Claude's agent gets its token and private temp directory, and it names its
   });
   assert.equal(seen.model, "m");
   assert.equal(seen.effort, "high");
-  assert.equal(seen.env.CLAUDE_CODE_OAUTH_TOKEN, "fake-oauth");
-  assert.equal(seen.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
-  assert.equal(built.setupCommand, "");
-  assert.equal(built.setupStdin, undefined);
+  // Sandcastle writes every entry of an agent's env into its command line.
+  assert.deepEqual(seen.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+  assert.equal(built.setupStdin, "fake-oauth");
   const run = built.agent.buildPrintCommand({} as never).command;
   assert.ok(run.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'));
-  assert.ok(!/unset [^;]*CLAUDE_CODE_OAUTH_TOKEN/.test(run));
   assert.equal(claude.stopSignal, "SIGTERM");
 });
+// Sandcastle runs each sandbox command as `sandbox-exec … /bin/sh -c <command>`,
+// so whatever a command holds shows in a process listing while the agent runs.
+test(
+  "Claude's token reaches its agent's environment but no command line or process listing",
+  { timeout: 60_000, skip: seatbeltSkip },
+  async () => {
+    const token = `sk-ant-oat01-${randomBytes(48).toString("base64url")}`;
+    const root = mkdtempSync(join(tmpdir(), "toddler-claude-token-"));
+    const repo = join(root, "repo");
+    const bin = join(root, "bin");
+    const listed = join(bin, "listed");
+    mkdirSync(bin);
+    // Stands in for the Claude CLI: reports a digest of the token in its
+    // environment, then keeps its process tree alive until the test has
+    // listed processes.
+    writeFileSync(
+      join(bin, "claude"),
+      `#!/bin/sh
+cat >/dev/null
+printf 'TOKEN %s\\n' "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | /usr/bin/shasum -a 256 | /usr/bin/cut -c1-64)"
+while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
+`,
+    );
+    chmodSync(join(bin, "claude"), 0o755);
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    execFileSync("git", [
+      "-C",
+      repo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.invalid",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "f",
+    ]);
+    const commands: string[] = [];
+    // seatbelt() is built by createBindMountSandboxProvider, whose public type
+    // hides the create it was given.
+    const base =
+      seatbelt() as unknown as sandcastle.BindMountSandboxProviderConfig;
+    const recording = sandcastle.createBindMountSandboxProvider({
+      ...base,
+      create: async (options) => {
+        const handle = await base.create(options);
+        return {
+          ...handle,
+          exec: (command, opts) => {
+            commands.push(command);
+            return handle.exec(command, opts);
+          },
+        };
+      },
+    });
+    const path = process.env.PATH;
+    let sandbox: sandcastle.Sandbox | undefined;
+    try {
+      // Seatbelt reads the host PATH, which finds the fake CLI, when the sandbox is created.
+      process.env.PATH = `${bin}:${path}`;
+      try {
+        sandbox = await sandcastle.createSandbox({
+          cwd: repo,
+          branch: "token",
+          sandbox: recording,
+        });
+      } finally {
+        process.env.PATH = path;
+      }
+      const built = await claudeAdapter(async () => token).buildAgent({
+        sandcastle,
+        model: "claude-fake",
+      });
+      const setup = await sandbox.exec(`umask 077; ${built.setupCommand}`, {
+        stdin: built.setupStdin,
+      });
+      assert.equal(setup.exitCode, 0);
+      let reported!: (digest: string) => void;
+      const digest = new Promise<string>((resolve) => {
+        reported = resolve;
+      });
+      const running = sandbox.run({
+        agent: built.agent,
+        prompt: "Reply with OK.",
+        maxIterations: 1,
+        name: "claude-token",
+        logging: {
+          type: "file",
+          path: join(root, "agent.log"),
+          onAgentStreamEvent: (event) => {
+            const match =
+              event.type === "raw"
+                ? /^TOKEN ([0-9a-f]{64})$/.exec(event.line.trim())
+                : null;
+            if (match) reported(match[1]);
+          },
+        },
+      });
+      const given = await Promise.race([
+        digest,
+        running.then(
+          () => undefined,
+          () => undefined,
+        ),
+      ]);
+      // The listing holds every process on this computer, other runs'
+      // credentials included, so the test counts matches and prints no line.
+      const shown = given
+        ? execFileSync("/bin/ps", ["-axww", "-o", "args="], {
+            encoding: "utf8",
+            maxBuffer: 64 * 1024 * 1024,
+          })
+            .split("\n")
+            .filter((line) => line.includes(token)).length
+        : undefined;
+      writeFileSync(listed, "");
+      await running;
+      assert.equal(
+        given,
+        createHash("sha256").update(token).digest("hex"),
+        "the agent's CLAUDE_CODE_OAUTH_TOKEN is not the login",
+      );
+      assert.equal(
+        commands.filter((command) => command.includes(token)).length,
+        0,
+        "a sandbox command line holds the token",
+      );
+      assert.equal(shown, 0, "the process listing shows the token");
+    } finally {
+      writeFileSync(listed, "");
+      await sandbox?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 test("the Keychain is not read when CLAUDE_CONFIG_DIR is set", async () => {
   const { claudeCredentials } = await import("../src/providers/claude.ts");
   const { mkdtempSync, writeFileSync } = await import("node:fs");

@@ -122,6 +122,7 @@ async function claudeUsageToken(): Promise<string> {
   return claudeToken();
 }
 
+const tokenFile = '"$HOME/.toddler-claude-token"';
 export const claudeAdapter = (
   readLogin: () => Promise<string> = claudeToken,
   // Host login check: throws when `claude` is not signed in.
@@ -156,20 +157,22 @@ export const claudeAdapter = (
     model,
     effort,
   }: AgentRequest): Promise<BuiltAgent> {
+    // Sandcastle writes an agent's env into its shell command as
+    // `export NAME='value'`, which any process listing shows while the agent
+    // runs. The token instead goes through the setup command's stdin into a
+    // file in the private home, which the agent's shell reads and removes.
     const agent = sandcastle.claudeCode(model, {
       captureSessions: false,
       effort: effort as Efforts["claude"],
-      env: {
-        CLAUDE_CODE_OAUTH_TOKEN: await readLogin(),
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      },
+      env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
     });
     return {
-      setupCommand: "",
+      setupCommand: `cat > ${tokenFile}`,
+      setupStdin: await readLogin(),
       // Claude defaults to /tmp on macOS even when TMPDIR is set; keep its
       // internal files inside Seatbelt's private temp directory.
       agent: privateHomeAgent(agent, {
-        env: 'export CLAUDE_CODE_TMPDIR="$TMPDIR"; ',
+        env: `export CLAUDE_CODE_TMPDIR="$TMPDIR"; export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${tokenFile})"; rm -f ${tokenFile}; `,
       }),
     };
   },
