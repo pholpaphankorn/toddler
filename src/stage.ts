@@ -14,6 +14,7 @@ import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
 import type { Job } from "./jobs.ts";
+import type { Timing } from "./timing.ts";
 
 export type SandcastleApi = Pick<
   typeof SandcastleModule,
@@ -46,6 +47,8 @@ export class StageFailure extends Error {
   note?: string;
   // Set when verify failed after a review: the reviewer's own output, kept so its report is not lost.
   reviewStdout?: string;
+  // Tokens and context size, when the agent finished before the stage failed.
+  usage?: Record<string, number>;
   constructor(
     message: string,
     log?: string,
@@ -67,6 +70,8 @@ export interface StageResult {
   sha: string;
   verification: string;
   log: string;
+  // What the provider reported of the agent's last model call; absent when it reports none.
+  usage?: Record<string, number>;
 }
 export type StageJob = Pick<
   Job,
@@ -87,6 +92,8 @@ export interface StageRequest {
   signal: AbortSignal;
   // First stage of a job a dead run left mid-stage: git operations it left half-done are aborted first.
   resumed?: boolean;
+  // Where the verify after the stage is timed.
+  timing?: Timing;
 }
 export type Verified = { passed: true } | { passed: false; output: string };
 // What Runner and Landing need from a stage; tests give a fake.
@@ -136,6 +143,34 @@ type ExecResult = Awaited<ReturnType<Sandbox["exec"]>>;
 
 const joined = (stdout: string, stderr: string) =>
   stdout && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : stdout + stderr;
+
+// The token counts and context size the agent reported, under the names the timing history keeps.
+function usageOf(result: unknown): Record<string, number> | undefined {
+  const last = (
+    result as {
+      iterations?: {
+        usage?: Record<string, number>;
+        contextWindow?: { tokens: number; limit?: number };
+      }[];
+    }
+  ).iterations?.at(-1);
+  if (!last?.usage && !last?.contextWindow) return undefined;
+  const { usage, contextWindow } = last;
+  return {
+    ...(usage && {
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cacheCreationInputTokens: usage.cacheCreationInputTokens,
+      cacheReadInputTokens: usage.cacheReadInputTokens,
+    }),
+    ...(contextWindow && {
+      contextTokens: contextWindow.tokens,
+      ...(contextWindow.limit !== undefined && {
+        contextLimit: contextWindow.limit,
+      }),
+    }),
+  };
+}
 
 // Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
 class InstallTimedOut extends Error {
@@ -388,6 +423,7 @@ export class Stage implements StageRunner {
       prompt,
       signal,
       resumed,
+      timing,
     }: StageRequest,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
@@ -402,6 +438,8 @@ export class Stage implements StageRunner {
     });
     stripSignalListeners();
     let broken = false;
+    // What the provider reported once the agent finished, kept for a failure after it.
+    let usage: Record<string, number> | undefined;
     try {
       signal.throwIfAborted();
       // The agent's log; install and setup output goes into it first.
@@ -540,6 +578,7 @@ export class Stage implements StageRunner {
           },
         });
         result = await Promise.race([running, completed]);
+        usage = usageOf(result);
       } catch (error) {
         const failed = new StageFailure(
           (error as Error).message,
@@ -696,14 +735,28 @@ export class Stage implements StageRunner {
       }
       // The command comes from the host config, not the agent-editable worktree.
       if (!config.verify.trim())
-        return { stdout: result.stdout, sha: after, verification: "", log };
-      const verification = await this.check(
-        sandbox,
-        config.verify,
-        signal,
-        "Host-required verification",
-        log,
-      );
+        return {
+          stdout: result.stdout,
+          sha: after,
+          verification: "",
+          log,
+          usage: usageOf(result),
+        };
+      const ended = timing?.span("verify", job.number, { on: role });
+      let verification;
+      try {
+        verification = await this.check(
+          sandbox,
+          config.verify,
+          signal,
+          "Host-required verification",
+          log,
+        );
+      } catch (error) {
+        ended?.({ result: "error" });
+        throw error;
+      }
+      ended?.({ result: verification.exitCode ? "failed" : "passed" });
       if (verification.exitCode) {
         const tail = verifyTail(
           joined(verification.stdout, verification.stderr),
@@ -735,9 +788,12 @@ export class Stage implements StageRunner {
         sha: after,
         verification: verification.stdout.trim(),
         log,
+        usage: usageOf(result),
       };
     } catch (error) {
       broken = error instanceof WorktreeBroken;
+      if (usage && error instanceof Error)
+        (error as StageFailure).usage ??= usage;
       throw error;
     } finally {
       // A no-op unless the agent is still running (cancel, timeout, failure).
@@ -873,7 +929,9 @@ export class Stage implements StageRunner {
     const sha = await this.git(["rev-parse", "HEAD"], this.root);
     const proposed = await this.inSandbox(sha, async (sandbox) => {
       const adapter = this.providers[chosen];
-      const model = this.config.roles.implementation.models[chosen];
+      const [model] = modelList(
+        this.config.roles.implementation.models[chosen],
+      );
       const effort = this.config.roles.implementation.efforts[chosen];
       const built = await adapter.buildAgent({
         sandcastle: this.sandcastle,

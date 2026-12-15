@@ -7,6 +7,8 @@ export interface Job {
   branch: string;
   baseBranch: string;
   baseSha: string;
+  // The newest base a merge fix round merged in; the landed size is measured against it, not the older baseSha.
+  sizeBase?: string;
   status: "implementation" | "review" | "approved" | "landing" | "landed";
   reviewRounds: number;
   // Stage failures since a stage last passed or a run retried the issue.

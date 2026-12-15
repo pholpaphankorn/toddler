@@ -6,6 +6,8 @@ export interface Issue {
   title: string;
   body?: string | null;
   labels: string[];
+  // Who it is assigned to, when the tracker says.
+  assignees?: string[];
 }
 export function labels(issue: Issue): string[] {
   return issue.labels;

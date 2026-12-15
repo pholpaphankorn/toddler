@@ -6,7 +6,12 @@ import { type Issue, ready } from "./issues/index.ts";
 import { command, type Command } from "./process.ts";
 import { type Config } from "./config.ts";
 import { logTails } from "./logtail.ts";
-import { FilesTracker, type Spec, type Tracker } from "./tracker.ts";
+import {
+  FilesTracker,
+  type AdultHistory,
+  type Spec,
+  type Tracker,
+} from "./tracker.ts";
 
 export async function validatePushRemote(
   run: Command,
@@ -427,6 +432,7 @@ export class GitHubForge implements Forge {
           title: string;
           body: string | null;
           labels: { name: string }[];
+          assignees?: { login: string }[];
           pull_request?: unknown;
         }[] = JSON.parse(
           await gh([
@@ -442,12 +448,79 @@ export class GitHubForge implements Forge {
             item.labels.some((label) => label.name === config.issueLabel),
           )
           .sort((a, b) => a.number - b.number)
-          .map(({ number, title, body, labels }) => ({
+          .map(({ number, title, body, labels, assignees }) => ({
             number,
             title,
             body,
             labels: labels.map((label) => label.name),
+            assignees: (assignees ?? []).map((who) => who.login),
           }));
+      },
+      lineage: async (issue) => {
+        const get = async (path: string) => {
+          try {
+            return JSON.parse(
+              await gh([
+                "api",
+                "--paginate",
+                "--slurp",
+                `repos/${config.repository}/issues/${issue.number}/${path}`,
+              ]),
+            );
+          } catch {
+            return undefined; // No parent, or the tracker does not say.
+          }
+        };
+        const parent = (await get("parent"))?.flat?.()[0]?.number;
+        const blockers = ((
+          await get("dependencies/blocked_by?per_page=100")
+        )?.flat() ?? []) as { number: number }[];
+        return {
+          spec: typeof parent === "number" ? parent : undefined,
+          blockers: blockers.map((item) => item.number),
+        };
+      },
+      // The tracker's own times: created, closed and the first assignment.
+      adultHistory: async (label, recorded) => {
+        const items: {
+          number: number;
+          created_at: string;
+          closed_at: string | null;
+          assignees?: unknown[];
+          pull_request?: unknown;
+        }[] = JSON.parse(
+          await gh([
+            "api",
+            "--paginate",
+            "--slurp",
+            `repos/${config.repository}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=100`,
+          ]),
+        ).flat();
+        const found: AdultHistory[] = [];
+        for (const item of items) {
+          if (item.pull_request) continue;
+          const have = recorded?.(item.number) ?? new Set<string>();
+          if (have.has("closed")) continue;
+          const entry: AdultHistory = {
+            number: item.number,
+            opened: Date.parse(item.created_at),
+            closed: item.closed_at ? Date.parse(item.closed_at) : undefined,
+          };
+          if (item.assignees?.length && !have.has("claimed")) {
+            const events: { event: string; created_at: string }[] = JSON.parse(
+              await gh([
+                "api",
+                "--paginate",
+                "--slurp",
+                `repos/${config.repository}/issues/${item.number}/events?per_page=100`,
+              ]),
+            ).flat();
+            const first = events.find((event) => event.event === "assigned");
+            if (first) entry.assigned = Date.parse(first.created_at);
+          }
+          found.push(entry);
+        }
+        return found;
       },
       blocked: async (issue) =>
         (
@@ -884,8 +957,53 @@ export class GitLabForge implements Forge {
             title: item.title,
             body: item.description,
             labels: item.labels,
+            assignees: (item.assignees ?? []).map((who: any) => who.username),
           }))
           .sort((a: Issue, b: Issue) => a.number - b.number),
+      // Spec and blockers are the lines the issue body carries.
+      lineage: (issue) => {
+        const lines = (issue.body ?? "").split(/\r?\n/);
+        const spec = lines
+          .map((line) => /^Spec:\s*#(\d+)\s*$/i.exec(line)?.[1])
+          .find(Boolean);
+        return {
+          spec: spec ? Number(spec) : undefined,
+          blockers: lines.flatMap((line) =>
+            [
+              ...(/^Blocked by:\s*(.*)$/i.exec(line)?.[1] ?? "").matchAll(
+                /#(\d+)/g,
+              ),
+            ].map((ref) => Number(ref[1])),
+          ),
+        };
+      },
+      // The tracker's own times: created, closed and the first assignment.
+      adultHistory: async (label, recorded) => {
+        const items = await this.list(
+          `${this.project}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=100`,
+        );
+        const found: AdultHistory[] = [];
+        for (const item of items) {
+          const have = recorded?.(item.iid) ?? new Set<string>();
+          if (have.has("closed")) continue;
+          const entry: AdultHistory = {
+            number: item.iid,
+            opened: Date.parse(item.created_at),
+            closed: item.closed_at ? Date.parse(item.closed_at) : undefined,
+          };
+          if (item.assignees?.length && !have.has("claimed")) {
+            const notes = await this.list(
+              `${this.project}/issues/${item.iid}/notes?sort=asc&per_page=100`,
+            );
+            const first = notes.find(
+              (note: any) => note.system && /^assigned to /i.test(note.body),
+            );
+            if (first) entry.assigned = Date.parse(first.created_at);
+          }
+          found.push(entry);
+        }
+        return found;
+      },
       blocked: async (issue) => {
         const links = await this.list(
           `${this.project}/issues/${issue.number}/links?per_page=100`,

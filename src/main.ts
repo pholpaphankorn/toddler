@@ -20,6 +20,7 @@ import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit.ts";
+import { createInterface } from "node:readline/promises";
 
 const usage =
   "Usage: toddler [init|setup|doctor|plan|run|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
@@ -34,6 +35,20 @@ function script(file: string, args: string[] = []) {
     stdio: "inherit",
   });
   process.exitCode = result.status ?? 1;
+}
+
+// Asks once whether toddler may read session timestamps, and keeps the answer in the config; a setup with no terminal asks nothing and leaves sessions unread.
+async function askSessions(root: string) {
+  const path = configPath(root);
+  const project = JSON.parse(readFileSync(path, "utf8"));
+  if (project.readSessions !== undefined || !process.stdin.isTTY) return;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await rl.question(
+    "May toddler read the timestamps of this repository's Claude Code and Codex sessions that mention an adult issue, to time it? It keeps timestamps, never session content. [y/N] ",
+  );
+  rl.close();
+  project.readSessions = /^y/i.test(answer.trim());
+  await writeFile(path, `${JSON.stringify(project, null, 2)}\n`);
 }
 
 // One setup login step: the CLI's signed-in check, else its login with the terminal
@@ -289,6 +304,7 @@ async function main() {
       throw new Error("No .sandcastle/config.json: run `toddler init` first");
     const config = loadConfig(root, { checkSkillNames: false });
     for (const line of writeKit(root, config)) console.log(line);
+    await askSessions(root);
     const forge = connect(root, config).forge;
     forge.signIn?.(signIn);
     for (const provider of providers)

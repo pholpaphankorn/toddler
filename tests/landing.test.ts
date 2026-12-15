@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { Timing } from "../src/timing.ts";
 import { join } from "node:path";
 import { defaults, type Config } from "../src/config.ts";
 import {
@@ -619,6 +621,7 @@ test("fake forge: a merge fix delivery restarts the landing clock", async () => 
 async function behind(
   outcome: "pass" | "verify fails" | "conflict",
   output = "not ok 1 - merged result broke",
+  extra: { deps?: Partial<LandingDeps> } = {},
 ) {
   const repo = landingRepo();
   try {
@@ -641,6 +644,8 @@ async function behind(
     const h = build(repo, {
       forge,
       config: { forge: "github", issues: "forge" },
+      deps: extra.deps,
+      job: { baseSha: repo.git("rev-parse", "main") },
       verify: () =>
         outcome === "verify fails"
           ? { passed: false, output }
@@ -984,4 +989,60 @@ test("recheck ignores a landed result after cancellation", async () => {
     assert.equal(h.job.status, "approved");
     assert.deepEqual([...h.store.landedThisRun], []);
   });
+});
+
+test("the landed size after a merge fix round is measured against the newer base, not upstream changes", async () => {
+  await withRepo(async (repo) => {
+    const oldBase = repo.git("rev-parse", "main");
+    const merged = hostMerge(repo); // main moved by "other"; reviewed work merged with it
+    const newBase = repo.git("rev-parse", "main");
+    const dir = mkdtempSync(join(tmpdir(), "toddler-landing-size-"));
+    const path = join(dir, "t.jsonl");
+    const { forge } = scripted(repo, ["landed"]);
+    const h = build(repo, {
+      forge,
+      job: { baseSha: oldBase, sizeBase: newBase, reviewedSha: merged },
+      deps: { timing: new Timing(path) },
+    });
+    await h.land();
+    const landed = readFileSync(path, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((line) => line.event === "landed");
+    assert.equal(landed.files, 1); // work only; "other" is upstream's
+  });
+});
+
+test("landing writes spans for the host merge and verify with their results, and the landed line with the change size", async () => {
+  for (const outcome of ["pass", "verify fails", "conflict"] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "toddler-landing-timing-"));
+    const path = join(dir, "t.jsonl");
+    const { event } = await behind(outcome, undefined, {
+      deps: { timing: new Timing(path) },
+    });
+    const got = readFileSync(path, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const spans = got
+      .filter((line) => /^(host-merge|verify)-end$/.test(line.event))
+      .map((line) => [line.event, line.result]);
+    assert.deepEqual(
+      spans,
+      outcome === "conflict"
+        ? [["host-merge-end", "conflict"]]
+        : [
+            ["host-merge-end", "merged"],
+            ["verify-end", outcome === "pass" ? "passed" : "failed"],
+          ],
+    );
+    if (event === "landed") {
+      const landed = got.find((line) => line.event === "landed");
+      assert.equal(landed.files, 1);
+      assert.equal(typeof landed.added, "number");
+      assert.equal(typeof landed.removed, "number");
+      assert.equal(landed.v, 1);
+    }
+  }
 });
