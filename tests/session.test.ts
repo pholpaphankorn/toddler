@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Quotas } from "../src/quota.ts";
+import { Quotas } from "../src/quota/index.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
 import { notifyTerminal } from "../src/terminal-notify.ts";

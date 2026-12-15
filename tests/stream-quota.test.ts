@@ -5,7 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { defaults } from "../src/config/index.ts";
 import { MachineStore } from "../src/machine.ts";
-import { Quotas, validateUsage, type Reading } from "../src/quota.ts";
+import { Quotas } from "../src/quota/index.ts";
+import { validateUsage } from "../src/quota/engine.ts";
+import type { Reading } from "../src/quota/reading.ts";
 import { ScopeError } from "../src/providers/shared.ts";
 import { StreamQuota } from "../src/stream-quota.ts";
 
@@ -96,7 +98,7 @@ test("doctor's warning names the Claude Code version, and only after a blind sta
 
 test("a 403 permission_error becomes ScopeError, and sharedUsage caches and rethrows it", async () => {
   const { claudeAdapter } = await import("../src/providers/claude/index.ts");
-  const { sharedUsage } = await import("../src/quota.ts");
+  const { sharedUsage } = await import("../src/quota/reading.ts");
   const adapter = claudeAdapter(async () => "tok");
   const saved = globalThis.fetch;
   let calls = 0;

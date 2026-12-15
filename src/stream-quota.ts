@@ -3,7 +3,7 @@ import "./providers/index.ts";
 import type { MachineStore } from "./machine.ts";
 import type { Provider } from "./config/index.ts";
 import { claudeStreamReading } from "./providers/claude/index.ts";
-import type { Reading } from "./quota.ts";
+import type { Reading } from "./quota/reading.ts";
 import type { StreamLimit } from "./providers/shared.ts";
 
 interface Saved {

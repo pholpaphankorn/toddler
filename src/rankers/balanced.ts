@@ -1,4 +1,4 @@
-import { weeklyLeft } from "../quota.ts";
+import { weeklyLeft } from "../quota/reading.ts";
 import type { Ranker } from "./index.ts";
 
 // Quota left (tighter of weekly-for-the-model and five-hour, rounded down) per session, plus one.

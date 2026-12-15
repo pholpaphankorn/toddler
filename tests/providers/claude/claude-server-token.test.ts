@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import "../../../src/quota.ts";
+import "../../../src/quota/index.ts";
 import { claudeAdapter } from "../../../src/providers/claude/index.ts";
 import { serverClaudeToken } from "../../../src/providers/claude/login.ts";
 

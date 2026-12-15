@@ -10,7 +10,8 @@ import {
 import { labels, type Issue } from "./issues/index.ts";
 import type { Ranker } from "./rankers/index.ts";
 import type { LimitSignal } from "./providers/adapter.ts";
-import { type Quotas, type StopCondition } from "./quota.ts";
+import { type Quotas } from "./quota/index.ts";
+import { type StopCondition } from "./quota/engine.ts";
 
 const SLACK_MS = 60_000;
 const RECHECK_MS = 30 * 60_000;

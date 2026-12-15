@@ -19,14 +19,14 @@ import {
 } from "./providers/codex/login.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "./machine.ts";
 import { StreamQuota } from "./stream-quota.ts";
+import { Quotas } from "./quota/index.ts";
+import { loadStopConditions } from "./quota/engine.ts";
 import {
   readUsage,
   sharedUsage,
-  Quotas,
-  loadStopConditions,
   type Reading,
   type Window,
-} from "./quota.ts";
+} from "./quota/reading.ts";
 import { ScopeError } from "./providers/shared.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";

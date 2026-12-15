@@ -3,7 +3,7 @@ import type { Provider, Role } from "./config/index.ts";
 import { fillPass, type Fill, type Wait } from "./fill.ts";
 import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
-import { type Reading, type Window } from "./quota.ts";
+import { type Reading, type Window } from "./quota/reading.ts";
 import { clock, type Scheduler } from "./scheduler.ts";
 
 // What the first fill would start; every reservation is released before returning.

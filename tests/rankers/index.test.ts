@@ -4,7 +4,7 @@ import balanced from "../../src/rankers/balanced.ts";
 import mostQuota from "../../src/rankers/most-quota.ts";
 import { loadRanker } from "../../src/rankers/index.ts";
 import { defaults, type Provider } from "../../src/config/index.ts";
-import type { Reading } from "../../src/quota.ts";
+import type { Reading } from "../../src/quota/reading.ts";
 
 const reading = (
   weekly: number,

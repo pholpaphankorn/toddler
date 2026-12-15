@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "./runner-fixture.ts";
 import { defaults } from "../src/config/index.ts";
-import { Quotas, type Reading } from "../src/quota.ts";
+import { Quotas } from "../src/quota/index.ts";
+import type { Reading } from "../src/quota/reading.ts";
 import { rateLimited } from "../src/providers/shared.ts";
 import { summarize } from "../src/outcome.ts";
 
