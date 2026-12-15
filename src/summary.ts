@@ -9,6 +9,13 @@ const brief = (text: string) => {
   return first.length > 200 ? `${first.slice(0, 200)}…` : first;
 };
 
+const cutOffCause = (kind: string) =>
+  kind === "deadline"
+    ? "the --for deadline"
+    : kind === "waiting-on-quota"
+      ? "quota ran out"
+      : "the run ended";
+
 // A Markdown account of the run: what landed, what needs attention and why, what it waits for. It holds no token and no agent output beyond a failure's first line.
 export function renderSummary(outcome: RunOutcome): string {
   const list = (items: string[]) =>
@@ -35,7 +42,7 @@ export function renderSummary(outcome: RunOutcome): string {
         (job) => `#${job.number}: waiting on you (${job.ref})`,
       ),
       ...(outcome.cutOff ?? []).map(
-        (n) => `#${n}: landing cut off by the --for deadline`,
+        (n) => `#${n}: landing cut off (${cutOffCause(outcome.stop.kind)})`,
       ),
       ...held.map((n) => `#${n}: waiting on quota`),
       ...(outcome.stop.kind === "waiting-on-quota" && !held.length

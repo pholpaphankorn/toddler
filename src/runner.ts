@@ -1840,6 +1840,11 @@ export class Runner {
                 busy,
                 this.heldByQuota,
               )?.at;
+              // A server run ends rather than spend hosted minutes asleep, backoff or not.
+              if (this.server && quotaAt !== undefined) {
+                stop = { kind: "waiting-on-quota" };
+                break;
+              }
               const wake = Math.min(retry, quotaAt ?? retry);
               // Never sleep past the last moment a stage could start.
               if (wake > this.lastStart) {

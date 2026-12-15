@@ -234,5 +234,26 @@ test("a token on the first line of an attention detail is redacted, and a cut-of
     cutOff: [6],
   });
   assert.doesNotMatch(text, /ghs_/);
-  assert.match(text, /#6: landing cut off by the --for deadline/);
+  assert.match(text, /#6: landing cut off \(the run ended\)/);
+  assert.match(
+    renderSummary({ ...base, cutOff: [6], stop: { kind: "deadline" } }),
+    /#6: landing cut off \(the --for deadline\)/,
+  );
+});
+
+test("in server mode a pending forge backoff does not make a quota-stopped run sleep", async () => {
+  const h = fixture();
+  h.runner.tracker.issues = async () => [issue(1)];
+  quotaStopped(h);
+  h.runner.server = true;
+  void h.runner.forgeFailed("poll #9", new Error("HTTP 500"));
+  const waits: number[] = [];
+  const wait = h.runner.clock.wait;
+  h.runner.clock.wait = async (ms, signal) => {
+    waits.push(ms);
+    await wait(ms, signal);
+  };
+  const outcome = await h.runner.run("main");
+  assert.equal(outcome.stop.kind, "waiting-on-quota");
+  assert.equal(waits.length, 0, "never slept");
 });

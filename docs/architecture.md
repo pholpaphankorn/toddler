@@ -26,6 +26,7 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/review/verdict.ts`     | Domain         | The review verdict shape and parsing it from review output                        | Running the review, acting on the verdict   |
 | `src/rankers/index.ts`      | Domain         | Ranker contract, loading built-in and project rankers                             | The rankers' own ordering logic             |
 | `src/outcome.ts`            | Domain         | What a run hands back: stop reason, job standing, end-of-run summary lines        | Printing or storing them                    |
+| `src/summary.ts`            | Domain         | The run's Markdown summary and writing it to a file                               | Deciding the outcome                        |
 | `src/timing.ts`             | Domain         | When issues were picked, stages ran, waits happened and landing happened          | Deciding when to do any of it               |
 | `src/rankers/balanced.ts`   | Domain         | The `balanced` ranking of candidate issues                                        | Loading and choosing a ranker               |
 | `src/rankers/most-quota.ts` | Domain         | The `most-quota` ranking of candidate issues                                      | Loading and choosing a ranker               |
