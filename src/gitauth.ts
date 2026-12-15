@@ -271,18 +271,15 @@ export async function serverStartup(o: {
   return report.identityKnown ? cli : checkFirstAuthor(cli, o.root);
 }
 
-// After the first pull request opens (or is found already open), stops the run when its author is github-actions[bot].
+// After the first pull request opens, stops the run when its author is github-actions[bot].
 export function checkFirstAuthor(gh: Command, root: string): Command {
   let verified = false;
   return async (file, args = [], options = {}) => {
     const out = await gh(file, args, options);
     if (verified || args[0] !== "pr") return out;
-    let url: string | undefined;
-    if (args[1] === "create") url = out.split("\n").pop()!.trim();
-    else if (args[1] === "list" && args.includes("--head"))
-      try {
-        url = JSON.parse(out).find((r: any) => r.state !== "CLOSED")?.url;
-      } catch {}
+    // Only a pull request this run opens: lists (landing polls, rechecks) may show earlier runs' work.
+    if (args[1] !== "create") return out;
+    const url = out.split("\n").pop()!.trim();
     if (!url) return out;
     const author = JSON.parse(
       await gh("gh", ["pr", "view", url, "--json", "author"], { cwd: root }),

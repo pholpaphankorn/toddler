@@ -267,7 +267,7 @@ test("the first pull request's author is checked when identity was unknown", asy
   assert.equal(await good("gh", ["pr", "create"]), "https://x/pull/1");
 });
 
-test("the first author check ends the run: a HostError, also for a PR found already open", async () => {
+test("the first author check ends the run: a HostError, and only for a PR this run creates", async () => {
   const gh: Command = async (_f, args = []) =>
     args[1] === "view"
       ? JSON.stringify({ author: { login: "github-actions[bot]" } })
@@ -275,7 +275,7 @@ test("the first author check ends the run: a HostError, also for a PR found alre
         ? JSON.stringify([{ url: "https://x/pull/1", state: "OPEN" }])
         : "https://x/pull/1";
   const guarded = checkFirstAuthor(gh, "/");
-  await assert.rejects(guarded("gh", ["pr", "list", "--head", "b"]), HostError);
+  await guarded("gh", ["pr", "list", "--head", "b"]); // an earlier run's PR is not checked
   await assert.rejects(guarded("gh", ["pr", "create"]), HostError);
 });
 
@@ -389,7 +389,7 @@ test("a token also declared in .sandcastle/.env never reaches a sandbox's enviro
   assert.match(seen, /GIT_COMMITTER_EMAIL=b@x/);
 });
 
-test("a pull request listing without --head is not the first-author check", async () => {
+test("a pull request listing is never the first-author check", async () => {
   const calls: string[][] = [];
   const gh: Command = async (_f, args = []) => {
     calls.push(args);
@@ -400,10 +400,8 @@ test("a pull request listing without --head is not the first-author check", asyn
   const guarded = checkFirstAuthor(gh, "/");
   await guarded("gh", ["pr", "list", "--state", "open"]);
   assert.ok(!calls.some((a) => a[1] === "view"));
-  await assert.rejects(
-    guarded("gh", ["pr", "list", "--head", "toddler/x"]),
-    HostError,
-  );
+  await guarded("gh", ["pr", "list", "--head", "toddler/x"]);
+  assert.ok(!calls.some((a) => a[1] === "view"));
 });
 
 test("commit identity comes from settings or the App, else doctor fails naming the settings", async () => {

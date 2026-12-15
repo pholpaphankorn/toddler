@@ -33,6 +33,7 @@ import {
   identityEnv,
   serverGitCheck,
   serverStartup,
+  withForgeCli,
   withCredentialHelper,
 } from "./gitauth.ts";
 import { command as runCommand, type Command } from "./process.ts";
@@ -233,7 +234,16 @@ async function doctor(config: Config, root: string) {
         "OK   Git: no persisted credential; token via credential helper",
       );
   }
-  for (const [name, action] of connect(root, config).forge.doctorChecks(config))
+  const doctorGh =
+    loginMode() === "server" && config.forge !== "none"
+      ? withForgeCli(runCommand, config.forge)
+      : undefined;
+  for (const [name, action] of connect(
+    root,
+    config,
+    undefined,
+    doctorGh,
+  ).forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {
