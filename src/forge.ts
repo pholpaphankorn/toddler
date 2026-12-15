@@ -1,7 +1,7 @@
 import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type Issue, ready } from "./policy.ts";
 import { command, type Command } from "./process.ts";
 import { type Config } from "./config.ts";
@@ -166,7 +166,11 @@ export const fetchTiming = {
   sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 // A ref lock held by someone else (an IDE fetch) is waited out for up to 1 min; one over 10 min old is a killed git's, and deleted. Any other failure is thrown for the run's own retry policy.
-async function fetchLocked(run: () => Promise<string>): Promise<void> {
+// git 2.52 and 2.53 report a held lock only as "fetching ref <ref> failed: reference already exists", naming no lock file, so `lockOf` asks git where that ref's lock lives. Other gits say "cannot lock ref ... Unable to create '<lock>'".
+async function fetchLocked(
+  run: () => Promise<string>,
+  lockOf: (ref: string) => Promise<string>,
+): Promise<void> {
   const started = Date.now();
   for (;;) {
     try {
@@ -174,8 +178,13 @@ async function fetchLocked(run: () => Promise<string>): Promise<void> {
       return;
     } catch (error) {
       const text = errorText(error);
-      if (!/cannot lock ref/i.test(text)) throw error;
-      const lock = text.match(/Unable to create '([^']+\.lock)'/)?.[1];
+      const ref = text.match(
+        /fetching ref (\S+) failed: reference already exists/,
+      )?.[1];
+      if (!ref && !/cannot lock ref/i.test(text)) throw error;
+      const lock = ref
+        ? await lockOf(ref)
+        : text.match(/Unable to create '([^']+\.lock)'/)?.[1];
       if (lock) {
         const age = await stat(lock).then(
           (info) => Date.now() - info.mtimeMs,
@@ -200,8 +209,15 @@ function fetchBase(
   const key = `${root}\0${remote}\0${branch}`;
   let pending = fetching.get(key);
   if (!pending) {
-    pending = fetchLocked(() =>
-      run("git", ["fetch", remote, branch], { cwd: root }),
+    pending = fetchLocked(
+      () => run("git", ["fetch", remote, branch], { cwd: root }),
+      async (ref) =>
+        resolve(
+          root,
+          await run("git", ["rev-parse", "--git-path", `${ref}.lock`], {
+            cwd: root,
+          }),
+        ),
     ).finally(() => fetching.delete(key));
     fetching.set(key, pending);
   }
