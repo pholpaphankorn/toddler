@@ -12,7 +12,8 @@ import {
   type Provider,
   type Role,
 } from "./config/index.ts";
-import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
+import { stopAgent } from "./sandbox/agent.ts";
+import { stripSignalListeners, sweepSandbox } from "./sandbox/sweep.ts";
 import type { LimitSignal, StreamLimit } from "./providers/shared.ts";
 import { fence, logTail, verifyTail } from "./logtail.ts";
 import type { Command } from "./process.ts";

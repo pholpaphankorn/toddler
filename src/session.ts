@@ -9,7 +9,7 @@ import {
 import { mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Pids } from "./runner.ts";
-import { onStopSignal } from "./agents.ts";
+import { onStopSignal } from "./sandbox/agent.ts";
 import { endReason, summarize, type RunOutcome } from "./outcome.ts";
 import { notifyTerminal } from "./terminal-notify.ts";
 

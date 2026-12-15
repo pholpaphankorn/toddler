@@ -9,16 +9,15 @@ import {
   type AgentProvider,
   type Sandbox,
 } from "@ai-hero/sandcastle";
-import { nativeSandbox } from "./native-sandbox.ts";
+import { nativeSandbox } from "../native-sandbox.ts";
 import {
   hostPid,
   onStopSignal,
   privateHomeAgent,
   stopAgent,
-  stripSignalListeners,
-  sweepSandbox,
-} from "../src/agents.ts";
-import { sandboxSkip as skip } from "./native-sandbox.ts";
+} from "../../src/sandbox/agent.ts";
+import { stripSignalListeners, sweepSandbox } from "../../src/sandbox/sweep.ts";
+import { sandboxSkip as skip } from "../native-sandbox.ts";
 
 const running = (pattern: string) => {
   try {

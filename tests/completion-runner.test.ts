@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { privateHomeAgent } from "../src/agents.ts";
+import { privateHomeAgent } from "../src/sandbox/agent.ts";
 import { command } from "../src/process.ts";
 import { realClock } from "../src/scheduler.ts";
 import { Stage } from "../src/stage.ts";

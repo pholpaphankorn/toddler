@@ -18,7 +18,7 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import { weeklyLeft } from "../src/quota.ts";
 import type { LimitSignal } from "../src/providers/shared.ts";
 import { nativeSandbox, sandboxSkip } from "./native-sandbox.ts";
-import { blankedSandboxEnv } from "../src/agents.ts";
+import { blankedSandboxEnv } from "../src/sandbox/agent.ts";
 const now = Date.now();
 const fake = <T>(value: unknown) => value as T;
 const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));

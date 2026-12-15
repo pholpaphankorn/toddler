@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { privateHomeAgent } from "../agents.ts";
+import { privateHomeAgent } from "../sandbox/agent.ts";
 import {
   LoginError,
   ScopeError,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { isSandboxRoot } from "./sandbox.ts";
-import { procCwdUnder } from "./agents.ts";
+import { procCwdUnder } from "./sandbox/sweep.ts";
 
 const run = promisify(execFile);
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
