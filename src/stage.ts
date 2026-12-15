@@ -145,6 +145,14 @@ class InstallTimedOut extends Error {
     this.timeout = timeout;
   }
 }
+export const INIT_FIELDS = ["install", "format", "verify"] as const;
+export type InitField = (typeof INIT_FIELDS)[number];
+const proposePrompt = (fields: readonly InitField[]) =>
+  `Read this codebase and propose shell commands for: ${fields.join(", ")}.
+install installs dependencies from the committed lockfile in a fresh checkout (e.g. "npm ci"); format formats the code in place (e.g. "npm run format"); verify checks the project and exits 0 when it is healthy (e.g. "npm test").
+Each command must be ONE line and run from the repository root. Leave out a field you cannot find a real command for. Do not modify files or commit.
+End with exactly one block, for example:
+<toddler-commands>{"install": "npm ci", "format": "npm run format", "verify": "npm test"}</toddler-commands>`;
 export class Stage implements StageRunner {
   sandcastle: SandcastleApi;
   sandboxProvider: SandboxProvider;
@@ -831,6 +839,148 @@ export class Stage implements StageRunner {
         await step().catch((error) =>
           console.error(
             `[cleanup] verify ${branch}: ${(error as Error).message}`,
+          ),
+        );
+    }
+  }
+  // Init's commands: an agent proposes the empty ones, each runs once in a fresh sandbox, only passes are kept.
+  async proposeCommands(
+    current: Record<InitField, string>,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<{
+    commands: Partial<Record<InitField, string>>;
+    notes: string[];
+  }> {
+    const commands: Partial<Record<InitField, string>> = {};
+    const notes: string[] = [];
+    const wanted = INIT_FIELDS.filter((field) => !current[field].trim());
+    if (!wanted.length) return { commands, notes };
+    let provider: Provider | undefined;
+    for (const name of this.config.providers) {
+      try {
+        await this.providers[name].checkLogin();
+        provider = name;
+        break;
+      } catch {
+        /* Not signed in: try the next one. */
+      }
+    }
+    if (!provider) {
+      notes.push("No provider is available: commands not proposed.");
+      return { commands, notes };
+    }
+    const chosen = provider;
+    const sha = await this.git(["rev-parse", "HEAD"], this.root);
+    const proposed = await this.inSandbox(sha, async (sandbox) => {
+      const adapter = this.providers[chosen];
+      const model = this.config.roles.implementation.models[chosen];
+      const effort = this.config.roles.implementation.efforts[chosen];
+      const built = await adapter.buildAgent({
+        sandcastle: this.sandcastle,
+        model,
+        effort,
+      });
+      if (built.setupCommand) {
+        const setup = await this.exec(
+          sandbox,
+          `umask 077; ${built.setupCommand}`,
+          signal,
+          { stdin: built.setupStdin },
+        );
+        if (setup.exitCode) throw new Error("could not initialize login");
+      }
+      const over = new AbortController();
+      const finished = new AbortController();
+      void this.clock
+        .wait(this.config.stageTimeoutMinutes * 60_000, finished.signal)
+        .then(() => finished.signal.aborted || over.abort());
+      try {
+        const result = await sandbox.run({
+          agent: built.agent,
+          prompt: proposePrompt(wanted),
+          maxIterations: 1,
+          completionSignal: randomUUID(),
+          name: `init-${chosen}`,
+          signal: AbortSignal.any([signal, over.signal]),
+        });
+        await stopAgent(sandbox, adapter.stopSignal);
+        return result.stdout;
+      } finally {
+        finished.abort();
+      }
+    }).catch((error) => {
+      notes.push(`Commands not proposed: ${(error as Error).message}`);
+      return undefined;
+    });
+    if (proposed === undefined) return { commands, notes };
+    const found = /<toddler-commands>([\s\S]*?)<\/toddler-commands>/.exec(
+      proposed,
+    );
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(found?.[1] ?? "");
+    } catch {
+      notes.push("Commands not proposed: the agent gave no usable answer.");
+      return { commands, notes };
+    }
+    const run: [InitField, string][] = [];
+    for (const field of wanted) {
+      const value = parsed[field];
+      if (typeof value !== "string" || !value.trim()) continue;
+      if (value.trim().includes("\n"))
+        notes.push(`${field}: not run, the command is longer than one line.`);
+      else run.push([field, value.trim()]);
+    }
+    if (!run.length) return { commands, notes };
+    await this.inSandbox(sha, async (sandbox) => {
+      for (const [field, text] of run) {
+        try {
+          const { exitCode, stdout, stderr } = await this.exec(
+            sandbox,
+            text,
+            signal,
+          );
+          if (!exitCode) commands[field] = text;
+          else
+            notes.push(
+              `${field}: \`${text}\` failed, not written. Last output:\n${joined(stdout, stderr).trimEnd().split("\n").slice(-10).join("\n")}`,
+            );
+        } catch (error) {
+          if (!(error instanceof CommandTimedOut)) throw error;
+          notes.push(`${field}: \`${text}\` ${error.reason}, not written.`);
+        }
+      }
+    });
+    return { commands, notes };
+  }
+  // A fresh sandbox on a throwaway branch at `sha`, removed afterwards.
+  private async inSandbox<T>(
+    sha: string,
+    action: (sandbox: Sandbox) => Promise<T>,
+  ): Promise<T> {
+    const branch = `toddler/init-${this.clock.now()}-${randomUUID().slice(0, 8)}`;
+    const sandbox = await this.sandcastle.createSandbox({
+      cwd: this.root,
+      branch,
+      baseBranch: sha,
+      sandbox: this.sandboxProvider,
+    });
+    stripSignalListeners();
+    try {
+      return await action(sandbox);
+    } finally {
+      await this.sweep(sandbox, 0);
+      const closed = await sandbox.close();
+      const path = closed?.preservedWorktreePath;
+      for (const step of [
+        ...(path
+          ? [() => this.git(["worktree", "remove", "--force", path], this.root)]
+          : []),
+        () => this.git(["branch", "-D", branch], this.root),
+      ])
+        await step().catch((error) =>
+          console.error(
+            `[cleanup] init ${branch}: ${(error as Error).message}`,
           ),
         );
     }
