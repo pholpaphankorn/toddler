@@ -51,7 +51,7 @@ const unavailable: StageRunner = {
 // Process liveness: the start time of a pid, or undefined when no such process runs.
 export type Pids = { startTime(pid: number): Promise<string | undefined> };
 
-const psPids: Pids = {
+export const psPids: Pids = {
   startTime: (pid) =>
     new Promise((resolve) =>
       execFile("ps", ["-o", "lstart=", "-p", String(pid)], (error, out) =>

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { indexSkills } from "./skills.ts";
+import { machineDir, settingsFile, sharedLimits } from "./machine.ts";
 
 export type Provider = "codex" | "claude";
 export type Role = "implementation" | "review";
@@ -97,6 +98,11 @@ export function loadConfig(
       "No .sandcastle/config.json in this project; run toddler init",
     );
   const project = JSON.parse(readFileSync(path, "utf8"));
+  for (const key of sharedLimits)
+    if (project[key] !== undefined)
+      throw new Error(
+        `${path}: ${key} is a limit shared by every project; set it in the machine settings file ${settingsFile(machineDir())}`,
+      );
   const isObject = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
   if (project.roles !== undefined) {

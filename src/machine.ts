@@ -1,0 +1,181 @@
+import {
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { psPids, type Pids } from "./runner.ts";
+
+// Limits shared by every run on this machine. They live in the machine settings file, never in a project's config.
+export const machineDefaults = {
+  // GitHub's hourly 5,000 per bucket, at 80 percent.
+  forgeBudget: { rest: 4000, graphql: 4000 },
+  sessionCap: 10,
+  diskFloorGb: 10,
+};
+export type MachineSettings = typeof machineDefaults;
+export const sharedLimits = Object.keys(machineDefaults);
+
+// The per-user folder outside every project: $TODDLER_HOME, else $XDG_CONFIG_HOME/toddler, else ~/.config/toddler.
+export function machineDir(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): string {
+  return (
+    env.TODDLER_HOME ??
+    join(env.XDG_CONFIG_HOME || join(home, ".config"), "toddler")
+  );
+}
+
+export const settingsFile = (dir = machineDir()) => join(dir, "settings.json");
+
+// The machine settings with defaults filled in; a missing file is just the defaults.
+export function loadMachineSettings(dir = machineDir()): MachineSettings {
+  let text: string;
+  try {
+    text = readFileSync(settingsFile(dir), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return structuredClone(machineDefaults);
+    throw error;
+  }
+  const file = JSON.parse(text);
+  return {
+    ...machineDefaults,
+    ...file,
+    forgeBudget: { ...machineDefaults.forgeBudget, ...file.forgeBudget },
+  };
+}
+
+export interface MachineIo {
+  writeFile(path: string, data: string): void;
+}
+
+export interface MachineStoreOptions {
+  dir?: string;
+  pids?: Pids;
+  pid?: number;
+  io?: MachineIo;
+  /** How long to wait for a live holder before giving up. */
+  timeoutMs?: number;
+}
+
+// The shared folder: every read and write holds one machine-wide lock, and each file is written whole then renamed into place.
+export class MachineStore {
+  readonly dir: string;
+  private pids: Pids;
+  private pid: number;
+  private io: MachineIo;
+  private timeoutMs: number;
+
+  constructor(o: MachineStoreOptions = {}) {
+    this.dir = o.dir ?? machineDir();
+    this.pids = o.pids ?? psPids;
+    this.pid = o.pid ?? process.pid;
+    this.io = o.io ?? {
+      writeFile: (p, d) => writeFileSync(p, d, { mode: 0o600 }),
+    };
+    this.timeoutMs = o.timeoutMs ?? 30_000;
+  }
+
+  get lockPath() {
+    return join(this.dir, "machine.lock");
+  }
+
+  // Runs fn while holding the machine lock. Runs in one process queue behind each other too.
+  async withLock<T>(fn: () => T | Promise<T>): Promise<T> {
+    mkdirSync(this.dir, { recursive: true });
+    const deadline = Date.now() + this.timeoutMs;
+    const mine = `${this.pid}\n${(await this.pids.startTime(this.pid)) ?? ""}\n${Math.random().toString(36).slice(2)}\n`;
+    const staging = `${this.lockPath}.${this.pid}.${Math.random().toString(36).slice(2)}`;
+    writeFileSync(staging, mine, { mode: 0o600 });
+    try {
+      for (;;) {
+        try {
+          // link is atomic and fails if the lock exists, so the lock never shows half written.
+          linkSync(staging, this.lockPath);
+          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+        await this.clearIfStale();
+        if (Date.now() > deadline)
+          throw new Error(`Machine lock held too long (${this.lockPath})`);
+        await sleep(5);
+      }
+    } finally {
+      rmSync(staging, { force: true });
+    }
+    try {
+      return await fn();
+    } finally {
+      // Only remove a lock that is still ours.
+      try {
+        if (readFileSync(this.lockPath, "utf8") === mine)
+          rmSync(this.lockPath, { force: true });
+      } catch {}
+    }
+  }
+
+  // A lock whose pid is dead, or reused by a process with another start time, is cleared. A live holder is respected.
+  private async clearIfStale() {
+    let text: string;
+    try {
+      text = readFileSync(this.lockPath, "utf8");
+    } catch {
+      return;
+    }
+    const [first = "", started] = text.split("\n");
+    const pid = Number(first);
+    if (!Number.isInteger(pid) || pid <= 0) return;
+    const now = await this.pids.startTime(pid);
+    if (now !== undefined && (!started || now === started)) return;
+    try {
+      if (readFileSync(this.lockPath, "utf8") === text)
+        rmSync(this.lockPath, { force: true });
+    } catch {}
+  }
+
+  read<T>(name: string): Promise<T | undefined> {
+    return this.withLock(() => this.readLocked<T>(name));
+  }
+
+  write(name: string, value: unknown): Promise<void> {
+    return this.withLock(() => this.writeLocked(name, value));
+  }
+
+  // Read, change and write one file under a single hold of the lock.
+  update<T>(name: string, change: (current: T | undefined) => T): Promise<T> {
+    return this.withLock(() => {
+      const next = change(this.readLocked<T>(name));
+      this.writeLocked(name, next);
+      return next;
+    });
+  }
+
+  private readLocked<T>(name: string): T | undefined {
+    try {
+      return JSON.parse(readFileSync(join(this.dir, name), "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
+  private writeLocked(name: string, value: unknown) {
+    const path = join(this.dir, name);
+    const tmp = `${path}.tmp`;
+    try {
+      this.io.writeFile(tmp, JSON.stringify(value, null, 2) + "\n");
+      renameSync(tmp, path);
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
+  }
+}
