@@ -41,6 +41,8 @@ export class StageFailure extends Error {
   limit?: LimitSignal;
   // Set when the agent's stream showed its login failing.
   login?: boolean;
+  // Set when the agent run itself failed, such as a nonzero exit. Codex at its limit can exit 1 with no limit line, so only quota read afresh tells such an exit from a fault.
+  agentFailed?: boolean;
   // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
   plain: boolean;
   // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
@@ -382,6 +384,7 @@ export class Stage implements StageRunner {
         (error as StageFailure).note,
       );
       failure.login = (error as StageFailure).login;
+      failure.agentFailed = (error as StageFailure).agentFailed;
       failure.reviewStdout = (error as StageFailure).reviewStdout;
       throw failure;
     } finally {
@@ -587,6 +590,7 @@ export class Stage implements StageRunner {
           true,
         );
         failed.login = seen.login;
+        failed.agentFailed = true;
         (failed as NodeJS.ErrnoException).code = (
           error as NodeJS.ErrnoException
         ).code;
