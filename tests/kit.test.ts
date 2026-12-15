@@ -63,6 +63,24 @@ test("the AGENTS.md setup writes passes prettier --check", async () => {
     assert.equal(await format(text, { filepath: "AGENTS.md" }), text);
 });
 
+// The same holds for the templates, which a repo's `prettier --check .` reads unless it ignores
+// .sandcastle/.
+test("the templates setup writes pass prettier --check for each tracker", async () => {
+  for (const [forge, issues] of [
+    ["none", "files"],
+    ["github", "forge"],
+    ["gitlab", "forge"],
+  ] as const) {
+    const { spec, issue } = templates({ ...defaults, forge, issues } as Config);
+    for (const [name, text] of Object.entries({ spec, issue }))
+      assert.equal(
+        await format(text, { filepath: `.sandcastle/templates/${name}.md` }),
+        text,
+        `${forge} ${issues}: ${name}.md`,
+      );
+  }
+});
+
 test("templates carry the configured label names for each tracker", () => {
   const config = {
     ...defaults,
