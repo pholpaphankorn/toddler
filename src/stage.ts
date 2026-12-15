@@ -13,12 +13,13 @@ import {
   type Role,
 } from "./config/index.ts";
 import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
-import type { LimitSignal } from "./providers/shared.ts";
+import type { LimitSignal, StreamLimit } from "./providers/shared.ts";
 import { fence, logTail, verifyTail } from "./logtail.ts";
 import type { Command } from "./process.ts";
 import type { Clock } from "./scheduler.ts";
 import { skillLinks } from "./skills.ts";
 import type { Job } from "./jobs.ts";
+import { HostError } from "./errors.ts";
 import type { Timing } from "./timing.ts";
 
 export type SandcastleApi = Pick<
@@ -38,7 +39,7 @@ class WorktreeBroken extends Error {
   }
 }
 // A host git failure: ends the run.
-export class HostError extends Error {}
+export { HostError };
 // Anything else that goes wrong in a stage: pauses the issue, with the log.
 export class StageFailure extends Error {
   log?: string;
@@ -46,6 +47,8 @@ export class StageFailure extends Error {
   limit?: LimitSignal;
   // Set when the agent's stream showed its login failing.
   login?: boolean;
+  // Set when the agent run itself failed, such as a nonzero exit. Codex at its limit can exit 1 with no limit line, so only quota read afresh tells such an exit from a fault.
+  agentFailed?: boolean;
   // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
   plain: boolean;
   // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
@@ -121,6 +124,11 @@ export interface StageOptions {
   providers: ProviderAdapters;
   clock: Clock;
   sweep?: typeof sweepSandbox;
+  // Told after each stage of a provider that reports quota in its stream; `limits` is empty when no event was readable.
+  recordStream?: (
+    provider: Provider,
+    limits: StreamLimit[],
+  ) => Promise<void> | undefined;
   completionGraceMs?: number;
 }
 
@@ -202,6 +210,7 @@ export class Stage implements StageRunner {
   providers: ProviderAdapters;
   clock: Clock;
   sweep: typeof sweepSandbox;
+  recordStream?: StageOptions["recordStream"];
   completionGraceMs: number;
   constructor(options: StageOptions) {
     this.sandcastle = options.sandcastle;
@@ -212,6 +221,7 @@ export class Stage implements StageRunner {
     this.providers = options.providers;
     this.clock = options.clock;
     this.sweep = options.sweep ?? sweepSandbox;
+    this.recordStream = options.recordStream;
     this.completionGraceMs = options.completionGraceMs ?? 60_000;
   }
   // Host git: a failure ends the run, except the exit 1 of merge-base; in an issue's worktree it means the agent broke it.
@@ -387,6 +397,7 @@ export class Stage implements StageRunner {
         (error as StageFailure).note,
       );
       failure.login = (error as StageFailure).login;
+      failure.agentFailed = (error as StageFailure).agentFailed;
       failure.reviewStdout = (error as StageFailure).reviewStdout;
       throw failure;
     } finally {
@@ -555,6 +566,7 @@ export class Stage implements StageRunner {
           return parsed;
         },
       };
+      const streamed = new Map<string, StreamLimit>();
       try {
         const running = sandbox.run({
           agent: observedAgent,
@@ -568,6 +580,11 @@ export class Stage implements StageRunner {
             type: "file",
             path: log,
             onAgentStreamEvent: (event) => {
+              const limit =
+                event.type === "raw" && adapter.streamQuota
+                  ? adapter.streamLimit(event.line)
+                  : undefined;
+              if (limit) streamed.set(limit.type, limit);
               const found =
                 event.type === "raw"
                   ? adapter.limitSignal(event.line, this.clock.now())
@@ -592,12 +609,17 @@ export class Stage implements StageRunner {
           true,
         );
         failed.login = seen.login;
+        failed.agentFailed = true;
         (failed as NodeJS.ErrnoException).code = (
           error as NodeJS.ErrnoException
         ).code;
         throw failed;
       } finally {
         if (timer) clearTimeout(timer);
+        if (adapter.streamQuota && (streamed.size || result))
+          await this.recordStream?.(provider, [...streamed.values()])?.catch(
+            () => {},
+          );
       }
       // A completion timeout can return while the agent and its children still run.
       await stopAgent(sandbox, adapter.stopSignal);

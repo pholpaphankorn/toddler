@@ -193,6 +193,7 @@ export function fixture(
     stops: (_name: Provider) => [],
     retryAt: (_name: Provider) => undefined,
     loginStops: () => [],
+    now: () => Date.now(),
   };
   // Runner scenarios never read the host's real login.
   for (const adapter of Object.values(providerAdapters))

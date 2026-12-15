@@ -11,7 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -130,11 +130,15 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
   writeFileSync(join(dirty, "edit.txt"), "uncommitted");
   const verify = wt("toddler-verify-5-abc", "toddler/verify-5-abc");
   const sandbox = join(tmp, "sandcastle-seatbelt-xyz");
+  const bwrapRoot = join(tmp, "sandcastle-bwrap-xyz");
+  mkdirSync(bwrapRoot);
+  writeFileSync(join(bwrapRoot, "f"), "x");
   mkdirSync(sandbox);
   writeFileSync(join(sandbox, "f"), "x");
   const merge = join(tmp, "toddler-merge-abc");
   mkdirSync(merge);
-  for (const p of [old, heldWt, dirty, verify, sandbox, merge]) age(p, 8);
+  for (const p of [old, heldWt, dirty, verify, sandbox, bwrapRoot, merge])
+    age(p, 8);
   age(young, 6);
 
   const found = await findLeftovers(root, tmp);
@@ -145,6 +149,7 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
     "preserved-worktree",
     "preserved-worktree",
     "sandbox-root",
+    "sandbox-root",
     "verify-worktree",
   ]);
   const report = await cleanLeftovers(found, {
@@ -152,13 +157,13 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
   });
   assert.deepEqual(
     report.removed.map((l) => l.path).sort(),
-    [old, verify, sandbox, merge].sort(),
+    [old, verify, sandbox, bwrapRoot, merge].sort(),
   );
   assert.deepEqual(
     report.needsDecision.map((l) => l.path),
     [dirty],
   );
-  for (const p of [old, verify, sandbox, merge])
+  for (const p of [old, verify, sandbox, bwrapRoot, merge])
     assert.equal(existsSync(p), false);
   for (const p of [young, heldWt, dirty]) assert.equal(existsSync(p), true);
   assert.equal(
@@ -184,3 +189,24 @@ test("the summary lists removed leftovers and those with edits to decide", async
     lines.includes("Leftovers with uncommitted edits, yours to decide: /c"),
   );
 });
+
+test(
+  "a sandcastle-bwrap root whose tmp holds a live process's cwd is held",
+  { skip: process.platform !== "linux" && "reads /proc" },
+  async () => {
+    const base = mkdtempSync(join(tmpdir(), "held-bwrap-"));
+    const bwrapRoot = join(base, "sandcastle-bwrap-live");
+    mkdirSync(join(bwrapRoot, "tmp"), { recursive: true });
+    const child = spawn("sleep", ["30"], { cwd: join(bwrapRoot, "tmp") });
+    try {
+      const held = heldBy([]);
+      assert.equal(held({ kind: "sandbox-root", path: bwrapRoot }), true);
+      child.kill();
+      await new Promise((r) => child.once("exit", r));
+      assert.equal(held({ kind: "sandbox-root", path: bwrapRoot }), false);
+    } finally {
+      child.kill();
+      rmSync(base, { recursive: true, force: true });
+    }
+  },
+);

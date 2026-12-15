@@ -3,7 +3,7 @@ title: Bubblewrap sandbox on Linux
 labels: [toddler]
 blocked_by: [320]
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent

@@ -169,6 +169,73 @@ test("implementation stages run the formatter and commit its changes before veri
     /Formatter failed: npm run format/,
   );
 });
+test("Claude stage records stream quota limits, ignores malformed lines, and records none when no event shows", async () => {
+  const event = (type: string, utilization: number) =>
+    JSON.stringify({
+      type: "rate_limit_event",
+      rate_limit_info: { rateLimitType: type, utilization, resetsAt: 100 },
+    });
+  const cases: [string[], unknown[], boolean][] = [
+    [
+      [event("five_hour", 0.4), '{"type":"rate_limit_event","rate_li', "{}"],
+      [{ type: "five_hour", utilization: 40, resetsAt: 100 }],
+      false,
+    ],
+    [["not json", '{"type":"result"}'], [], false],
+    // A failing recordStream must not fail the stage.
+    [
+      [event("five_hour", 0.1)],
+      [{ type: "five_hour", utilization: 10, resetsAt: 100 }],
+      true,
+    ],
+  ];
+  for (const [lines, expected, recordFails] of cases) {
+    const sandbox = {
+      worktreePath: "/fixture",
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "Checks passed" }),
+      run: async (options: any) => {
+        for (const line of lines)
+          options.logging.onAgentStreamEvent({ type: "raw", line });
+        return { stdout: report() };
+      },
+    };
+    const recorded: unknown[][] = [];
+    const adapter = {
+      ...adapters().claude,
+      buildAgent: async (request: any) => ({
+        setupCommand: "setup-cmd",
+        agent: {
+          model: request.model,
+          captureSessions: false,
+          buildPrintCommand: () => ({ command: "native-cli" }),
+        },
+      }),
+    };
+    const runner = stageOf({
+      providers: fake({ ...adapters(), claude: adapter }),
+      sandcastle: bareExec({ createSandbox: async () => sandbox }),
+      recordStream: async (_provider, limits) => {
+        recorded.push(limits);
+        if (recordFails) throw new Error("disk full");
+      },
+      git: async (_file, args = []) =>
+        args[0] === "branch"
+          ? "codex/fixture"
+          : args[0] === "rev-parse"
+            ? "reviewed"
+            : "",
+    });
+    const result = await go(
+      runner,
+      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
+      "claude",
+      "review",
+    );
+    assert.equal(result.verification, "Checks passed");
+    assert.deepEqual(recorded, [expected]);
+  }
+});
 test("Sandcastle stage uses the requested model, runs the verify command in Seatbelt, and always closes", async () => {
   for (const provider of providers) {
     let closed = false,

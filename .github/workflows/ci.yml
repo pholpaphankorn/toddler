@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18
+          cache: npm
+      # Ubuntu 24.04 blocks unprivileged user namespaces, which Bubblewrap needs.
+      - name: Allow unprivileged user namespaces
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: Bubblewrap smoke
+        run: |
+          set -x
+          bwrap --unshare-user --ro-bind / / --tmpfs /tmp --dev /dev \
+            sh -c 'echo "user: $(id -un) (uid $(id -u))"; touch /tmp/inside; echo "private /tmp:" $(ls /tmp)'
+          test ! -e /tmp/inside
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm test
