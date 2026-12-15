@@ -2,7 +2,7 @@
 
 Not performed: on 2026-12-15 this stage had no attached terminal (`tty`
 returned `not a tty`), and System Events could not identify the frontmost
-application (error -10827). An interactive Mac session is still needed to
+application (error -10827). Handed to a person as issue 310 (`.sandcastle/specs/14-small-wins/issues/310-check-terminal-bell-by-hand-on-mac.md`, label `adult`). An interactive Mac session is needed to
 check attention and run-end bell counts and window/tab selection in both
 Terminal and iTerm, with another window or tab in front.
 
