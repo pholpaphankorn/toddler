@@ -4,6 +4,7 @@ import { command, subscriptionEnv } from "../process.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { MachineStore } from "../machine.ts";
 import { privateHomeAgent } from "../agents.ts";
 import {
   skillPaths,
@@ -66,15 +67,21 @@ export function codexUsage(result: CodexRateLimits, now = Date.now()): Reading {
     now,
   );
 }
+// The login's own home: ~/.codex in host mode, CODEX_HOME otherwise.
+export const codexHome = () =>
+  process.env.CODEX_HOME ?? join(homedir(), ".codex");
+// A sandbox gets the access token only: a second holder of the refresh token would rotate it and break the host login.
 export async function codexAuth(): Promise<string> {
-  const root = process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  const auth = JSON.parse(await readFile(join(root, "auth.json"), "utf8"));
+  const auth = JSON.parse(
+    await readFile(join(codexHome(), "auth.json"), "utf8"),
+  );
   if (!auth.tokens?.access_token || auth.auth_mode === "apikey") {
     throw new Error("Codex needs a file-backed ChatGPT login; run codex login");
   }
+  const { refresh_token: _refresh, ...tokens } = auth.tokens;
   return JSON.stringify({
     auth_mode: "chatgpt",
-    tokens: auth.tokens,
+    tokens,
     last_refresh: auth.last_refresh,
   });
 }
@@ -97,7 +104,7 @@ export function codexRpc<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
-      env: subscriptionEnv(),
+      env: { ...subscriptionEnv(), CODEX_HOME: codexHome() },
       stdio: ["pipe", "pipe", "ignore"],
     });
     let buffer = "",
@@ -161,13 +168,27 @@ export const codexAdapter = (
   // Host login check: throws when `codex` is not signed in.
   checkLogin: () => Promise<unknown> = () =>
     command("codex", ["login", "status"], { timeout: 30_000 }),
-  // The app-server refreshes the host auth.json.
-  renewLogin: () => Promise<boolean> = () =>
-    codexRpc("account/read", { refreshToken: true }).then(
-      () => true,
-      () => false,
-    ),
+  // The app-server refreshes auth.json in the login's own home; toddler never writes it.
+  refresh: () => Promise<unknown> = () =>
+    codexRpc("account/read", { refreshToken: true }),
+  loginLeft: () => Promise<number | undefined> = codexLoginLeft,
+  // Under the machine lock, so two runs never refresh at once.
+  lock: <T>(fn: () => Promise<T>) => Promise<T> = (fn) =>
+    new MachineStore().withLock(fn),
 ) => ({
+  // With minLeftMs, a login that already has that much left (renewed by another run while this one waited for the lock) is not refreshed again.
+  async renewLogin(minLeftMs?: number): Promise<boolean> {
+    return lock(async () => {
+      if (minLeftMs !== undefined) {
+        const left = await loginLeft();
+        if (left !== undefined && left >= minLeftMs) return true;
+      }
+      return refresh().then(
+        () => true,
+        () => false,
+      );
+    }).catch(() => false);
+  },
   readUsage: async (config: Defaults): Promise<Reading> =>
     codexUsage(
       await codexRpc<CodexRateLimits>(
@@ -178,8 +199,7 @@ export const codexAdapter = (
     ),
   login: readLogin,
   checkLogin: async (): Promise<void> => void (await checkLogin()),
-  renewLogin,
-  loginLeft: codexLoginLeft,
+  loginLeft,
   // codex exec stops its shell commands on SIGINT, its only handler.
   stopSignal: "SIGINT" as NodeJS.Signals,
   async buildAgent({
@@ -188,7 +208,8 @@ export const codexAdapter = (
     effort,
   }: AgentRequest): Promise<BuiltAgent> {
     return {
-      setupCommand: 'mkdir -p "$HOME/.codex" && cat > "$HOME/.codex/auth.json"',
+      setupCommand:
+        'mkdir -p "$HOME/.codex" && (umask 077; cat > "$HOME/.codex/auth.json")',
       setupStdin: await readLogin(),
       agent: privateHomeAgent(
         sandcastle.codex(model, {

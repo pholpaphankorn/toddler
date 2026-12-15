@@ -429,12 +429,12 @@ test("a login with under 2 h left is renewed before the stage; one with more is 
   }
 });
 
-test("a renewal that changes nothing still starts the stage", async () => {
+test("a failed Codex renewal before the stage stops Codex and the run goes on with Claude", async () => {
   const { runner, ran, renewed } = loginRun({ renewal: { codex: false } });
   providerAdapters.codex.loginLeft = async () => 1000;
   await runner.run("main");
   assert.equal(renewed[0], "codex");
-  assert.equal(ran[0], "codex implementation");
+  assert.equal(ran[0], "claude implementation");
 });
 
 test("a provider with no login at startup lifts the same way", async () => {
