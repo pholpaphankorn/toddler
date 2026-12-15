@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { isSandboxRoot } from "./sandbox.ts";
 
 const run = promisify(execFile);
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -140,8 +141,7 @@ export async function findLeftovers(
   for (const name of names) {
     const at = join(temp, name);
     if (seen.has(at)) continue;
-    if (name.startsWith("sandcastle-seatbelt-"))
-      found.push({ kind: "sandbox-root", path: at });
+    if (isSandboxRoot(name)) found.push({ kind: "sandbox-root", path: at });
     else if (name.startsWith("toddler-merge-"))
       found.push({ kind: "host-temp-worktree", path: at, root });
   }

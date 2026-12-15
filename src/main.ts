@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
+import { checkSandbox, sandboxProvider } from "./sandbox.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import {
@@ -235,11 +236,7 @@ async function doctor(config: Config, root: string) {
     await import("@ai-hero/sandcastle");
     return "installed";
   });
-  await check("Seatbelt", async () => {
-    const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
-    seatbelt();
-    return "available (never falls back to unsandboxed execution)";
-  });
+  await check("Sandbox", () => checkSandbox());
   if (loginMode() === "server") {
     const report = await serverGitCheck({ root, forge: config.forge });
     for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
@@ -315,10 +312,9 @@ async function sandboxedStage(
   clock: Clock,
   streams?: StreamQuota,
 ) {
-  const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
   // Sandcastle imports declared .env keys into the sandbox. These belong to
   // the host only; agents use their private homes and subscription credentials.
-  const sandboxProvider = seatbelt({
+  const provider = await sandboxProvider({
     mounts: [
       {
         hostPath: bundledSkillsPath,
@@ -340,7 +336,7 @@ async function sandboxedStage(
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),
-    sandboxProvider,
+    sandboxProvider: provider,
     config,
     root,
     git: serverGit(config),
