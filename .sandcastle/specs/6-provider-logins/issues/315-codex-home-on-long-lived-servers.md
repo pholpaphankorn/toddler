@@ -3,7 +3,7 @@ title: Codex home on long-lived servers
 labels: [toddler]
 blocked_by: [311, 314]
 parent: 6
-status: open
+status: closed
 ---
 
 ## Parent
