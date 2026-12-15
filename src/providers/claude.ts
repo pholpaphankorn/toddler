@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateHomeAgent } from "../agents.ts";
 import {
+  LoginError,
   rateLimited,
   skillPaths,
   type AgentRequest,
@@ -140,6 +141,11 @@ export const claudeAdapter = (
       signal: AbortSignal.timeout(config.quotaTimeoutMs),
     });
     if (response.status === 429) throw rateLimited(response);
+    // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
+    if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND)
+      throw new LoginError(
+        "Claude usage query returned HTTP 401: the login expired or was revoked; claude auth status renews an expired one, claude auth login signs in again",
+      );
     if (!response.ok)
       throw new Error(
         `Claude usage query returned HTTP ${response.status}; run claude auth login for user:profile scope, or configure CLAUDE_USAGE_COMMAND`,

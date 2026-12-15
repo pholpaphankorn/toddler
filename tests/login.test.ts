@@ -325,3 +325,63 @@ test("every provider stopped sleeps with no limit and resumes when one lifts", a
     { provider: "codex", command: "codex login" },
   ]);
 });
+
+// Spec 12 (overnight runs): an expired Claude access token must not keep Claude
+// stopped all night. Found on a real run: the stored login had expired, so every
+// usage read got HTTP 401, Claude stayed "unverified", never got a stage, and the
+// renewal before a stage never ran.
+test("an expired login found by a usage read is renewed by the host login check, and the provider works again", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "claude-config-"));
+  writeFileSync(
+    join(home, ".credentials.json"),
+    JSON.stringify({ claudeAiOauth: { accessToken: "expired-token" } }),
+  );
+  const { runner, state, ran, quotas, waits } = loginRun({
+    providers: ["claude"],
+  });
+  // `claude auth status` on the host renews an expired access token.
+  let renewedOnHost = false;
+  quotas.checkLogin = async () => void (renewedOnHost = true);
+  quotas.read = (provider, config) =>
+    providerAdapters[provider].readUsage(config);
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  const saved = {
+    fetch: globalThis.fetch,
+    home: process.env.CLAUDE_CONFIG_DIR,
+  };
+  globalThis.fetch = async () =>
+    renewedOnHost
+      ? Response.json({
+          limits: [
+            { kind: "session", percent: 50, resets_at: resetsAt },
+            { kind: "weekly_all", percent: 50, resets_at: resetsAt },
+          ],
+        })
+      : new Response("", { status: 401 });
+  process.env.CLAUDE_CONFIG_DIR = home;
+  // Without a renewal every read fails; end the run instead of sleeping forever.
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (waits.length > 5) runner.interrupted = true;
+    return wait(ms, signal);
+  };
+  try {
+    const { result, lines } = await logged(() => runner.run("main"));
+    assert.ok(
+      lines.includes(
+        "[login] claude stopped: login expired; run claude auth login",
+      ),
+    );
+    assert.ok(lines.includes("[login] claude stop lifted"));
+    assert.equal(ran[0], "claude implementation");
+    assert.equal(state.jobs[1].status, "approved");
+    assert.deepEqual(result.loginStopped, []);
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.home === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved.home;
+  }
+});
