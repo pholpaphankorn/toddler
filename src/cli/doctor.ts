@@ -1,0 +1,114 @@
+// Owns `toddler doctor`: running and printing the health checks. Leaves what each check does to the config, sandbox, forge and provider modules.
+import { modelsForProvider, providers, type Config } from "../config/index.ts";
+import { command as runCommand } from "../process.ts";
+import { checkSandbox } from "../sandbox.ts";
+import { providerAdapters } from "../providers/index.ts";
+import { claudeLoginSource } from "../providers/claude/index.ts";
+import { codexLoginSource } from "../providers/codex/login.ts";
+import { MachineStore, loginMode } from "../machine.ts";
+import { StreamQuota } from "../stream-quota.ts";
+import { loadStopConditions } from "../quota/engine.ts";
+import { readUsage, type Reading, type Window } from "../quota/reading.ts";
+import { ScopeError } from "../providers/shared.ts";
+import { builtinRankers, loadRanker } from "../rankers/index.ts";
+import { connect } from "../forge.ts";
+import { serverGitCheck, withForgeCli } from "../gitauth.ts";
+
+export async function doctor(config: Config, root: string) {
+  let failures = 0;
+  const check = async (name: string, action: () => Promise<string>) => {
+    try {
+      console.log(`OK   ${name}: ${await action()}`);
+    } catch (error) {
+      failures++;
+      console.log(`FAIL ${name}: ${(error as Error).message}`);
+    }
+  };
+  await check(
+    "Login",
+    async () =>
+      `${loginMode()} (Claude: ${claudeLoginSource()}; Codex: ${codexLoginSource()})`,
+  );
+  await check("Ranking", async () => {
+    await loadRanker(root, config);
+    return builtinRankers.includes(config.ranking)
+      ? `${config.ranking} (built-in)`
+      : config.ranking;
+  });
+  for (const name of config.stopConditions)
+    await check(`Stop condition ${name}`, async () => {
+      await loadStopConditions(root, { ...config, stopConditions: [name] });
+      return name;
+    });
+  await check("Sandcastle", async () => {
+    await import("@ai-hero/sandcastle");
+    return "installed";
+  });
+  await check("Sandbox", () => checkSandbox());
+  if (loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
+    for (const failure of report.failures) {
+      failures++;
+      console.log(`FAIL Git: ${failure}`);
+    }
+    if (!report.failures.length)
+      console.log(
+        "OK   Git: no persisted credential; token via credential helper",
+      );
+  }
+  const doctorGh =
+    loginMode() === "server" && config.forge !== "none"
+      ? withForgeCli(runCommand, config.forge)
+      : undefined;
+  for (const [name, action] of connect(
+    root,
+    config,
+    undefined,
+    doctorGh,
+  ).forge.doctorChecks(config))
+    await check(name, action);
+  for (const provider of config.providers) {
+    await check(`${provider} login`, async () => {
+      await providerAdapters[provider].login();
+      return "subscription credentials available (not displayed)";
+    });
+    await check(`${provider} quota`, async () => {
+      let reading: Reading;
+      try {
+        reading = await readUsage(provider, config);
+      } catch (error) {
+        if (!(error instanceof ScopeError)) throw error;
+        const streams = new StreamQuota(new MachineStore());
+        const known = await streams.reading(provider);
+        const warning = await streams.warning(provider);
+        if (warning) console.log(warning);
+        if (!known)
+          return "unknown until a Claude stage ends (login has no usage scope; read from stage streams)";
+        reading = known;
+      }
+      const describe = (window: Window | null) =>
+        window
+          ? `${window.remainingPercent}% remaining, resets ${window.resetsAt === null ? "unknown" : new Date(window.resetsAt * 1000).toISOString()}`
+          : "no limit";
+      const buckets = Object.entries(reading.weeklyByModel).map(
+        ([label, window]) =>
+          `${label}: ${describe(window)}${modelsForProvider(config, provider).some((model) => providerAdapters[provider].modelMatches(label, model)) ? "" : " (no configured model matches)"}`,
+      );
+      return [
+        `five-hour: ${describe(reading.fiveHour)}`,
+        `weekly: ${describe(reading.weekly)}`,
+        ...buckets,
+      ].join("; ");
+    });
+    await check(`${provider} CLI`, () => providerAdapters[provider].version());
+  }
+  for (const provider of providers) {
+    const adapter = providerAdapters[provider];
+    const models = modelsForProvider(config, provider);
+    for (const [name, action] of adapter.doctorChecks(models))
+      await check(name, action);
+    for (const note of adapter.doctorNotes(models)) console.log(note);
+  }
+  process.exitCode = failures ? 1 : 0;
+}

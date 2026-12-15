@@ -1,12 +1,13 @@
+// Owns `toddler smoke forge`: a hand-run check against a real scratch repository. Leaves normal runs and tests to other files.
 // `toddler smoke forge <github|gitlab> <scratch-repository>`: by hand only, never in CI or tests against a real forge.
 // Opens a request one commit behind the base, pushes a host merge of the base, and reports the forge behaviours
 // nobody has tried yet; then closes the request and deletes the branch.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configPath, defaults, type Config } from "./config/index.ts";
-import { GitHubForge, GitLabForge, validatePushRemote } from "./forge.ts";
-import { command, type Command } from "./process.ts";
+import { configPath, defaults, type Config } from "../config/index.ts";
+import { GitHubForge, GitLabForge, validatePushRemote } from "../forge.ts";
+import { command, type Command } from "../process.ts";
 
 export const smokeForgeUsage =
   "Usage: toddler smoke forge <github|gitlab> <scratch-repository>  (a scratch repository you own: toddler opens, pushes to and closes a request there)";
