@@ -3,7 +3,7 @@ title: Architecture map and test discovery in folders
 labels: [toddler]
 blocked_by: [187, 188, 189, 190, 191, 192]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
