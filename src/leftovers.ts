@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { isSandboxRoot } from "./sandbox.ts";
+import { procCwdUnder } from "./agents.ts";
 
 const run = promisify(execFile);
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -172,7 +173,15 @@ export function heldBy(
 ): (l: Leftover) => boolean {
   return (l) => {
     const at = real(l.path);
-    return own(l) || cwds.some((c) => c === at || c.startsWith(at + "/"));
+    if (own(l) || cwds.some((c) => c === at || c.startsWith(at + "/")))
+      return true;
+    // Under Bubblewrap a process's cwd is /tmp or /home/agent, never the host
+    // path, so compare the directories themselves.
+    return (
+      process.platform === "linux" &&
+      isSandboxRoot(basename(l.path)) &&
+      procCwdUnder([at, join(at, "home"), join(at, "tmp")]).length > 0
+    );
   };
 }
 

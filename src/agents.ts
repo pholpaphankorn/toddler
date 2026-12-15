@@ -167,7 +167,7 @@ export async function sweepSandbox(
 // the host's <private root>/tmp. The path it shows would not match, so compare
 // the directory itself (device and inode) by walking up from /proc/<pid>/cwd,
 // which follows into the process's namespace.
-function procCwdUnder(roots: string[]): number[] {
+export function procCwdUnder(roots: string[]): number[] {
   const wanted = new Set<string>();
   for (const root of roots) {
     if (root === "") continue;

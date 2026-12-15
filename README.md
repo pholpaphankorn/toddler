@@ -4,12 +4,12 @@ toddler is an automated agentic workflow for software development, built on
 [Sandcastle](https://github.com/mattpocock/sandcastle). You write the issues; toddler
 builds them. It is a CLI: `cd` into a project and run it there. It works the project's
 labeled issues (GitHub, GitLab, or markdown files in the repo) with Codex and Claude Code
-inside macOS Seatbelt sandboxes, has a separate review agent approve each change, and
+inside sandboxes (Seatbelt on macOS, Bubblewrap on Linux and WSL2), has a separate review agent approve each change, and
 lands it on its own: through a pull or merge request that auto-merges, or a local
 fast-forward. It runs unattended; no one has to accept each change.
 
-Run from a normal macOS terminal. Seatbelt cannot nest inside the Codex app's own
-sandbox. The runner never falls back to unsandboxed execution.
+On macOS, run from a normal terminal: Seatbelt cannot nest inside the Codex app's own
+sandbox. On Linux, Bubblewrap needs user namespaces; `toddler doctor`'s `Sandbox` row says whether it works and prints the fix. The runner never falls back to unsandboxed execution.
 
 ## The nightly routine
 
@@ -29,7 +29,7 @@ sandbox. The runner never falls back to unsandboxed execution.
 Picture a toddler at the beach building a sandcastle:
 
 - **It stays in the sandbox.** Each agent works in its own fresh worktree inside a
-  Seatbelt sandbox. It can make as much mess as it likes in there; the rest of your
+  Seatbelt (macOS) or Bubblewrap (Linux) sandbox. It can make as much mess as it likes in there; the rest of your
   machine stays clean.
 - **It brings its own bucket and spade.** Each role gets a small set of vendored
   skills to build with.
@@ -271,7 +271,7 @@ code. Existing logins are retained. No API keys are needed or used.
   Usage queries require `user:profile`, obtained through the native login, or a
   separate live usage reader. The runner reads native credentials for model and
   usage calls; it does not invoke any zsh token function. It does not mount your
-  Keychain or home directory into Seatbelt. `claude auth status` reports an expired
+  Keychain or home directory into the sandbox. `claude auth status` reports an expired
   access token as signed in and does not renew it, so toddler renews an expired login
   on the host with one print-mode request, `Reply with OK.` on `claude-haiku-5-5` with
   no tools, in an empty temporary folder. That spends a few tokens about once every
@@ -477,8 +477,8 @@ outside the worktree. Tests cover scheduling, review gates, quota cancellation,
 fallback, and PR delivery using fake agents. Actual issue implementation still
 requires model calls and the project's own verification.
 
-The agent-stop tests and the Claude token test start real Seatbelt sandboxes,
-which macOS cannot nest, so they skip inside toddler's own `verify` and run only
+The agent-stop tests and the Claude token test start real sandboxes (Seatbelt on macOS, Bubblewrap on Linux),
+which cannot nest, so they skip inside toddler's own `verify` and run only
 when `npm test` runs on the host. Run it by hand after changing how agents are
 stopped or swept, or how the Claude token reaches the agent.
 

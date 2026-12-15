@@ -83,7 +83,10 @@ function keepEnvOffCommandLine(base: BindMountSandboxProviderConfig) {
       return {
         ...handle,
         exec: (command, opts) =>
-          handle.exec(`. /home/agent/${name}; ${command}`, opts),
+          handle.exec(
+            `[ -r /home/agent/${name} ] && . /home/agent/${name}; ${command}`,
+            opts,
+          ),
         close: async () => {
           privateRoots.delete(handle.worktreePath);
           return handle.close();

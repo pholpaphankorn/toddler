@@ -11,7 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -189,3 +189,24 @@ test("the summary lists removed leftovers and those with edits to decide", async
     lines.includes("Leftovers with uncommitted edits, yours to decide: /c"),
   );
 });
+
+test(
+  "a sandcastle-bwrap root whose tmp holds a live process's cwd is held",
+  { skip: process.platform !== "linux" && "reads /proc" },
+  async () => {
+    const base = mkdtempSync(join(tmpdir(), "held-bwrap-"));
+    const bwrapRoot = join(base, "sandcastle-bwrap-live");
+    mkdirSync(join(bwrapRoot, "tmp"), { recursive: true });
+    const child = spawn("sleep", ["30"], { cwd: join(bwrapRoot, "tmp") });
+    try {
+      const held = heldBy([]);
+      assert.equal(held({ kind: "sandbox-root", path: bwrapRoot }), true);
+      child.kill();
+      await new Promise((r) => child.once("exit", r));
+      assert.equal(held({ kind: "sandbox-root", path: bwrapRoot }), false);
+    } finally {
+      child.kill();
+      rmSync(base, { recursive: true, force: true });
+    }
+  },
+);
