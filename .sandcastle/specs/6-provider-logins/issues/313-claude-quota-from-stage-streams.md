@@ -3,7 +3,7 @@ title: Read Claude quota from stage streams
 labels: [toddler, parallel-safe]
 blocked_by: []
 parent: 6
-status: open
+status: closed
 ---
 
 ## Parent
