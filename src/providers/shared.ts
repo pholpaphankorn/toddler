@@ -43,6 +43,16 @@ export class RateLimitedError extends Error {
 }
 // A usage read refused the stored login itself (HTTP 401): only a host renewal or a new sign-in helps.
 export class LoginError extends Error {}
+// One window of a provider's own stream quota event (Claude Code 2.1.336 `rate_limit_event`, undocumented).
+export interface StreamLimit {
+  type: string;
+  // Percent used, 0 to 100.
+  utilization: number;
+  // Unix seconds, or null when the event gave none.
+  resetsAt: number | null;
+}
+// The usage endpoint refused the login's scope (a setup token has no user:profile): reads never work for it.
+export class ScopeError extends Error {}
 export const RATE_LIMIT_DEFAULT_MS = 300_000;
 // Retry-After as seconds or an HTTP date; anything else gives the default.
 export function rateLimited(response: Response, now = Date.now()) {

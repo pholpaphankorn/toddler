@@ -11,13 +11,16 @@ import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import { codexLoginSource } from "./providers/codex.ts";
 import { MachineStore, loginMode } from "./machine.ts";
+import { StreamQuota } from "./stream-quota.ts";
 import {
   readUsage,
   sharedUsage,
   Quotas,
   loadStopConditions,
+  type Reading,
   type Window,
 } from "./quota.ts";
+import { ScopeError } from "./providers/shared.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
 import { writeSummary } from "./summary.ts";
@@ -28,6 +31,16 @@ import { builtinRankers, loadRanker } from "./rankers/index.ts";
 import { bundledSkillsPath, indexSkills } from "./skills.ts";
 import { planJson, planText, previewFill } from "./plan.ts";
 import { connect } from "./forge.ts";
+import {
+  sandboxEnv,
+  gitIdentity,
+  identityEnv,
+  serverGitCheck,
+  serverStartup,
+  withForgeCli,
+  withCredentialHelper,
+} from "./gitauth.ts";
+import { command as runCommand, type Command } from "./process.ts";
 import { smokeForge } from "./smoke-forge.ts";
 import { commitOnly, writeKit } from "./kit/index.ts";
 import { createInterface } from "node:readline/promises";
@@ -213,7 +226,28 @@ async function doctor(config: Config, root: string) {
     seatbelt();
     return "available (never falls back to unsandboxed execution)";
   });
-  for (const [name, action] of connect(root, config).forge.doctorChecks(config))
+  if (loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
+    for (const failure of report.failures) {
+      failures++;
+      console.log(`FAIL Git: ${failure}`);
+    }
+    if (!report.failures.length)
+      console.log(
+        "OK   Git: no persisted credential; token via credential helper",
+      );
+  }
+  const doctorGh =
+    loginMode() === "server" && config.forge !== "none"
+      ? withForgeCli(runCommand, config.forge)
+      : undefined;
+  for (const [name, action] of connect(
+    root,
+    config,
+    undefined,
+    doctorGh,
+  ).forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {
@@ -221,7 +255,19 @@ async function doctor(config: Config, root: string) {
       return "subscription credentials available (not displayed)";
     });
     await check(`${provider} quota`, async () => {
-      const reading = await readUsage(provider, config);
+      let reading: Reading;
+      try {
+        reading = await readUsage(provider, config);
+      } catch (error) {
+        if (!(error instanceof ScopeError)) throw error;
+        const streams = new StreamQuota(new MachineStore());
+        const known = await streams.reading(provider);
+        const warning = await streams.warning(provider);
+        if (warning) console.log(warning);
+        if (!known)
+          return "unknown until a Claude stage ends (login has no usage scope; read from stage streams)";
+        reading = known;
+      }
       const describe = (window: Window | null) =>
         window
           ? `${window.remainingPercent}% remaining, resets ${window.resetsAt === null ? "unknown" : new Date(window.resetsAt * 1000).toISOString()}`
@@ -249,7 +295,12 @@ async function doctor(config: Config, root: string) {
 }
 
 // The sandbox every stage and verify runs in; only `toddler run` needs one.
-async function sandboxedStage(config: Config, root: string, clock: Clock) {
+async function sandboxedStage(
+  config: Config,
+  root: string,
+  clock: Clock,
+  streams?: StreamQuota,
+) {
   const { seatbelt } = await import("@ai-hero/sandcastle/sandboxes/seatbelt");
   // Sandcastle imports declared .env keys into the sandbox. These belong to
   // the host only; agents use their private homes and subscription credentials.
@@ -270,9 +321,7 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
       OPENAI_API_KEY: "",
       CODEX_API_KEY: "",
       ANTHROPIC_API_KEY: "",
-      GH_TOKEN: "",
-      GITHUB_TOKEN: "",
-      GITLAB_TOKEN: "",
+      ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
     },
   });
   return new Stage({
@@ -280,11 +329,21 @@ async function sandboxedStage(config: Config, root: string, clock: Clock) {
     sandboxProvider,
     config,
     root,
-    git: command,
+    git: serverGit(config),
     providers: providerAdapters,
     clock,
+    recordStream: (provider, limits) =>
+      streams?.record(provider, limits, () =>
+        providerAdapters[provider].version(),
+      ),
   });
 }
+
+// In server mode git gets the forge token through a credential helper; host mode is untouched.
+const serverGit = (config: Config): Command =>
+  loginMode() === "server" && config.forge !== "none"
+    ? withCredentialHelper(runCommand, config.forge)
+    : runCommand;
 
 async function main() {
   const mode = process.argv[2] ?? "run";
@@ -341,15 +400,25 @@ async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
+  let forgeCli: Command | undefined;
+  if (mode === "run" && loginMode() === "server") {
+    forgeCli = await serverStartup({
+      root,
+      forge: config.forge,
+      run: runCommand,
+      warn: console.warn,
+    });
+    const id = gitIdentity();
+    if (id) Object.assign(process.env, identityEnv(id));
+  }
   const ranker = await loadRanker(root, config);
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
-  const quotas = new Quotas(
-    config,
-    sharedUsage(new MachineStore()),
-    stopConditions,
-  );
+  const machine = new MachineStore();
+  const streams = new StreamQuota(machine);
+  const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
+  quotas.stream = streams;
   const clock = { ...realClock };
   const server = loginMode() === "server";
   const forIndex = process.argv.indexOf("--for");
@@ -362,10 +431,14 @@ async function main() {
   }
   const runner = new Runner({
     root,
+    git: serverGit(config),
+    gh: forgeCli,
     config,
     quotas,
     stage:
-      mode === "run" ? await sandboxedStage(config, root, clock) : undefined,
+      mode === "run"
+        ? await sandboxedStage(config, root, clock, streams)
+        : undefined,
     clock,
     probe:
       config.forge === "none"
