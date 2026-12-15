@@ -42,6 +42,16 @@ Debian retires old versions. The smoke script asserts the series instead: git
 2.39.x, lsof 4.95, procps-ng 4.0.x (unverified: no daemon here to confirm the
 version strings; the first CI run will).
 
+## Re-check 2026-12-16 (round 7)
+
+`docker info` still fails (`Cannot connect to the Docker daemon at unix:///var/run/docker.sock`);
+this macOS host has no daemon and the stage may not push, so neither the `docker` CI job nor
+`scripts/smoke-docker.sh` could run. The review findings about unobserved Docker criteria
+stay open for that reason; nothing was fabricated, and the flags-vs-profile verdict below is
+still expected, not observed. Fixed the docs contradiction: the `docs/docker.md` example now
+uses a bind mount (`$HOME/.toddler-docker`) with `--user`; a named volume is described only
+for runs without `--user`.
+
 ## Re-check 2026-12-16 (round 6)
 
 Still no Docker daemon here (`docker info`: `Cannot connect to the Docker daemon`), so

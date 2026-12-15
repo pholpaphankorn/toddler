@@ -7,12 +7,12 @@ The image (see `Dockerfile`) holds Node 22, git, Bubblewrap, procps, lsof, `gh`,
 
 ```sh
 docker build -t toddler .
-docker volume create toddler-home
+mkdir -p "$HOME/.toddler-docker"
 docker run --rm -it \
   --security-opt seccomp=unconfined \
   --security-opt apparmor=unconfined \
   --security-opt systempaths=unconfined \
-  -v toddler-home:/home/toddler/.toddler \
+  -v "$HOME/.toddler-docker":/home/toddler/.toddler \
   --user "$(stat -c %u:%g .)" \
   -v "$PWD":/work \
   -e GH_TOKEN \
@@ -25,9 +25,10 @@ own user is uid 10001, which usually differs). Home and `TODDLER_HOME` are world
 trusts `/work`, so any uid works. Use the checkout owner's uid (`stat -c %u:%g .`), never `$(id -u)` and never 0: when docker
 runs as root, `id -u` is 0 and toddler would run as root in the container. If root owns the
 checkout, `chown` it to an unprivileged user or omit `--user` (the image's `toddler` user,
-uid 10001). With `--user`, prefer a bind mount you own for state
-(`-v "$HOME/.toddler-docker":/home/toddler/.toddler`) over a fresh named volume, which Docker
-may create owned by another uid.
+uid 10001). The example keeps state in a bind mount you own
+(`$HOME/.toddler-docker`) rather than a fresh named volume, which Docker may create owned by
+another uid. Without `--user` the image's own user is used and a named volume
+(`-v toddler-home:/home/toddler/.toddler`) works.
 
 ## Why the three `--security-opt` flags
 
@@ -68,5 +69,5 @@ environment variables or `*_FILE` paths.
 ## State
 
 Everything toddler keeps for the machine lives under `TODDLER_HOME`. Mount a volume there
-(`-v toddler-home:/home/toddler/.toddler`) and it survives a container restart; without a
+(`-v "$HOME/.toddler-docker":/home/toddler/.toddler`, or a named volume without `--user`) and it survives a container restart; without a
 volume it goes with the container.
