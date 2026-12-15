@@ -1,4 +1,5 @@
 import { providerAdapters } from "./providers/index.ts";
+import { Timing } from "./timing.ts";
 import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
 import { lstatSync, realpathSync } from "node:fs";
@@ -92,6 +93,8 @@ export interface RunnerOptions {
   clock?: Clock;
   pids?: Pids;
   freeSpace?: (root: string) => Promise<number>;
+  // Where the timing history goes; none records nothing.
+  timingPath?: string;
 }
 
 // Workflow files ship next to this module; runtime files live under root.
@@ -111,6 +114,11 @@ class ForgeAuthError extends HostError {}
 class StageCancelled extends Error {}
 export class Runner {
   notifyAttention?: () => void;
+  timing?: Timing;
+  // Forge adult issues seen open, so `closed` is written once when one goes.
+  private adultOpen?: Set<number>;
+  // Issues the last fill held back for quota.
+  private heldIssues: number[] = [];
   root: string;
   config: Config;
   scheduler: Scheduler;
@@ -187,12 +195,15 @@ export class Runner {
     clock,
     pids = psPids,
     probe,
+    timingPath,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
     },
   }: RunnerOptions) {
     this.freeSpace = freeSpace;
+    if (timingPath)
+      this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
     this.pids = pids;
     this.root = root;
@@ -228,6 +239,9 @@ export class Runner {
       },
       get tracker() {
         return runner.tracker;
+      },
+      get timing() {
+        return runner.timing;
       },
       git: (args, cwd) => runner.git(args, cwd),
       gitCommand: (file, args, options) =>
@@ -463,11 +477,32 @@ export class Runner {
         (!!job.pr || !this.forge.request))
     );
   }
+  // A forge adult issue is a person's work: noted when first seen open and when seen gone from the open list.
+  private noteAdults(issues: Issue[]) {
+    if (!this.timing || this.config.issues === "files") return;
+    this.adultOpen ??= this.timing.openAdults();
+    const now = new Set(
+      issues
+        .filter((issue) => issue.labels.includes(this.config.adultLabel))
+        .map((issue) => issue.number),
+    );
+    for (const number of now)
+      if (!this.adultOpen.has(number)) {
+        this.adultOpen.add(number);
+        this.timing.record("opened", number);
+      }
+    for (const number of [...this.adultOpen])
+      if (!now.has(number)) {
+        this.adultOpen.delete(number);
+        this.timing.record("closed", number);
+      }
+  }
   async candidates(): Promise<Issue[]> {
     const issues = await this.forgeRead("fill issues", () =>
       this.tracker.issues(),
     );
     if (this.sweepPending) await this.sweep(issues);
+    this.noteAdults(issues);
     const result: Issue[] = [];
     for (const issue of issues) {
       const attention = this.state.jobs[issue.number]?.attention;
@@ -525,15 +560,24 @@ export class Runner {
           if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
           if (this.stopping.signal.aborted) throw new StageCancelled();
           signal.throwIfAborted();
-          return this.stages.run({
-            job,
+          const end = this.timing?.span("stage", job.number, {
+            role,
             provider,
             model: reservation.model,
-            role,
-            prompt,
-            signal,
-            resumed,
           });
+          try {
+            return await this.stages.run({
+              job,
+              provider,
+              model: reservation.model,
+              role,
+              prompt,
+              signal,
+              resumed,
+            });
+          } finally {
+            end?.();
+          }
         });
       } catch (error) {
         if (error instanceof StageCancelled || error instanceof HostError)
@@ -671,6 +715,7 @@ export class Runner {
       first?.release();
       return;
     }
+    this.timing?.pick(issue.number);
     let job = this.state.jobs[issue.number];
     // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
     let resumed = !!job && !job.attention && !this.retried.has(issue.number);
@@ -1360,6 +1405,9 @@ export class Runner {
       [...this.working.values()].map((slot) => slot.issue),
     );
     this.heldByQuota = pass.heldByQuota;
+    this.heldIssues = pass.waits
+      .filter((wait) => wait.reason.kind === "quota")
+      .map((wait) => wait.issue.number);
     for (const issue of pass.landing) land(issue);
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
@@ -1451,10 +1499,17 @@ export class Runner {
               `[run] ${slept ? "still stopped, " : ""}${plan.detail}`,
             );
             const from = this.clock.now();
+            const ends = this.heldIssues.map((number) =>
+              this.timing?.span("wait", number, {
+                kind: "quota",
+                reason: plan.detail,
+              }),
+            );
             await this.clock.wait(
               Math.max(0, plan.at - from),
               this.stopping.signal,
             );
+            for (const end of ends) end?.();
             slept += this.clock.now() - from;
             console.log("[run] woke");
             if (this.interrupted) {
