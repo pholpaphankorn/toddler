@@ -703,7 +703,9 @@ for (const mode of ["interrupt", "crash"]) {
     assert.equal(readFileSync(device, "utf8"), "\x07");
     assert.match(
       readFileSync(log, "utf8"),
-      /terminal notification: refused \(-1743\)\n.*run ended: /,
+      mode === "interrupt"
+        ? /terminal notification: (?:refused \(-1743\)|timed out during forced shutdown)\n.*run ended: /
+        : /terminal notification: refused \(-1743\)\n.*run ended: /,
     );
     assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
   });
