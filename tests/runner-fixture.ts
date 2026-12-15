@@ -13,7 +13,7 @@ import {
   type Provider,
   type Role,
 } from "../src/config/index.ts";
-import type { Reading } from "../src/quota.ts";
+import type { Reading } from "../src/quota/reading.ts";
 import type { Polled } from "../src/forge.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";

@@ -1,5 +1,6 @@
 // Reads Codex rate limits into a quota Reading; leaves fetching them to rpc.ts.
-import { validateUsage, type Reading, type Window } from "../../quota.ts";
+import { validateUsage } from "../../quota/engine.ts";
+import type { Reading, Window } from "../../quota/reading.ts";
 interface CodexWindow {
   usedPercent: number;
   resetsAt: number | null;

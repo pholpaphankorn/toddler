@@ -9,7 +9,7 @@ import type { Sandbox } from "@ai-hero/sandcastle";
 const { createSandbox } = sandcastle;
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { command } from "../src/process.ts";
-import { Quotas } from "../src/quota.ts";
+import { Quotas } from "../src/quota/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import { Scheduler } from "../src/scheduler.ts";
 import { skillLinks } from "../src/skills.ts";

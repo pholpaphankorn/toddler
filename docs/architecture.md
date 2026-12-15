@@ -23,7 +23,9 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/config/validate.ts`        | Domain         | Refusals for invalid config values                                                           | Loading, merging with defaults              |
 | `src/machine.ts`                | Domain         | Machine-wide shared settings file and directory                                              | Per-repository config                       |
 | `src/jobs.ts`                   | Domain         | Job and state records, `state.json` load/save, attention errors                              | Running jobs                                |
-| `src/quota.ts`                  | Domain         | Usage windows, readings, stop conditions                                                     | Fetching usage from a provider              |
+| `src/quota/index.ts`            | Domain         | The `Quotas` class: run-time stops per provider and model                                    | Stop conditions, reading providers          |
+| `src/quota/engine.ts`           | Domain         | Stop conditions, thresholds, `allowedCondition`, `validateUsage`                             | Reading providers                           |
+| `src/quota/reading.ts`          | Domain         | Usage windows and readings, throttled and shared reads of a provider                         | Deciding stops                              |
 | `src/issues/index.ts`           | Domain         | The issue shape, labels and readiness                                                        | Fetching issues, ordering them              |
 | `src/review/verdict.ts`         | Domain         | The review verdict shape and parsing it from review output                                   | Running the review, acting on the verdict   |
 | `src/rankers/index.ts`          | Domain         | Ranker contract, loading built-in and project rankers                                        | The rankers' own ordering logic             |

@@ -19,15 +19,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { reviewReport } from "../src/review/verdict.ts";
+import { Quotas } from "../src/quota/index.ts";
+import { validateUsage, loadStopConditions } from "../src/quota/engine.ts";
 import {
-  Quotas,
-  validateUsage,
   weeklyLeft,
   readUsage,
-  loadStopConditions,
   sharedUsage,
   type Reading,
-} from "../src/quota.ts";
+} from "../src/quota/reading.ts";
 import { MachineStore } from "../src/machine.ts";
 import { Scheduler } from "../src/scheduler.ts";
 import {

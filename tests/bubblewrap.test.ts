@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import * as sandcastle from "@ai-hero/sandcastle";
-import "../src/quota.ts"; // loads before the providers it cycles with
+import "../src/quota/index.ts"; // loads before the providers it cycles with
 import { bubblewrapSkip as skip } from "./bubblewrap.ts";
 import { sandboxProvider } from "../src/sandbox.ts";
 import { sweepSandbox } from "../src/sandbox/sweep.ts";

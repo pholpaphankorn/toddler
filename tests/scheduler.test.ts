@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { defaults, type Provider } from "../src/config/index.ts";
+import { Quotas } from "../src/quota/index.ts";
+import { StopConditionError } from "../src/quota/engine.ts";
 import {
-  Quotas,
-  StopConditionError,
   throttled,
   type ReadUsage,
   type Reading,
-} from "../src/quota.ts";
+} from "../src/quota/reading.ts";
 import type { Ranker } from "../src/rankers/index.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
 
