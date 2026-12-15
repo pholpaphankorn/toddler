@@ -3,7 +3,7 @@ title: Credential-free git on servers
 labels: [toddler, parallel-safe]
 blocked_by: [311]
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent
