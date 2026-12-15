@@ -19,3 +19,13 @@ fail on `ubuntu-24.04`, replace them with a profile file.
 ## CI output
 
 (pending)
+
+## Update (review round)
+
+Still no observed proof: this stage has no Docker daemon and may not push, so the
+`docker` CI job cannot be run from here. Added this round: a unit test
+(`tests/sandbox.test.ts`, runs on Linux CI) asserting `checkSandbox('linux', true)`
+appends the exact `docker run --security-opt seccomp=unconfined ...` line the CI
+smoke depends on; README now links docs/docker.md.
+Open: the first CI run's `docker` job output and the flags-vs-profile verdict
+must be pasted above by whoever pushes the branch.
