@@ -3,7 +3,7 @@ title: Record when each issue was picked, when each stage ran, each wait, and wh
 labels: [toddler]
 blocked_by: []
 parent: 14
-status: open
+status: closed
 ---
 ## Parent
 
