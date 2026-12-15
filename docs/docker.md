@@ -13,7 +13,7 @@ docker run --rm -it \
   --security-opt apparmor=unconfined \
   --security-opt systempaths=unconfined \
   -v toddler-home:/home/toddler/.toddler \
-  --user "$(id -u):$(id -g)" \
+  --user "$(stat -c %u:%g .)" \
   -v "$PWD":/work \
   -e GH_TOKEN \
   toddler doctor
@@ -22,7 +22,10 @@ docker run --rm -it \
 Run it inside a git checkout mounted at `/work`; toddler never clones. `--user` makes the
 container write `.sandcastle/` and worktrees in the mount as the checkout's owner (the image's
 own user is uid 10001, which usually differs). Home and `TODDLER_HOME` are world-writable and git
-trusts `/work`, so any uid works. With `--user`, prefer a bind mount you own for state
+trusts `/work`, so any uid works. Use the checkout owner's uid (`stat -c %u:%g .`), never `$(id -u)` and never 0: when docker
+runs as root, `id -u` is 0 and toddler would run as root in the container. If root owns the
+checkout, `chown` it to an unprivileged user or omit `--user` (the image's `toddler` user,
+uid 10001). With `--user`, prefer a bind mount you own for state
 (`-v "$HOME/.toddler-docker":/home/toddler/.toddler`) over a fresh named volume, which Docker
 may create owned by another uid.
 

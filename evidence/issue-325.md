@@ -42,6 +42,13 @@ Debian retires old versions. The smoke script asserts the series instead: git
 2.39.x, lsof 4.95, procps-ng 4.0.x (unverified: no daemon here to confirm the
 version strings; the first CI run will).
 
+## Re-check 2026-12-16 (round 6)
+
+Still no Docker daemon here (`docker info`: `Cannot connect to the Docker daemon`), so
+the proof is still not observed; nothing was fabricated. Fixed the root-uid finding:
+`docs/docker.md` now uses `--user "$(stat -c %u:%g .)"` (checkout owner, never 0).
+`scripts/smoke-docker.sh` still uses `id -u`; it runs as the unprivileged CI user.
+
 ## Re-check 2026-12-16
 
 Review round 5 asked for observed output. Re-checked: `docker info` still fails
