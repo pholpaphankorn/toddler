@@ -1652,14 +1652,16 @@ export class Runner {
           { cwd: this.root },
         ).catch(() => "");
         const baseBranch_ = item.base || baseBranch;
+        const baseRef = (await this.base(`base #${number}`, baseBranch_)).ref;
+        // Where the request forked from the base; the tip only if that fails.
+        const forkPoint = await this.git(["merge-base", baseRef, item.head])
+          .then((sha) => sha.trim())
+          .catch(() => "");
         this.state.jobs[number] = {
           number,
           branch: item.branch,
           baseBranch: baseBranch_,
-          baseSha: await this.git([
-            "rev-parse",
-            (await this.base(`base #${number}`, baseBranch_)).ref,
-          ]),
+          baseSha: forkPoint || (await this.git(["rev-parse", baseRef])),
           status: "approved",
           reviewRounds: 0,
           failedStages: 0,

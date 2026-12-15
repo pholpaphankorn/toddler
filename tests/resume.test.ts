@@ -91,3 +91,19 @@ test("with existing state nothing is resumed", async () => {
   assert.equal(outcome.resumed, undefined);
   assert.equal(state.jobs[9], undefined);
 });
+
+test("an adopted request records where its head forked from a moved base", async () => {
+  const { runner, state } = fresh(
+    [{ branch: "toddler/issue-8", head: "head8" }],
+    ["toddler/issue-8"],
+  );
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "merge-base" && args[2] === "head8") return "fork8\n";
+    if (args[0] === "rev-parse") return "tip";
+    return git(file, args, options);
+  };
+  runner.tracker.issues = async () => [issue(8)];
+  await runner.run("main");
+  assert.equal(state.jobs[8].baseSha, "fork8");
+});
