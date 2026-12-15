@@ -17,6 +17,7 @@ import {
   stripSignalListeners,
   sweepSandbox,
 } from "../src/agents.ts";
+import { seatbeltSkip as skip } from "./seatbelt.ts";
 
 const running = (pattern: string) => {
   try {
@@ -34,19 +35,6 @@ const alive = (pid: number) => {
     throw error;
   }
 };
-
-// Toddler's verify runs inside Seatbelt, and macOS refuses to nest it, so
-// these tests skip there and run only when `npm test` runs on the host.
-const skip = (() => {
-  try {
-    seatbelt();
-    return false;
-  } catch (error) {
-    if ((error as { _tag?: string })._tag !== "NativeSandboxUnavailableError")
-      throw error;
-    return (error as Error).message;
-  }
-})();
 
 const fake = (command: string) =>
   ({ buildPrintCommand: () => ({ command }) }) as unknown as AgentProvider;

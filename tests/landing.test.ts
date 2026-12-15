@@ -952,3 +952,36 @@ test("recheck: an approved request without auto-merge is re-polled and a hand me
     });
   }
 });
+
+test("recheck ignores a landed result after cancellation", async () => {
+  await withRepo(async (repo) => {
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { forge } = scripted(repo, ["landed"]);
+    const poll = forge.poll.bind(forge);
+    forge.poll = async (input) => {
+      started();
+      await blocked;
+      return poll(input);
+    };
+    const h = build(repo, {
+      forge,
+      config: { autoMerge: false },
+      job: { status: "approved", pr: PR },
+    });
+    const controller = new AbortController();
+    const check = h.landing.recheck(controller.signal);
+    await waiting;
+    controller.abort();
+    release();
+    await check;
+    assert.equal(h.job.status, "approved");
+    assert.deepEqual([...h.store.landedThisRun], []);
+  });
+});

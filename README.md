@@ -210,6 +210,9 @@ code. Existing logins are retained. No API keys are needed or used.
 
 - **Claude:** `claude auth login` stores subscription OAuth credentials in Claude
   Code's native Keychain entry. No manually generated `setup-token` is necessary.
+  Each sandbox gets the access token through stdin into a file in its private home,
+  which the agent's shell reads into `CLAUDE_CODE_OAUTH_TOKEN` and deletes, so the
+  token never appears on a command line or in a process listing.
   Usage queries require `user:profile`, obtained through the native login, or a
   separate live usage reader. The runner reads native credentials for model and
   usage calls; it does not invoke any zsh token function. It does not mount your
@@ -401,9 +404,10 @@ outside the worktree. Tests cover scheduling, review gates, quota cancellation,
 fallback, and PR delivery using fake agents. Actual issue implementation still
 requires model calls and the project's own verification.
 
-The agent-stop tests start real Seatbelt sandboxes, which macOS cannot nest, so
-they skip inside toddler's own `verify` and run only when `npm test` runs on the
-host. Run it by hand after changing how agents are stopped or swept.
+The agent-stop tests and the Claude token test start real Seatbelt sandboxes,
+which macOS cannot nest, so they skip inside toddler's own `verify` and run only
+when `npm test` runs on the host. Run it by hand after changing how agents are
+stopped or swept, or how the Claude token reaches the agent.
 
 `toddler smoke` explicitly makes four small subscription model calls
 in a disposable Seatbelt sandbox to check actual authentication and model access.

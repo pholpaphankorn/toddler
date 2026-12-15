@@ -1,12 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
+import { notifyTerminal } from "../src/terminal-notify.ts";
+import { GitHubForge, GitLabForge, NoneForge } from "../src/forge.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
   const h = setup();
@@ -82,7 +92,10 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 });
 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
-function setup(baseBranch: () => Promise<string> = async () => "main") {
+function setup(
+  baseBranch: () => Promise<string> = async () => "main",
+  notify: () => void | Promise<void> = () => {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
     pid: 4242,
@@ -113,6 +126,7 @@ function setup(baseBranch: () => Promise<string> = async () => "main") {
       version: "1.2.3",
       providers: ["codex", "claude"],
       baseBranch,
+      notify,
       proc: proc as unknown as Proc,
       spawn: ((_cmd: string, args: string[]) => {
         spawned.push({ args });
@@ -122,16 +136,70 @@ function setup(baseBranch: () => Promise<string> = async () => "main") {
   return { ...f, proc, caffeinate, spawned, lockPath, logPath, start, dir };
 }
 
+test("a run ending and a newly attentive issue each notify once", async () => {
+  let notifications = 0;
+  const h = setup(
+    async () => "main",
+    () => {
+      notifications++;
+    },
+  );
+  stub(h.runner).impl = async () => {
+    throw new Error("needs help");
+  };
+  h.runner.config.maxFailedStages = 1;
+  await h.start();
+  assert.equal(h.state.jobs[1].attention?.reason, "stage-failed");
+  assert.equal(notifications, 2);
+});
+
+test("notification diagnostics precede the final run marker", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-delayed-notify-"));
+  const device = join(dir, "device"),
+    script = join(dir, "osascript");
+  writeFileSync(device, "");
+  writeFileSync(
+    script,
+    "#!/bin/sh\nsleep 0.1\nprintf 'refused\\n' >&2\nexit 1\n",
+  );
+  chmodSync(script, 0o755);
+  let h: ReturnType<typeof setup>;
+  h = setup(
+    async () => "main",
+    () =>
+      notifyTerminal((line) => new RunLog(h.logPath).line(line), {
+        device,
+        tty: "/dev/ttys007",
+        platform: "darwin",
+        terminal: "Apple_Terminal",
+        osascript: script,
+      }),
+  );
+  await h.start();
+  assert.match(
+    readFileSync(h.logPath, "utf8"),
+    /terminal notification: refused\n.*run ended: no available issues\n$/,
+  );
+});
+
 test("startup sweeps after locking even when the base lookup fails", async () => {
-  const h = setup(async () => {
-    throw new Error("base unavailable");
-  });
+  let h: ReturnType<typeof setup>;
+  h = setup(
+    async () => {
+      throw new Error("base unavailable");
+    },
+    () => new RunLog(h.logPath).line("terminal notification: refused"),
+  );
   let swept = false;
   h.runner.sweep = async () => {
     assert.ok(existsSync(h.lockPath));
     swept = true;
   };
   await assert.rejects(h.start(), /base unavailable/);
+  assert.match(
+    readFileSync(h.logPath, "utf8"),
+    /terminal notification: refused\n.*run ended: base unavailable\n$/,
+  );
   assert.ok(swept);
 });
 
@@ -190,13 +258,21 @@ test("SIGHUP during a quota sleep still logs terminal closed", async () => {
 });
 
 test("a second Ctrl+C logs a forced end before exiting 130", async () => {
-  const { start, proc, runner, logPath } = setup();
+  let notifications = 0;
+  const h = setup(
+    async () => "main",
+    () => {
+      notifications++;
+    },
+  );
+  const { start, proc, runner, logPath } = h;
   stub(runner).impl = async () => {
     proc.emit("SIGINT", "SIGINT");
     proc.emit("SIGINT", "SIGINT");
     return { sha: "reviewed", stdout: "done", verification: "" };
   };
   await start();
+  assert.equal(notifications, 1);
   assert.ok(proc.exits.length && proc.exits.every((c) => c === 130));
   assert.match(
     readFileSync(logPath, "utf8"),
@@ -204,9 +280,361 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
   );
 });
 
+test("a second Ctrl+C exits while terminal automation is waiting", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-notify-interrupt-"));
+  const device = join(dir, "device"),
+    script = join(dir, "osascript"),
+    started = join(dir, "started"),
+    release = join(dir, "release");
+  writeFileSync(device, "");
+  writeFileSync(
+    script,
+    `#!/bin/sh\ntouch '${started}'\nwhile [ ! -f '${release}' ]; do sleep 0.1; done\n`,
+  );
+  chmodSync(script, 0o755);
+  const h = setup(
+    async () => "main",
+    () =>
+      notifyTerminal(() => {}, {
+        device,
+        tty: "/dev/ttys007",
+        platform: "darwin",
+        terminal: "Apple_Terminal",
+        osascript: script,
+      }),
+  );
+  let exitsBeforeRelease: number[] = [];
+  stub(h.runner).impl = async () => {
+    h.runner.notifyAttention!();
+    for (let i = 0; i < 100 && !existsSync(started); i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(existsSync(started));
+    h.proc.emit("SIGINT", "SIGINT");
+    h.proc.emit("SIGINT", "SIGINT");
+    assert.equal(existsSync(release), false);
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    exitsBeforeRelease = h.proc.exits.slice();
+    writeFileSync(release, "");
+    return { sha: "reviewed", stdout: "done", verification: "" };
+  };
+  await h.start();
+  assert.deepEqual(exitsBeforeRelease, [130]);
+});
+
+test("Ctrl+C forces exit while crash notification is blocked", async () => {
+  let release!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  let exits: number[] = [];
+  stub(h.runner).impl = async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    h.proc.emit("uncaughtException", new Error("boom"));
+    console.error = quiet;
+    h.proc.emit("SIGINT", "SIGINT");
+    h.proc.emit("SIGINT", "SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    exits = h.proc.exits.slice();
+    release();
+    return { sha: "reviewed", stdout: "done", verification: "" };
+  };
+  await h.start();
+  assert.deepEqual(exits, [130]);
+});
+
+test("a crash during push prevents request creation while notification waits", async () => {
+  let releaseNotification!: () => void;
+  let releasePush!: () => void;
+  let pushStarted!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    releaseNotification = resolve;
+  });
+  const pushing = new Promise<void>((resolve) => {
+    pushStarted = resolve;
+  });
+  const blockedPush = new Promise<void>((resolve) => {
+    releasePush = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  const calls: string[] = [];
+  const forge = new GitHubForge(
+    h.dir,
+    { ...config, autoMerge: true },
+    async () => {
+      pushStarted();
+      await blockedPush;
+      return "";
+    },
+    async (_, args = []) => {
+      calls.push(args.join(" "));
+      return "[]";
+    },
+  );
+  h.runner.forge.deliver = (input) => forge.deliver(input);
+  const running = h.start();
+  try {
+    await pushing;
+    const quiet = console.error;
+    console.error = () => {};
+    h.proc.emit("uncaughtException", new Error("boom"));
+    console.error = quiet;
+    releasePush();
+    for (let i = 0; i < 10; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, []);
+    assert.deepEqual(h.proc.exits, []);
+  } finally {
+    releasePush();
+    releaseNotification();
+    await running;
+  }
+});
+
+for (const mode of ["crash", "forced"] as const) {
+  for (const target of ["request", "local", "checked-out"] as const) {
+    test(`${mode} prevents ${target} write while notification waits`, async () => {
+      let releaseNotification!: () => void;
+      let releaseOperation!: () => void;
+      let started!: () => void;
+      const notification = new Promise<void>((resolve) => {
+        releaseNotification = resolve;
+      });
+      const blocked = new Promise<void>((resolve) => {
+        releaseOperation = resolve;
+      });
+      const startedOperation = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const h = setup(
+        async () => "main",
+        () => notification,
+      );
+      const calls: string[] = [];
+      let branchChecks = 0;
+      const forge =
+        target === "request"
+          ? new GitHubForge(
+              h.dir,
+              { ...config, autoMerge: true },
+              async () => "",
+              async (_, args = []) => {
+                calls.push(args.join(" "));
+                if (args[1] === "list") return "[]";
+                if (args[1] === "create") {
+                  started();
+                  await blocked;
+                  return "created";
+                }
+                return JSON.stringify({
+                  allow_merge_commit: true,
+                  viewerDefaultMergeMethod: "MERGE",
+                });
+              },
+            )
+          : new NoneForge(h.dir, async (_, args = []) => {
+              calls.push(args.join(" "));
+              if (args[0] === "rev-parse") return "base";
+              if (args[0] === "merge-base") return "";
+              if (args[0] === "branch") {
+                if (target === "local" || ++branchChecks === 2) {
+                  started();
+                  await blocked;
+                }
+                return target === "local" ? "other" : "main";
+              }
+              return "";
+            });
+      h.runner.forge.deliver = (input) => forge.deliver(input);
+      const running = h.start();
+      try {
+        await startedOperation;
+        if (mode === "crash") {
+          const quiet = console.error;
+          console.error = () => {};
+          h.proc.emit("uncaughtException", new Error("boom"));
+          console.error = quiet;
+        } else {
+          h.proc.emit("SIGINT", "SIGINT");
+          h.proc.emit("SIGINT", "SIGINT");
+        }
+        releaseOperation();
+        for (let i = 0; i < 10; i++)
+          await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(
+          calls.some(
+            (call) =>
+              call.includes("pr merge") ||
+              call.startsWith("update-ref") ||
+              call.startsWith("merge --ff-only"),
+          ),
+          false,
+        );
+        assert.equal(h.state.jobs[1]?.attention, undefined);
+        assert.deepEqual(h.proc.exits, []);
+      } finally {
+        releaseOperation();
+        releaseNotification();
+        await running;
+      }
+    });
+  }
+}
+
+test("GitLab push interrupted gracefully restores auto-merge before restart", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const pushing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let autoMerge = true;
+  const mr = {
+    iid: 1,
+    state: "opened",
+    web_url: "https://gitlab.example/p/merge_requests/1",
+    sha: "reviewed",
+    detailed_merge_status: "mergeable",
+  };
+  const forge = new GitLabForge(
+    "/repo",
+    { ...config, autoMerge: true },
+    async () => {
+      autoMerge = false;
+      started();
+      await blocked;
+      return "";
+    },
+    async (_, args = []) => {
+      if (args.includes("--method")) {
+        autoMerge = true;
+        return "{}";
+      }
+      if (args.includes("--paginate")) return JSON.stringify(mr);
+      return JSON.stringify({ ...mr, merge_when_pipeline_succeeds: autoMerge });
+    },
+  );
+  const h = setup();
+  h.runner.forge.deliver = (input) => forge.deliver(input);
+  const running = h.start();
+  try {
+    await pushing;
+    h.proc.emit("SIGINT", "SIGINT");
+    release();
+    await running;
+    assert.equal(autoMerge, true);
+    assert.equal(
+      (await forge.poll({ branch: "branch", sha: "reviewed", base: "main" }))
+        .state,
+      "waiting",
+    );
+  } finally {
+    release();
+  }
+});
+
+test("a crash prevents an in-flight review from starting landing while notification waits", async () => {
+  let release!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  const original = stub(h.runner).impl;
+  stub(h.runner).impl = async (job, provider, role, prompt) => {
+    if (role === "review") {
+      const quiet = console.error;
+      console.error = () => {};
+      h.proc.emit("uncaughtException", new Error("boom"));
+      console.error = quiet;
+    }
+    return original(job, provider, role, prompt);
+  };
+  const running = h.start();
+  try {
+    for (let i = 0; i < 100 && h.state.jobs[1]?.status !== "approved"; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.state.jobs[1]?.status, "approved");
+    assert.equal(
+      h.events.some(([event]) => event === "open"),
+      false,
+    );
+  } finally {
+    release();
+    await running;
+  }
+});
+
+test("a crash leaves an in-flight manual-merge recheck unchanged", async () => {
+  let releaseNotification!: () => void;
+  let releasePoll!: () => void;
+  let pollStarted!: () => void;
+  const notification = new Promise<void>((resolve) => {
+    releaseNotification = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    releasePoll = resolve;
+  });
+  const polling = new Promise<void>((resolve) => {
+    pollStarted = resolve;
+  });
+  const h = setup(
+    async () => "main",
+    () => notification,
+  );
+  h.state.jobs[1] = {
+    number: 1,
+    status: "approved",
+    pr: "pr",
+    branch: "branch",
+    baseBranch: "main",
+    reviewedSha: "reviewed",
+    attention: { reason: "refused", detail: "needs attention" },
+  } as never;
+  h.runner.forge.poll = async () => {
+    pollStarted();
+    await blocked;
+    return { state: "landed" };
+  };
+  const running = h.start();
+  try {
+    await polling;
+    const quiet = console.error;
+    console.error = () => {};
+    h.proc.emit("uncaughtException", new Error("boom"));
+    console.error = quiet;
+    releasePoll();
+    for (let i = 0; i < 10; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.state.jobs[1].status, "approved");
+    assert.ok(h.state.jobs[1].attention);
+  } finally {
+    releasePoll();
+    releaseNotification();
+    await running;
+  }
+});
+
 for (const event of ["uncaughtException", "unhandledRejection"])
   test(`${event} ends the run as crashed: toddler bug with exit 1, a stack and no lock`, async () => {
-    const { start, proc, runner, lockPath, logPath, caffeinate } = setup();
+    let h: ReturnType<typeof setup>;
+    h = setup(
+      async () => "main",
+      () => new RunLog(h.logPath).line("terminal notification: refused"),
+    );
+    const { start, proc, runner, lockPath, logPath, caffeinate } = h;
     const seen: unknown[] = [];
     const impl = stub(runner).impl;
     stub(runner).impl = async (job, provider, role, prompt) => {
@@ -214,6 +642,9 @@ for (const event of ["uncaughtException", "unhandledRejection"])
       console.error = () => {};
       proc.emit(event, new Error("boom"));
       console.error = quiet;
+      for (let i = 0; i < 100 && !proc.exits.length; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(proc.exits.length, "crash did not exit within one second");
       seen.push(
         proc.exits.slice(),
         existsSync(lockPath),
@@ -229,7 +660,90 @@ for (const event of ["uncaughtException", "unhandledRejection"])
     assert.equal(killed, true);
     assert.match(log as string, /crash: Error: boom\n\s+at /);
     assert.match(log as string, /run ended: crashed: toddler bug\n$/);
+    assert.match(
+      log as string,
+      /terminal notification: refused\n.*run ended: crashed: toddler bug\n$/,
+    );
   });
+
+for (const mode of ["interrupt", "crash"]) {
+  test(`real ${mode} exit rings and records the end`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "toddler-exit-"));
+    const device = join(dir, "device");
+    const log = join(dir, "run.log");
+    writeFileSync(device, "");
+    writeFileSync(join(dir, "ps"), "#!/bin/sh\nprintf 'ttys007\\n'\n");
+    writeFileSync(
+      join(dir, "osascript"),
+      "#!/bin/sh\nsleep 0.1\nprintf 'refused (-1743)\\n' >&2\nexit 1\n",
+    );
+    chmodSync(join(dir, "ps"), 0o755);
+    chmodSync(join(dir, "osascript"), 0o755);
+    const script = join(dir, "child.mjs");
+    writeFileSync(
+      script,
+      `
+      import { runSession, RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/session.ts")).href)};
+      import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal-notify.ts")).href)};
+      const log = new RunLog(${JSON.stringify(log)});
+      const runner = {
+        pids: { startTime: async () => undefined }, interrupted: false,
+        retryDisk: async f => f(), waitUntilReady: async () => true,
+        run: async () => { setTimeout(() => { ${mode === "interrupt" ? 'process.emit("SIGINT", "SIGINT"); process.emit("SIGINT", "SIGINT");' : 'throw new Error("boom");'} }, 10); await new Promise(() => {}); }
+      };
+      await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: "test", providers: [], baseBranch: async () => "main", notify: () => notifyTerminal(m => log.line(m), { device: ${JSON.stringify(device)}, platform: "darwin", terminal: "Apple_Terminal" }) });
+    `,
+    );
+    const result = spawnSync(process.execPath, [script], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    assert.equal(result.status, mode === "interrupt" ? 130 : 1, result.stderr);
+    assert.equal(readFileSync(device, "utf8"), "\x07");
+    assert.match(
+      readFileSync(log, "utf8"),
+      mode === "interrupt"
+        ? /terminal notification: (?:refused \(-1743\)|timed out during forced shutdown)\n.*run ended: /
+        : /terminal notification: refused \(-1743\)\n.*run ended: /,
+    );
+    assert.match(readFileSync(log, "utf8"), /run ended: .*\n$/);
+  });
+}
+
+test("forced interrupt kills the pending terminal automation subprocess", () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-kill-notify-"));
+  const device = join(dir, "device"),
+    pidFile = join(dir, "pid"),
+    script = join(dir, "osascript"),
+    child = join(dir, "child.mjs");
+  writeFileSync(device, "");
+  writeFileSync(script, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`);
+  chmodSync(script, 0o755);
+  writeFileSync(
+    child,
+    `
+    import { existsSync } from 'node:fs';
+    import { runSession, RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/session.ts")).href)};
+    import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal-notify.ts")).href)};
+    const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
+    const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
+    await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
+  `,
+  );
+  const result = spawnSync(process.execPath, [child], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(result.status, 130, result.stderr);
+  assert.match(
+    readFileSync(join(dir, "run.log"), "utf8"),
+    /terminal notification:.*timed out/,
+  );
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal(readFileSync(device, "utf8"), "\x07");
+});
 
 const lockedBy = (s: ReturnType<typeof setup>, alive: string | undefined) => {
   writeFileSync(s.lockPath, "999\nMon Jan 1 00:00:00 2026\n");

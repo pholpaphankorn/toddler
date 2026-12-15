@@ -12,7 +12,7 @@ status: open
 
 ## What to build
 
-A person checks issue 188's bell and window step by hand on a real Mac, once in Terminal and once in iTerm. The automated tests use a fake `osascript` and a fake terminal device; this check confirms the real apps behave the same way. It stays with a person because a sandboxed agent cannot drive the real terminal apps or answer macOS's permission prompt.
+A person checks issue 188's bell and window step by hand on a real Mac, once in Terminal and once in iTerm. The automated tests use a fake `osascript` and a fake terminal device; this check confirms the real apps behave the same way. Each check starts with another window or tab in front of the run's. It stays with a person because a sandboxed agent cannot drive the real terminal apps or answer macOS's permission prompt.
 
 ## Acceptance criteria
 

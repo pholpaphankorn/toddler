@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import type { Pids } from "./runner.ts";
 import { onStopSignal } from "./agents.ts";
 import { endReason, summarize, type RunOutcome } from "./outcome.ts";
+import { notifyTerminal } from "./terminal-notify.ts";
 
 // Keep lines in memory while the disk is full, then append them when it recovers.
 export class RunLog {
@@ -40,6 +41,8 @@ export type Proc = Pick<
 export interface SessionOptions {
   runner: {
     interrupted: boolean;
+    cancelDelivery?(): void;
+    notifyAttention?: () => void;
     pids: Pids;
     sweep?(): Promise<void>;
     waitUntilReady(): Promise<boolean>;
@@ -58,6 +61,7 @@ export interface SessionOptions {
   prepare?: () => Promise<void>;
   proc?: Proc;
   spawn?: typeof nodeSpawn;
+  notify?: (signal: AbortSignal) => void | Promise<void>;
 }
 
 // Takes the lock. A lock whose pid is alive with the recorded start time refuses;
@@ -132,6 +136,33 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     }
   }
   reportSilentDeath(log);
+  const notificationController = new AbortController();
+  const notify =
+    o.notify ??
+    ((signal: AbortSignal) =>
+      notifyTerminal(
+        (message) => {
+          try {
+            log.line(message);
+          } catch {}
+        },
+        { signal },
+      ));
+  const pending = new Set<Promise<void>>();
+  const startNotification = () => {
+    const task = Promise.resolve(notify(notificationController.signal));
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
+  };
+  o.runner.notifyAttention = startNotification;
+  let notified = false;
+  const notifyEnd = async () => {
+    if (!notified) {
+      notified = true;
+      startNotification();
+    }
+    await Promise.all(pending);
+  };
   const caffeinate = (o.spawn ?? nodeSpawn)(
     "caffeinate",
     ["-is", "-w", String(proc.pid)],
@@ -146,13 +177,32 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   proc.on("exit", cleanup);
   let reason: string | undefined;
   let stopping = false;
+  let terminating = false;
+  let forced = false;
   const stop = (signal: NodeJS.Signals) => {
     log.line(`signal received: ${signal}`);
     if (stopping) {
       if (signal === "SIGHUP") return;
-      log.line("run ended: interrupted (forced)");
-      cleanup();
-      return proc.exit(130);
+      if (forced) return;
+      forced = true;
+      terminating = true;
+      o.runner.cancelDelivery?.();
+      let finished = false;
+      const timer = setTimeout(() => {
+        log.line("terminal notification: timed out during forced shutdown");
+        notificationController.abort();
+        finish();
+      }, 500);
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        log.line("run ended: interrupted (forced)");
+        cleanup();
+        proc.exit(130);
+      };
+      void notifyEnd().then(finish);
+      return;
     }
     stopping = true;
     if (signal === "SIGHUP") reason = "terminal closed";
@@ -162,6 +212,9 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   };
   const offStop = onStopSignal(stop, proc);
   const crash = (error: unknown) => {
+    o.runner.interrupted = true;
+    o.runner.cancelDelivery?.();
+    o.quotas.stop();
     const err = error instanceof Error ? error : new Error(String(error));
     const outcome: RunOutcome = {
       stop: { kind: "crashed", error: err },
@@ -174,11 +227,16 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       attention: [],
     };
     log.line(`crash: ${err.stack ?? err.message}`);
-    log.line(`run ended: ${endReason(outcome.stop)}`);
+    if (terminating) return;
+    terminating = true;
     console.error(err.stack ?? err.message);
     console.log(summarize(outcome).lines[0]);
-    cleanup();
-    proc.exit(1);
+    void notifyEnd().then(() => {
+      if (forced) return;
+      log.line(`run ended: ${endReason(outcome.stop)}`);
+      cleanup();
+      proc.exit(1);
+    });
   };
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
@@ -210,12 +268,16 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       console.error(outcome.stop.error.message);
       proc.exitCode = 1;
     } else if (exitCode) proc.exitCode = exitCode;
-    log.line(`run ended: ${ended}`);
+    await notifyEnd();
+    if (!terminating) log.line(`run ended: ${ended}`);
     return outcome;
   } catch (error) {
-    log.line(`run ended: ${(error as Error).message}`);
+    await notifyEnd();
+    if (!terminating) log.line(`run ended: ${(error as Error).message}`);
     throw error;
   } finally {
+    await notifyEnd();
+    o.runner.notifyAttention = undefined;
     offStop();
     proc.removeListener("uncaughtException", crash);
     proc.removeListener("unhandledRejection", crash);

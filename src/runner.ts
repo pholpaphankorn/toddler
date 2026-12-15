@@ -110,6 +110,7 @@ class FillReadFailed extends Error {
 class ForgeAuthError extends HostError {}
 class StageCancelled extends Error {}
 export class Runner {
+  notifyAttention?: () => void;
   root: string;
   config: Config;
   scheduler: Scheduler;
@@ -160,6 +161,10 @@ export class Runner {
   heldByQuota = false;
   // Aborted on interrupt, so waits end at once.
   stopping = new AbortController();
+  private fatalStop = new AbortController();
+  cancelDelivery() {
+    this.fatalStop.abort();
+  }
   get interrupted(): boolean {
     return this.stopping.signal.aborted;
   }
@@ -209,6 +214,9 @@ export class Runner {
     const runner = this;
     this.landing = new Landing({
       store: this.store,
+      get deliverySignal() {
+        return runner.fatalStop.signal;
+      },
       get config() {
         return runner.config;
       },
@@ -964,6 +972,7 @@ export class Runner {
       console.error(
         `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${attentionSummary(job.attention!.detail, job.attention!.log)}`,
       );
+      this.notifyAttention?.();
       // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
       const worktree = await this.worktreeOf(job.branch);
       if (worktree)
