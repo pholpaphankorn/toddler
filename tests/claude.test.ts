@@ -18,6 +18,7 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { weeklyLeft } from "../src/quota.ts";
 import type { LimitSignal } from "../src/providers/shared.ts";
+import { blankedSandboxEnv } from "../src/agents.ts";
 import { seatbeltSkip } from "./seatbelt.ts";
 const now = Date.now();
 const fake = <T>(value: unknown) => value as T;
@@ -187,6 +188,9 @@ test(
     const bin = join(root, "bin");
     const listed = join(bin, "listed");
     mkdirSync(bin);
+    // Server mode, with the token also declared in the project's .sandcastle/.env.
+    const savedLogin = process.env.TODDLER_LOGIN;
+    process.env.TODDLER_LOGIN = "server";
     // Stands in for the Claude CLI: reports a digest of the token in its
     // environment, then keeps its process tree alive until the test has
     // listed processes.
@@ -213,11 +217,17 @@ while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
       "-m",
       "f",
     ]);
+    mkdirSync(join(repo, ".sandcastle"));
+    writeFileSync(
+      join(repo, ".sandcastle/.env"),
+      `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`,
+    );
     const commands: string[] = [];
     // seatbelt() is built by createBindMountSandboxProvider, whose public type
     // hides the create it was given.
-    const base =
-      seatbelt() as unknown as sandcastle.BindMountSandboxProviderConfig;
+    const base = seatbelt({
+      env: blankedSandboxEnv(),
+    }) as unknown as sandcastle.BindMountSandboxProviderConfig;
     const recording = sandcastle.createBindMountSandboxProvider({
       ...base,
       create: async (options) => {
@@ -249,6 +259,8 @@ while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
         sandcastle,
         model: "claude-fake",
       });
+      const early = await sandbox.exec("env");
+      assert.ok(!early.stdout.includes(token), "early environment holds token");
       const setup = await sandbox.exec(`umask 077; ${built.setupCommand}`, {
         stdin: built.setupStdin,
       });
@@ -304,13 +316,53 @@ while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
         "a sandbox command line holds the token",
       );
       assert.equal(shown, 0, "the process listing shows the token");
+      for (const dir of [repo, sandbox.worktreePath])
+        assert.ok(
+          !execFileSync("git", ["-C", dir, "remote", "-v"], {
+            encoding: "utf8",
+          }).includes(token),
+        );
+      const common = execFileSync(
+        "git",
+        ["-C", sandbox.worktreePath, "rev-parse", "--git-common-dir"],
+        { encoding: "utf8" },
+      ).trim();
+      for (const config of [
+        join(repo, ".git/config"),
+        join(sandbox.worktreePath, common, "config"),
+      ])
+        assert.ok(!readFileSync(config, "utf8").includes(token));
     } finally {
+      if (savedLogin === undefined) delete process.env.TODDLER_LOGIN;
+      else process.env.TODDLER_LOGIN = savedLogin;
       writeFileSync(listed, "");
       await sandbox?.close();
       rmSync(root, { recursive: true, force: true });
     }
   },
 );
+test("server-mode renewLogin starts no command", async () => {
+  let started = 0;
+  const adapter = claudeAdapter(
+    async () => "t",
+    async () => {},
+    async () => {
+      started++;
+      return true;
+    },
+  );
+  const saved = process.env.TODDLER_LOGIN;
+  try {
+    process.env.TODDLER_LOGIN = "server";
+    assert.equal(await adapter.renewLogin(), false);
+    assert.equal(started, 0);
+    process.env.TODDLER_LOGIN = "host";
+    assert.equal(await adapter.renewLogin(), true);
+  } finally {
+    if (saved === undefined) delete process.env.TODDLER_LOGIN;
+    else process.env.TODDLER_LOGIN = saved;
+  }
+});
 test("the Keychain is not read when CLAUDE_CONFIG_DIR is set", async () => {
   const { claudeCredentials } = await import("../src/providers/claude.ts");
   const { mkdtempSync, writeFileSync } = await import("node:fs");
