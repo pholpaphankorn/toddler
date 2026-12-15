@@ -3,7 +3,7 @@ title: Hold new stages while the project's disk is below its floor
 labels: [toddler, parallel-safe]
 blocked_by: [300]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
