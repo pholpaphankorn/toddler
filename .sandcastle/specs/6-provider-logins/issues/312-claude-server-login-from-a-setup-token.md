@@ -29,6 +29,6 @@ Doctor shows the Claude login as "environment token" with no value, and says the
 - [ ] Test, run once with the fake token also declared in the project's `.sandcastle/.env` (Sandcastle copies every key declared there into each sandbox's environment, and on Bubblewrap into bwrap's command line): the token still never appears in a command line or the early environment.
 - [ ] `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_FILE` are added to the list of variables toddler blanks in every sandbox environment.
 - [ ] The token never appears in toddler's own logs, the run summary or doctor output.
-- [ ] Test, under Seatbelt and under Bubblewrap once issue 321 lands: with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` set, a tool command run inside a stage cannot print the fake token from its environment. If the scrub does not work inside a sandbox, the issue records that and the README states the limit.
+- [ ] Test: with a fake `claude`, a server-mode Claude stage's environment has `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, and a host-mode stage does not. A fake cannot show that Claude Code's scrub works inside Seatbelt or Bubblewrap; the live smoke ([issue 329](../../22-run-on-a-linux-server/issues/329-live-smoke-in-actions-and-docker.md)) checks that with the real `claude`.
 - [ ] A missing token stops Claude for the run with a reason naming `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_FILE`; Codex and the rest of the run carry on.
 - [ ] toddler does not try to renew the token, and nothing in host mode changes.

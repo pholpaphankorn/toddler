@@ -19,7 +19,7 @@ The README stops saying toddler is macOS only and gains a section on running on 
 - [ ] No line of the README still says toddler runs only on macOS or only in Seatbelt.
 - [ ] The new section covers each topic listed above, and every command and setting it names exists in the shipped code and templates.
 - [ ] The README says an agent in a server-mode Claude stage can read the setup token it runs on, and how to revoke a setup token.
-- [ ] The README says never to give `CODEX_AUTH_JSON_FILE` to a runner that starts fresh.
+- [ ] The README says never to give `CODEX_AUTH_JSON_FILE` to a runner that starts fresh, and that only GitHub-hosted runners are detected, so GitLab and other short-lived hosts are not guarded automatically.
 - [ ] The README states the secret rule and the never-unsandboxed rule in plain words.
 - [ ] Links to the Dockerfile, the image and both templates resolve.
 - [ ] The Authentication and Quota sections describe host and server modes consistently.
