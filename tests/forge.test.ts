@@ -33,6 +33,54 @@ const config = {
   remote: "origin",
 } as Config;
 
+test("forge setup creates missing labels, reports failures, and is idempotent", async () => {
+  for (const kind of ["github", "gitlab"] as const) {
+    const existing = new Map<string, string>(
+      kind === "gitlab" ? [["parallel-safe", "original"]] : [],
+    );
+    const created: string[] = [];
+    let fail = true;
+    const run = async (_: string, args: string[] = []) => {
+      if (args.includes("POST")) {
+        const name = args.find((arg) => arg.startsWith("name="))!.slice(5);
+        created.push(name);
+        if (name === "adult" && fail) throw new Error("denied");
+        existing.set(name, "new");
+        return "{}";
+      }
+      const name = decodeURIComponent(args[1].split("/labels/")[1]);
+      if (!existing.has(name)) throw new Error("missing");
+      return "{}";
+    };
+    const cfg = {
+      ...config,
+      forge: kind,
+      issueLabel: "toddler",
+      issues: "forge",
+    } as Config;
+    const forge =
+      kind === "github"
+        ? new GitHubForge(".", cfg, async () => "", run)
+        : new GitLabForge(".", cfg, async () => "", run);
+    assert.deepEqual(await forge.setupLabels!(), ["adult"]);
+    assert.deepEqual(
+      created,
+      kind === "github"
+        ? ["toddler", "parallel-safe", "adult", "blocked", "on-hold"]
+        : ["toddler", "adult", "blocked", "on-hold"],
+    );
+    if (kind === "gitlab")
+      assert.equal(existing.get("parallel-safe"), "original");
+    fail = false;
+    created.length = 0;
+    assert.deepEqual(await forge.setupLabels!(), []);
+    assert.deepEqual(created, ["adult"]);
+    created.length = 0;
+    assert.deepEqual(await forge.setupLabels!(), []);
+    assert.deepEqual(created, []);
+  }
+});
+
 test("GitHub: a closed request still counts for hasRequest, and requests are pull requests", async () => {
   const forge = new GitHubForge(
     ".",

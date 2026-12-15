@@ -139,6 +139,8 @@ function repo(config: object = {}) {
       `#!/bin/sh
 echo "${name} $*" >> "${join(bin, "log")}"
 case "$*" in
+  *"api repos/o/r/labels/"*) if [ "\${FAKE_LABELS:-}" = fail ]; then exit 1; fi ;;
+  *"api repos/o/r/labels -X POST"*) if [ "\${FAKE_LABELS:-}" = fail ]; then exit 1; fi ;;
   *"config get host"*) echo gitlab.example.com ;;
   *status*) exit \${FAKE_STATUS:-0} ;;
   *login*) exit \${FAKE_LOGIN:-0} ;;
@@ -229,6 +231,19 @@ test("setup without a config says to run init first", () => {
     const result = r.setup();
     assert.equal(result.status, 1);
     assert.match(result.stderr, /run `toddler init` first/);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("setup reports failed label creation and still writes the kit and runs doctor", () => {
+  const r = repo({ forge: "github", issues: "forge", repository: "o/r" });
+  try {
+    const result = r.setup({ FAKE_LABELS: "fail" });
+    assert.match(result.stdout, /Could not create label: adult/);
+    assert.match(result.stdout, /FAIL Issue label:/);
+    assert.match(result.stdout, /FAIL Label adult:/);
+    assert.ok(existsSync(join(r.root, ".sandcastle/templates/issue.md")));
   } finally {
     r.cleanup();
   }

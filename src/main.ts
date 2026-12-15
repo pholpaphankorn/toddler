@@ -263,7 +263,8 @@ async function main() {
       throw new Error("No .sandcastle/config.json: run `toddler init` first");
     const config = loadConfig(root, { checkSkillNames: false });
     for (const line of writeKit(root, config)) console.log(line);
-    connect(root, config).forge.signIn?.(signIn);
+    const forge = connect(root, config).forge;
+    forge.signIn?.(signIn);
     for (const provider of providers)
       if (!config.providers.includes(provider))
         console.log(`${provider}: skipped (no role uses it)`);
@@ -271,6 +272,9 @@ async function main() {
         const entry = providerAdapters[provider].signIn;
         signIn(entry.command, entry.status, entry.login);
       }
+    if (config.issues === "forge")
+      for (const label of (await forge.setupLabels?.()) ?? [])
+        console.log(`Could not create label: ${label}`);
     return doctor(config, root);
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });

@@ -79,8 +79,47 @@ export interface Forge {
   hasRequest(branch: string): Promise<boolean>;
   // `toddler setup`'s sign-in; `step` runs one CLI's status check, else its login.
   signIn?(step: (cli: string, status: string[], login: string[]) => void): void;
+  setupLabels?(): Promise<string[]>;
   // Start-of-run check that the push remote is this forge's repository; none on NoneForge.
   validatePushRemote?(run: Command): Promise<void>;
+}
+const toddlerLabels = (config: Config) => [
+  ...new Set([
+    config.issueLabel,
+    config.parallelLabel,
+    config.adultLabel,
+    ...config.blockedLabels,
+  ]),
+];
+
+async function setupLabels(
+  config: Config,
+  run: (args: string[]) => Promise<unknown>,
+  path: string,
+  color: string,
+): Promise<string[]> {
+  const failed: string[] = [];
+  for (const name of toddlerLabels(config)) {
+    try {
+      await run(["api", `${path}/${encodeURIComponent(name)}`]);
+      continue;
+    } catch {}
+    try {
+      await run([
+        "api",
+        path,
+        "-X",
+        "POST",
+        "-f",
+        `name=${name}`,
+        "-f",
+        `color=${color}`,
+      ]);
+    } catch {
+      failed.push(name);
+    }
+  }
+  return failed;
 }
 // Shared by GitHub and GitLab: push the exact SHA, reuse or open the request, (re)enable auto-merge.
 async function deliverRequest(
@@ -284,6 +323,14 @@ function specChildren(
 export class GitHubForge implements Forge {
   tracker: Tracker;
   request = { name: "pull request" };
+  setupLabels() {
+    return setupLabels(
+      this.config,
+      (args) => this.gh(args),
+      `repos/${this.config.repository}/labels`,
+      "ededed",
+    );
+  }
   signIn(step: (cli: string, status: string[], login: string[]) => void) {
     step(
       "gh",
@@ -663,6 +710,20 @@ export class GitHubForge implements Forge {
             ] as [string, () => Promise<string>],
           ]
         : []),
+      ...(config.issues === "forge"
+        ? toddlerLabels(config)
+            .filter((name) => name !== config.issueLabel)
+            .map((name): [string, () => Promise<string>] => [
+              `Label ${name}`,
+              async () => {
+                await this.gh([
+                  "api",
+                  `repos/${config.repository}/labels/${encodeURIComponent(name)}`,
+                ]);
+                return name;
+              },
+            ])
+        : []),
     ];
   }
   // Tied to the pushed SHA: a foreign push in between is never merged or armed.
@@ -717,6 +778,14 @@ interface GitLabRequest {
 export class GitLabForge implements Forge {
   tracker: Tracker;
   request = { name: "merge request" };
+  setupLabels() {
+    return setupLabels(
+      this.config,
+      (args) => this.glabCommand("glab", args, { cwd: this.root }),
+      `${this.project}/labels`,
+      "#ededed",
+    );
+  }
   signIn(step: (cli: string, status: string[], login: string[]) => void) {
     const host = spawnSync("glab", ["config", "get", "host"], {
       encoding: "utf8",
@@ -1073,6 +1142,19 @@ export class GitLabForge implements Forge {
               },
             ] as [string, () => Promise<string>],
           ]
+        : []),
+      ...(config.issues === "forge"
+        ? toddlerLabels(config)
+            .filter((name) => name !== config.issueLabel)
+            .map((name): [string, () => Promise<string>] => [
+              `Label ${name}`,
+              async () => {
+                await this.api(
+                  `${this.project}/labels/${encodeURIComponent(name)}`,
+                );
+                return name;
+              },
+            ])
         : []),
     ];
   }
