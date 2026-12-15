@@ -8,7 +8,6 @@ import {
   ScopeError,
   type StreamLimit,
 } from "./providers/shared.ts";
-import { claudeStreamReading } from "./providers/claude/index.ts";
 import { loginMode, type MachineStore } from "./machine.ts";
 
 const HOUR_MS = 3_600_000;

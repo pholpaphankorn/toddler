@@ -1,7 +1,6 @@
 import type { MachineStore } from "./machine.ts";
 import type { Provider } from "./config/index.ts";
-import "./providers/index.ts"; // Initialize the registry before loading the Claude adapter.
-import { claudeStreamReading } from "./providers/claude/index.ts";
+import { claudeStreamReading } from "./providers/claude/usage.ts";
 import type { Reading } from "./quota.ts";
 import type { StreamLimit } from "./providers/shared.ts";
 
