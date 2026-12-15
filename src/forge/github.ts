@@ -1,0 +1,595 @@
+// Owns the GitHub forge: requests, delivery and polling CI; leaves the shared forge types and other forges to other files.
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { command, type Command } from "../process.ts";
+import { type Config } from "../config/index.ts";
+import { logTails } from "../logtail.ts";
+import {
+  type AdultHistory,
+  type Spec,
+  type Tracker,
+} from "../tracker/index.ts";
+import type { Delivery, Forge, Polled } from "./index.ts";
+import { validatePushRemote } from "./push-remote.ts";
+import { fetchBase } from "./fetch.ts";
+import { deliverRequest } from "./request.ts";
+import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
+interface GitHubRequest {
+  url: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  headRefOid?: string;
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
+  mergeStateStatus?: string | null;
+  reviewDecision?: string | null;
+  autoMergeRequest?: object | null;
+  statusCheckRollup?: {
+    __typename?: string;
+    name?: string;
+    context?: string;
+    status?: string;
+    conclusion?: string | null;
+    state?: string;
+    detailsUrl?: string;
+    targetUrl?: string;
+  }[];
+}
+export class GitHubForge implements Forge {
+  tracker: Tracker;
+  request = { name: "pull request" };
+  setupLabels() {
+    return setupLabels(
+      this.config,
+      (args) => this.gh(args),
+      `repos/${this.config.repository}/labels`,
+      "ededed",
+      async () => {
+        const output = await this.gh([
+          "api",
+          `repos/${this.config.repository}/labels?per_page=100`,
+          "--paginate",
+          "--jq",
+          ".[] | @json",
+        ]);
+        return output
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line).name);
+      },
+      true,
+    );
+  }
+  signIn(step: (cli: string, status: string[], login: string[]) => void) {
+    step(
+      "gh",
+      ["auth", "status", "--hostname", "github.com"],
+      ["auth", "login", "--hostname", "github.com"],
+    );
+  }
+  validatePushRemote(run: Command) {
+    return validatePushRemote(
+      run,
+      this.config.remote,
+      this.config.repository,
+      "github",
+    );
+  }
+  async hasRequest(branch: string): Promise<boolean> {
+    const requests: unknown[] = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.config.repository,
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--json",
+        "state",
+      ]),
+    );
+    return requests.length > 0;
+  }
+  async openRequests() {
+    const requests: {
+      headRefName: string;
+      url: string;
+      headRefOid: string;
+      baseRefName: string;
+    }[] = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.config.repository,
+        "--state",
+        "open",
+        "--limit",
+        "1000",
+        "--json",
+        "headRefName,url,headRefOid,baseRefName",
+      ]),
+    );
+    return requests.map((item) => ({
+      branch: item.headRefName,
+      url: item.url,
+      head: item.headRefOid,
+      base: item.baseRefName,
+    }));
+  }
+  private gh(args: string[]) {
+    return this.ghCommand("gh", args, { cwd: this.root });
+  }
+  private git(args: string[]) {
+    return this.gitCommand("git", args, { cwd: this.root });
+  }
+  private root: string;
+  private config: Config;
+  private gitCommand: Command;
+  private ghCommand: Command;
+  constructor(
+    root: string,
+    config: Config,
+    gitCommand: Command = command,
+    ghCommand: Command = command,
+  ) {
+    this.root = root;
+    this.config = config;
+    this.gitCommand = gitCommand;
+    this.ghCommand = ghCommand;
+    const gh = (args: string[]) => this.gh(args);
+    this.tracker = {
+      issues: async () => {
+        const items: {
+          number: number;
+          title: string;
+          body: string | null;
+          labels: { name: string }[];
+          assignees?: { login: string }[];
+          pull_request?: unknown;
+        }[] = JSON.parse(
+          await gh([
+            "api",
+            "--paginate",
+            "--slurp",
+            `repos/${config.repository}/issues?state=open&labels=${encodeURIComponent(config.issueLabel)}&per_page=100`,
+          ]),
+        ).flat();
+        return items
+          .filter((item) => !item.pull_request)
+          .filter((item) =>
+            item.labels.some((label) => label.name === config.issueLabel),
+          )
+          .sort((a, b) => a.number - b.number)
+          .map(({ number, title, body, labels, assignees }) => ({
+            number,
+            title,
+            body,
+            labels: labels.map((label) => label.name),
+            assignees: (assignees ?? []).map((who) => who.login),
+          }));
+      },
+      lineage: async (issue) => {
+        const get = async (path: string) => {
+          try {
+            return JSON.parse(
+              await gh([
+                "api",
+                "--paginate",
+                "--slurp",
+                `repos/${config.repository}/issues/${issue.number}/${path}`,
+              ]),
+            );
+          } catch {
+            return undefined; // No parent, or the tracker does not say.
+          }
+        };
+        const parent = (await get("parent"))?.flat?.()[0]?.number;
+        const blockers = ((
+          await get("dependencies/blocked_by?per_page=100")
+        )?.flat() ?? []) as { number: number }[];
+        return {
+          spec: typeof parent === "number" ? parent : undefined,
+          blockers: blockers.map((item) => item.number),
+        };
+      },
+      // The tracker's own times: created, closed and the first assignment.
+      adultHistory: async (label, recorded) => {
+        const items: {
+          number: number;
+          created_at: string;
+          closed_at: string | null;
+          assignees?: unknown[];
+          pull_request?: unknown;
+        }[] = JSON.parse(
+          await gh([
+            "api",
+            "--paginate",
+            "--slurp",
+            `repos/${config.repository}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=100`,
+          ]),
+        ).flat();
+        const found: AdultHistory[] = [];
+        for (const item of items) {
+          if (item.pull_request) continue;
+          const have = recorded?.(item.number) ?? new Set<string>();
+          if (have.has("closed")) continue;
+          const entry: AdultHistory = {
+            number: item.number,
+            opened: Date.parse(item.created_at),
+            closed: item.closed_at ? Date.parse(item.closed_at) : undefined,
+          };
+          if (item.assignees?.length && !have.has("claimed")) {
+            const events: { event: string; created_at: string }[] = JSON.parse(
+              await gh([
+                "api",
+                "--paginate",
+                "--slurp",
+                `repos/${config.repository}/issues/${item.number}/events?per_page=100`,
+              ]),
+            ).flat();
+            const first = events.find((event) => event.event === "assigned");
+            if (first) entry.assigned = Date.parse(first.created_at);
+          }
+          found.push(entry);
+        }
+        return found;
+      },
+      blocked: async (issue) =>
+        (
+          JSON.parse(
+            await gh([
+              "api",
+              "--paginate",
+              "--slurp",
+              `repos/${config.repository}/issues/${issue.number}/dependencies/blocked_by?per_page=100`,
+            ]),
+          ).flat() as { state: string }[]
+        ).some((item) => item.state === "open"),
+      comments: async (issue) =>
+        (
+          JSON.parse(
+            await gh([
+              "api",
+              "--paginate",
+              "--slurp",
+              `repos/${config.repository}/issues/${issue.number}/comments?per_page=100`,
+            ]),
+          ).flat() as { body: string }[]
+        ).map((item) => item.body),
+      requestReference: (issue) => ({
+        ref: `#${issue.number}`,
+        closes: `Closes #${issue.number}\n\n`,
+      }),
+      branch: (number) => `toddler/issue-${number}`,
+      close: async () => undefined,
+      spec: async (id) => {
+        const [owner, name] = config.repository.split("/");
+        const result = JSON.parse(
+          await gh([
+            "api",
+            "graphql",
+            "-f",
+            `query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { number title body subIssues(first: 100) { nodes { number title state } } } } }`,
+            "-f",
+            `owner=${owner}`,
+            "-f",
+            `name=${name}`,
+            "-F",
+            `number=${id}`,
+          ]),
+        );
+        if (result.errors?.length)
+          throw new Error(JSON.stringify(result.errors));
+        const issue = result.data?.repository?.issue;
+        if (!issue) throw new Error(`Spec ${id} not found`);
+        return {
+          id: issue.number,
+          title: issue.title,
+          body: issue.body,
+          issues: issue.subIssues.nodes.map(
+            (child: { number: number; title: string; state: string }) => ({
+              number: child.number,
+              title: child.title,
+              state: child.state.toLowerCase() as "open" | "closed",
+            }),
+          ),
+        };
+      },
+    };
+  }
+  async base(branch?: string) {
+    branch ??= JSON.parse(
+      await this.gh([
+        "repo",
+        "view",
+        this.config.repository,
+        "--json",
+        "defaultBranchRef",
+      ]),
+    ).defaultBranchRef.name;
+    await fetchBase(this.root, this.config.remote, branch!, this.gitCommand);
+    return { branch: branch!, ref: `${this.config.remote}/${branch}` };
+  }
+  deliver(input: Delivery) {
+    return deliverRequest(
+      this,
+      () =>
+        this.git([
+          "push",
+          this.config.remote,
+          `${input.sha}:refs/heads/${input.branch}`,
+        ]),
+      this.config.autoMerge,
+      input,
+    );
+  }
+  // One read, mapped in the seam's precedence; failing Actions jobs then get their log tails.
+  async poll(job: {
+    branch: string;
+    sha: string;
+    base: string;
+  }): Promise<Polled> {
+    const requests: GitHubRequest[] = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.config.repository,
+        "--head",
+        job.branch,
+        "--state",
+        "all",
+        "--json",
+        "url,state,headRefOid,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest,statusCheckRollup",
+      ]),
+    );
+    const find = (state: GitHubRequest["state"]) =>
+      requests.find((item) => item.state === state);
+    if (find("MERGED")) return { state: "landed" };
+    const pr = find("OPEN");
+    if (!pr) return { state: find("CLOSED") ? "closed" : "none" };
+    return { ...(await this.openState(pr)), head: pr.headRefOid };
+  }
+  private async openState(pr: GitHubRequest): Promise<Polled> {
+    if (["REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(pr.reviewDecision!))
+      return { state: "review-required" };
+    // Still being computed: ask again next poll.
+    if (!pr.mergeable || pr.mergeable === "UNKNOWN")
+      return { state: "waiting" };
+    if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY")
+      return { state: "conflict" };
+    if (pr.mergeStateStatus === "BEHIND") return { state: "behind" };
+    const checks = pr.statusCheckRollup ?? [];
+    const context = (check: (typeof checks)[number]) =>
+      check.__typename === "StatusContext" || check.context !== undefined;
+    // Only finished CI counts: one check still running means wait for the rest.
+    const pending = checks.some((check) =>
+      context(check)
+        ? ["PENDING", "EXPECTED"].includes(check.state!)
+        : check.status !== "COMPLETED",
+    );
+    const failed = checks.filter((check) =>
+      context(check)
+        ? ["FAILURE", "ERROR"].includes(check.state!)
+        : check.status === "COMPLETED" &&
+          !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(check.conclusion!),
+    );
+    if (failed.length && !pending)
+      return {
+        state: "ci-failed",
+        checks: logTails(
+          await Promise.all(
+            failed.map(async (check) => {
+              const link =
+                (context(check) ? check.targetUrl : check.detailsUrl) ?? "";
+              // Raw logs exist only for GitHub Actions jobs; other checks stay name + link.
+              const job = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(link)?.[1];
+              return {
+                name: (context(check) ? check.context : check.name) ?? "",
+                link,
+                log: job
+                  ? await this.gh([
+                      "run",
+                      "view",
+                      "--repo",
+                      this.config.repository,
+                      "--job",
+                      job,
+                      "--log-failed",
+                    ]).catch(() => undefined)
+                  : undefined,
+              };
+            }),
+          ),
+        ).checks.map(({ name, link, tail }) => ({
+          name,
+          link: link ?? "",
+          ...(tail !== undefined && { tail }),
+        })),
+      };
+    return { state: pr.autoMergeRequest ? "waiting" : "auto-merge-off" };
+  }
+  async findRequest(branch: string) {
+    const requests: { url: string; state: string }[] = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.config.repository,
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--json",
+        "url,state",
+      ]),
+    );
+    const request = requests.find((item) => item.state !== "CLOSED");
+    return request && { url: request.url, open: request.state === "OPEN" };
+  }
+  async openRequest(input: {
+    branch: string;
+    sha: string;
+    base: string;
+    title: string;
+    body: string;
+  }) {
+    const directory = await mkdtemp(join(tmpdir(), "sandcastle-pr-"));
+    try {
+      const file = join(directory, "body.md");
+      await writeFile(file, input.body, { mode: 0o600 });
+      return await this.gh([
+        "pr",
+        "create",
+        "--repo",
+        this.config.repository,
+        "--base",
+        input.base,
+        "--head",
+        input.branch,
+        "--title",
+        input.title,
+        "--body-file",
+        file,
+      ]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+  doctorChecks(config: Config): [string, () => Promise<string>][] {
+    const checkLabel = async (name: string) => {
+      const label = JSON.parse(
+        await this.gh([
+          "api",
+          `repos/${config.repository}/labels/${encodeURIComponent(name)}`,
+        ]),
+      );
+      if (label.name !== name)
+        throw new Error(
+          `Label ${name} has a different canonical name: ${label.name}`,
+        );
+      return name;
+    };
+    return [
+      [
+        "GitHub",
+        async () => {
+          const repo = JSON.parse(
+            await this.gh([
+              "repo",
+              "view",
+              this.config.repository,
+              "--json",
+              "nameWithOwner,viewerPermission,defaultBranchRef",
+            ]),
+          );
+          if (!["ADMIN", "MAINTAIN", "WRITE"].includes(repo.viewerPermission))
+            throw new Error(
+              "Repository write permission needed to push issue branches",
+            );
+          if (
+            config.autoMerge &&
+            !JSON.parse(await this.gh(["api", `repos/${config.repository}`]))
+              .allow_auto_merge
+          )
+            throw new Error("Repository does not allow auto-merge");
+          return `${repo.nameWithOwner}, base ${repo.defaultBranchRef.name}, ${repo.viewerPermission}`;
+        },
+      ],
+      ...(config.issues === "forge"
+        ? [
+            [
+              "Issue label",
+              async () => {
+                return checkLabel(config.issueLabel);
+              },
+            ] as [string, () => Promise<string>],
+            [
+              "Spec children",
+              async () => {
+                const [owner, name] = config.repository.split("/");
+                const pages: any[] = JSON.parse(
+                  await this.gh([
+                    "api",
+                    "graphql",
+                    "--paginate",
+                    "--slurp",
+                    "-f",
+                    `query=query($owner: String!, $name: String!, $endCursor: String) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, after: $endCursor) { nodes { number labels(first: 100) { nodes { name } } parent { number state } } pageInfo { hasNextPage endCursor } } } }`,
+                    "-f",
+                    `owner=${owner}`,
+                    "-f",
+                    `name=${name}`,
+                  ]),
+                );
+                const errors = pages.flatMap((page) => page.errors ?? []);
+                if (errors.length) throw new Error(JSON.stringify(errors));
+                return specChildren(
+                  config,
+                  pages
+                    .flatMap((page) => page.data.repository.issues.nodes)
+                    .filter((issue: any) => issue.parent?.state === "OPEN")
+                    .map((issue: any) => ({
+                      number: issue.number,
+                      labels: issue.labels.nodes.map(
+                        (label: { name: string }) => label.name,
+                      ),
+                    })),
+                );
+              },
+            ] as [string, () => Promise<string>],
+          ]
+        : []),
+      ...(config.issues === "forge"
+        ? toddlerLabels(config)
+            .filter((name) => name !== config.issueLabel)
+            .map((name): [string, () => Promise<string>] => [
+              `Label ${name}`,
+              async () => {
+                return checkLabel(name);
+              },
+            ])
+        : []),
+    ];
+  }
+  // Tied to the pushed SHA: a foreign push in between is never merged or armed.
+  async enableAutoMerge(url: string, sha: string) {
+    const repo = JSON.parse(
+      await this.gh(["api", `repos/${this.config.repository}`]),
+    );
+    const { viewerDefaultMergeMethod } = JSON.parse(
+      await this.gh([
+        "repo",
+        "view",
+        this.config.repository,
+        "--json",
+        "viewerDefaultMergeMethod",
+      ]),
+    );
+    const preferred = {
+      MERGE: repo.allow_merge_commit && "--merge",
+      SQUASH: repo.allow_squash_merge && "--squash",
+      REBASE: repo.allow_rebase_merge && "--rebase",
+    }[viewerDefaultMergeMethod as "MERGE" | "SQUASH" | "REBASE"];
+    const method =
+      preferred ||
+      (repo.allow_merge_commit
+        ? "--merge"
+        : repo.allow_squash_merge
+          ? "--squash"
+          : repo.allow_rebase_merge
+            ? "--rebase"
+            : undefined);
+    if (!method) throw new Error("Repository has no enabled merge method");
+    const head = ["--match-head-commit", sha];
+    await this.gh(["pr", "merge", url, "--auto", method, ...head]).catch(
+      (error: Error) => {
+        // GitHub refuses auto-merge when nothing is pending: merge now.
+        if (!/clean status/i.test(error.message)) throw error;
+        return this.gh(["pr", "merge", url, method, ...head]);
+      },
+    );
+  }
+}
