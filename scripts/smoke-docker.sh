@@ -36,6 +36,16 @@ docker run --rm --entrypoint sh "$IMAGE" -c "$REPO; toddler doctor" | tee /tmp/d
 grep '^FAIL Sandbox' /tmp/doctor-without.txt
 grep -qF 'docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined' /tmp/doctor-without.txt
 
+echo "== host-mounted checkout owned by another uid (--user)"
+HOSTREPO=$(mktemp -d)
+git init -q "$HOSTREPO" && git -C "$HOSTREPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+chmod -R a+rwX "$HOSTREPO"
+docker run --rm "${FLAGS[@]}" --user "$(id -u):$(id -g)" -v "$HOSTREPO":/work -v toddler-smoke-uid:/home/toddler/.toddler \
+  --entrypoint sh "$IMAGE" -c 'git status --short && toddler init >/dev/null && toddler doctor' | tee /tmp/doctor-mounted.txt || true
+grep -q '^OK   Sandbox' /tmp/doctor-mounted.txt
+docker volume rm toddler-smoke-uid >/dev/null
+rm -rf "$HOSTREPO"
+
 echo "== image history holds no secret"
 docker history --no-trunc "$IMAGE" | tee /tmp/history.txt
 if grep -Eiq '(token|secret|password|api[_-]?key)=' /tmp/history.txt; then echo "secret-looking text in history"; exit 1; fi

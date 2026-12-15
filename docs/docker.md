@@ -13,12 +13,18 @@ docker run --rm -it \
   --security-opt apparmor=unconfined \
   --security-opt systempaths=unconfined \
   -v toddler-home:/home/toddler/.toddler \
+  --user "$(id -u):$(id -g)" \
   -v "$PWD":/work \
   -e GH_TOKEN \
   toddler doctor
 ```
 
-Run it inside a git checkout mounted at `/work`; toddler never clones.
+Run it inside a git checkout mounted at `/work`; toddler never clones. `--user` makes the
+container write `.sandcastle/` and worktrees in the mount as the checkout's owner (the image's
+own user is uid 10001, which usually differs). Home and `TODDLER_HOME` are world-writable and git
+trusts `/work`, so any uid works. With `--user`, prefer a bind mount you own for state
+(`-v "$HOME/.toddler-docker":/home/toddler/.toddler`) over a fresh named volume, which Docker
+may create owned by another uid.
 
 ## Why the three `--security-opt` flags
 
