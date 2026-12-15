@@ -35,6 +35,8 @@ export interface RunOutcome {
   // Jobs landing is holding back because phol has uncommitted edits to the same paths in the checked-out base.
   uncommitted?: { number: number; paths: string[] }[];
   attention: { number: number; reason: string; detail: string; log?: string }[];
+  // Leftovers older than a week: paths removed, and preserved worktrees with uncommitted edits kept for a person to decide.
+  leftovers?: { removed: string[]; needsDecision: string[] };
 }
 
 // The short reason a run's log ends with.
@@ -86,6 +88,14 @@ export function summarize(outcome: RunOutcome): {
       ...(outcome.rateLimitedMs
         ? [
             `Rate-limit sleeps: ${Math.round(outcome.rateLimitedMs / 60_000)} min in total`,
+          ]
+        : []),
+      ...(outcome.leftovers?.removed.length
+        ? [`Removed leftovers: ${list(outcome.leftovers.removed)}`]
+        : []),
+      ...(outcome.leftovers?.needsDecision.length
+        ? [
+            `Leftovers with uncommitted edits, yours to decide: ${list(outcome.leftovers.needsDecision)}`,
           ]
         : []),
       `Landed this run: ${list(outcome.landed.map((n) => `#${n}`))}`,

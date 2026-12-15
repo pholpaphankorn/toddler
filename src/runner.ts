@@ -24,6 +24,13 @@ import {
   type RunOutcome,
   type StopReason,
 } from "./outcome.ts";
+import {
+  cleanLeftovers,
+  findLeftovers,
+  heldBy,
+  liveCwds,
+  type CleanupReport,
+} from "./leftovers.ts";
 import { Landing, type LandingEvent } from "./landing.ts";
 import { AttentionError, JobStore, type Job, type State } from "./jobs.ts";
 import {
@@ -93,6 +100,8 @@ export interface RunnerOptions {
   freeSpace?: (root: string) => Promise<number>;
   // Where the timing history goes; none records nothing.
   timingPath?: string;
+  // Remove week-old leftovers at the start of a run; off unless set (main turns it on).
+  cleanLeftovers?: boolean;
 }
 
 // Workflow files ship next to this module; runtime files live under root.
@@ -138,6 +147,8 @@ export class Runner {
   stages: StageRunner = unavailable;
   store: JobStore;
   pids: Pids;
+  private sweepLeftovers: boolean;
+  leftovers?: CleanupReport;
   freeSpace: (root: string) => Promise<number>;
   probe?: () => Promise<boolean>;
   // Set while the forge is unreachable; the time it went away.
@@ -209,6 +220,7 @@ export class Runner {
     pids = psPids,
     probe,
     timingPath,
+    cleanLeftovers = false,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
@@ -219,6 +231,7 @@ export class Runner {
       this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
     this.pids = pids;
+    this.sweepLeftovers = cleanLeftovers;
     this.root = root;
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
@@ -1575,6 +1588,22 @@ export class Runner {
           }),
         );
   }
+  // Week-old leftovers no live run holds: a process with its cwd inside, or a job this run is working or landing.
+  private async removeLeftovers(): Promise<void> {
+    if (!this.sweepLeftovers) return;
+    try {
+      const busy = new Set([...this.working.keys(), ...this.landingJobs]);
+      const held = heldBy(await liveCwds(), (l) => {
+        const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
+        return n !== undefined && busy.has(Number(n));
+      });
+      this.leftovers = await cleanLeftovers(await findLeftovers(this.root), {
+        held,
+      });
+    } catch (error) {
+      console.error(`[cleanup] leftovers: ${(error as Error).message}`);
+    }
+  }
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     this.baseBranch = baseBranch;
     this.timing?.record("run-start", undefined, { base: baseBranch });
@@ -1594,6 +1623,7 @@ export class Runner {
       inflight.add(tracked);
     };
     try {
+      await this.removeLeftovers();
       if (!swept) await this.sweep();
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
@@ -1729,6 +1759,12 @@ export class Runner {
     const jobs = Object.values(this.state.jobs);
     return {
       stop,
+      ...(this.leftovers && {
+        leftovers: {
+          removed: this.leftovers.removed.map((l) => l.path),
+          needsDecision: this.leftovers.needsDecision.map((l) => l.path),
+        },
+      }),
       sleptMs: slept,
       offlineMs:
         this.offlineMs +
