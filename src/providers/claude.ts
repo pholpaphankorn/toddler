@@ -1,11 +1,12 @@
 import { validateUsage, type Reading, type Window } from "../quota.ts";
 import type { Defaults, Efforts } from "../config.ts";
 import { command, adapter } from "../process.ts";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { privateHomeAgent } from "../agents.ts";
 import {
+  LoginError,
   rateLimited,
   skillPaths,
   type AgentRequest,
@@ -92,16 +93,43 @@ export async function claudeCredentials(
 async function nativeClaudeToken(): Promise<string | undefined> {
   return (await claudeCredentials())?.accessToken;
 }
+// `claude auth status` leaves an expired access token as it is (Claude Code 2.1.336);
+// only a real request makes the CLI renew it. Run in an empty folder, so no project
+// file is read, on the smallest model with no tools: a few tokens per renewal.
+async function claudeRequest(): Promise<unknown> {
+  const folder = await mkdtemp(join(tmpdir(), "toddler-renew-"));
+  try {
+    return await command(
+      "claude",
+      [
+        "-p",
+        "Reply with OK.",
+        "--model",
+        "claude-haiku-5-5",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+      ],
+      { cwd: folder, timeout: 120_000 },
+    );
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
 // A host `claude` call refreshes the stored login; the renewal counts only if the Keychain expiry moved later.
 export async function claudeRenew(
   expiresAt: () => Promise<number | undefined> = async () =>
     (await claudeCredentials())?.expiresAt,
-  touch: () => Promise<unknown> = () =>
-    command("claude", ["auth", "status"], { timeout: 30_000 }),
+  touch: (expired: boolean) => Promise<unknown> = (expired) =>
+    expired
+      ? claudeRequest()
+      : command("claude", ["auth", "status"], { timeout: 30_000 }),
 ): Promise<boolean> {
   const before = await expiresAt();
   try {
-    await touch();
+    await touch(before !== undefined && before <= Date.now());
   } catch {}
   const after = await expiresAt();
   return after !== undefined && (before === undefined || after > before);
@@ -129,6 +157,7 @@ export const claudeAdapter = (
   checkLogin: () => Promise<unknown> = () =>
     command("claude", ["auth", "status"], { timeout: 30_000 }),
   renewLogin: () => Promise<boolean> = claudeRenew,
+  loginLeft: () => Promise<number | undefined> = claudeLoginLeft,
 ) => ({
   async readUsage(config: Defaults): Promise<Reading> {
     const token = await claudeUsageToken();
@@ -140,6 +169,11 @@ export const claudeAdapter = (
       signal: AbortSignal.timeout(config.quotaTimeoutMs),
     });
     if (response.status === 429) throw rateLimited(response);
+    // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
+    if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND)
+      throw new LoginError(
+        "Claude usage query returned HTTP 401: the login expired or was revoked; using claude once on this computer renews an expired one, claude auth login signs in again",
+      );
     if (!response.ok)
       throw new Error(
         `Claude usage query returned HTTP ${response.status}; run claude auth login for user:profile scope, or configure CLAUDE_USAGE_COMMAND`,
@@ -147,9 +181,15 @@ export const claudeAdapter = (
     return claudeUsage((await response.json()) as ClaudeUsage);
   },
   login: readLogin,
-  checkLogin: async (): Promise<void> => void (await checkLogin()),
+  async checkLogin(): Promise<void> {
+    await checkLogin();
+    // `claude auth status` calls a stored login signed in after its access token expired.
+    const left = await this.loginLeft();
+    if (left !== undefined && left <= 0 && !(await this.renewLogin()))
+      throw new Error("login expired");
+  },
   renewLogin,
-  loginLeft: claudeLoginLeft,
+  loginLeft,
   // Claude kills its shell commands on SIGTERM.
   stopSignal: "SIGTERM" as NodeJS.Signals,
   async buildAgent({
