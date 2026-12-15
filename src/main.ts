@@ -23,6 +23,7 @@ import {
 import { ScopeError } from "./providers/shared.ts";
 import { RunLog, runSession } from "./session.ts";
 import { Runner, httpsProbe } from "./runner.ts";
+import { writeSummary } from "./summary.ts";
 import { loadState, saveState } from "./jobs.ts";
 import { Stage } from "./stage.ts";
 import { realClock, type Clock } from "./scheduler.ts";
@@ -419,6 +420,15 @@ async function main() {
   const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
   quotas.stream = streams;
   const clock = { ...realClock };
+  const server = loginMode() === "server";
+  const forIndex = process.argv.indexOf("--for");
+  let deadline: number | undefined;
+  if (forIndex >= 0) {
+    const minutes = Number(process.argv[forIndex + 1]);
+    if (!(minutes > 0))
+      throw new Error("--for needs a number of minutes above 0");
+    deadline = clock.now() + minutes * 60_000;
+  }
   const runner = new Runner({
     root,
     git: serverGit(config),
@@ -444,6 +454,8 @@ async function main() {
     state,
     timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
     cleanLeftovers: mode === "run",
+    deadline,
+    server,
     save: () => saveState(statePath, state),
   });
   if (mode === "plan") {
@@ -470,7 +482,7 @@ async function main() {
       ),
     ).version ?? "unversioned";
   const stamp = new Date().toISOString().replaceAll(":", "-");
-  await runSession({
+  const outcome = await runSession({
     runner,
     quotas,
     lockPath: join(root, ".sandcastle/runner.lock"),
@@ -489,6 +501,8 @@ async function main() {
       }
     },
   });
+  if (server || deadline !== undefined)
+    console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
 }
 main().catch((error: Error) => {
   console.error(error.message);

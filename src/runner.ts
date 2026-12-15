@@ -102,6 +102,10 @@ export interface RunnerOptions {
   timingPath?: string;
   // Remove week-old leftovers at the start of a run; off unless set (main turns it on).
   cleanLeftovers?: boolean;
+  // Clock time (ms) by which every stage must have ended; set by `--for`.
+  deadline?: number;
+  // Server mode: quota running out ends the run instead of sleeping.
+  server?: boolean;
 }
 
 // Workflow files ship next to this module; runtime files live under root.
@@ -148,6 +152,22 @@ export class Runner {
   store: JobStore;
   pids: Pids;
   private sweepLeftovers: boolean;
+  deadline?: number;
+  server: boolean;
+  // True once a stage would not fit before the deadline: nothing new starts.
+  get pastDeadline(): boolean {
+    return (
+      this.deadline !== undefined &&
+      this.clock.now() + this.config.stageTimeoutMinutes * 60_000 >
+        this.deadline
+    );
+  }
+  // The last moment a stage could still start before the deadline.
+  get lastStart(): number {
+    return (
+      (this.deadline ?? Infinity) - this.config.stageTimeoutMinutes * 60_000
+    );
+  }
   leftovers?: CleanupReport;
   freeSpace: (root: string) => Promise<number>;
   probe?: () => Promise<boolean>;
@@ -229,12 +249,16 @@ export class Runner {
     probe,
     timingPath,
     cleanLeftovers = false,
+    deadline,
+    server = false,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
     },
   }: RunnerOptions) {
     this.freeSpace = freeSpace;
+    this.deadline = deadline;
+    this.server = server;
     if (timingPath)
       this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
@@ -470,11 +494,25 @@ export class Runner {
     const job = this.state.jobs[issue.number];
     this.landingJobs.add(issue.number);
     let event: LandingEvent = "attention";
+    // Past the --for deadline a landing stops waiting; its job keeps its status for the next run to resume.
+    const ended = new AbortController();
+    const deadlineHit = new AbortController();
+    if (this.deadline !== undefined) {
+      this.clock
+        .wait(Math.max(0, this.deadline - this.clock.now()), ended.signal)
+        .then(
+          () => {
+            if (!ended.signal.aborted) deadlineHit.abort();
+          },
+          () => {},
+        );
+    }
+    const signal = AbortSignal.any([this.stopping.signal, deadlineHit.signal]);
     try {
       for (;;) {
         try {
           await this.attend(issue, job, async () => {
-            event = await this.landing.land(issue, this.stopping.signal);
+            event = await this.landing.land(issue, signal);
           });
           break;
         } catch (error) {
@@ -484,6 +522,7 @@ export class Runner {
       }
       return event;
     } finally {
+      ended.abort();
       this.landingJobs.delete(issue.number);
     }
   }
@@ -640,7 +679,8 @@ export class Runner {
       try {
         return await this.scheduler.run(reservation, async (signal) => {
           if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
-          if (this.stopping.signal.aborted) throw new StageCancelled();
+          if (this.stopping.signal.aborted || this.pastDeadline)
+            throw new StageCancelled();
           signal.throwIfAborted();
           const end = this.timing?.span("stage", job.number, {
             role,
@@ -1767,7 +1807,12 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
-          if (!this.interrupted && !failure && !fillWaits) {
+          if (
+            !this.interrupted &&
+            !failure &&
+            !fillWaits &&
+            !this.pastDeadline
+          ) {
             try {
               await this.fill(baseBranch, track);
             } catch (error) {
@@ -1781,6 +1826,12 @@ export class Runner {
           const busy = this.working.size + this.landingJobs.size;
           if (!busy) {
             if (this.interrupted) break;
+            if (this.pastDeadline) {
+              stop = {
+                kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
+              };
+              break;
+            }
             // A skipped issue or poll is waiting out its backoff: the run is not done.
             const retry = this.retryAt();
             if (retry !== undefined) {
@@ -1789,11 +1840,21 @@ export class Runner {
                 busy,
                 this.heldByQuota,
               )?.at;
+              // A server run ends rather than spend hosted minutes asleep, backoff or not.
+              if (this.server && quotaAt !== undefined) {
+                stop = { kind: "waiting-on-quota" };
+                break;
+              }
+              const wake = Math.min(retry, quotaAt ?? retry);
+              // Never sleep past the last moment a stage could start.
+              if (wake > this.lastStart) {
+                stop = {
+                  kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
+                };
+                break;
+              }
               await this.clock.wait(
-                Math.max(
-                  0,
-                  Math.min(retry, quotaAt ?? retry) - this.clock.now(),
-                ),
+                Math.max(0, wake - this.clock.now()),
                 this.stopping.signal,
               );
               continue;
@@ -1803,7 +1864,23 @@ export class Runner {
               stop = {
                 kind: this.scheduler.anyAvailable()
                   ? "no-available-issues"
-                  : "no-provider-quota",
+                  : this.server
+                    ? "waiting-on-quota"
+                    : "no-provider-quota",
+              };
+              break;
+            }
+            // A server run ends rather than spend hosted minutes asleep.
+            if (this.server) {
+              console.log(
+                `[run] ${plan.detail.replace(/^sleeping/, "not sleeping (server mode); would wake")}`,
+              );
+              stop = { kind: "waiting-on-quota" };
+              break;
+            }
+            if (plan.at > this.lastStart) {
+              stop = {
+                kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
               };
               break;
             }
@@ -1905,6 +1982,7 @@ export class Runner {
           : this.clock.now() - this.offlineSince),
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
+      quotaHeld: [...this.heldIssues],
       loginStopped: this.scheduler.quotas.loginStops(),
       quotaBackoff: this.config.providers.filter(
         (provider) => this.scheduler.quotas.retryAt(provider) !== undefined,
@@ -1922,6 +2000,9 @@ export class Runner {
             (job.pr || !this.forge.request),
         )
         .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+      cutOff: jobs
+        .filter((job) => job.status === "landing" && !job.attention)
+        .map((job) => job.number),
       uncommitted: [...this.landing.uncommitted].map(([number, paths]) => ({
         number,
         paths,

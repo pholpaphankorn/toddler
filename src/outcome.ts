@@ -3,6 +3,10 @@ export type StopReason =
   | { kind: "no-available-issues" }
   | { kind: "no-provider-quota" }
   | { kind: "interrupted" }
+  // The `--for` deadline left no room for another stage.
+  | { kind: "deadline" }
+  // Server mode: quota is stopped, and the run ends instead of sleeping.
+  | { kind: "waiting-on-quota" }
   | { kind: "interrupted-while-sleeping" }
   | { kind: "host-error"; error: Error }
   // Toddler itself threw where nothing catches it: a bug, never a normal way to end.
@@ -32,11 +36,15 @@ export interface RunOutcome {
   landed: number[];
   // Jobs waiting on phol: the request URL, or the branch when the forge opens none.
   waiting: { number: number; ref: string }[];
+  // Jobs still landing when the --for deadline ended their wait.
+  cutOff?: number[];
   // Jobs landing is holding back because phol has uncommitted edits to the same paths in the checked-out base.
   uncommitted?: { number: number; paths: string[] }[];
   // What a run on a fresh checkout rebuilt from the forge: adopted requests, deleted branches, issues started again.
   resumed?: { adopted: number[]; deleted: string[]; restarted: number[] };
   attention: { number: number; reason: string; detail: string; log?: string }[];
+  // Issues held back for quota when the run ended.
+  quotaHeld?: number[];
   // Leftovers older than a week: paths removed, and preserved worktrees with uncommitted edits kept for a person to decide.
   leftovers?: { removed: string[]; needsDecision: string[] };
 }
@@ -56,15 +64,23 @@ const stopLine = (stop: StopReason) =>
       ? "Stopped: no available issues."
       : stop.kind === "no-provider-quota"
         ? "Stopped: no provider has verified quota above its stop thresholds."
-        : stop.kind === "interrupted"
-          ? "Stopped: run interrupted."
-          : stop.kind === "interrupted-while-sleeping"
-            ? "Stopped: run interrupted while sleeping."
-            : `Stopped: ${stop.error.message}`;
+        : stop.kind === "deadline"
+          ? "Stopped: the --for deadline left no room for another stage."
+          : stop.kind === "waiting-on-quota"
+            ? "Stopped: waiting on quota (server mode does not sleep)."
+            : stop.kind === "interrupted"
+              ? "Stopped: run interrupted."
+              : stop.kind === "interrupted-while-sleeping"
+                ? "Stopped: run interrupted while sleeping."
+                : `Stopped: ${stop.error.message}`;
+
+// What the process exits with: 0 nothing needs attention, 1 something does, 2 the run waits on quota.
+export const EXIT_ATTENTION = 1;
+export const EXIT_WAITING_ON_QUOTA = 2;
 
 export function summarize(outcome: RunOutcome): {
   lines: string[];
-  exitCode: 0 | 1;
+  exitCode: 0 | 1 | 2;
 } {
   const list = (items: string[]) => items.join(", ") || "none";
   return {
@@ -115,6 +131,10 @@ export function summarize(outcome: RunOutcome): {
       `Needs attention: ${list(outcome.attention.map((job) => `#${job.number} ${job.reason}: ${attentionSummary(job.detail, job.log)}`))}`,
     ],
     exitCode:
-      outcome.attention.length || outcome.stop.kind === "crashed" ? 1 : 0,
+      outcome.attention.length || outcome.stop.kind === "crashed"
+        ? EXIT_ATTENTION
+        : outcome.stop.kind === "waiting-on-quota"
+          ? EXIT_WAITING_ON_QUOTA
+          : 0,
   };
 }
