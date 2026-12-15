@@ -15,6 +15,7 @@ import { sweepSandbox } from "../sandbox/sweep.ts";
 import type { LimitSignal } from "../providers/adapter.ts";
 import type { StreamLimit } from "../providers/shared.ts";
 import { runAgent, usageOf } from "./agent-run.ts";
+import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";
 import { fence, logTail, verifyTail } from "../logtail.ts";
 import {
   abortUnfinished,
@@ -49,9 +50,6 @@ export type SandcastleApi = Pick<
   "createSandbox" | "codex" | "claudeCode"
 >;
 export type SandboxProvider = CreateSandboxOptions["sandbox"];
-
-// A reviewer that committed: its commits are dropped and the review runs again.
-export const REVIEWER_MODIFIED = "Reviewer modified commits; approval rejected";
 
 export interface StageResult {
   stdout: string;
@@ -370,93 +368,12 @@ export class Stage implements StageRunner {
         );
       }
       if (role === "review") {
-        // A reviewer only reports: its commits are dropped, and whatever it left uncommitted is thrown away.
-        const dirty =
-          before !== after ||
-          (await git(this.host, ["status", "--porcelain"], cwd));
-        if (dirty) {
-          await git(this.host, ["reset", "--hard", before], cwd);
-          await git(this.host, ["clean", "-fd"], cwd);
-        }
-        if (before !== after)
-          throw new StageFailure(
-            REVIEWER_MODIFIED,
-            log,
-            undefined,
-            true,
-            `Your last review committed to the branch; the host reset it to ${before}. Do not commit; report findings only.`,
-          );
+        await checkReviewer(this.host, cwd, log, before, after);
         after = before;
-      } else {
-        const left = await git(this.host, ["status", "--porcelain"], cwd);
-        if (left) {
-          const message = `${role} left uncommitted files; worktree preserved for continuation`;
-          if (role !== "implementation") throw new Error(message);
-          // Never committed by the host: the agent commits or deletes them.
-          const paths = left
-            .split("\n")
-            .filter(Boolean)
-            // The command trims stdout, so the first line may lack its leading space.
-            .map((line) => line.replace(/^[ MADRCU?!]{1,2} /, ""));
-          throw new StageFailure(
-            message,
-            log,
-            undefined,
-            true,
-            `You left uncommitted files in the worktree. Commit them if they belong to the change, or delete them:\n${paths.join("\n")}`,
-          );
-        }
-      }
+      } else await checkDirtyTree(this.host, cwd, log, role);
       // The delta review only covers reviewedSha..head minus the pinned base, so the round must build on both.
-      if (role === "implementation" && job.mergeFix) {
-        // The round starts over from where it began, told which check failed.
-        const failedCheck = async (check: string) => {
-          await git(this.host, ["reset", "--hard", before], cwd);
-          await git(this.host, ["clean", "-fd"], cwd);
-          return new StageFailure(
-            check,
-            log,
-            undefined,
-            true,
-            `Your last merge fix round failed a host check: ${check}. The host reset the branch to where the round began; try again.`,
-          );
-        };
-        const contains = (commit: string) =>
-          git(
-            this.host,
-            ["merge-base", "--is-ancestor", commit, after],
-            cwd,
-          ).then(
-            () => true,
-            (error) => {
-              if ((error as { code?: unknown }).code !== 1) throw error;
-              return false;
-            },
-          );
-        if (!(await contains(job.reviewedSha!)))
-          throw await failedCheck(
-            `Merge fix round dropped approved work: ${job.reviewedSha} is not in the new head`,
-          );
-        if (job.mergeFix.base && !(await contains(job.mergeFix.base)))
-          throw await failedCheck(
-            `Merge fix round did not commit the merge of ${job.mergeFix.base}`,
-          );
-        if (job.mergeFix.from && !(await contains(job.mergeFix.from)))
-          throw await failedCheck(
-            `Merge fix round dropped the pushed head ${job.mergeFix.from}`,
-          );
-        // --remerge-diff skips octopus merges.
-        if (
-          await git(
-            this.host,
-            ["rev-list", "--min-parents=3", `${job.reviewedSha}..${after}`],
-            cwd,
-          )
-        )
-          throw await failedCheck(
-            "Merge fix round made a merge with more than two parents; merge only the pinned base",
-          );
-      }
+      if (role === "implementation")
+        await checkMergeFix(this.host, cwd, log, job, before, after);
       await git(
         this.host,
         ["merge-base", "--is-ancestor", job.baseSha, after],
