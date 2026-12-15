@@ -9,8 +9,83 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { notifyTerminal } from "../src/terminal-notify.ts";
+import { notifyTerminal as notify } from "../src/terminal-notify.ts";
 
+const notifyTerminal: typeof notify = (log, options) => {
+  const isTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  try {
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: true,
+      configurable: true,
+    });
+    notify(log, options);
+  } finally {
+    if (isTTY) Object.defineProperty(process.stdin, "isTTY", isTTY);
+    else delete (process.stdin as { isTTY?: boolean }).isTTY;
+  }
+};
+
+test("redirected standard streams do not ring even if the terminal device is available", () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
+  const device = join(dir, "device");
+  writeFileSync(device, "");
+  const streams = [process.stdin, process.stdout, process.stderr];
+  const descriptors = streams.map((stream) =>
+    Object.getOwnPropertyDescriptor(stream, "isTTY"),
+  );
+  try {
+    for (const stream of streams)
+      Object.defineProperty(stream, "isTTY", {
+        value: false,
+        configurable: true,
+      });
+    notify(() => assert.fail("unexpected error"), { device });
+    assert.equal(readFileSync(device, "utf8"), "");
+  } finally {
+    streams.forEach((stream, i) => {
+      const descriptor = descriptors[i];
+      if (descriptor) Object.defineProperty(stream, "isTTY", descriptor);
+      else delete (stream as { isTTY?: boolean }).isTTY;
+    });
+  }
+});
+
+test("discovers the attached terminal from a standard stream", () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
+  const device = join(dir, "device"),
+    calls = join(dir, "calls");
+  writeFileSync(device, "");
+  writeFileSync(
+    join(dir, "tty"),
+    `#!/bin/sh\nif [ /dev/fd/0 -ef '${device}' ]; then exit 1; fi\nprintf '/dev/ttys007\\n'\n`,
+  );
+  writeFileSync(
+    join(dir, "osascript"),
+    `#!/bin/sh\nprintf '%s\\n' "$@" > '${calls}'\n`,
+  );
+  chmodSync(join(dir, "tty"), 0o755);
+  chmodSync(join(dir, "osascript"), 0o755);
+  const path = process.env.PATH;
+  const isTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  try {
+    process.env.PATH = `${dir}:${path}`;
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: true,
+      configurable: true,
+    });
+    notifyTerminal(() => assert.fail("unexpected error"), {
+      device,
+      platform: "darwin",
+      terminal: "Apple_Terminal",
+      osascript: join(dir, "osascript"),
+    });
+    assert.match(readFileSync(calls, "utf8"), /\/dev\/ttys007/);
+  } finally {
+    process.env.PATH = path;
+    if (isTTY) Object.defineProperty(process.stdin, "isTTY", isTTY);
+    else delete (process.stdin as { isTTY?: boolean }).isTTY;
+  }
+});
 test("rings the terminal and focuses its tab", () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
   const device = join(dir, "tty");

@@ -50,6 +50,10 @@ export function notifyTerminal(
   log: (message: string) => void,
   options: Options = {},
 ) {
+  const stream = [process.stdin, process.stdout, process.stderr].find(
+    (candidate) => candidate.isTTY,
+  );
+  if (!stream) return;
   let fd: number;
   try {
     fd = openSync(options.device ?? "/dev/tty", constants.O_WRONLY);
@@ -77,7 +81,7 @@ export function notifyTerminal(
     const ttyResult = options.tty
       ? undefined
       : spawnSync("tty", [], {
-          stdio: [fd, "pipe", "pipe"],
+          stdio: [stream?.fd ?? fd, "pipe", "pipe"],
           encoding: "utf8",
           timeout: 5000,
         });

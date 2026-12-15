@@ -84,7 +84,7 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
 function setup(
   baseBranch: () => Promise<string> = async () => "main",
-  notify?: () => void,
+  notify: () => void = () => {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
@@ -141,16 +141,39 @@ test("a run ending and a newly attentive issue each notify once", async () => {
   assert.equal(notifications, 2);
 });
 
+test("notification diagnostics precede the final run marker", async () => {
+  let h: ReturnType<typeof setup>;
+  h = setup(
+    async () => "main",
+    () => {
+      new RunLog(h.logPath).line("terminal notification: refused");
+    },
+  );
+  await h.start();
+  assert.match(
+    readFileSync(h.logPath, "utf8"),
+    /terminal notification: refused\n.*run ended: no available issues\n$/,
+  );
+});
+
 test("startup sweeps after locking even when the base lookup fails", async () => {
-  const h = setup(async () => {
-    throw new Error("base unavailable");
-  });
+  let h: ReturnType<typeof setup>;
+  h = setup(
+    async () => {
+      throw new Error("base unavailable");
+    },
+    () => new RunLog(h.logPath).line("terminal notification: refused"),
+  );
   let swept = false;
   h.runner.sweep = async () => {
     assert.ok(existsSync(h.lockPath));
     swept = true;
   };
   await assert.rejects(h.start(), /base unavailable/);
+  assert.match(
+    readFileSync(h.logPath, "utf8"),
+    /terminal notification: refused\n.*run ended: base unavailable\n$/,
+  );
   assert.ok(swept);
 });
 
@@ -209,7 +232,12 @@ test("SIGHUP during a quota sleep still logs terminal closed", async () => {
 });
 
 test("a second Ctrl+C logs a forced end before exiting 130", async () => {
-  const { start, proc, runner, logPath } = setup();
+  let h: ReturnType<typeof setup>;
+  h = setup(
+    async () => "main",
+    () => new RunLog(h.logPath).line("terminal notification: refused"),
+  );
+  const { start, proc, runner, logPath } = h;
   stub(runner).impl = async () => {
     proc.emit("SIGINT", "SIGINT");
     proc.emit("SIGINT", "SIGINT");
@@ -219,13 +247,18 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
   assert.ok(proc.exits.length && proc.exits.every((c) => c === 130));
   assert.match(
     readFileSync(logPath, "utf8"),
-    /run ended: interrupted \(forced\)/,
+    /terminal notification: refused\n.*run ended: interrupted \(forced\)/,
   );
 });
 
 for (const event of ["uncaughtException", "unhandledRejection"])
   test(`${event} ends the run as crashed: toddler bug with exit 1, a stack and no lock`, async () => {
-    const { start, proc, runner, lockPath, logPath, caffeinate } = setup();
+    let h: ReturnType<typeof setup>;
+    h = setup(
+      async () => "main",
+      () => new RunLog(h.logPath).line("terminal notification: refused"),
+    );
+    const { start, proc, runner, lockPath, logPath, caffeinate } = h;
     const seen: unknown[] = [];
     const impl = stub(runner).impl;
     stub(runner).impl = async (job, provider, role, prompt) => {
@@ -248,6 +281,10 @@ for (const event of ["uncaughtException", "unhandledRejection"])
     assert.equal(killed, true);
     assert.match(log as string, /crash: Error: boom\n\s+at /);
     assert.match(log as string, /run ended: crashed: toddler bug\n$/);
+    assert.match(
+      log as string,
+      /terminal notification: refused\n.*run ended: crashed: toddler bug\n$/,
+    );
   });
 
 const lockedBy = (s: ReturnType<typeof setup>, alive: string | undefined) => {

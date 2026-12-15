@@ -4,6 +4,11 @@ Not performed: this stage runs without an attached terminal or an interactive
 desktop session. Terminal and iTerm window/tab selection and the macOS Automation
 permission prompt still need to be checked on an interactive Mac.
 
+On this stage's Mac, querying the frontmost application with System Events
+failed with macOS error -10827. Creating a pseudoterminal also failed with
+`OSError: [Errno 34] Result too large`. Neither application could be checked
+interactively here.
+
 Automated tests use a fake terminal device and `osascript` for both applications,
 missing application, closed tab, and refused permission. They cannot establish
 that the real applications accept the AppleScript or move the intended tab.

@@ -169,8 +169,8 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     log.line(`signal received: ${signal}`);
     if (stopping) {
       if (signal === "SIGHUP") return;
-      log.line("run ended: interrupted (forced)");
       notifyEnd();
+      log.line("run ended: interrupted (forced)");
       cleanup();
       return proc.exit(130);
     }
@@ -194,8 +194,8 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       attention: [],
     };
     log.line(`crash: ${err.stack ?? err.message}`);
-    log.line(`run ended: ${endReason(outcome.stop)}`);
     notifyEnd();
+    log.line(`run ended: ${endReason(outcome.stop)}`);
     console.error(err.stack ?? err.message);
     console.log(summarize(outcome).lines[0]);
     cleanup();
@@ -231,9 +231,11 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       console.error(outcome.stop.error.message);
       proc.exitCode = 1;
     } else if (exitCode) proc.exitCode = exitCode;
+    notifyEnd();
     log.line(`run ended: ${ended}`);
     return outcome;
   } catch (error) {
+    notifyEnd();
     log.line(`run ended: ${(error as Error).message}`);
     throw error;
   } finally {
