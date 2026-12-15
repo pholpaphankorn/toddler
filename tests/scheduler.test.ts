@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaults, type Provider } from "../src/config.ts";
+import { defaults, type Provider } from "../src/config/index.ts";
 import {
   Quotas,
   StopConditionError,

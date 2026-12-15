@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaults, modelList, type Provider } from "../src/config.ts";
+import { defaults, modelList, type Provider } from "../src/config/index.ts";
 import { Quotas, type ReadUsage, type Reading } from "../src/quota.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
 import { planJson, planText, previewFill } from "../src/plan.ts";

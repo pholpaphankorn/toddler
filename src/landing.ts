@@ -10,7 +10,7 @@ import {
 import { CloseRefused } from "./tracker.ts";
 import type { Issue } from "./issues/index.ts";
 import { AttentionError, type Job, type JobStore } from "./jobs.ts";
-import { modelList, type Config } from "./config.ts";
+import { modelList, type Config } from "./config/index.ts";
 import type { Forge } from "./forge.ts";
 import type { Tracker } from "./tracker.ts";
 import type { Command } from "./process.ts";

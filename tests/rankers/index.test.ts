@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import balanced from "../../src/rankers/balanced.ts";
 import mostQuota from "../../src/rankers/most-quota.ts";
 import { loadRanker } from "../../src/rankers/index.ts";
-import { defaults, type Provider } from "../../src/config.ts";
+import { defaults, type Provider } from "../../src/config/index.ts";
 import type { Reading } from "../../src/quota.ts";
 
 const reading = (

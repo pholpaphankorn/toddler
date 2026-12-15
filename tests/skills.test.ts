@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { indexSkills, skillLinks } from "../src/skills.ts";
-import { defaults, loadConfig } from "../src/config.ts";
+import { defaults, loadConfig } from "../src/config/index.ts";
 
 test("skill links expose only the selected names in both private home layouts", () => {
   const home = mkdtempSync(join(tmpdir(), "skill links '"));

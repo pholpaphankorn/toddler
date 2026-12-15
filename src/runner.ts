@@ -8,7 +8,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Config, type Provider, type Role } from "./config.ts";
+import { type Config, type Provider, type Role } from "./config/index.ts";
 import type { Issue } from "./issues/index.ts";
 import { type Ranker, RankingError } from "./rankers/index.ts";
 import { reviewReport, type ReviewReport } from "./review/verdict.ts";

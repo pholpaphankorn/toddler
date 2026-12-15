@@ -1,5 +1,5 @@
-import { modelsForProvider } from "./config.ts";
-import { providers, type Defaults, type Provider } from "./config.ts";
+import { modelsForProvider } from "./config/index.ts";
+import { providers, type Defaults, type Provider } from "./config/index.ts";
 import { adapter } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { LoginError, RateLimitedError } from "./providers/shared.ts";

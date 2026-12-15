@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, realStage, report } from "./runner-fixture.ts";
-import type { Config } from "../src/config.ts";
+import type { Config } from "../src/config/index.ts";
 
 // The agent's own mistakes go back to the implementer with a note, then the issue lands.
 const mistakes: [string, Partial<Config>, string, RegExp][] = [

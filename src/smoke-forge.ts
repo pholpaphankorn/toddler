@@ -4,7 +4,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configPath, defaults, type Config } from "./config.ts";
+import { configPath, defaults, type Config } from "./config/index.ts";
 import { GitHubForge, GitLabForge, validatePushRemote } from "./forge.ts";
 import { command, type Command } from "./process.ts";
 

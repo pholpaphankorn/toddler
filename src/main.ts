@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { defaults, modelsForProvider, providers } from "./config.ts";
+import { defaults, modelsForProvider, providers } from "./config/index.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { configPath, loadConfig, type Config } from "./config.ts";
+import { configPath, loadConfig, type Config } from "./config/index.ts";
 import { command } from "./process.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { MachineStore } from "./machine.ts";

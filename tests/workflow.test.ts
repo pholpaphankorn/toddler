@@ -66,7 +66,7 @@ import {
   type Provider,
   type Role,
   modelList,
-} from "../src/config.ts";
+} from "../src/config/index.ts";
 import { indexSkills } from "../src/skills.ts";
 import {
   issueFile,

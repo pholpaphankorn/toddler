@@ -1,5 +1,5 @@
 // Owns the spec and issue templates; leaves the agent-file block and writing files to other kit files.
-import type { Config } from "../config.ts";
+import type { Config } from "../config/index.ts";
 
 const body = `## Problem Statement
 

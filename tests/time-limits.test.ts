@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Stage } from "../src/stage.ts";
-import { defaults } from "../src/config.ts";
+import { defaults } from "../src/config/index.ts";
 
 const agent = (model: string) => ({
   model,

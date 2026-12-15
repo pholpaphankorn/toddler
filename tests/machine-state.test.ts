@@ -15,7 +15,7 @@ import {
   loadMachineSettings,
   machineDefaults,
 } from "../src/machine.ts";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig } from "../src/config/index.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "machine-"));
 const pids = (alive: Record<number, string>) => ({

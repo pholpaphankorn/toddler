@@ -1,105 +1,17 @@
-import { existsSync, readFileSync } from "node:fs";
+// Owns the refusals for config values; leaves loading, merging with defaults and the config types to index.ts.
+import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { indexSkills } from "./skills.ts";
-import { machineDir, settingsFile, sharedLimits } from "./machine.ts";
+import { indexSkills } from "../skills.ts";
+import { machineDir, settingsFile, sharedLimits } from "../machine.ts";
+import { defaults, efforts, providers } from "./defaults.ts";
+import type { Config, Provider } from "./index.ts";
 
-export type Provider = "codex" | "claude";
-export type Role = "implementation" | "review";
-export const providers: Provider[] = ["codex", "claude"];
-// Reasoning effort each provider CLI accepts.
-export const efforts = {
-  codex: ["low", "medium", "high", "xhigh"],
-  claude: ["low", "medium", "high", "xhigh", "max"],
-} as const;
-export type Efforts = {
-  codex?: (typeof efforts.codex)[number];
-  claude?: (typeof efforts.claude)[number];
-};
-
-export const defaults = {
-  providers: [...providers],
-  ranking: "balanced" as string,
-  stopConditions: [] as string[],
-  remote: "origin",
-  forge: "github" as "github" | "gitlab" | "none",
-  issues: "forge" as "forge" | "files",
-  autoMerge: true,
-  issueLabel: "toddler",
-  parallelLabel: "parallel-safe",
-  maxParallelIssues: 10,
-  blockedLabels: ["blocked", "on-hold"],
-  adultLabel: "adult",
-  // Whether toddler may read the timestamps of this repository's Claude Code and Codex sessions to time adult issues; setup asks once.
-  readSessions: false,
-  stopAt: {
-    codex: { fiveHour: 5, weekly: 10 },
-    claude: { fiveHour: 5, weekly: 10 },
-  } as Record<Provider, { fiveHour: number; weekly: number }>,
-  pollIntervalMs: 120_000,
-  quotaReadGapMs: 120_000,
-  quotaTimeoutMs: 12_000,
-  maxReviewRounds: 10,
-  maxMergeFixRounds: 10,
-  maxFailedStages: 6,
-  commandTimeoutMinutes: 60,
-  stageTimeoutMinutes: 180,
-  landingPollSeconds: 120,
-  landingTimeoutMinutes: 180,
-  roles: {
-    implementation: {
-      skills: ["tdd", "diagnosing-bugs", "codebase-design", "ponytail"],
-      models: { codex: "gpt-6.1-terra", claude: "claude-sonnet-5-5" },
-      efforts: { codex: "medium", claude: "medium" } as Efforts,
-    },
-    review: {
-      skills: ["code-review", "ponytail-review", "codebase-design"],
-      models: { codex: "gpt-6.2-sol", claude: "claude-opus-5-5" },
-      efforts: { codex: "medium", claude: "medium" } as Efforts,
-    },
-  } satisfies Record<
-    Role,
-    { skills: string[]; models: Record<Provider, string>; efforts: Efforts }
-  >,
-};
-// A model name, or names in preference order: a stopped model hands its stages to the next.
-export type ModelSetting = string | string[];
-export type Defaults = Omit<typeof defaults, "roles"> & {
-  roles: Record<
-    Role,
-    {
-      skills: string[];
-      models: Record<Provider, ModelSetting>;
-      efforts: Efforts;
-      prompt?: string;
-    }
-  >;
-};
-export interface Config extends Defaults {
-  /** GitHub owner/name whose issues are worked. */
-  repository: string;
-  /** Shell command run inside the sandbox worktree; must exit 0 before a stage is accepted. Empty: no check. */
-  verify: string;
-  /** Shell command run in each new sandbox before the agent starts (e.g. "npm ci"); must exit 0. Empty: nothing installed. */
-  install: string;
-  /** Shell command run in the sandbox after each implementation stage (e.g. "npm run format"); any changes it makes are committed before verify and review. Empty: not run. */
-  format: string;
-}
-
-export function configPath(root: string): string {
-  return join(root, ".sandcastle/config.json");
-}
-
-// Project settings in <root>/.sandcastle/config.json override the defaults above.
-export function loadConfig(
+// Refuses invalid values in the project's own settings, before they are merged with the defaults.
+export function validateProject(
   root: string,
-  options: { checkSkillNames?: boolean } = {},
-): Config {
-  const path = configPath(root);
-  if (!existsSync(path))
-    throw new Error(
-      "No .sandcastle/config.json in this project; run toddler init",
-    );
-  const project = JSON.parse(readFileSync(path, "utf8"));
+  path: string,
+  project: any,
+): void {
   for (const key of sharedLimits)
     if (project[key] !== undefined)
       throw new Error(
@@ -161,27 +73,15 @@ export function loadConfig(
       }
     }
   }
-  const config: Config = {
-    ...defaults,
-    ...project,
-    roles: Object.fromEntries(
-      Object.entries(defaults.roles).map(([role, settings]) => [
-        role,
-        {
-          ...settings,
-          ...project.roles?.[role],
-          models: { ...settings.models, ...project.roles?.[role]?.models },
-          efforts: { ...settings.efforts, ...project.roles?.[role]?.efforts },
-        },
-      ]),
-    ) as Config["roles"],
-    stopAt: Object.fromEntries(
-      providers.map((provider) => [
-        provider,
-        { ...defaults.stopAt[provider], ...project.stopAt?.[provider] },
-      ]),
-    ) as Defaults["stopAt"],
-  };
+}
+
+// Refuses invalid values in the merged config; fills in the empty commands and the local repository.
+export function validateConfig(
+  path: string,
+  project: any,
+  config: Config,
+  options: { checkSkillNames?: boolean },
+): void {
   if (project.issues === undefined && config.forge === "none")
     config.issues = "files";
   if (!["github", "gitlab", "none"].includes(config.forge))
@@ -324,22 +224,4 @@ export function loadConfig(
         );
     }
   }
-  return config;
-}
-
-export function modelList(setting: ModelSetting): string[] {
-  return typeof setting === "string" ? [setting] : setting;
-}
-
-export function modelsForProvider(
-  config: Pick<Config, "roles">,
-  provider: Provider,
-): string[] {
-  return [
-    ...new Set(
-      Object.values(config.roles).flatMap((role) =>
-        modelList(role.models[provider]),
-      ),
-    ),
-  ];
 }
