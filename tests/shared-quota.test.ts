@@ -33,6 +33,7 @@ const setup = (fetch: () => Promise<Reading>) => {
   );
   return {
     read,
+    store,
     reads: () => reads,
     now: () => now,
     advance: (ms: number) => (now += ms),
@@ -99,4 +100,29 @@ test("Retry-After sets the back-off, capped at one hour", async () => {
     await assert.rejects(() => s.read("claude", config));
     assert.equal(s.reads(), 2);
   }
+});
+
+test("a failing read is shared too: one network read per interval", async () => {
+  const s = setup(async () => {
+    throw new Error("HTTP 500");
+  });
+  await assert.rejects(s.read("claude", config), /HTTP 500/);
+  await assert.rejects(s.read("claude", config), /HTTP 500/);
+  assert.equal(s.reads(), 1);
+  s.advance(config.quotaReadGapMs + 1);
+  await assert.rejects(s.read("claude", config));
+  assert.equal(s.reads(), 2);
+});
+
+test("a slow read does not hold the machine lock", async () => {
+  let release!: () => void;
+  const s = setup(
+    () => new Promise<Reading>((r) => (release = () => r(good()))),
+  );
+  const slow = s.read("claude", config);
+  await new Promise((r) => setTimeout(r, 30));
+  await s.store.withLock(() => undefined);
+  release();
+  await slow;
+  assert.equal(s.reads(), 1);
 });
