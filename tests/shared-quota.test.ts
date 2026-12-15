@@ -6,7 +6,7 @@ import test from "node:test";
 import { defaults } from "../src/config.ts";
 import { MachineStore } from "../src/machine.ts";
 import { Quotas, sharedUsage, type Reading } from "../src/quota.ts";
-import { rateLimited } from "../src/providers/shared.ts";
+import { RateLimitedError, rateLimited } from "../src/providers/shared.ts";
 
 const good = (): Reading => ({
   observedAt: Date.now(),
@@ -125,4 +125,53 @@ test("a slow read does not hold the machine lock", async () => {
   release();
   await slow;
   assert.equal(s.reads(), 1);
+});
+
+test("a read asked for since a time is read again unless the kept one began after it", async () => {
+  let fail = true;
+  const s = setup(async () => {
+    if (fail) throw new Error("HTTP 500");
+    return good();
+  });
+  await assert.rejects(s.read("claude", config), /HTTP 500/);
+  const failed = s.now();
+  fail = false;
+  s.advance(1_000);
+  // A kept failure is read again too.
+  await s.read("claude", config, failed);
+  assert.equal(s.reads(), 2);
+  const kept = s.now();
+  await s.read("claude", config, kept - 1);
+  await s.read("claude", config);
+  assert.equal(s.reads(), 2);
+  s.advance(1_000);
+  await s.read("claude", config, kept);
+  assert.equal(s.reads(), 3);
+});
+
+test("runs asking for a fresh reading together share one network read, and a 429 back-off still holds it", async () => {
+  let fail = false;
+  const s = setup(async () => {
+    if (fail) throw rateLimited(new Response("", { status: 429 }));
+    return good();
+  });
+  await s.read("claude", config);
+  const since = s.now();
+  s.advance(1_000);
+  const a = s.quotas(),
+    b = s.quotas();
+  await Promise.all([
+    a.refresh({ provider: "claude", since }),
+    b.refresh({ provider: "claude", since }),
+  ]);
+  assert.equal(s.reads(), 2);
+  assert.ok(a.available("claude") && b.available("claude"));
+  fail = true;
+  s.advance(1_000);
+  await assert.rejects(s.read("claude", config, s.now()), {
+    retryAfterMs: 300_000,
+  });
+  s.advance(1_000);
+  await assert.rejects(s.read("claude", config, s.now()), RateLimitedError);
+  assert.equal(s.reads(), 3);
 });

@@ -741,3 +741,42 @@ test("a throttled reading served from cache still passes the freshness check", a
   await quotas.refresh();
   assert.deepEqual(quotas.stops("claude"), []);
 });
+
+test("a fresh refresh waits for one already running, then reads that provider again", async () => {
+  let release!: () => void;
+  const asked: [Provider, number | undefined][] = [];
+  const quotas = new Quotas(defaults, async (provider, _config, since) => {
+    asked.push([provider, since]);
+    if (asked.length === 1)
+      await new Promise<void>((resolve) => (release = resolve));
+    return reading();
+  });
+  const running = quotas.refresh();
+  const fresh = quotas.refresh({ provider: "codex", since: 5 });
+  release();
+  await Promise.all([running, fresh]);
+  assert.deepEqual(asked, [
+    ["codex", undefined],
+    ["claude", undefined],
+    ["codex", 5],
+    ["claude", undefined],
+  ]);
+});
+
+test("the throttled reader reads again for a since its kept read did not begin after", async () => {
+  let now = 0;
+  let calls = 0;
+  const read = throttled(
+    async () => {
+      calls++;
+      return reading();
+    },
+    () => now,
+  );
+  await read("codex", defaults);
+  now = 1_000;
+  await read("codex", defaults, 0);
+  await read("codex", defaults, 999);
+  await read("codex", defaults);
+  assert.equal(calls, 2);
+});

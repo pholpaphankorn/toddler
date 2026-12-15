@@ -635,6 +635,8 @@ export class Runner {
     }
     while (true) {
       const seen = this.renewals.get(provider)?.generation ?? 0;
+      // On the quota readers' clock, which is not this.clock.
+      let started: number | undefined;
       try {
         return await this.scheduler.run(reservation, async (signal) => {
           if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
@@ -651,6 +653,7 @@ export class Runner {
             }),
           });
           try {
+            started = this.scheduler.quotas.now();
             const result = await this.stages.run({
               job,
               provider,
@@ -699,7 +702,7 @@ export class Runner {
           }
           this.scheduler.quotas.loginStop(provider, "login expired");
         }
-        throw await this.failed(error, provider, reservation);
+        throw await this.failed(error, provider, reservation, started);
       }
     }
   }
@@ -734,11 +737,18 @@ export class Runner {
     error: unknown,
     provider: Provider,
     reservation: Reservation,
+    started?: number,
   ): Promise<StageFailure> {
-    const { limit, log, plain, note } = error as StageFailure;
-    // A limit refusal stops the provider; with no signal a fresh reading decides. The callers then see it unavailable and put the job back to ready.
+    const { limit, log, plain, note, agentFailed } = error as StageFailure;
+    // A limit refusal stops the provider; with no signal a reading decides. The callers then see it unavailable and put the job back to ready.
+    // An agent's own exit is judged only by a reading begun after the stage started: the kept one may predate a limit reached since.
     if (limit) this.scheduler.limitStop(provider, reservation.model, limit);
-    else if (!reservation.signal.aborted) await this.scheduler.refresh();
+    else if (!reservation.signal.aborted)
+      await this.scheduler.refresh(
+        agentFailed && started !== undefined
+          ? { provider, since: started }
+          : undefined,
+      );
     const failure = new StageFailure(
       (error as Error).message,
       log,
