@@ -16,6 +16,8 @@ import {
 import type { LimitSignal } from "../adapter.ts";
 import { claudeUsage, claudeStreamLimit, type ClaudeUsage } from "./usage.ts";
 import { claudeToken, claudeRenew, claudeLoginLeft } from "./login.ts";
+export { claudeCredentials, claudeLoginSource } from "./login.ts";
+export { claudeStreamReading } from "./usage.ts";
 async function claudeUsageToken(
   hostLogin: () => Promise<string>,
 ): Promise<string> {
