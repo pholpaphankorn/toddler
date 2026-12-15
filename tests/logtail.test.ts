@@ -314,32 +314,77 @@ test("fence is longer than any backtick run inside", () => {
   assert.equal(fence("a ```` b ``"), "`````\na ```` b ``\n`````");
 });
 
-test("verify preserves Node-generated multiline diagnostics with TAP-like text", () => {
-  const dir = mkdtempSync(join(tmpdir(), "verify-tap-"));
+// Node 23 and later print the spec reporter by default, even to a pipe, so each test names its reporter.
+function nodeTest(source: string, reporter: "tap" | "spec"): string {
+  const dir = mkdtempSync(join(tmpdir(), "verify-node-test-"));
   try {
-    const file = join(dir, "failure.cjs");
-    writeFileSync(
-      file,
-      `require("node:test")("multiline failure", () => { throw new Error("before\\n# diagnostic marker\\nnot ok 90 - diagnostic text\\nafter"); });`,
-    );
+    writeFileSync(join(dir, "failure.cjs"), source);
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    // Node 23 and later print the spec reporter by default, even to a pipe; this test is about TAP blocks.
     const run = spawnSync(
       process.execPath,
-      ["--test", "--test-reporter=tap", file],
-      { encoding: "utf8", env },
+      ["--test", `--test-reporter=${reporter}`, "failure.cjs"],
+      { cwd: dir, encoding: "utf8", env },
     );
-    assert.equal(run.status, 1);
-    const result = verifyTail(`${run.stdout}\n${lines(3000)}\n# fail 1`);
-    assert.match(
-      result,
-      /# diagnostic marker[\s\S]*not ok 90 - diagnostic text[\s\S]*after[\s\S]*stack:/,
-    );
-    assert.doesNotMatch(result, /more failure blocks cut/);
+    assert.equal(run.status, 1, run.stderr);
+    return run.stdout;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+const tapLikeFailure = `require("node:test")("multiline failure", () => { throw new Error("before\\n# diagnostic marker\\nnot ok 90 - diagnostic text\\nafter"); });`;
+
+test("verify preserves Node-generated multiline diagnostics with TAP-like text", () => {
+  const result = verifyTail(
+    `${nodeTest(tapLikeFailure, "tap")}\n${lines(3000)}\n# fail 1`,
+  );
+  assert.match(
+    result,
+    /# diagnostic marker[\s\S]*not ok 90 - diagnostic text[\s\S]*after[\s\S]*stack:/,
+  );
+  assert.doesNotMatch(result, /more failure blocks cut/);
+});
+
+test("verify keeps TAP-like text inside a spec reporter error in its failure", () => {
+  const result = verifyTail(nodeTest(tapLikeFailure, "spec"));
+  assert.match(
+    result,
+    /^test at failure\.cjs:1:\d+\n✖ multiline failure \([\d.]+ms\)\n  Error: before\n  # diagnostic marker\n  not ok 90 - diagnostic text\n  after\n {6}at /,
+  );
+  assert.equal(result.match(/not ok 90/g)?.length, 1);
+  assert.doesNotMatch(result, /more failure blocks cut/);
+});
+
+test("verify keeps the first spec reporter failures, the fail count and how many were cut (issue 180)", () => {
+  const stdout = nodeTest(
+    `const test = require("node:test");
+for (let i = 1; i <= 60; i++) test(\`failing \${i}\`, () => { throw new Error(\`boom \${i}\`); });
+for (let i = 1; i <= 500; i++) test(\`passing \${i}\`, () => {});`,
+    "spec",
+  );
+  const stderr = Array.from({ length: 50 }, (_, i) => `stderr ${i + 1}`);
+  const result = verifyTail(`${stdout}${stderr.join("\n")}`);
+  const cut = /^\[… (\d+) more failure blocks cut\]$/m.exec(result);
+  assert.ok(cut, "says how many failures were cut");
+  const kept = result.slice(0, cut.index);
+  const names = [...kept.matchAll(/^✖ failing (\d+) /gm)].map((m) =>
+    Number(m[1]),
+  );
+  assert.ok(names.length > 1);
+  assert.deepEqual(
+    names,
+    Array.from({ length: names.length }, (_, i) => i + 1),
+  );
+  assert.equal(Number(cut[1]), 60 - names.length);
+  assert.match(
+    kept,
+    /^test at failure\.cjs:2:\d+\n✖ failing 1 \([\d.]+ms\)\n  Error: boom 1\n/,
+  );
+  assert.match(result, /^ℹ fail 60$/m);
+  assert.ok(result.endsWith("stderr 50"));
+  assert.ok(result.split("\n").length <= 200);
+  assert.ok(Buffer.byteLength(result) <= 16 * 1024);
 });
 
 test("verify preserves a UTF-8 safe final stderr suffix after a summary", () => {
