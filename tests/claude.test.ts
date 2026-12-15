@@ -15,11 +15,10 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
-import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { weeklyLeft } from "../src/quota.ts";
 import type { LimitSignal } from "../src/providers/shared.ts";
+import { nativeSandbox, sandboxSkip } from "./native-sandbox.ts";
 import { blankedSandboxEnv } from "../src/agents.ts";
-import { seatbeltSkip } from "./seatbelt.ts";
 const now = Date.now();
 const fake = <T>(value: unknown) => value as T;
 const dir = fileURLToPath(new URL("fixtures/limits/", import.meta.url));
@@ -176,11 +175,11 @@ test("Claude's agent gets its token through setup stdin and its private temp dir
   assert.ok(run.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'));
   assert.equal(claude.stopSignal, "SIGTERM");
 });
-// Sandcastle runs each sandbox command as `sandbox-exec … /bin/sh -c <command>`,
+// Sandcastle runs each sandbox command as `sandbox-exec … /bin/sh -c <command>` (or bwrap …),
 // so whatever a command holds shows in a process listing while the agent runs.
 test(
   "Claude's token reaches its agent's environment but no command line or process listing",
-  { timeout: 60_000, skip: seatbeltSkip },
+  { timeout: 60_000, skip: sandboxSkip },
   async () => {
     const token = `sk-ant-oat01-${randomBytes(48).toString("base64url")}`;
     const root = mkdtempSync(join(tmpdir(), "toddler-claude-token-"));
@@ -198,8 +197,8 @@ test(
       join(bin, "claude"),
       `#!/bin/sh
 cat >/dev/null
-printf 'TOKEN %s\\n' "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | /usr/bin/shasum -a 256 | /usr/bin/cut -c1-64)"
-while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
+printf 'TOKEN %s\\n' "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | openssl dgst -sha256 | sed "s/.* //")"
+while [ ! -e '${listed}' ]; do sleep 0.1; done
 `,
     );
     chmodSync(join(bin, "claude"), 0o755);
@@ -223,11 +222,11 @@ while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
       `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`,
     );
     const commands: string[] = [];
-    // seatbelt() is built by createBindMountSandboxProvider, whose public type
+    // The sandbox is built by createBindMountSandboxProvider, whose public type
     // hides the create it was given.
-    const base = seatbelt({
+    const base = (await nativeSandbox({
       env: blankedSandboxEnv(),
-    }) as unknown as sandcastle.BindMountSandboxProviderConfig;
+    })) as unknown as sandcastle.BindMountSandboxProviderConfig;
     const recording = sandcastle.createBindMountSandboxProvider({
       ...base,
       create: async (options) => {
@@ -244,7 +243,7 @@ while [ ! -e '${listed}' ]; do /bin/sleep 0.1; done
     const path = process.env.PATH;
     let sandbox: sandcastle.Sandbox | undefined;
     try {
-      // Seatbelt reads the host PATH, which finds the fake CLI, when the sandbox is created.
+      // The sandbox reads the host PATH, which finds the fake CLI, when the sandbox is created.
       process.env.PATH = `${bin}:${path}`;
       try {
         sandbox = await sandcastle.createSandbox({

@@ -1,9 +1,12 @@
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { bwrapRootOf, isSandboxRoot } from "./sandbox.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -48,13 +51,41 @@ export function privateHomeAgent(
       // The no-op trap keeps the shell alive until the agent has cleaned up,
       // and unlike an ignored signal it is not inherited by the agent.
       const pid = '"$TMPDIR/toddler-agent.pid"';
-      const shell = `trap : TERM INT; echo $$ > ${pid}; ${clear}${temp}${print.command}; status=$?; rm -f ${pid}; exit $status`;
+      // Under Bubblewrap $$ is a number in the sandbox's own PID namespace, so
+      // the file also holds a token this shell's command line carries, which
+      // lets stopAgent find the host's PID for it.
+      const token = randomBytes(8).toString("hex");
+      const shell = `trap : TERM INT; : toddler-${token}; echo "$$ ${token}" > ${pid}; ${clear}${temp}${print.command}; status=$?; rm -f ${pid}; exit $status`;
       return {
         ...print,
         command: `perl -MPOSIX -e 'POSIX::setsid() or die $!; exec "/bin/sh", "-c", $ARGV[0] or die $!' '${shell.replaceAll("'", "'\\''")}'`,
       };
     },
   };
+}
+
+// The host PID of the process a sandbox knows as `inside`. Bubblewrap gives each
+// exec its own PID namespace, so the host's /proc/<pid>/status lists the
+// sandbox's number last on its NSpid line; `matches` picks the one process of
+// that number by its command line. Seatbelt shares the host's PIDs.
+export function hostPid(
+  inside: number,
+  matches: (commandLine: string) => boolean,
+): number | undefined {
+  if (!Number.isInteger(inside) || inside < 1) return undefined;
+  if (process.platform !== "linux") return inside;
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const nspid = /^NSpid:\s*(.+)$/m.exec(
+        readFileSync(`/proc/${entry}/status`, "utf8"),
+      )?.[1];
+      if (nspid?.trim().split(/\s+/).at(-1) !== String(inside)) continue;
+      if (matches(readFileSync(`/proc/${entry}/cmdline`, "utf8")))
+        return Number(entry);
+    } catch {}
+  }
+  return undefined;
 }
 
 // Sandcastle only SIGKILLs the agent's process group, but both CLIs start shell
@@ -69,8 +100,12 @@ export async function stopAgent(
   const read = await sandbox
     .exec('cat "$TMPDIR/toddler-agent.pid" 2>/dev/null')
     .catch(() => undefined);
-  const group = Number(read?.stdout.trim());
-  if (!Number.isInteger(group) || group <= 1) return;
+  const [inside, token] = (read?.stdout.trim() ?? "").split(/\s+/);
+  const group = hostPid(
+    Number(inside),
+    (cmd) => !!token && cmd.includes(`toddler-${token}`),
+  );
+  if (group === undefined || group <= 1) return;
   const signal = (name: NodeJS.Signals | 0) => {
     try {
       process.kill(-group, name);
@@ -127,8 +162,69 @@ export async function sweepSandbox(
     .exec('printf %s "$TMPDIR"')
     .then(({ stdout }) => stdout.trim().replace(/\/+$/, ""))
     .catch(() => "");
-  if (basename(dirname(tmp)).startsWith("sandcastle-seatbelt-"))
-    roots.push(dirname(tmp));
+  if (isSandboxRoot(basename(dirname(tmp)))) roots.push(dirname(tmp));
+  const bwrapRoot = bwrapRootOf(sandbox.worktreePath);
+  if (bwrapRoot) {
+    const real = await realpath(bwrapRoot).catch(() => bwrapRoot);
+    roots.push(real, join(real, "home"), join(real, "tmp"));
+  }
+  const victims =
+    process.platform === "linux"
+      ? procCwdUnder(roots)
+      : await lsofCwdUnder(roots);
+  const killed: number[] = [];
+  for (const pid of victims) {
+    try {
+      process.kill(pid, "SIGKILL");
+      killed.push(pid);
+    } catch {}
+  }
+  if (killed.length)
+    console.log(
+      `[issue #${issue}] killed ${killed.length} leftover process${killed.length === 1 ? "" : "es"} (pids ${killed.join(", ")})`,
+    );
+  return killed;
+}
+
+// Linux: a sandboxed process sees its own mount namespace, so its cwd /tmp is
+// the host's <private root>/tmp. The path it shows would not match, so compare
+// the directory itself (device and inode) by walking up from /proc/<pid>/cwd,
+// which follows into the process's namespace.
+export function procCwdUnder(roots: string[]): number[] {
+  const wanted = new Set<string>();
+  for (const root of roots) {
+    if (root === "") continue;
+    try {
+      const { dev, ino } = statSync(root);
+      wanted.add(`${dev}:${ino}`);
+    } catch {}
+  }
+  const uid = process.getuid!();
+  const found: number[] = [];
+  for (const entry of readdirSync("/proc")) {
+    const pid = Number(entry);
+    if (!Number.isInteger(pid) || pid === process.pid) continue;
+    try {
+      if (statSync(`/proc/${entry}`).uid !== uid) continue;
+      let path = `/proc/${entry}/cwd`;
+      let last = "";
+      for (let depth = 0; depth < 128; depth++) {
+        const { dev, ino } = statSync(path);
+        const id = `${dev}:${ino}`;
+        if (wanted.has(id)) {
+          found.push(pid);
+          break;
+        }
+        if (id === last) break;
+        last = id;
+        path += "/..";
+      }
+    } catch {}
+  }
+  return found;
+}
+
+async function lsofCwdUnder(roots: string[]): Promise<number[]> {
   const listing = await execFileAsync(
     "lsof",
     ["-w", "-a", "-d", "cwd", "-u", String(process.getuid!()), "-Fn"],
@@ -138,7 +234,7 @@ export async function sweepSandbox(
     // lsof exits 1 when some entries could not be read; keep what it found.
     (error: { stdout?: string }) => error.stdout ?? "",
   );
-  const killed: number[] = [];
+  const found: number[] = [];
   let pid = 0;
   for (const line of listing.split("\n")) {
     if (line.startsWith("p")) pid = Number(line.slice(1));
@@ -150,16 +246,8 @@ export async function sweepSandbox(
           root !== "" &&
           (line.slice(1) === root || line.startsWith(`n${root}/`)),
       )
-    ) {
-      try {
-        process.kill(pid, "SIGKILL");
-        killed.push(pid);
-      } catch {}
-    }
+    )
+      found.push(pid);
   }
-  if (killed.length)
-    console.log(
-      `[issue #${issue}] killed ${killed.length} leftover process${killed.length === 1 ? "" : "es"} (pids ${killed.join(", ")})`,
-    );
-  return killed;
+  return found;
 }

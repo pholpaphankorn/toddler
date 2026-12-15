@@ -9,15 +9,16 @@ import {
   type AgentProvider,
   type Sandbox,
 } from "@ai-hero/sandcastle";
-import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { nativeSandbox } from "./native-sandbox.ts";
 import {
+  hostPid,
   onStopSignal,
   privateHomeAgent,
   stopAgent,
   stripSignalListeners,
   sweepSandbox,
 } from "../src/agents.ts";
-import { seatbeltSkip as skip } from "./seatbelt.ts";
+import { sandboxSkip as skip } from "./native-sandbox.ts";
 
 const running = (pattern: string) => {
   try {
@@ -39,7 +40,7 @@ const alive = (pid: number) => {
 const fake = (command: string) =>
   ({ buildPrintCommand: () => ({ command }) }) as unknown as AgentProvider;
 
-// Starts `command` as a fake agent in a real seatbelt sandbox, waits for
+// Starts `command` as a fake agent in a real sandbox (Seatbelt or Bubblewrap), waits for
 // a readiness line with the child PID, runs `check`, and cleans up whatever is left.
 async function withAgent(
   extra: { clear?: string },
@@ -75,7 +76,7 @@ async function withAgent(
     sandbox = await createSandbox({
       cwd: root,
       branch: "stop",
-      sandbox: seatbelt(),
+      sandbox: await nativeSandbox(),
     });
     let ready!: (pid: number) => void;
     let failed!: (error: Error) => void;
@@ -113,7 +114,11 @@ async function withAgent(
           );
         },
       );
-    child = await readiness;
+    // READY names the sleep by its number inside the sandbox; Bubblewrap's PID
+    // namespace makes that differ from the host's.
+    const inside = await readiness;
+    child = hostPid(inside, (cmd) => cmd.includes(`sleep\0${seconds}`));
+    assert.ok(child, `no host process for sandbox pid ${inside}`);
     await check(sandbox, child, seconds, root);
   } finally {
     try {
@@ -244,7 +249,7 @@ test(
       const sandbox = await createSandbox({
         cwd: root,
         branch: "signals",
-        sandbox: seatbelt(),
+        sandbox: await nativeSandbox(),
       });
       try {
         assert.ok(process.listeners("SIGINT").length > 1);

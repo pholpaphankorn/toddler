@@ -11,5 +11,9 @@ export const bubblewrapSkip: string | false = (() => {
     "/",
     "true",
   ]);
-  return r.status === 0 ? false : "bwrap cannot start a sandbox here";
+  if (r.status === 0) return false;
+  // CI allows user namespaces first; a silent skip there would hide a broken step.
+  if (process.env.CI)
+    throw new Error("bwrap cannot start a sandbox on this Linux CI runner");
+  return "bwrap cannot start a sandbox here";
 })();
