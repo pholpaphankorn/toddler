@@ -88,6 +88,17 @@ function signIn(cli: string, status: string[], login: string[]) {
   console.log(`${cli}: ${ok ? "signed in" : "not signed in"}`);
 }
 
+// Server mode keeps Codex's login in the toddler home, so setup checks that, never ~/.codex.
+function codexServerSetup() {
+  const source = codexLoginSource();
+  if (source.includes("holds a login"))
+    console.log(`codex: signed in (${source})`);
+  else
+    console.log(
+      "codex: no login in the toddler home; run toddler login codex (or set CODEX_AUTH_JSON_FILE to seed it)",
+    );
+}
+
 // Has an agent propose the empty install, format and verify commands and writes those that pass. Returns lines to print.
 async function proposeCommands(
   root: string,
@@ -398,7 +409,9 @@ async function main() {
         console.log(`${provider}: skipped (no role uses it)`);
       else {
         const entry = providerAdapters[provider].signIn;
-        signIn(entry.command, entry.status, entry.login);
+        if (provider === "codex" && loginMode() === "server")
+          codexServerSetup();
+        else signIn(entry.command, entry.status, entry.login);
       }
     if (config.issues === "forge")
       for (const label of (await forge.setupLabels?.()) ?? [])

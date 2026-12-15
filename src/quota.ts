@@ -415,12 +415,11 @@ export class Quotas {
     }));
   }
   // Stops the provider until a host login check passes; `why` says what was seen ("login expired", "no login").
-  loginStop(provider: Provider, why: string, signIn?: string): void {
+  loginStop(provider: Provider, why: string): void {
     if (this.loginStopped.has(provider)) return;
     const entry = providerAdapters[provider].signIn;
-    const stop = (entry as { stopCommand?: () => string }).stopCommand;
     const command =
-      signIn ?? stop?.() ?? [entry.command, ...entry.login].join(" ");
+      entry.stopCommand?.() ?? [entry.command, ...entry.login].join(" ");
     this.loginStopped.set(provider, command);
     this.loginCheckedAt.set(provider, this.now());
     const reason = `${why}; run ${command}`;
