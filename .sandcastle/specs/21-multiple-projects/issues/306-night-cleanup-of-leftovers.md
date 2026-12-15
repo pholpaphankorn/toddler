@@ -3,7 +3,7 @@ title: Remove leftovers older than a week that no live run holds
 labels: [toddler, parallel-safe]
 blocked_by: [300]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
