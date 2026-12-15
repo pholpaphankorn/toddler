@@ -1,4 +1,4 @@
-// Owns the sandbox work of a stage: commands run in it, host git, removing a worktree, abandoning unfinished git steps; leaves when to do them to index.ts.
+// Owns the sandbox work of a stage: creating and tearing down a sandbox, commands run in it, host git, removing a worktree, abandoning unfinished git steps; leaves when to do them to index.ts.
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import type { WriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -13,7 +13,9 @@ import {
   StageFailure,
   WorktreeBroken,
 } from "./errors.ts";
-import type { SandcastleApi } from "./index.ts";
+import { stripSignalListeners } from "../sandbox/sweep.ts";
+import type { sweepSandbox } from "../sandbox/sweep.ts";
+import type { SandboxProvider, SandcastleApi } from "./index.ts";
 
 // What these helpers use of a Stage.
 export interface SandboxHost {
@@ -21,6 +23,9 @@ export interface SandboxHost {
   root: string;
   gitCommand: Command;
   clock: Clock;
+  sandcastle: SandcastleApi;
+  sandboxProvider: SandboxProvider;
+  sweep: typeof sweepSandbox;
 }
 
 // "1 h", "90 min": how a limit reads in a note.
@@ -197,4 +202,54 @@ export async function abortUnfinished(
     console.log(`[stage] aborting ${name} left in progress by a dead run`);
     await ok(args);
   }
+}
+// A sandbox on `branch`, a new worktree at `baseBranch`.
+export async function createSandbox(
+  host: SandboxHost,
+  branch: string,
+  baseBranch: string,
+): Promise<Sandbox> {
+  const sandbox = await host.sandcastle.createSandbox({
+    cwd: host.root,
+    branch,
+    baseBranch,
+    sandbox: host.sandboxProvider,
+  });
+  stripSignalListeners();
+  return sandbox;
+}
+// Sweeps what the sandbox left running, then closes it. A broken worktree is removed by the caller, so closing it may fail.
+export async function closeSandbox(
+  host: SandboxHost,
+  sandbox: Sandbox,
+  jobNumber: number,
+  broken = false,
+): Promise<{ preservedWorktreePath?: string }> {
+  await host.sweep(sandbox, jobNumber);
+  return broken
+    ? await sandbox
+        .close()
+        .catch(() => ({}) as { preservedWorktreePath?: string })
+    : await sandbox.close();
+}
+// Closes a throwaway sandbox and removes its branch. Best effort, clean or dirty: a worktree sandcastle preserved is removed too, then the branch.
+// When nothing was left uncommitted, close() already removed the worktree.
+export async function discardSandbox(
+  host: SandboxHost,
+  sandbox: Sandbox,
+  jobNumber: number,
+  branch: string,
+  what: string,
+): Promise<void> {
+  const closed = await closeSandbox(host, sandbox, jobNumber);
+  const path = closed?.preservedWorktreePath;
+  for (const step of [
+    ...(path
+      ? [() => git(host, ["worktree", "remove", "--force", path], host.root)]
+      : []),
+    () => git(host, ["branch", "-D", branch], host.root),
+  ])
+    await step().catch((error) =>
+      console.error(`[cleanup] ${what} ${branch}: ${(error as Error).message}`),
+    );
 }
