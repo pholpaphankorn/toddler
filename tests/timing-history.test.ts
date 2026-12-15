@@ -1,0 +1,333 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { AdultLog, activeTime } from "../src/adults.ts";
+import { Timing } from "../src/timing.ts";
+import { FilesTracker } from "../src/tracker.ts";
+import { command } from "../src/process.ts";
+import { StageFailure } from "../src/stage.ts";
+import { fixture, issue, report, stub } from "./runner-fixture.ts";
+
+const read = (path: string) =>
+  readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, any>);
+const temp = () => mkdtempSync(join(tmpdir(), "toddler-history-"));
+
+test("a fake run records outcomes, rounds, tokens, the issue as picked, and run lines, all versioned", async () => {
+  const path = join(temp(), "t.jsonl");
+  const { runner } = fixture({ forge: "none", autoMerge: true });
+  runner.timing = new Timing(path, () => runner.clock.now());
+  runner.tracker.issues = async () => [issue(1, ["toddler"])];
+  runner.tracker.lineage = () => ({ spec: 5, blockers: [2, 3] });
+  let reviews = 0;
+  stub(runner).impl = async (_job, _provider, role) => ({
+    sha: "reviewed",
+    stdout:
+      role === "review"
+        ? report(reviews++ ? "approved" : "changes_requested")
+        : "done",
+    verification: "",
+    ...(role === "implementation" && {
+      usage: { inputTokens: 10, outputTokens: 5, contextTokens: 900 },
+    }),
+  });
+  await runner.run("main");
+  const got = read(path);
+  for (const line of got) assert.equal(line.v, 1);
+  assert.equal(got[0].event, "run-start");
+  assert.equal(got.at(-1)!.event, "run-end");
+  assert.equal(got.at(-1)!.stop, "no-available-issues");
+
+  const picked = got.find((line) => line.event === "picked")!;
+  assert.equal(
+    picked.issueHash,
+    createHash("sha256").update("Issue 1\0Fix the behavior").digest("hex"),
+  );
+  assert.deepEqual(picked.labels, ["toddler"]);
+  assert.equal(picked.spec, 5);
+  assert.deepEqual(picked.blockers, [2, 3]);
+  assert.equal(picked.baseSha, "base");
+  assert.equal(typeof picked.version, "string");
+
+  const ends = got.filter((line) => line.event === "stage-end");
+  assert.deepEqual(
+    ends.map((line) => [line.role, line.outcome, line.reviewRound]),
+    [
+      ["implementation", "passed", 0],
+      ["review", "changes requested", 1],
+      ["implementation", "passed", 1],
+      ["review", "approved", 2],
+    ],
+  );
+  assert.equal(ends[0].inputTokens, 10);
+  assert.equal(ends[0].outputTokens, 5);
+  assert.equal(ends[0].contextTokens, 900);
+  assert.equal(ends[1].inputTokens, undefined);
+  assert.equal(got.find((line) => line.event === "landed")!.issue, 1);
+});
+
+test("a failed stage records its reason, and a merge fix round its number and trigger", async () => {
+  const path = join(temp(), "t.jsonl");
+  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  runner.timing = new Timing(path, () => runner.clock.now());
+  runner.tracker.issues = async () => [issue(1)];
+  let tries = 0;
+  stub(runner).impl = async (_job, _provider, role) => {
+    if (role === "implementation" && !tries++)
+      throw new StageFailure("boom", undefined, undefined, true);
+    return {
+      sha: "reviewed",
+      stdout: role === "review" ? report() : "done",
+      verification: "",
+    };
+  };
+  await runner.run("main");
+  const [failed] = read(path).filter((line) => line.event === "stage-end");
+  assert.equal(failed.outcome, "failed");
+  assert.equal(failed.reason, "boom");
+  assert.equal(state.jobs[1].status, "landed");
+
+  const mend = join(temp(), "m.jsonl");
+  const second = fixture({ forge: "none", autoMerge: true });
+  second.runner.timing = new Timing(mend);
+  second.runner.tracker.issues = async () => [issue(1)];
+  second.state.jobs[1] = {
+    number: 1,
+    branch: "toddler/issue-1",
+    baseBranch: "main",
+    baseSha: "base",
+    status: "implementation",
+    reviewRounds: 0,
+    mergeFixRounds: 2,
+    reviewedSha: "reviewed",
+    mergeFix: { trigger: "conflict", base: "base" },
+  };
+  await second.runner.run("main");
+  const [round] = read(mend).filter((line) => line.event === "stage-start");
+  assert.equal(round.mergeFixRound, 2);
+  assert.equal(round.trigger, "conflict");
+});
+
+test("a run that sleeps writes sleeping spans with their result", async () => {
+  const path = join(temp(), "t.jsonl");
+  const { runner, quotas } = fixture({ forge: "none", autoMerge: true });
+  runner.timing = new Timing(path, () => runner.clock.now());
+  runner.tracker.issues = async () => [issue(1)];
+  let held = true;
+  quotas.available = () => !held;
+  quotas.stops = ((provider: string) =>
+    held && provider === "codex"
+      ? [{ kind: "stop", model: undefined, reason: "out of quota" }]
+      : []) as never;
+  const wait = runner.clock.wait;
+  runner.scheduler.clock = {
+    ...runner.clock,
+    wait: async (ms, signal) => {
+      held = false;
+      await wait(ms, signal);
+    },
+  };
+  await runner.run("main");
+  const events = read(path).filter((line) =>
+    /^(sleeping|offline)/.test(line.event),
+  );
+  for (const line of events) assert.equal(line.v, 1);
+  assert.ok(
+    events.every((line) => line.event.startsWith("sleeping")),
+    "no offline lines while online",
+  );
+  assert.deepEqual(
+    events.map((line) => [line.event, line.result]),
+    events.length
+      ? [
+          ["sleeping-start", undefined],
+          ["sleeping-end", "woke"],
+        ]
+      : [],
+  );
+});
+
+const git = (cwd: string, ...args: string[]) =>
+  spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_DATE: "", GIT_COMMITTER_DATE: "" },
+  }).stdout.trim();
+// A repository whose issue file history is committed at the given times (epoch seconds).
+function adultRepo(steps: [number, string][]) {
+  const root = temp();
+  git(root, "init", "-q", "-b", "main");
+  git(root, "config", "user.email", "a@b.c");
+  git(root, "config", "user.name", "a");
+  const file = join(root, ".sandcastle/specs/1-spec/issues/7-adult-thing.md");
+  mkdirSync(join(root, ".sandcastle/specs/1-spec/issues"), { recursive: true });
+  for (const [seconds, text] of steps) {
+    writeFileSync(file, text);
+    git(root, "add", "-A");
+    spawnSync("git", ["commit", "-qm", "step"], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "a",
+        GIT_AUTHOR_EMAIL: "a@b.c",
+        GIT_COMMITTER_NAME: "a",
+        GIT_COMMITTER_EMAIL: "a@b.c",
+        GIT_AUTHOR_DATE: `${seconds} +0000`,
+        GIT_COMMITTER_DATE: `${seconds} +0000`,
+      },
+    });
+  }
+  return root;
+}
+const MIN = 60;
+const T0 = 1_700_000_000;
+const labels = "labels: [toddler, adult]";
+const adultLog = (
+  root: string,
+  path: string,
+  sessions?: { claude: string; codex: string },
+) =>
+  new AdultLog({
+    timing: new Timing(path, () => 999_000_000),
+    root,
+    git: (args) => command("git", args, { cwd: root }),
+    branch: (number) => `toddler/local-${number}`,
+    sessions,
+    now: () => 999_000_000,
+  });
+
+test("a files adult issue's opened, claimed and closed come from its file's git history; active time from claim to close", async () => {
+  const root = adultRepo([
+    [T0, `---\n${labels}\n---\nbody`],
+    [T0 + 30 * MIN, `---\n${labels}\nassignee: sam\n---\nbody`],
+    [T0 + 90 * MIN, `---\n${labels}\nassignee: sam\nstatus: closed\n---\nbody`],
+  ]);
+  const path = join(temp(), "t.jsonl");
+  const tracker = new FilesTracker(root);
+  await adultLog(root, path).note(
+    [],
+    "adult",
+    "main",
+    await tracker.adultHistory("adult"),
+  );
+  const got = read(path);
+  assert.deepEqual(
+    got.map((line) => [line.event, line.issue, line.at, line.v]),
+    [
+      ["opened", 7, T0 * 1000, 1],
+      ["claimed", 7, T0 * 1000 + 30 * MIN * 1000, 1],
+      ["closed", 7, T0 * 1000 + 90 * MIN * 1000, 1],
+    ],
+  );
+  assert.equal(got[1].source, "assignee");
+  assert.equal(got[2].source, "claim-to-close");
+  assert.equal(got[2].activeMs, 60 * MIN * 1000);
+  // Written once: a second pass adds nothing.
+  await adultLog(root, path).note(
+    [],
+    "adult",
+    "main",
+    await tracker.adultHistory("adult"),
+  );
+  assert.equal(read(path).length, 3);
+});
+
+test("session timestamps that mention the issue time it, only when allowed, and keep no content", async () => {
+  const root = adultRepo([
+    [T0, `---\n${labels}\n---\nbody`],
+    [T0 + 120 * MIN, `---\n${labels}\nstatus: closed\n---\nbody`],
+  ]);
+  const sessions = { claude: temp(), codex: temp() };
+  const at = (minute: number) =>
+    new Date((T0 + minute * MIN) * 1000).toISOString();
+  const dir = join(sessions.claude, root.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(dir);
+  // 5 and 10 min apart count; the 40 min gap does not; the line about issue 70 is not issue 7.
+  writeFileSync(
+    join(dir, "a.jsonl"),
+    [
+      [10, "working on issue 7"],
+      [15, "more #7"],
+      [25, "still local-7"],
+      [65, "back to #7"],
+      [70, "unrelated #70"],
+    ]
+      .map(([minute, text]) =>
+        JSON.stringify({ timestamp: at(minute as number), text }),
+      )
+      .join("\n"),
+  );
+  // Codex: only a session for this repository counts.
+  const day = join(sessions.codex, "2026/12/15");
+  mkdirSync(day, { recursive: true });
+  const rollout = (cwd: string, minute: number) =>
+    [
+      JSON.stringify({
+        timestamp: at(0),
+        type: "session_meta",
+        payload: { cwd },
+      }),
+      JSON.stringify({ timestamp: at(minute), payload: { text: "issue 7" } }),
+    ].join("\n");
+  writeFileSync(join(day, "rollout-a.jsonl"), rollout(root, 30));
+  writeFileSync(join(day, "rollout-b.jsonl"), rollout("/elsewhere", 31));
+  const tracker = new FilesTracker(root);
+  const history = await tracker.adultHistory("adult");
+
+  const off = join(temp(), "off.jsonl");
+  await adultLog(root, off).note([], "adult", "main", history);
+  assert.equal(
+    read(off).find((line) => line.event === "closed")!.source,
+    undefined,
+  );
+
+  const on = join(temp(), "on.jsonl");
+  await adultLog(root, on, sessions).note([], "adult", "main", history);
+  const got = read(on);
+  const claimed = got.find((line) => line.event === "claimed")!;
+  assert.equal(claimed.source, "session");
+  assert.equal(claimed.at, (T0 + 10 * MIN) * 1000);
+  const closed = got.find((line) => line.event === "closed")!;
+  assert.equal(closed.source, "sessions");
+  // 10→15→25→30 minutes are gaps under 15; 30→65 is not; 65 is alone.
+  assert.equal(closed.activeMs, 20 * MIN * 1000);
+  assert.ok(!readFileSync(on, "utf8").includes("working on"));
+});
+
+test("without sessions, commits on the branch split at two-hour gaps, else claim to close", () => {
+  const t = (minute: number) => minute * MIN * 1000;
+  assert.deepEqual(
+    activeTime([], [t(0), t(30), t(300), t(310)], t(0), t(400)),
+    {
+      activeMs: t(40),
+      source: "commits",
+    },
+  );
+  assert.deepEqual(activeTime([], [], t(5), t(65)), {
+    activeMs: t(60),
+    source: "claim-to-close",
+  });
+  assert.equal(activeTime([], [], undefined, t(65)), undefined);
+});
+
+test("a forge adult issue with an assignee is claimed by the assignee when first seen, and closed when it leaves the list", async () => {
+  const path = join(temp(), "t.jsonl");
+  const log = adultLog(temp(), path);
+  const open = [{ ...issue(9, ["toddler", "adult"]), assignees: ["sam"] }];
+  await log.note(open, "adult", "main");
+  await log.note([], "adult", "main");
+  assert.deepEqual(
+    read(path).map((line) => [line.event, line.source]),
+    [
+      ["opened", undefined],
+      ["claimed", "assignee"],
+      ["closed", "claim-to-close"],
+    ],
+  );
+});

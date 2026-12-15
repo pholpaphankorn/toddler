@@ -12,6 +12,12 @@ import { join } from "node:path";
 import { type Issue } from "./policy.ts";
 import { command, type Command } from "./process.ts";
 
+export interface AdultHistory {
+  number: number;
+  opened?: number;
+  assigned?: number;
+  closed?: number;
+}
 // A close the host refuses: the issue file is not a real file inside the repository.
 export class CloseRefused extends Error {}
 export interface Spec {
@@ -26,6 +32,10 @@ export interface Tracker {
   readFrom?(ref: string): void;
   blocked(issue: Issue, done?: (number: number) => boolean): Promise<boolean>;
   comments(issue: Issue): Promise<string[]>;
+  // The spec an issue belongs to and the issues blocking it, when the tracker knows them without asking.
+  lineage?(issue: Issue): { spec?: number; blockers: number[] };
+  // Adult issues with when each was opened, assigned and closed, read from history.
+  adultHistory?(label: string): Promise<AdultHistory[]>;
   spec(id: number): Promise<Spec>;
   requestReference(issue: Issue): { ref: string; closes: string };
   // The branch toddler works this issue on.
@@ -139,6 +149,54 @@ export class FilesTracker implements Tracker {
         ?.blockedBy.some((number) => this.open.has(number) && !done(number)) ??
       false
     );
+  }
+  lineage(issue: Issue) {
+    const found = this.open.get(issue.number);
+    return {
+      spec: found
+        ? Number(/^(\d+)-/.exec(found.file)?.[1]) || undefined
+        : undefined,
+      blockers: found?.blockedBy ?? [],
+    };
+  }
+  async adultHistory(label: string): Promise<AdultHistory[]> {
+    const found: AdultHistory[] = [];
+    for (const [file, text] of await this.files()) {
+      if (!/^[^/]+\/issues\/[^/]+\.md$/.test(file)) continue;
+      const path = `.sandcastle/specs/${file}`;
+      let now;
+      try {
+        now = localIssue(file, await text());
+      } catch {
+        continue;
+      }
+      if (!now.labels.includes(label)) continue;
+      const entry: AdultHistory = { number: now.number };
+      const log = await this.git(
+        "git",
+        ["log", "--reverse", "--format=%H %ct", this.ref ?? "HEAD", "--", path],
+        { cwd: this.root },
+      ).catch(() => "");
+      for (const row of log.split("\n").filter(Boolean)) {
+        const [sha, seconds] = row.split(" ");
+        const when = Number(seconds) * 1000;
+        entry.opened ??= when;
+        try {
+          const then = localIssue(
+            file,
+            await this.git("git", ["show", `${sha}:${path}`], {
+              cwd: this.root,
+            }),
+          );
+          if (then.assignee) entry.assigned ??= when;
+          if (then.closed) entry.closed ??= when;
+        } catch {
+          /* A commit where the file is gone or unreadable says nothing. */
+        }
+      }
+      found.push(entry);
+    }
+    return found;
   }
   async comments(_issue: Issue): Promise<string[]> {
     return [];
@@ -266,7 +324,12 @@ async function closeIssueFile(root: string, number: number): Promise<boolean> {
 function localIssue(
   file: string,
   text: string,
-): Issue & { blockedBy: number[]; closed: boolean; file: string } {
+): Issue & {
+  blockedBy: number[];
+  closed: boolean;
+  file: string;
+  assignee?: string;
+} {
   const number = Number(/^\d+-[^/]+\/issues\/(\d+)[^/]*\.md$/.exec(file)?.[1]);
   if (!number)
     throw new Error(
@@ -300,6 +363,7 @@ function localIssue(
     labels: list(fields.labels),
     blockedBy,
     closed: fields.status?.toLowerCase() === "closed",
+    assignee: fields.assignee || undefined,
     file,
   };
 }

@@ -427,6 +427,7 @@ export class GitHubForge implements Forge {
           title: string;
           body: string | null;
           labels: { name: string }[];
+          assignees?: { login: string }[];
           pull_request?: unknown;
         }[] = JSON.parse(
           await gh([
@@ -442,11 +443,12 @@ export class GitHubForge implements Forge {
             item.labels.some((label) => label.name === config.issueLabel),
           )
           .sort((a, b) => a.number - b.number)
-          .map(({ number, title, body, labels }) => ({
+          .map(({ number, title, body, labels, assignees }) => ({
             number,
             title,
             body,
             labels: labels.map((label) => label.name),
+            assignees: (assignees ?? []).map((who) => who.login),
           }));
       },
       blocked: async (issue) =>
@@ -884,6 +886,7 @@ export class GitLabForge implements Forge {
             title: item.title,
             body: item.description,
             labels: item.labels,
+            assignees: (item.assignees ?? []).map((who: any) => who.username),
           }))
           .sort((a: Issue, b: Issue) => a.number - b.number),
       blocked: async (issue) => {

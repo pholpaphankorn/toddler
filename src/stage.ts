@@ -67,6 +67,8 @@ export interface StageResult {
   sha: string;
   verification: string;
   log: string;
+  // What the provider reported of the agent's last model call; absent when it reports none.
+  usage?: Record<string, number>;
 }
 export type StageJob = Pick<
   Job,
@@ -136,6 +138,34 @@ type ExecResult = Awaited<ReturnType<Sandbox["exec"]>>;
 
 const joined = (stdout: string, stderr: string) =>
   stdout && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : stdout + stderr;
+
+// The token counts and context size the agent reported, under the names the timing history keeps.
+function usageOf(result: unknown): Record<string, number> | undefined {
+  const last = (
+    result as {
+      iterations?: {
+        usage?: Record<string, number>;
+        contextWindow?: { tokens: number; limit?: number };
+      }[];
+    }
+  ).iterations?.at(-1);
+  if (!last?.usage && !last?.contextWindow) return undefined;
+  const { usage, contextWindow } = last;
+  return {
+    ...(usage && {
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cacheCreationInputTokens: usage.cacheCreationInputTokens,
+      cacheReadInputTokens: usage.cacheReadInputTokens,
+    }),
+    ...(contextWindow && {
+      contextTokens: contextWindow.tokens,
+      ...(contextWindow.limit !== undefined && {
+        contextLimit: contextWindow.limit,
+      }),
+    }),
+  };
+}
 
 // Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
 class InstallTimedOut extends Error {
@@ -696,7 +726,13 @@ export class Stage implements StageRunner {
       }
       // The command comes from the host config, not the agent-editable worktree.
       if (!config.verify.trim())
-        return { stdout: result.stdout, sha: after, verification: "", log };
+        return {
+          stdout: result.stdout,
+          sha: after,
+          verification: "",
+          log,
+          usage: usageOf(result),
+        };
       const verification = await this.check(
         sandbox,
         config.verify,
@@ -735,6 +771,7 @@ export class Stage implements StageRunner {
         sha: after,
         verification: verification.stdout.trim(),
         log,
+        usage: usageOf(result),
       };
     } catch (error) {
       broken = error instanceof WorktreeBroken;

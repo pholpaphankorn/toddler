@@ -1,5 +1,7 @@
 import { providerAdapters } from "./providers/index.ts";
-import { Timing } from "./timing.ts";
+import { createHash } from "node:crypto";
+import { Timing, toddlerVersion } from "./timing.ts";
+import { AdultLog, homeSessions, type SessionRoots } from "./adults.ts";
 import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
 import { lstatSync, realpathSync } from "node:fs";
@@ -115,10 +117,23 @@ class StageCancelled extends Error {}
 export class Runner {
   notifyAttention?: () => void;
   timing?: Timing;
-  // Forge adult issues seen open, so `closed` is written once when one goes.
-  private adultOpen?: Set<number>;
+  // Opened, claimed and closed notes for adult issues; made on the first fill.
+  private adults?: AdultLog;
+  // Where the agent CLIs keep sessions, when the project lets toddler read their timestamps.
+  sessionRoots?: SessionRoots;
+  private baseBranch = "HEAD";
+  private offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
   private heldIssues: number[] = [];
+  // Per job, what ends the stage span last run once its outcome is known.
+  private stageEnds = new Map<
+    number,
+    (outcome: string, reason?: string) => void
+  >();
+  private endStage(job: Job, outcome: string, reason?: string) {
+    this.stageEnds.get(job.number)?.(outcome, reason);
+    this.stageEnds.delete(job.number);
+  }
   // Open quota-wait spans, one per issue held back for quota.
   private quotaSpans = new Map<number, () => void>();
   root: string;
@@ -399,6 +414,7 @@ export class Runner {
     if (!this.probe || (await this.probe())) return false;
     if (this.offlineSince === undefined) {
       this.offlineSince = this.clock.now();
+      this.offlineSpan = this.timing?.span("offline");
       console.log(
         `[run] offline: ${String((error as Error)?.message ?? error).slice(0, 500)}`,
       );
@@ -418,6 +434,8 @@ export class Runner {
           const away = this.clock.now() - since;
           this.offlineMs += away;
           this.offlineSince = undefined;
+          this.offlineSpan?.({ result: "online" });
+          this.offlineSpan = undefined;
           console.log(
             `[run] back online after ${Math.round(away / 60_000)} min`,
           );
@@ -479,33 +497,40 @@ export class Runner {
         (!!job.pr || !this.forge.request))
     );
   }
-  // A forge adult issue is a person's work: noted when first seen open and when seen gone from the open list.
-  // Limit: "closed" means it left the open adult list, so removing the adult label also logs it.
-  private noteAdults(issues: Issue[]) {
-    if (!this.timing || this.config.issues === "files") return;
-    this.adultOpen ??= this.timing.openAdults();
-    const now = new Set(
-      issues
-        .filter((issue) => issue.labels.includes(this.config.adultLabel))
-        .map((issue) => issue.number),
-    );
-    for (const number of now)
-      if (!this.adultOpen.has(number)) {
-        this.adultOpen.add(number);
-        this.timing.record("opened", number);
-      }
-    for (const number of [...this.adultOpen])
-      if (!now.has(number)) {
-        this.adultOpen.delete(number);
-        this.timing.record("closed", number);
-      }
+  // An adult issue is a person's work: opened, claimed and closed are noted once each.
+  // Limit: on a forge "closed" means it left the open adult list, so removing the adult label also logs it.
+  private async noteAdults(issues: Issue[]) {
+    const timing = this.timing;
+    if (!timing) return;
+    this.adults ??= new AdultLog({
+      timing,
+      root: this.root,
+      git: (args) => this.git(args),
+      branch: (number) => this.tracker.branch(number),
+      sessions: this.config.readSessions
+        ? (this.sessionRoots ?? homeSessions())
+        : undefined,
+      now: () => this.clock.now(),
+    });
+    const label = this.config.adultLabel;
+    try {
+      const files = this.config.issues === "files";
+      const history = files
+        ? await this.tracker.adultHistory?.(label)
+        : undefined;
+      // Files issues are read from git history, never from the open list.
+      if (!files || history)
+        await this.adults.note(issues, label, this.baseBranch, history);
+    } catch (error) {
+      console.error(`[timing] adult issues: ${(error as Error).message}`);
+    }
   }
   async candidates(): Promise<Issue[]> {
     const issues = await this.forgeRead("fill issues", () =>
       this.tracker.issues(),
     );
     if (this.sweepPending) await this.sweep(issues);
-    this.noteAdults(issues);
+    await this.noteAdults(issues);
     const result: Issue[] = [];
     for (const issue of issues) {
       const attention = this.state.jobs[issue.number]?.attention;
@@ -567,9 +592,14 @@ export class Runner {
             role,
             provider,
             model: reservation.model,
+            reviewRound: job.reviewRounds + (role === "review" ? 1 : 0),
+            ...(job.mergeFix && {
+              mergeFixRound: job.mergeFixRounds,
+              trigger: job.mergeFix.trigger,
+            }),
           });
           try {
-            return await this.stages.run({
+            const result = await this.stages.run({
               job,
               provider,
               model: reservation.model,
@@ -578,8 +608,25 @@ export class Runner {
               signal,
               resumed,
             });
-          } finally {
-            end?.();
+            // The outcome is known once the caller has read the result.
+            if (end)
+              this.stageEnds.set(job.number, (outcome, reason) =>
+                end({ outcome, reason, ...result.usage }),
+              );
+            return result;
+          } catch (error) {
+            const plain = error instanceof StageFailure && error.plain;
+            end?.({
+              outcome:
+                error instanceof StageCancelled
+                  ? "cancelled"
+                  : plain &&
+                      (job.failedStages ?? 0) + 1 < this.config.maxFailedStages
+                    ? "failed"
+                    : "needs attention",
+              reason: (error as Error).message.slice(0, 300),
+            });
+            throw error;
           }
         });
       } catch (error) {
@@ -718,7 +765,6 @@ export class Runner {
       first?.release();
       return;
     }
-    this.timing?.pick(issue.number);
     let job = this.state.jobs[issue.number];
     // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
     let resumed = !!job && !job.attention && !this.retried.has(issue.number);
@@ -744,6 +790,15 @@ export class Runner {
         throw error;
       }
     }
+    this.timing?.pick(issue.number, {
+      issueHash: createHash("sha256")
+        .update(`${issue.title}\0${issue.body ?? ""}`)
+        .digest("hex"),
+      labels: issue.labels,
+      ...this.tracker.lineage?.(issue),
+      baseSha: job.baseSha,
+      version: toddlerVersion(),
+    });
     let held = first;
     const takeResumed = () => {
       const taken = resumed;
@@ -765,7 +820,14 @@ export class Runner {
         let note = "";
         const noted = () => (note ? `\n${note}\n` : "");
         const retry = (error: unknown) => {
-          this.failStage(job, error);
+          const why = (error as Error).message;
+          try {
+            this.failStage(job, error);
+          } catch (capped) {
+            this.endStage(job, "needs attention", why);
+            throw capped;
+          }
+          this.endStage(job, "failed", why);
           note = (error as StageFailure).note ?? "";
         };
         while (
@@ -800,6 +862,7 @@ export class Runner {
                 takeResumed(),
               );
               note = "";
+              this.endStage(job, "passed");
               this.persist(job, {
                 implementerNote: undefined,
                 status: "review",
@@ -921,6 +984,7 @@ export class Runner {
             }
             note = "";
             if (report.verdict === "approved") {
+              this.endStage(job, "approved");
               this.persist(job, {
                 status: "approved",
                 reviewedSha: result.sha,
@@ -938,6 +1002,12 @@ export class Runner {
                 feedback: report.findings,
                 failedStages: 0,
               });
+              this.endStage(
+                job,
+                job.reviewRounds >= this.config.maxReviewRounds
+                  ? "needs attention"
+                  : "changes requested",
+              );
               if (job.reviewRounds >= this.config.maxReviewRounds)
                 throw new AttentionError(
                   "review-cap",
@@ -1452,6 +1522,8 @@ export class Runner {
         );
   }
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
+    this.baseBranch = baseBranch;
+    this.timing?.record("run-start", undefined, { base: baseBranch });
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
@@ -1524,10 +1596,16 @@ export class Runner {
               `[run] ${slept ? "still stopped, " : ""}${plan.detail}`,
             );
             const from = this.clock.now();
+            const asleep = this.timing?.span("sleeping", undefined, {
+              reason: plan.detail,
+            });
             await this.clock.wait(
               Math.max(0, plan.at - from),
               this.stopping.signal,
             );
+            asleep?.({
+              result: this.stopping.signal.aborted ? "interrupted" : "woke",
+            });
             slept += this.clock.now() - from;
             console.log("[run] woke");
             if (this.interrupted) {
@@ -1586,8 +1664,14 @@ export class Runner {
       // A promise settling here can still add another; wait until none is left.
       while (inflight.size) await Promise.all(inflight);
     }
+    this.offlineSpan?.({ result: "run ended" });
+    this.offlineSpan = undefined;
     for (const end of this.quotaSpans.values()) end();
     this.quotaSpans.clear();
+    this.timing?.record("run-end", undefined, {
+      stop: stop.kind,
+      sleptMs: slept,
+    });
     const jobs = Object.values(this.state.jobs);
     return {
       stop,

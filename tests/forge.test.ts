@@ -360,12 +360,19 @@ test("GitHub tracker normalizes issues and checks all native blockers and commen
   const tracker = new GitHubForge("/repo", config, async () => "", gh).tracker;
   const issues = await tracker.issues();
   assert.deepEqual(issues, [
-    { number: 2, title: "Two", body: "body", labels: [config.issueLabel] },
+    {
+      number: 2,
+      title: "Two",
+      body: "body",
+      labels: [config.issueLabel],
+      assignees: [],
+    },
     {
       number: 9,
       title: "Nine",
       body: null,
       labels: [config.issueLabel, "parallel-safe"],
+      assignees: [],
     },
   ]);
   assert.equal(await tracker.blocked(issues[0]), true);

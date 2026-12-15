@@ -85,6 +85,32 @@ export class Landing {
       waiting.end?.();
     }
   }
+  // The landed line, with the size of the approved change against its pinned base.
+  private async noteLanded(job: Job) {
+    const { timing, git } = this.deps;
+    if (!timing) return;
+    let size = {};
+    try {
+      const rows = (
+        await git([
+          "diff",
+          "--numstat",
+          job.baseSha,
+          job.reviewedSha ?? job.branch,
+        ])
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((row) => row.split("\t"));
+      // A binary file shows "-" for both counts.
+      const sum = (at: number) =>
+        rows.reduce((n, row) => n + (Number(row[at]) || 0), 0);
+      size = { files: rows.length, added: sum(0), removed: sum(1) };
+    } catch {
+      /* A change that cannot be measured is still landed. */
+    }
+    timing.record("landed", job.number, { baseSha: job.baseSha, ...size });
+  }
   // Manual-merge rechecks already settled this run.
   private rechecked = new Set<number>();
   // A request left to phol (no auto-merge) that was merged by hand becomes landed. Each job is checked until it
@@ -119,7 +145,7 @@ export class Landing {
             attention: undefined,
           });
           this.deps.store.landedThisRun.add(job.number);
-          this.deps.timing?.record("landed", job.number);
+          await this.noteLanded(job);
           this.rechecked.add(job.number);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           break;
@@ -220,7 +246,7 @@ export class Landing {
           this.deps.store.persist(job, { status: "landed" });
           this.deps.store.landedThisRun.add(job.number);
           waiting.end?.();
-          this.deps.timing?.record("landed", job.number);
+          await this.noteLanded(job);
           console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
           return "landed";
         case "none":
@@ -435,7 +461,16 @@ export class Landing {
       if (!(await this.ancestor(base, sha))) {
         await this.deps.disk?.();
         if (signal.aborted) return;
-        sha = await this.merge(job, sha, base);
+        const ended = this.deps.timing?.span("host-merge", job.number);
+        try {
+          sha = await this.merge(job, sha, base);
+        } catch (error) {
+          ended?.({
+            result: error instanceof MergeFixNeeded ? "conflict" : "error",
+          });
+          throw error;
+        }
+        ended?.({ result: "merged" });
         await this.deps.disk?.();
         if (signal.aborted) return;
         await this.verify(job, sha, base, signal);
@@ -551,7 +586,15 @@ export class Landing {
     base: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const result = await this.deps.verify(job, sha, signal);
+    const ended = this.deps.timing?.span("verify", job.number, { on: "merge" });
+    let result;
+    try {
+      result = await this.deps.verify(job, sha, signal);
+    } catch (error) {
+      ended?.({ result: "error" });
+      throw error;
+    }
+    ended?.({ result: result.passed ? "passed" : "failed" });
     // The failure is in the merged result, so the round starts from the same merge.
     if (!result.passed)
       throw new MergeFixNeeded({
