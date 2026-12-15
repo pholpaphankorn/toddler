@@ -300,7 +300,10 @@ export const claudeAdapter = (
       refused.login = undefined;
     }
   },
-  renewLogin,
+  // A setup token is never renewed by toddler; the operator supplies a new one.
+  async renewLogin(minLeftMs?: number): Promise<boolean> {
+    return loginMode() === "server" ? false : renewLogin(minLeftMs);
+  },
   loginLeft,
   // Claude kills its shell commands on SIGTERM.
   stopSignal: "SIGTERM" as NodeJS.Signals,

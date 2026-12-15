@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, loadConfig, type Config } from "./config.ts";
 import { command } from "./process.ts";
-import { hostOnlyVariables } from "./agents.ts";
+import { blankedSandboxEnv } from "./agents.ts";
 import { providerAdapters } from "./providers/index.ts";
 import { claudeLoginSource } from "./providers/claude.ts";
 import { codexLoginSource } from "./providers/codex.ts";
@@ -281,7 +281,7 @@ async function sandboxedStage(
         readonly: true,
       },
     ],
-    env: Object.fromEntries(hostOnlyVariables.map((name) => [name, ""])),
+    env: blankedSandboxEnv(),
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),

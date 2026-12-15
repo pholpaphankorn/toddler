@@ -28,6 +28,9 @@ export const hostOnlyVariables = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN_FILE",
 ];
+// The env toddler gives the sandbox provider.
+export const blankedSandboxEnv = () =>
+  Object.fromEntries(hostOnlyVariables.map((name) => [name, ""]));
 
 // Sandcastle supplies HOME and TMPDIR for each private Seatbelt sandbox.
 export function privateHomeAgent(
