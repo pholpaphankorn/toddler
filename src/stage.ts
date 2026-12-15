@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type * as SandcastleModule from "@ai-hero/sandcastle";
 import type { CreateSandboxOptions } from "@ai-hero/sandcastle";
-import type { Config, Provider, Role } from "./config.ts";
+import { modelList, type Config, type Provider, type Role } from "./config.ts";
 import { stopAgent, stripSignalListeners, sweepSandbox } from "./agents.ts";
 import type { LimitSignal } from "./providers/shared.ts";
 import { fence, logTail, verifyTail } from "./logtail.ts";
@@ -80,6 +80,8 @@ export type StageJob = Pick<
 export interface StageRequest {
   job: StageJob;
   provider: Provider;
+  // The reserved model; the role's first when absent.
+  model?: string;
   role: Role;
   prompt: string;
   signal: AbortSignal;
@@ -370,7 +372,15 @@ export class Stage implements StageRunner {
     }
   }
   private async runIn(
-    { job, provider, role, prompt, signal, resumed }: StageRequest,
+    {
+      job,
+      provider,
+      model: reserved,
+      role,
+      prompt,
+      signal,
+      resumed,
+    }: StageRequest,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
@@ -404,7 +414,8 @@ export class Stage implements StageRunner {
           undefined,
           true,
         );
-      const model = config.roles[role].models[provider];
+      const model =
+        reserved ?? modelList(config.roles[role].models[provider])[0];
       const effort = config.roles[role].efforts[provider];
       const built = await adapter.buildAgent({ sandcastle, model, effort });
       const { agent } = built;

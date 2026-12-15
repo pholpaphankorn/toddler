@@ -85,6 +85,18 @@ test("role settings validate paths", () => {
         { roles: { review: { models: { claude: 2 } } } },
         /roles\.review\.models\.claude/,
       ],
+      [
+        { roles: { review: { models: { claude: [] } } } },
+        /roles\.review\.models\.claude/,
+      ],
+      [
+        { roles: { review: { models: { claude: ["a", "a"] } } } },
+        /roles\.review\.models\.claude/,
+      ],
+      [
+        { roles: { review: { models: { claude: ["a", 2] } } } },
+        /roles\.review\.models\.claude/,
+      ],
       [{ roles: { review: { skills: [2] } } }, /roles\.review\.skills/],
       [
         { roles: { review: { efforts: { codex: "max" } } } },

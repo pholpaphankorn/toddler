@@ -1,6 +1,7 @@
 import { providerAdapters } from "./providers/index.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  modelList,
   modelsForProvider,
   type Defaults,
   type Provider,
@@ -115,10 +116,10 @@ export class Scheduler {
     issue: Issue,
     job?: { implementer?: Provider },
   ): Reservation | undefined {
-    const model = (name: Provider) => this.config.roles[role].models[name];
+    const model = (name: Provider) => this.modelFor(role, name)!;
     const usable = (name: Provider) =>
       this.config.providers.includes(name) &&
-      this.quotas.available(name, model(name));
+      this.modelFor(role, name) !== undefined;
     let provider: Provider | undefined;
     const sticky = job?.implementer;
     if (sticky && role === "implementation" && usable(sticky))
@@ -227,11 +228,18 @@ export class Scheduler {
   stop(): void {
     this.quotas.stop();
   }
-  available(provider: Provider, role: Role): boolean {
-    return this.quotas.available(
-      provider,
-      this.config.roles[role].models[provider],
+  // A role's models for a provider, in preference order.
+  modelsOf(role: Role, provider: Provider): string[] {
+    return modelList(this.config.roles[role].models[provider]);
+  }
+  // The first model of the list that is not stopped; none when the provider is stopped for the role.
+  modelFor(role: Role, provider: Provider): string | undefined {
+    return this.modelsOf(role, provider).find((model) =>
+      this.quotas.available(provider, model),
     );
+  }
+  available(provider: Provider, role: Role): boolean {
+    return this.modelFor(role, provider) !== undefined;
   }
   anyAvailable(): boolean {
     return this.config.providers.some((name) =>
@@ -251,9 +259,9 @@ export class Scheduler {
   }
   private ranked(role: Role): Provider[] {
     const candidates = this.config.providers.flatMap((provider) => {
-      const model = this.config.roles[role].models[provider];
+      const model = this.modelFor(role, provider);
       const reading = this.quotas.reading(provider);
-      return reading && this.quotas.available(provider, model)
+      return reading && model !== undefined
         ? [{ provider, model, reading, running: this.running(provider) }]
         : [];
     });

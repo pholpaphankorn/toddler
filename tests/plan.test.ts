@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaults, type Provider } from "../src/config.ts";
+import { defaults, modelList, type Provider } from "../src/config.ts";
 import { Quotas, type ReadUsage, type Reading } from "../src/quota.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
 import { planJson, planText, previewFill } from "../src/plan.ts";
@@ -60,6 +60,12 @@ test("plan text: healthy providers, free slots and a would-sleep no", async () =
     `Providers
   codex: 5h 50% left (resets ${R}), weekly 50% left (resets ${R}), running 0
   claude: 5h 50% left (resets ${R}), weekly 50% left (resets ${R}), running 0
+
+Models (in preference order)
+  implementation codex: ${defaults.roles.implementation.models.codex} (in use)
+  implementation claude: ${defaults.roles.implementation.models.claude} (in use)
+  review codex: ${defaults.roles.review.models.codex} (in use)
+  review claude: ${defaults.roles.review.models.claude} (in use)
 
 Slots
   0 of 2 free (held by #1, #2)
@@ -171,7 +177,7 @@ test("--json lists providers in the order their reads finished", async () => {
     return reading({ allowed: false });
   };
   const model = (provider: Provider) =>
-    config.roles.implementation.models[provider];
+    modelList(config.roles.implementation.models[provider])[0];
   const quotas = new Quotas(config, read, [
     ({ provider }) => [{ model: model(provider), reason: `${provider} model` }],
   ]);
