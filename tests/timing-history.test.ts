@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { AdultLog, activeTime } from "../src/adults.ts";
 import { Timing } from "../src/timing.ts";
-import { FilesTracker } from "../src/tracker.ts";
+import { FilesTracker } from "../src/tracker/files.ts";
 import { command } from "../src/process.ts";
 import { StageFailure } from "../src/stage.ts";
 import { fixture, issue, report, stub } from "./runner-fixture.ts";

@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AdultHistory } from "./tracker.ts";
+import type { AdultHistory } from "./tracker/index.ts";
 import type { Timing } from "./timing.ts";
 import type { Issue } from "./issues/index.ts";
 

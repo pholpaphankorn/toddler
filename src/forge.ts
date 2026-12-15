@@ -7,12 +7,8 @@ import { command, type Command } from "./process.ts";
 import { type Config } from "./config/index.ts";
 import { logTails } from "./logtail.ts";
 import { HostError } from "./errors.ts";
-import {
-  FilesTracker,
-  type AdultHistory,
-  type Spec,
-  type Tracker,
-} from "./tracker.ts";
+import { type AdultHistory, type Spec, type Tracker } from "./tracker/index.ts";
+import { FilesTracker } from "./tracker/files.ts";
 
 export async function validatePushRemote(
   run: Command,

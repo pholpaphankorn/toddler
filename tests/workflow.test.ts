@@ -13,7 +13,8 @@ import {
   FakeStage,
 } from "./runner-fixture.ts";
 import { GitHubForge, NoneForge, type Polled } from "../src/forge.ts";
-import { CloseRefused, FilesTracker } from "../src/tracker.ts";
+import { FilesTracker } from "../src/tracker/files.ts";
+import { CloseRefused } from "../src/tracker/index.ts";
 import { AttentionError } from "../src/jobs.ts";
 import test from "node:test";
 import assert from "node:assert/strict";

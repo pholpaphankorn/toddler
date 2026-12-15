@@ -11,8 +11,9 @@ import {
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { command } from "../src/process.ts";
-import { CloseRefused, FilesTracker } from "../src/tracker.ts";
+import { command } from "../../src/process.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { CloseRefused } from "../../src/tracker/index.ts";
 
 test("files tracker reads a spec and its issues", async () => {
   const root = await mkdtemp(join(tmpdir(), "tracker-spec-"));
