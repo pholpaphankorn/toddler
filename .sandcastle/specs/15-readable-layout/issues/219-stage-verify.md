@@ -3,7 +3,7 @@ title: Move verify into stage/verify.ts
 labels: [toddler]
 blocked_by: [218]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

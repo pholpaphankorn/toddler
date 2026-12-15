@@ -15,6 +15,7 @@ import { sweepSandbox } from "../sandbox/sweep.ts";
 import type { LimitSignal } from "../providers/adapter.ts";
 import type { StreamLimit } from "../providers/shared.ts";
 import { runAgent, usageOf } from "./agent-run.ts";
+import { verifySha } from "./verify.ts";
 import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";
 import { fence, logTail, verifyTail } from "../logtail.ts";
 import {
@@ -39,7 +40,6 @@ import type { Job } from "../jobs.ts";
 import {
   CommandTimedOut,
   HostError,
-  InstallTimedOut,
   StageFailure,
   WorktreeBroken,
 } from "./errors.ts";
@@ -500,67 +500,18 @@ export class Stage implements StageRunner {
     signal: AbortSignal = new AbortController().signal,
     ready: () => Promise<boolean> = async () => true,
   ): Promise<Verified> {
-    const { config } = this;
-    if (!config.verify.trim()) return { passed: true };
-    // A timed-out install is retried in a fresh sandbox: the hung one is closed first, so two installs never share a worktree.
-    for (let attempt = 1; ; attempt++) {
-      if (!(await ready())) throw new Error("Verification cancelled");
-      try {
-        return await this.verifyOnce(job, sha, signal);
-      } catch (error) {
-        if (!(error instanceof InstallTimedOut)) throw error;
-        if (attempt >= 3 || signal.aborted) throw error.timeout;
-      }
-    }
-  }
-  private async verifyOnce(
-    job: { number: number },
-    sha: string,
-    signal: AbortSignal,
-  ): Promise<Verified> {
-    const { config } = this;
-    const branch = `toddler/verify-${job.number}-${sha.slice(0, 12)}`;
-    const log = join(
-      this.root,
-      ".sandcastle/logs",
-      `issue-${job.number}-verify-${this.clock.now()}.log`,
+    return verifySha(
+      {
+        host: this.host,
+        config: this.config,
+        root: this.root,
+        clock: this.clock,
+      },
+      job,
+      sha,
+      signal,
+      ready,
     );
-    const sandbox = await createSandbox(this.host, branch, sha);
-    try {
-      if (config.install.trim()) {
-        try {
-          if (
-            (await exec(this.host, sandbox, config.install, signal, { log }))
-              .exitCode
-          )
-            throw new Error(`Sandbox install failed: ${config.install}`);
-        } catch (error) {
-          if (error instanceof CommandTimedOut)
-            throw new InstallTimedOut(error);
-          throw error;
-        }
-      }
-      // A hung verify is a failed one: the landing queue behind it moves.
-      const { exitCode, stdout, stderr } = await exec(
-        this.host,
-        sandbox,
-        config.verify,
-        signal,
-        { log },
-      ).catch((error) => {
-        if (!(error instanceof CommandTimedOut)) throw error;
-        return {
-          exitCode: 1,
-          stdout: error.tail,
-          stderr: `\n${error.message}`,
-        };
-      });
-      return exitCode
-        ? { passed: false, output: verifyTail(joined(stdout, stderr)) }
-        : { passed: true };
-    } finally {
-      await discardSandbox(this.host, sandbox, job.number, branch, "verify");
-    }
   }
   // Init's commands: an agent proposes the empty ones, each runs once in a fresh sandbox, only passes are kept.
   async proposeCommands(
