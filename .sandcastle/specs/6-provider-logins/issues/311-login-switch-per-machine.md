@@ -3,7 +3,7 @@ title: Choose host or server login per machine
 labels: [toddler]
 blocked_by: []
 parent: 6
-status: open
+status: closed
 ---
 
 ## Parent

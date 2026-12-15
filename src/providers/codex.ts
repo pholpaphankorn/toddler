@@ -4,7 +4,7 @@ import { command, subscriptionEnv } from "../process.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { MachineStore } from "../machine.ts";
+import { MachineStore, loginMode } from "../machine.ts";
 import { privateHomeAgent } from "../agents.ts";
 import {
   skillPaths,
@@ -72,7 +72,13 @@ export function codexUsage(result: CodexRateLimits, now = Date.now()): Reading {
 export const codexHome = () =>
   process.env.CODEX_HOME ?? join(homedir(), ".codex");
 // A sandbox gets the access token only: a second holder of the refresh token would rotate it and break the host login.
+export const codexLoginSource = () =>
+  loginMode() === "server"
+    ? "server login (no source configured)"
+    : "host auth.json";
 export async function codexAuth(): Promise<string> {
+  if (loginMode() === "server")
+    throw new Error("Codex is not signed in: no server login source yet");
   const auth = JSON.parse(
     await readFile(join(codexHome(), "auth.json"), "utf8"),
   );

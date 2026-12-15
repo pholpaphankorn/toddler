@@ -1,3 +1,4 @@
+import { loginMode } from "../machine.ts";
 import { validateUsage, type Reading, type Window } from "../quota.ts";
 import type { Defaults, Efforts } from "../config.ts";
 import { command, adapter } from "../process.ts";
@@ -113,6 +114,13 @@ interface ClaudeCredentials {
   accessToken?: string;
   expiresAt?: number;
 }
+// Where the login is read from, for doctor; never the login itself.
+export const claudeLoginSource = () =>
+  loginMode() === "server"
+    ? "server login (no source configured)"
+    : process.platform === "darwin" && !process.env.CLAUDE_CONFIG_DIR
+      ? "host Keychain"
+      : "host credentials file";
 const readKeychain = () =>
   command(
     "/usr/bin/security",
@@ -123,6 +131,8 @@ const readKeychain = () =>
 export async function claudeCredentials(
   keychain: () => Promise<string> = readKeychain,
 ): Promise<ClaudeCredentials | undefined> {
+  // Server logins come from other sources, not the host's Keychain or ~/.claude.
+  if (loginMode() === "server") return undefined;
   if (!process.env.CLAUDE_CONFIG_DIR) {
     try {
       const found = JSON.parse(await keychain()).claudeAiOauth;
