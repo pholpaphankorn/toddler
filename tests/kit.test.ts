@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { format } from "prettier";
 import { defaults, type Config } from "../src/config.ts";
 import { end, spliceBlock, start, templates } from "../src/kit.ts";
 
@@ -45,6 +46,21 @@ test("the block points planning agents to toddler skill", () => {
   assert.ok(
     block.indexOf("toddler skill to-spec") < block.indexOf("These override"),
   );
+});
+
+// A repo whose verify runs `prettier --check .` must still pass after setup, and the next setup
+// run must not undo what Prettier fixed.
+test("the AGENTS.md setup writes passes prettier --check", async () => {
+  const notes = "# Agent notes\n\nRun `npm test` before you commit.\n";
+  for (const text of [
+    spliceBlock("AGENTS.md", ""),
+    spliceBlock("AGENTS.md", notes),
+    spliceBlock(
+      "AGENTS.md",
+      `${notes}\n${start}\n## Old toddler block\n${end}\n\n## Release steps\n`,
+    ),
+  ])
+    assert.equal(await format(text, { filepath: "AGENTS.md" }), text);
 });
 
 test("templates carry the configured label names for each tracker", () => {
