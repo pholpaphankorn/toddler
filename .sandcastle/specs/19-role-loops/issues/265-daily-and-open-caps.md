@@ -1,5 +1,5 @@
 ---
-title: Cap each role at 10 new issues a local day and at 10 open issues
+title: Cap each role's new issues by a configurable count and window, and its open issues by a limit
 labels: [toddler]
 blocked_by: [263, 264]
 parent: 19
@@ -12,13 +12,14 @@ status: open
 
 ## What to build
 
-Each role files at most 10 issues per local day, and the number is set in config. A role also files nothing new while 10 of its own issues are open. A finding that passes the gate but is over either limit stays in the run's state and is offered again the next day, in the order it was found. Caps count only the role's own issues, so one role never uses another's allowance.
+Config sets `issueCap` for each role: a `count` (default 10) and a `per` window of `day` (a local calendar day, the default), `hour` (a rolling hour) or `run` (one toddler run). Config also sets `openIssueLimit` (default 10), the number of a role's own open issues after which it files nothing new. A finding that passes the gate but is over either limit stays in the run's state and is offered again when the window opens, in the order it was found. Caps count only the role's own issues, so one role never uses another's allowance.
 
 ## Acceptance criteria
 
-- [ ] The eleventh finding from one role on one local day is held and is not written that day.
+- [ ] With the defaults, the eleventh finding from one role on one local day is held and is not written that day.
 - [ ] A held finding is written on the next local day, before any newer finding from the same role.
-- [ ] A role with 10 open issues writes nothing new, and the findings wait.
+- [ ] With `per` set to `hour`, the window is a rolling hour, and with `run`, it resets at each toddler run.
+- [ ] A role at `openIssueLimit` open issues writes nothing new, and the findings wait.
 - [ ] A second role's findings are not held by the first role's cap.
-- [ ] The default of 10 is set in config and a changed value takes effect on the next run.
+- [ ] Changing `count`, `per` or `openIssueLimit` in config takes effect on the next run.
 - [ ] Tests run a fixed clock across two local days and read the written issues back.
