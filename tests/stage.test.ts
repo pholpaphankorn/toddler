@@ -392,6 +392,60 @@ test("the model and effort reach the adapter, and a limit line it recognises com
   }
 });
 
+test("a stage runs on the reserved model from the provider's list", async () => {
+  let built: any;
+  const adapter = {
+    stopSignal: "SIGTERM",
+    loginSignal: () => false,
+    limitSignal: () => undefined,
+    buildAgent: async (options: unknown) => {
+      built = options;
+      return {
+        setupCommand: "",
+        agent: { buildPrintCommand: () => ({ command: "cli" }) },
+      };
+    },
+  };
+  const listed: Config = {
+    ...config,
+    roles: {
+      ...config.roles,
+      implementation: {
+        ...config.roles.implementation,
+        models: { ...config.roles.implementation.models, codex: ["m1", "m2"] },
+      },
+    },
+  };
+  const stage = stageOf({
+    config: listed,
+    sandcastle: fake({
+      createSandbox: async () => ({
+        worktreePath: "/fixture",
+        close: async () => ({}),
+        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+        run: async () => {
+          throw new Error("agent exited with code 1");
+        },
+      }),
+    }),
+    providers: fake({ ...adapters(), codex: adapter }),
+    git: async (_file, args = []) =>
+      args[0] === "branch" ? "codex/fixture" : "head",
+  });
+  const job = fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "b" });
+  await stage
+    .run({
+      job,
+      provider: "codex",
+      role: "implementation",
+      prompt: "task",
+      model: "m2",
+      signal: new AbortController().signal,
+    })
+    .catch(() => {});
+  assert.equal(built.model, "m2");
+});
+
 test("verify checks readiness before every sandbox after an install timeout", async () => {
   let attempts = 0;
   let checks = 0;

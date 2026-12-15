@@ -58,17 +58,20 @@ export const defaults = {
     { skills: string[]; models: Record<Provider, string>; efforts: Efforts }
   >,
 };
-export type Defaults = typeof defaults;
-export interface Config extends Defaults {
+// A model name, or names in preference order: a stopped model hands its stages to the next.
+export type ModelSetting = string | string[];
+export type Defaults = Omit<typeof defaults, "roles"> & {
   roles: Record<
     Role,
     {
       skills: string[];
-      models: Record<Provider, string>;
+      models: Record<Provider, ModelSetting>;
       efforts: Efforts;
       prompt?: string;
     }
   >;
+};
+export interface Config extends Defaults {
   /** GitHub owner/name whose issues are worked. */
   repository: string;
   /** Shell command run inside the sandbox worktree; must exit 0 before a stage is accepted. Empty: no check. */
@@ -135,12 +138,16 @@ export function loadConfig(
           if (!isObject(value))
             throw new Error(`${path}: invalid ${fieldPath}`);
           for (const [provider, model] of Object.entries(value)) {
+            const names: unknown[] = Array.isArray(model) ? model : [model];
             if (
               !providers.includes(provider as Provider) ||
-              typeof model !== "string" ||
-              !model.trim()
+              !names.length ||
+              names.some((n) => typeof n !== "string" || !n.trim()) ||
+              new Set(names).size !== names.length
             )
-              throw new Error(`${path}: invalid ${fieldPath}.${provider}`);
+              throw new Error(
+                `${path}: invalid ${fieldPath}.${provider}${Array.isArray(model) ? "; use a nonempty list of distinct model names" : ""}`,
+              );
           }
         }
       }
@@ -310,13 +317,19 @@ export function loadConfig(
   return config;
 }
 
+export function modelList(setting: ModelSetting): string[] {
+  return typeof setting === "string" ? [setting] : setting;
+}
+
 export function modelsForProvider(
   config: Pick<Config, "roles">,
   provider: Provider,
 ): string[] {
   return [
     ...new Set(
-      Object.values(config.roles).map((role) => role.models[provider]),
+      Object.values(config.roles).flatMap((role) =>
+        modelList(role.models[provider]),
+      ),
     ),
   ];
 }

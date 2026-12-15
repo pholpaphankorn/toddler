@@ -19,6 +19,7 @@ import {
   configPath,
   providers as allProviders,
   type Provider,
+  modelList,
 } from "../src/config.ts";
 
 const config = existsSync(configPath(process.cwd()))
@@ -75,7 +76,7 @@ try {
   if (links.exitCode) throw new Error("Private skill setup failed");
   for (const provider of providers) {
     for (const role of ["implementation", "review"] as const) {
-      const model = config.roles[role].models[provider];
+      const model = modelList(config.roles[role].models[provider])[0];
       const built = await providerAdapters[provider].buildAgent({
         sandcastle,
         model,
