@@ -1,12 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Quotas } from "../src/quota.ts";
 import { config, usage, fixture, issue, stub } from "./runner-fixture.ts";
 import { RunLog, runSession, type Proc } from "../src/session.ts";
+import { notifyTerminal } from "../src/terminal-notify.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
   const h = setup();
@@ -232,14 +239,10 @@ test("SIGHUP during a quota sleep still logs terminal closed", async () => {
 });
 
 test("a second Ctrl+C logs a forced end before exiting 130", async () => {
-  let h: ReturnType<typeof setup>;
-  h = setup(
+  let notifications = 0;
+  const h = setup(
     async () => "main",
-    () =>
-      assert.ok(
-        h.proc.exits.length,
-        "forced exit must precede a slow notifier",
-      ),
+    () => notifications++,
   );
   const { start, proc, runner, logPath } = h;
   stub(runner).impl = async () => {
@@ -248,11 +251,50 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
     return { sha: "reviewed", stdout: "done", verification: "" };
   };
   await start();
+  assert.equal(notifications, 1);
   assert.ok(proc.exits.length && proc.exits.every((c) => c === 130));
   assert.match(
     readFileSync(logPath, "utf8"),
     /run ended: interrupted \(forced\)/,
   );
+});
+
+test("a second Ctrl+C exits while terminal automation is waiting", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "toddler-notify-interrupt-"));
+  const device = join(dir, "device"),
+    script = join(dir, "osascript"),
+    started = join(dir, "started"),
+    release = join(dir, "release");
+  writeFileSync(device, "");
+  writeFileSync(
+    script,
+    `#!/bin/sh\ntouch '${started}'\nwhile [ ! -f '${release}' ]; do sleep 0.1; done\n`,
+  );
+  chmodSync(script, 0o755);
+  const h = setup(
+    async () => "main",
+    () =>
+      notifyTerminal(() => {}, {
+        device,
+        tty: "/dev/ttys007",
+        platform: "darwin",
+        terminal: "Apple_Terminal",
+        osascript: script,
+      }),
+  );
+  stub(h.runner).impl = async () => {
+    h.runner.notifyAttention!();
+    for (let i = 0; i < 100 && !existsSync(started); i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(existsSync(started));
+    h.proc.emit("SIGINT", "SIGINT");
+    h.proc.emit("SIGINT", "SIGINT");
+    assert.deepEqual(h.proc.exits, [130]);
+    assert.equal(existsSync(release), false);
+    writeFileSync(release, "");
+    return { sha: "reviewed", stdout: "done", verification: "" };
+  };
+  await h.start();
 });
 
 for (const event of ["uncaughtException", "unhandledRejection"])

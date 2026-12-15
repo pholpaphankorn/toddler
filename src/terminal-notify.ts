@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { closeSync, constants, openSync, writeSync } from "node:fs";
 
 const terminalScript = `on run argv
@@ -63,17 +63,6 @@ export function notifyTerminal(
     return;
   }
   try {
-    const state = spawnSync("ps", ["-o", "state=", "-p", String(process.pid)], {
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    if (state.error || state.status !== 0) {
-      log(
-        `terminal notification: cannot determine foreground job: ${state.error?.message ?? (state.stderr.trim() || `ps exited ${state.status}`)}`,
-      );
-      return;
-    }
-    if (!state.stdout.includes("+")) return;
     try {
       writeSync(fd, "\x07");
     } catch (error) {
@@ -85,27 +74,37 @@ export function notifyTerminal(
       !["Apple_Terminal", "iTerm.app"].includes(terminal ?? "")
     )
       return;
-    const ttyResult = options.tty
-      ? undefined
-      : spawnSync("tty", [], {
-          stdio: [fd, "pipe", "pipe"],
-          encoding: "utf8",
-          timeout: 5000,
-        });
-    const tty = options.tty ?? ttyResult?.stdout?.trim();
-    if (!tty || ttyResult?.status)
-      throw new Error(
-        `cannot identify terminal: ${ttyResult?.error?.message ?? ttyResult?.stderr?.trim() ?? "tty failed"}`,
+    const focus = (tty: string) => {
+      execFile(
+        options.osascript ?? "osascript",
+        [
+          "-e",
+          terminal === "Apple_Terminal" ? terminalScript : itermScript,
+          tty,
+        ],
+        { timeout: 5000 },
+        (error, _stdout, stderr) => {
+          if (error)
+            log(`terminal notification: ${stderr.trim() || error.message}`);
+        },
       );
-    const result = spawnSync(
-      options.osascript ?? "osascript",
-      ["-e", terminal === "Apple_Terminal" ? terminalScript : itermScript, tty],
-      { encoding: "utf8", timeout: 5000 },
-    );
-    if (result.error || result.status !== 0)
-      throw new Error(
-        result.error?.message ??
-          (result.stderr.trim() || `osascript exited ${result.status}`),
+    };
+    if (options.tty) focus(options.tty);
+    else
+      execFile(
+        "ps",
+        ["-o", "tty=", "-p", String(process.pid)],
+        { timeout: 5000 },
+        (error, stdout, stderr) => {
+          const tty = stdout.trim();
+          if (error || !tty || tty === "??" || tty === "?") {
+            log(
+              `terminal notification: cannot identify terminal: ${stderr.trim() || error?.message || "no controlling terminal"}`,
+            );
+            return;
+          }
+          focus(tty.startsWith("/dev/") ? tty : `/dev/${tty}`);
+        },
       );
   } catch (error) {
     log(`terminal notification: ${(error as Error).message}`);
