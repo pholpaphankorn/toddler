@@ -3,7 +3,7 @@ title: Move the Codex provider into a folder
 labels: [toddler]
 blocked_by: [204]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
