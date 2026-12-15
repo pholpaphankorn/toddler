@@ -1,3 +1,4 @@
+// Owns Claude server token tests; leaves other login and adapter coverage to sibling tests.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

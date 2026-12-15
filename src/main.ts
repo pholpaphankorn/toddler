@@ -10,7 +10,7 @@ import { command } from "./process.ts";
 import { checkSandbox, sandboxProvider } from "./sandbox.ts";
 import { blankedSandboxEnv } from "./sandbox/agent.ts";
 import { providerAdapters } from "./providers/index.ts";
-import { claudeLoginSource } from "./providers/claude/login.ts";
+import { claudeLoginSource } from "./providers/claude/index.ts";
 import {
   codexLoginSource,
   holdsLogin,

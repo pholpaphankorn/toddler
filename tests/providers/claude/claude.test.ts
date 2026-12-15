@@ -1,3 +1,4 @@
+// Owns Claude adapter tests; leaves login and usage coverage to sibling tests.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

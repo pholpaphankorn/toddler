@@ -1,3 +1,4 @@
+// Owns Claude login tests; leaves adapter and usage coverage to sibling tests.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { providerAdapters } from "../../../src/providers/index.ts";

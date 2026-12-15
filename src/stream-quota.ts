@@ -1,6 +1,8 @@
+// Initialize the registry first to avoid the quota/provider import cycle.
+import "./providers/index.ts";
 import type { MachineStore } from "./machine.ts";
 import type { Provider } from "./config/index.ts";
-import { claudeStreamReading } from "./providers/claude/usage.ts";
+import { claudeStreamReading } from "./providers/claude/index.ts";
 import type { Reading } from "./quota.ts";
 import type { StreamLimit } from "./providers/shared.ts";
 

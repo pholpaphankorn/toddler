@@ -1,4 +1,6 @@
 // Owns the Claude provider adapter; leaves login and usage parsing to sibling files.
+export { claudeCredentials, claudeLoginSource } from "./login.ts";
+export { claudeStreamReading } from "./usage.ts";
 import { loginMode } from "../../machine.ts";
 import type { Reading } from "../../quota.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";

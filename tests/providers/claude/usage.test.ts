@@ -1,3 +1,4 @@
+// Owns Claude usage parsing tests; leaves login and adapter coverage to sibling tests.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
