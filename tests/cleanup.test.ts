@@ -1008,6 +1008,41 @@ test("the disk floor comes from the option: below it a stage waits with disk low
   assert.equal(outcome.diskLow, undefined);
 });
 
+test("the night cleanup runs before the disk gate decides, and its report survives later passes", async () => {
+  const { runner, state } = fixture({ autoMerge: true });
+  (runner as unknown as { sweepLeftovers: boolean }).sweepLeftovers = true;
+  runner.diskFloor = 20_000_000_000;
+  runner.tracker.issues = async () => [issue(1)];
+  let free = 12_000_000_000;
+  runner.freeSpace = async () => free;
+  let passes = 0;
+  runner.cleanOld = async () => {
+    passes++;
+    if (passes > 1) return { removed: [], needsDecision: [] };
+    free = 25_000_000_000;
+    return {
+      removed: [{ kind: "preserved-worktree", path: "/old" }],
+      needsDecision: [],
+    };
+  };
+  let waited = false;
+  const wait = runner.clock.wait;
+  runner.clock.wait = async (ms, signal) => {
+    if (ms === 5 * 60_000) waited = true;
+    await wait(ms, signal);
+  };
+  await runner.run("main");
+  assert.equal(waited, false);
+  assert.equal(state.jobs[1].status, "landed");
+  await (
+    runner as unknown as { removeLeftovers(): Promise<void> }
+  ).removeLeftovers();
+  assert.deepEqual(
+    runner.leftovers?.removed.map((l) => l.path),
+    ["/old"],
+  );
+});
+
 test("a run that ends while disk is low says so in its summary", async () => {
   const { runner } = fixture({ autoMerge: true });
   runner.tracker.issues = async () => [issue(1)];

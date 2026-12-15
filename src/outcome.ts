@@ -21,9 +21,9 @@ export interface RunOutcome {
   // Milliseconds the forge was unreachable across the run.
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
+  quotaUnverified: string[];
   // The run ended while new stages were held for low disk.
   diskLow?: boolean;
-  quotaUnverified: string[];
   // Providers held by a shared usage back-off, which no stage start waits through.
   quotaBackoff?: string[];
   // Providers still stopped for a lost login, with the command that signs in again.

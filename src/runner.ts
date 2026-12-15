@@ -1604,18 +1604,30 @@ export class Runner {
   private async removeLeftovers(): Promise<void> {
     if (!this.sweepLeftovers) return;
     try {
-      const busy = new Set([...this.working.keys(), ...this.landingJobs]);
-      const held = heldBy(await liveCwds(), (l) => {
-        const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
-        return n !== undefined && busy.has(Number(n));
-      });
-      this.leftovers = await cleanLeftovers(await findLeftovers(this.root), {
-        held,
-      });
+      const report = await this.cleanOld();
+      // Later passes find less; keep what every pass reported.
+      this.leftovers = {
+        removed: [...(this.leftovers?.removed ?? []), ...report.removed],
+        needsDecision: [
+          ...(this.leftovers?.needsDecision ?? []).filter(
+            (l) => !report.needsDecision.some((n) => n.path === l.path),
+          ),
+          ...report.needsDecision,
+        ],
+      };
     } catch (error) {
       console.error(`[cleanup] leftovers: ${(error as Error).message}`);
     }
   }
+  // The cleanup itself; tests replace it.
+  cleanOld = async (): Promise<CleanupReport> => {
+    const busy = new Set([...this.working.keys(), ...this.landingJobs]);
+    const held = heldBy(await liveCwds(), (l) => {
+      const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
+      return n !== undefined && busy.has(Number(n));
+    });
+    return cleanLeftovers(await findLeftovers(this.root), { held });
+  };
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     this.baseBranch = baseBranch;
     this.timing?.record("run-start", undefined, { base: baseBranch });
