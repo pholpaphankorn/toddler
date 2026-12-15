@@ -42,6 +42,14 @@ Debian retires old versions. The smoke script asserts the series instead: git
 2.39.x, lsof 4.95, procps-ng 4.0.x (unverified: no daemon here to confirm the
 version strings; the first CI run will).
 
+## Re-check 2026-12-16 (round 8)
+
+`docker info` again: `Cannot connect to the Docker daemon at unix:///var/run/docker.sock`
+(client 28.0.4 only; no colima/OrbStack). The stage cannot push, so the `docker` CI job
+cannot run either. The five unobserved criteria stay unobserved; nothing was fabricated.
+To close them: run the `docker` job on `ubuntu-24.04` (or `scripts/smoke-docker.sh` on a
+Linux Docker host) and paste the output under "CI output" below.
+
 ## Re-check 2026-12-16 (round 7)
 
 `docker info` still fails (`Cannot connect to the Docker daemon at unix:///var/run/docker.sock`);
