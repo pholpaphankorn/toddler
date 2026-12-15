@@ -8,45 +8,46 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 4. **Adapters**: talk to a forge, a tracker, a provider or the terminal.
 5. **Infrastructure**: processes, files, logs and other plumbing.
 
-| File                        | Layer          | Owns                                                                               | Leaves to others                            |
-| --------------------------- | -------------- | ---------------------------------------------------------------------------------- | ------------------------------------------- |
-| `src/main.ts`               | Entry          | Command parsing, `init`, `doctor`, sign-in, command dispatch                       | Running sessions, config rules, forge calls |
-| `src/session.ts`            | Orchestration  | One run: lock, run log, signals, calling the runner, the final outcome             | Picking work, running stages                |
-| `src/runner.ts`             | Orchestration  | The run loop: picking issues, stage sequence, retries, waits, probes, recovery     | Stage internals, landing, quota maths       |
-| `src/scheduler.ts`          | Orchestration  | Clock, reservations, when to wake and what fits in the time left                   | What a stage does                           |
-| `src/fill.ts`               | Orchestration  | One fill pass: which issues start now and why others wait                          | Ranking order, running the issues           |
-| `src/plan.ts`               | Orchestration  | Preview of a fill as text or JSON                                                  | Deciding the fill itself                    |
-| `src/stage.ts`              | Orchestration  | One stage in a sandbox: worktree, agent call, verify, stage failures               | Which stage runs next, delivery             |
-| `src/landing.ts`            | Orchestration  | Getting a delivered change merged: CI wait, merge fixes, landing events            | Opening the request, the forge API          |
-| `src/config/index.ts`       | Domain         | Config types, loading the project config, model lists                              | Defaults, refusing invalid values           |
-| `src/config/defaults.ts`    | Domain         | Default settings and the effort table                                              | Loading, refusing invalid values            |
-| `src/config/validate.ts`    | Domain         | Refusals for invalid config values                                                 | Loading, merging with defaults              |
-| `src/machine.ts`            | Domain         | Machine-wide shared settings file and directory                                    | Per-repository config                       |
-| `src/jobs.ts`               | Domain         | Job and state records, `state.json` load/save, attention errors                    | Running jobs                                |
-| `src/quota.ts`              | Domain         | Usage windows, readings, stop conditions                                           | Fetching usage from a provider              |
-| `src/issues/index.ts`       | Domain         | The issue shape, labels and readiness                                              | Fetching issues, ordering them              |
-| `src/review/verdict.ts`     | Domain         | The review verdict shape and parsing it from review output                         | Running the review, acting on the verdict   |
-| `src/rankers/index.ts`      | Domain         | Ranker contract, loading built-in and project rankers                              | The rankers' own ordering logic             |
-| `src/outcome.ts`            | Domain         | What a run hands back: stop reason, job standing, end-of-run summary lines         | Printing or storing them                    |
-| `src/summary.ts`            | Domain         | The run's Markdown summary and writing it to a file                                | Deciding the outcome                        |
-| `src/timing.ts`             | Domain         | When issues were picked, stages ran, waits happened and landing happened           | Deciding when to do any of it               |
-| `src/rankers/balanced.ts`   | Domain         | The `balanced` ranking of candidate issues                                         | Loading and choosing a ranker               |
-| `src/rankers/most-quota.ts` | Domain         | The `most-quota` ranking of candidate issues                                       | Loading and choosing a ranker               |
-| `src/forge.ts`              | Adapters       | GitHub and GitLab: requests, delivery, polling CI, push remote checks              | When to deliver, landing policy             |
-| `src/smoke-forge.ts`        | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                  | Normal runs and tests                       |
-| `src/tracker.ts`            | Adapters       | Issue and spec tracker, including local files, closing issues                      | Choosing which issue to work on             |
-| `src/providers/index.ts`    | Adapters       | Table of provider adapters                                                         | Adapter details                             |
-| `src/providers/shared.ts`   | Adapters       | Types and helpers shared by providers: agent requests, limit signals, skill paths  | Provider-specific calls                     |
-| `src/providers/claude.ts`   | Adapters       | Claude credentials, usage reading and agent construction                           | Codex, quota decisions                      |
-| `src/providers/codex.ts`    | Adapters       | Codex credentials, usage reading and agent construction                            | Claude, quota decisions                     |
-| `src/terminal-notify.ts`    | Adapters       | Notifying Terminal and iTerm                                                       | When to notify                              |
-| `src/kit/index.ts`          | Adapters       | Writing and committing the planning kit `toddler setup` writes                     | The block text, the templates               |
-| `src/kit/block.ts`          | Adapters       | The marked toddler block in agent files                                            | The templates, writing files                |
-| `src/kit/templates.ts`      | Adapters       | The spec and issue templates                                                       | The agent-file block, writing files         |
-| `src/skills.ts`             | Infrastructure | Finding bundled skills and linking them into a sandbox                             | Deciding which skills a role gets           |
-| `src/sandbox.ts`            | Infrastructure | Choosing Seatbelt or Bubblewrap, secret-free setup, doctor's sandbox row           | What runs inside the sandbox                |
-| `src/agents.ts`             | Infrastructure | Private agent home, stopping agents (host PID lookup, `/proc` sweep), stop signals | Running an agent's work                     |
-| `src/process.ts`            | Infrastructure | Running commands, the command type, subscription environment                       | What the commands are for                   |
-| `src/logtail.ts`            | Infrastructure | Cutting and cleaning CI and verify output, secret removal                          | Fetching the logs                           |
+| File                        | Layer          | Owns                                                                                         | Leaves to others                            |
+| --------------------------- | -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `src/main.ts`               | Entry          | Command parsing, `init`, `doctor`, sign-in, command dispatch                                 | Running sessions, config rules, forge calls |
+| `src/session.ts`            | Orchestration  | One run: lock, run log, signals, calling the runner, the final outcome                       | Picking work, running stages                |
+| `src/runner.ts`             | Orchestration  | The run loop: picking issues, stage sequence, retries, waits, probes, recovery               | Stage internals, landing, quota maths       |
+| `src/scheduler.ts`          | Orchestration  | Clock, reservations, when to wake and what fits in the time left                             | What a stage does                           |
+| `src/fill.ts`               | Orchestration  | One fill pass: which issues start now and why others wait                                    | Ranking order, running the issues           |
+| `src/plan.ts`               | Orchestration  | Preview of a fill as text or JSON                                                            | Deciding the fill itself                    |
+| `src/stage.ts`              | Orchestration  | One stage in a sandbox: worktree, agent call, verify, stage failures                         | Which stage runs next, delivery             |
+| `src/landing.ts`            | Orchestration  | Getting a delivered change merged: CI wait, merge fixes, landing events                      | Opening the request, the forge API          |
+| `src/config/index.ts`       | Domain         | Config types, loading the project config, model lists                                        | Defaults, refusing invalid values           |
+| `src/config/defaults.ts`    | Domain         | Default settings and the effort table                                                        | Loading, refusing invalid values            |
+| `src/config/validate.ts`    | Domain         | Refusals for invalid config values                                                           | Loading, merging with defaults              |
+| `src/machine.ts`            | Domain         | Machine-wide shared settings file and directory                                              | Per-repository config                       |
+| `src/jobs.ts`               | Domain         | Job and state records, `state.json` load/save, attention errors                              | Running jobs                                |
+| `src/quota.ts`              | Domain         | Usage windows, readings, stop conditions                                                     | Fetching usage from a provider              |
+| `src/issues/index.ts`       | Domain         | The issue shape, labels and readiness                                                        | Fetching issues, ordering them              |
+| `src/review/verdict.ts`     | Domain         | The review verdict shape and parsing it from review output                                   | Running the review, acting on the verdict   |
+| `src/rankers/index.ts`      | Domain         | Ranker contract, loading built-in and project rankers                                        | The rankers' own ordering logic             |
+| `src/outcome.ts`            | Domain         | What a run hands back: stop reason, job standing, end-of-run summary lines                   | Printing or storing them                    |
+| `src/summary.ts`            | Domain         | The run's Markdown summary and writing it to a file                                          | Deciding the outcome                        |
+| `src/timing.ts`             | Domain         | When issues were picked, stages ran, waits happened and landing happened                     | Deciding when to do any of it               |
+| `src/rankers/balanced.ts`   | Domain         | The `balanced` ranking of candidate issues                                                   | Loading and choosing a ranker               |
+| `src/rankers/most-quota.ts` | Domain         | The `most-quota` ranking of candidate issues                                                 | Loading and choosing a ranker               |
+| `src/forge.ts`              | Adapters       | GitHub and GitLab: requests, delivery, polling CI, push remote checks                        | When to deliver, landing policy             |
+| `src/smoke-forge.ts`        | Adapters       | Hand-run `toddler smoke forge` check against a scratch repository                            | Normal runs and tests                       |
+| `src/tracker.ts`            | Adapters       | Issue and spec tracker, including local files, closing issues                                | Choosing which issue to work on             |
+| `src/providers/index.ts`    | Adapters       | Table of provider adapters                                                                   | Adapter details                             |
+| `src/providers/shared.ts`   | Adapters       | Types and helpers shared by providers: agent requests, limit signals, skill paths            | Provider-specific calls                     |
+| `src/providers/claude.ts`   | Adapters       | Claude credentials, usage reading and agent construction                                     | Codex, quota decisions                      |
+| `src/providers/codex.ts`    | Adapters       | Codex credentials, usage reading and agent construction                                      | Claude, quota decisions                     |
+| `src/terminal-notify.ts`    | Adapters       | Notifying Terminal and iTerm                                                                 | When to notify                              |
+| `src/kit/index.ts`          | Adapters       | Writing and committing the planning kit `toddler setup` writes                               | The block text, the templates               |
+| `src/kit/block.ts`          | Adapters       | The marked toddler block in agent files                                                      | The templates, writing files                |
+| `src/kit/templates.ts`      | Adapters       | The spec and issue templates                                                                 | The agent-file block, writing files         |
+| `src/skills.ts`             | Infrastructure | Finding bundled skills and linking them into a sandbox                                       | Deciding which skills a role gets           |
+| `src/sandbox.ts`            | Infrastructure | Choosing Seatbelt or Bubblewrap, secret-free setup, doctor's sandbox row                     | What runs inside the sandbox                |
+| `src/sandbox/agent.ts`      | Infrastructure | Private agent home, stopping agents (host PID lookup), stop signals                          | The sandbox sweep, running an agent's work  |
+| `src/sandbox/sweep.ts`      | Infrastructure | Stripping sandcastle's signal listeners, killing leftover processes (`/proc` and lsof sweep) | The private agent home, stopping the agent  |
+| `src/process.ts`            | Infrastructure | Running commands, the command type, subscription environment                                 | What the commands are for                   |
+| `src/logtail.ts`            | Infrastructure | Cutting and cleaning CI and verify output, secret removal                                    | Fetching the logs                           |
 
-Secrets: a secret reaches a sandbox only through the setup command's stdin into a private `0600` file, never a command line, an environment export, a toddler flag, a git remote URL or `.git/config` (see `hostOnlyVariables` in `src/agents.ts`).
+Secrets: a secret reaches a sandbox only through the setup command's stdin into a private `0600` file, never a command line, an environment export, a toddler flag, a git remote URL or `.git/config` (see `hostOnlyVariables` in `src/sandbox/agent.ts`).

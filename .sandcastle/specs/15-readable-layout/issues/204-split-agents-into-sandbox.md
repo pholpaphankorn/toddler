@@ -3,7 +3,7 @@ title: Move agents.ts into a sandbox folder
 labels: [toddler]
 blocked_by: [203]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

@@ -13,7 +13,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MachineStore, loginMode, machineDir } from "../machine.ts";
-import { privateHomeAgent } from "../agents.ts";
+import { privateHomeAgent } from "../sandbox/agent.ts";
 import {
   skillPaths,
   type AgentRequest,

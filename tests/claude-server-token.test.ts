@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { hostOnlyVariables } from "../src/agents.ts";
+import { hostOnlyVariables } from "../src/sandbox/agent.ts";
 import {
   chmodSync,
   existsSync,
