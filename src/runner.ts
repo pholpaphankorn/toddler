@@ -520,6 +520,7 @@ export class Runner {
           return this.stages.run({
             job,
             provider,
+            model: reservation.model,
             role,
             prompt,
             signal,
@@ -862,6 +863,7 @@ export class Runner {
                 reviewedSha: result.sha,
                 mergeFix: undefined,
                 reviewer: provider,
+                reviewerModel: reservation.model,
                 report,
                 failedStages: 0,
                 verification: result.verification,

@@ -1,5 +1,5 @@
 import { providerAdapters } from "./providers/index.ts";
-import type { Provider } from "./config.ts";
+import type { Provider, Role } from "./config.ts";
 import { fillPass, type Fill, type Wait } from "./fill.ts";
 import type { Issue } from "./policy.ts";
 import type { Job } from "./jobs.ts";
@@ -129,6 +129,18 @@ export function planText(scheduler: Scheduler, fill: Fill): string {
         `    stop ${provider} (${model}): ${reason}; ${lift(provider, reason, reading, model)}`,
       );
   }
+  out.push("", "Models (in preference order)");
+  for (const role of Object.keys(config.roles) as Role[])
+    for (const provider of config.providers) {
+      const inUse = scheduler.modelFor(role, provider);
+      out.push(
+        `  ${role} ${provider}: ` +
+          scheduler
+            .modelsOf(role, provider)
+            .map((m) => (m === inUse ? `${m} (in use)` : m))
+            .join(", "),
+      );
+    }
   const holders = fill.starts.map((s) => `#${s.issue.number}`);
   const lines = [...fill.starts, ...fill.waits].sort((a, b) => a.at - b.at);
   // Like the run loop: it sleeps only with nothing started or landing and a stage held by quota.

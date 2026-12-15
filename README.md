@@ -247,8 +247,12 @@ and worktrees are ignored by Git.
 These are the default model pins (`roles.<role>.models`), invoked as native CLI
 sessions. Up to `maxParallelIssues` issues (default 10) are worked at once; when one
 finishes, the next ready issue starts at once. Each agent can delegate within
-Seatbelt; subagents share that provider's quota. Model pins are explicit, with no
-automatic model substitution. Claude account access to those pins is verified when
+Seatbelt; subagents share that provider's quota. A model setting may be a
+list of distinct names in preference order (`"claude": ["claude-opus-5-5",
+"claude-sonnet-5-5"]`): when a model is stopped by its quota or a provider usage
+limit, its stages move to the next one, and when every model of a provider is
+stopped the provider is stopped. `toddler plan` shows the order and the model in
+use. Claude account access to those pins is verified when
 its CLI starts a task.
 
 Every stage, implementation or review, goes to the provider the `ranking` puts first

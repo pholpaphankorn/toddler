@@ -61,6 +61,12 @@ test("plan text: healthy providers, free slots and a would-sleep no", async () =
   codex: 5h 50% left (resets ${R}), weekly 50% left (resets ${R}), running 0
   claude: 5h 50% left (resets ${R}), weekly 50% left (resets ${R}), running 0
 
+Models (in preference order)
+  implementation codex: ${defaults.roles.implementation.models.codex} (in use)
+  implementation claude: ${defaults.roles.implementation.models.claude} (in use)
+  review codex: ${defaults.roles.review.models.codex} (in use)
+  review claude: ${defaults.roles.review.models.claude} (in use)
+
 Slots
   0 of 2 free (held by #1, #2)
 

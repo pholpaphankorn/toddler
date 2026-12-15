@@ -47,6 +47,7 @@ export interface Job {
   // Last SHA handed to a forge's deliver (reviewedSha or proven host commits on it).
   deliveredSha?: string;
   reviewer?: Provider;
+  reviewerModel?: string;
   report?: ReviewReport;
   pr?: string;
 }

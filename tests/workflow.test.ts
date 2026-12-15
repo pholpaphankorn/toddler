@@ -65,6 +65,7 @@ import {
   type Config,
   type Provider,
   type Role,
+  modelList,
 } from "../src/config.ts";
 import { indexSkills } from "../src/skills.ts";
 import {
@@ -189,7 +190,9 @@ test("a freed slot starts the next ready issue without waiting for the others", 
 
 test("a job with no reviewer waits and frees its slot, then resumes when a reviewer has quota", async () => {
   const { runner, state, quotas } = fixture({ forge: "none" });
-  const reviewModels: string[] = Object.values(config.roles.review.models);
+  const reviewModels: string[] = Object.values(
+    config.roles.review.models,
+  ).flatMap(modelList);
   let reviewOpen = false;
   quotas.available = (_name, model?: string) =>
     reviewOpen || !reviewModels.includes(model as string);
@@ -490,8 +493,10 @@ test("stop modules run in order, stop models, and re-read stopped and unverifiab
     assert.equal(
       quotas
         .stops("codex")
-        .find((s) => s.model === config.roles.implementation.models.codex)
-        ?.reason,
+        .find(
+          (s) =>
+            s.model === modelList(config.roles.implementation.models.codex)[0],
+        )?.reason,
       "first",
     );
     assert.equal(
@@ -594,7 +599,7 @@ test("slot busy: the poll falls due, its stop cancels the stage, and the job is 
     runner.scheduler.run(
       runner.scheduler.reserve(
         provider,
-        configured.roles[role].models[provider],
+        modelList(configured.roles[role].models[provider])[0],
       ),
       (signal) =>
         new Promise<never>((_, reject) => {
@@ -1079,11 +1084,17 @@ test("a poll's quota drop aborts every active role of that provider, leaving the
     });
   const runs = [
     scheduler.run(
-      scheduler.reserve("codex", config.roles.implementation.models.codex),
+      scheduler.reserve(
+        "codex",
+        modelList(config.roles.implementation.models.codex)[0],
+      ),
       action,
     ),
     scheduler.run(
-      scheduler.reserve("codex", config.roles.review.models.codex),
+      scheduler.reserve(
+        "codex",
+        modelList(config.roles.review.models.codex)[0],
+      ),
       action,
     ),
   ];
@@ -1252,7 +1263,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
       undefined,
       runner.scheduler.reserve(
         initial,
-        config.roles.implementation.models[initial],
+        modelList(config.roles.implementation.models[initial])[0],
       ),
     );
     const load = (provider: Provider, names: string[]) =>
@@ -2375,7 +2386,10 @@ test("same provider/role stages for different issues overlap", async () => {
     return { stdout: "", sha: "", verification: "" };
   };
   const reserve = () =>
-    runner.scheduler.reserve("codex", config.roles.implementation.models.codex);
+    runner.scheduler.reserve(
+      "codex",
+      modelList(config.roles.implementation.models.codex)[0],
+    );
   const first = runner.stage(
     fake<Job>({ number: 1 }),
     "codex",
