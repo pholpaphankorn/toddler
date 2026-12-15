@@ -13,7 +13,7 @@ import { notifyTerminal as notify } from "../src/terminal-notify.ts";
 
 const notifyTerminal = notify;
 
-test("an attached background run rings with redirected streams", () => {
+test("a run started under nohup from an open terminal keeps its controlling terminal and rings", () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-terminal-"));
   const device = join(dir, "device");
   writeFileSync(device, "");
