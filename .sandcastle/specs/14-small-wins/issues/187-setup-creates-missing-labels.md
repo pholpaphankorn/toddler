@@ -3,7 +3,7 @@ title: toddler setup creates missing labels on GitHub and GitLab
 labels: [toddler, parallel-safe]
 blocked_by: []
 parent: 14
-status: open
+status: closed
 ---
 ## Parent
 
