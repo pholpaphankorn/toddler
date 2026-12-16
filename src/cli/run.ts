@@ -7,6 +7,7 @@ import { type Config } from "../config/index.ts";
 import { command, command as runCommand, type Command } from "../process.ts";
 import { sandboxProvider } from "../sandbox.ts";
 import { blankedSandboxEnv } from "../sandbox/index.ts";
+import { siteProxyEnv, startSiteProxy, type SiteProxy } from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
@@ -37,6 +38,7 @@ export async function sandboxedStage(
   root: string,
   clock: Clock,
   streams?: StreamQuota,
+  proxy?: SiteProxy,
 ) {
   // Sandcastle imports declared .env keys into the sandbox. These belong to
   // the host only; agents use their private homes and subscription credentials.
@@ -50,6 +52,7 @@ export async function sandboxedStage(
     ],
     env: {
       ...blankedSandboxEnv(root),
+      ...siteProxyEnv(proxy),
       ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
     },
   });
@@ -104,82 +107,94 @@ export async function run(mode: string, root: string, config: Config) {
       throw new Error("--for needs a number of minutes above 0");
     deadline = clock.now() + minutes * 60_000;
   }
-  const runner = new Runner({
-    root,
-    git: serverGit(config),
-    gh: forgeCli,
-    config,
-    quotas,
-    stage:
-      mode === "run"
-        ? await sandboxedStage(config, root, clock, streams)
-        : undefined,
-    clock,
-    probe:
-      config.forge === "none"
-        ? undefined
-        : httpsProbe(
-            config.forge === "github"
-              ? "github.com"
-              : spawnSync("glab", ["config", "get", "host"], {
-                  encoding: "utf8",
-                }).stdout?.trim() || "gitlab.com",
-          ),
-    ranker,
-    state,
-    timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
-    cleanLeftovers: mode === "run",
-    diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
-    deadline,
-    server,
-    save: () => saveState(statePath, state),
-  });
-  if (mode === "plan") {
-    await quotas.refresh();
-    if (runner.tracker.readFrom) await runner.defaultBranch(true);
-    const pass = previewFill(
-      runner.scheduler,
-      await runner.candidates(true),
-      state.jobs,
-    );
-    console.log(
-      process.argv.includes("--json")
-        ? JSON.stringify(planJson(runner.scheduler, pass), null, 2)
-        : planText(runner.scheduler, pass),
-    );
-    return;
-  }
-  await runner.forge.validatePushRemote?.(command);
-  const version: string =
-    JSON.parse(
-      readFileSync(
-        fileURLToPath(new URL("../../package.json", import.meta.url)),
-        "utf8",
-      ),
-    ).version ?? "unversioned";
-  const stamp = new Date().toISOString().replaceAll(":", "-");
-  const outcome = await runSession({
-    runner,
-    quotas,
-    lockPath: join(root, ".sandcastle/runner.lock"),
-    log: new RunLog(join(root, ".sandcastle/logs", `run-${stamp}.log`)),
-    version,
-    providers: config.providers,
-    baseBranch: () => runner.defaultBranch(),
-    // A provider with no login is stopped until a host login check passes; the other carries on.
-    prepare: async () => {
-      for (const provider of config.providers) {
-        try {
-          await providerAdapters[provider].login();
-        } catch (error) {
-          quotas.loginStop(
-            provider,
-            loginMode() === "server" ? (error as Error).message : "no login",
-          );
+  // Site rules run through a host proxy, stopped when the run ends. It reads the rules live, so the re-read from the run's base branch applies.
+  const proxy =
+    mode === "run" && config.parentControl
+      ? await startSiteProxy(
+          () => config.parentControl,
+          () => config.providers,
+        )
+      : undefined;
+  try {
+    const runner = new Runner({
+      root,
+      git: serverGit(config),
+      gh: forgeCli,
+      config,
+      quotas,
+      stage:
+        mode === "run"
+          ? await sandboxedStage(config, root, clock, streams, proxy)
+          : undefined,
+      clock,
+      probe:
+        config.forge === "none"
+          ? undefined
+          : httpsProbe(
+              config.forge === "github"
+                ? "github.com"
+                : spawnSync("glab", ["config", "get", "host"], {
+                    encoding: "utf8",
+                  }).stdout?.trim() || "gitlab.com",
+            ),
+      ranker,
+      state,
+      timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
+      cleanLeftovers: mode === "run",
+      diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
+      deadline,
+      server,
+      save: () => saveState(statePath, state),
+    });
+    if (mode === "plan") {
+      await quotas.refresh();
+      if (runner.tracker.readFrom) await runner.defaultBranch(true);
+      const pass = previewFill(
+        runner.scheduler,
+        await runner.candidates(true),
+        state.jobs,
+      );
+      console.log(
+        process.argv.includes("--json")
+          ? JSON.stringify(planJson(runner.scheduler, pass), null, 2)
+          : planText(runner.scheduler, pass),
+      );
+      return;
+    }
+    await runner.forge.validatePushRemote?.(command);
+    const version: string =
+      JSON.parse(
+        readFileSync(
+          fileURLToPath(new URL("../../package.json", import.meta.url)),
+          "utf8",
+        ),
+      ).version ?? "unversioned";
+    const stamp = new Date().toISOString().replaceAll(":", "-");
+    const outcome = await runSession({
+      runner,
+      quotas,
+      lockPath: join(root, ".sandcastle/runner.lock"),
+      log: new RunLog(join(root, ".sandcastle/logs", `run-${stamp}.log`)),
+      version,
+      providers: config.providers,
+      baseBranch: () => runner.defaultBranch(),
+      // A provider with no login is stopped until a host login check passes; the other carries on.
+      prepare: async () => {
+        for (const provider of config.providers) {
+          try {
+            await providerAdapters[provider].login();
+          } catch (error) {
+            quotas.loginStop(
+              provider,
+              loginMode() === "server" ? (error as Error).message : "no login",
+            );
+          }
         }
-      }
-    },
-  });
-  if (server || deadline !== undefined)
-    console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
+      },
+    });
+    if (server || deadline !== undefined)
+      console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
+  } finally {
+    await proxy?.stop();
+  }
 }
