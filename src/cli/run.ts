@@ -24,6 +24,7 @@ import { realClock, type Clock } from "../scheduler.ts";
 import { loadRanker } from "../rankers/index.ts";
 import { bundledSkillsPath } from "../skills.ts";
 import { planJson, planText, previewFill } from "../plan.ts";
+import { registerProject } from "../timing-model.ts";
 import {
   gitIdentity,
   identityEnv,
@@ -112,6 +113,9 @@ export async function run(mode: string, root: string, config: Config) {
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const machine = new MachineStore();
+  // Other projects on this computer may borrow from this project's history.
+  if (mode === "run")
+    registerProject(join(root, ".sandcastle/logs/timing.jsonl"));
   const streams = new StreamQuota(machine);
   const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
   quotas.stream = streams;
