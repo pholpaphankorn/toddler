@@ -3,7 +3,7 @@ title: Move candidate selection and trim the runner index
 labels: [toddler]
 blocked_by: [226]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
