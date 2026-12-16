@@ -9,6 +9,8 @@ import type { Reservation } from "../scheduler.ts";
 import { StageFailure } from "../stage/index.ts";
 import { toddlerVersion } from "../timing.ts";
 import { scoreSimilar } from "../timing-score.ts";
+import { estimate, pooledHistory } from "../timing-model.ts";
+import { finishedIssues } from "../timing-similar.ts";
 import type { Runner } from "./index.ts";
 
 export class StageCancelled extends Error {}
@@ -98,8 +100,33 @@ export async function workOnce(
                 )
               : Promise.reject(new Error("Scoring unavailable")),
         });
+        let corrected: ReturnType<typeof estimate>;
+        try {
+          const text = `${issue.title}\n${issue.body ?? ""}`;
+          corrected = estimate(
+            {
+              text,
+              taskType: result.score?.taskType ?? "",
+              complexity: result.score?.complexity ?? 3,
+              expectedLines: result.score?.expectedLines ?? 0,
+              openQuestions: result.score?.openQuestions ?? 0,
+              labels: issue.labels,
+              provider: runner.config.providers[0] ?? "",
+            },
+            finishedIssues(runner.timing.path),
+            pooledHistory(runner.timing.path),
+            runner.config.parallelLabel,
+            issue.number,
+            result.score?.similar
+              .slice()
+              .sort((a, b) => b.score - a.score)
+              .map((s) => s.issue),
+          );
+        } catch {
+          /* The model is optional; the similar estimate still stands. */
+        }
         console.log(
-          `[issue #${issue.number}] estimate: ${result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
+          `[issue #${issue.number}] estimate: ${corrected ? `${Math.round(corrected.median)} minutes (${Math.round(corrected.band[0])}-${Math.round(corrected.band[1])}, ${corrected.basis}${corrected.lowConfidence ? ", low confidence" : ""})` : result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
         );
       } finally {
         scoring?.release();

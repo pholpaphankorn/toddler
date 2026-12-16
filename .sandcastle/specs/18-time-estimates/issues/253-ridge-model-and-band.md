@@ -3,7 +3,7 @@ title: Correct the similar-issue estimate with a ridge model and a band from lea
 labels: [toddler]
 blocked_by: [252]
 parent: 18
-status: open
+status: closed
 ---
 
 ## Parent
