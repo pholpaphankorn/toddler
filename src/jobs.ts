@@ -71,6 +71,8 @@ export interface State {
   // Dropped by the replay gate: no repro command, or a repro that passed on a replay.
   droppedNoRepro?: number;
   droppedFlaky?: number;
+  // Not filed: an open issue in the same role has a near title.
+  nearDuplicates?: { role: string; title: string; of: number }[];
 }
 
 export function loadState(path: string, repository: string): State {

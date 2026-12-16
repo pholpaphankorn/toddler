@@ -1,5 +1,6 @@
 // Owns the Tracker and Spec interfaces and the errors a tracker raises; leaves reading issue files to files.ts.
 import { type Issue } from "../issues/index.ts";
+import type { KnownIssue } from "../findings/index.ts";
 export interface AdultHistory {
   number: number;
   opened?: number;
@@ -21,6 +22,10 @@ export interface Finding {
   expected: string;
   actual: string;
   acceptance: string[];
+  // Written into the body so a later dedupe reads the key back.
+  fingerprint?: { role: string; rule: string; file: string; symbol: string };
+  // The closed issue this finding is a regression of; the body links it.
+  regressionOf?: number;
 }
 // Where a written finding sits: its issue number and the host commit that holds the file.
 export interface WrittenFinding {
@@ -48,6 +53,9 @@ export interface Tracker {
     label: string,
     recorded?: (number: number) => ReadonlySet<string>,
   ): Promise<AdultHistory[]>;
+  // Open issues of any label and the closed ones, each with the key read from its body, for the finding dedupe.
+  // A closed issue carries when it closed and whether as won't fix.
+  knownIssues?(): Promise<KnownIssue[]>;
   spec(id: number): Promise<Spec>;
   requestReference(issue: Issue): { ref: string; closes: string };
   // The branch toddler works this issue on.

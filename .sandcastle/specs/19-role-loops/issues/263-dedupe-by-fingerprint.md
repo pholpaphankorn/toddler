@@ -3,7 +3,7 @@ title: Dedupe findings by their fingerprint against open and recently closed iss
 labels: [toddler]
 blocked_by: [261, 262]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent

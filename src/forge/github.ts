@@ -16,6 +16,7 @@ import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
 import { deliverPush, pollPush } from "./push.ts";
 import { createFindingIssue } from "../tracker/index.ts";
+import { readKey } from "../findings/index.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
 const githubMethods = {
   merge: { allow: "allow_merge_commit", flag: "--merge" },
@@ -270,6 +271,43 @@ export class GitHubForge implements Forge {
         closes: `Closes #${issue.number}\n\n`,
       }),
       branch: (number) => `toddler/issue-${number}`,
+      knownIssues: async () =>
+        (
+          JSON.parse(
+            await gh([
+              "api",
+              "--paginate",
+              "--slurp",
+              `repos/${config.repository}/issues?state=all&per_page=100`,
+            ]),
+          ).flat() as {
+            number: number;
+            title: string;
+            body: string | null;
+            state: string;
+            state_reason?: string | null;
+            closed_at?: string | null;
+            labels: { name: string }[];
+            pull_request?: unknown;
+          }[]
+        )
+          .filter((item) => !item.pull_request)
+          .map((item) => {
+            const labels = item.labels.map((label) => label.name);
+            const closed = item.state === "closed";
+            return {
+              number: item.number,
+              title: item.title,
+              state: closed ? ("closed" as const) : ("open" as const),
+              labels,
+              key: readKey(item.body),
+              closedAt: item.closed_at ? Date.parse(item.closed_at) : undefined,
+              wontfix:
+                closed &&
+                (item.state_reason === "not_planned" ||
+                  labels.includes("wontfix")),
+            };
+          }),
       createFinding: (finding, role, label) =>
         createFindingIssue(
           finding,

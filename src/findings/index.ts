@@ -121,3 +121,4 @@ export function checkFindings(text: string, state: State): Finding[] {
     return [];
   }
 }
+export * from "./dedupe.ts";
