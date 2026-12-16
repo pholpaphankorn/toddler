@@ -78,6 +78,7 @@ test("project file alone", () => {
       internet: ["project"],
       blockSites: ["project"],
       localhost: ["project"],
+      keychain: ["project"],
     },
   });
 });

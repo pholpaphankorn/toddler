@@ -170,6 +170,16 @@ test("doctor names the file whose omitted boolean makes the rule stricter", () =
   );
 });
 
+test("doctor names the file that supplies omitted boolean defaults", () => {
+  const { output, machineFile } = report(undefined, {});
+  for (const name of ["localhost", "keychain"]) {
+    const row = output
+      .split("\n")
+      .find((line) => line.includes(`Parent control ${name}:`));
+    assert.ok(row?.includes("false") && row.includes(machineFile), output);
+  }
+});
+
 test("doctor reports each resolved rule and its source files", () => {
   const { output, projectFile, machineFile } = report(
     {

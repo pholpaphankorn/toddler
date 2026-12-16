@@ -19,7 +19,7 @@ export type ParentControl = {
   allowSites: string[][];
   localhost: boolean;
   keychain: boolean;
-  /** Files contributing each field; restrictive boolean defaults count when another file sets it. */
+  /** Files contributing each field, including restrictive boolean defaults. */
   from: Partial<Record<keyof Rules, Source[]>>;
 };
 
@@ -167,7 +167,7 @@ export function resolveParentControl(
       .filter(([, rules]) => rules.internet === "off")
       .map(([source]) => source);
   for (const key of ["localhost", "keychain"] as const)
-    if (from[key] && found.some(([, rules]) => rules[key] !== true))
+    if (found.some(([, rules]) => rules[key] !== true))
       from[key] = found
         .filter(([, rules]) => rules[key] !== true)
         .map(([source]) => source);
