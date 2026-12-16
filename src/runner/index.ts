@@ -44,6 +44,7 @@ import { type Ranker, RankingError } from "../rankers/index.ts";
 import { command, type Command } from "../process.ts";
 import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
+import { budgeted } from "./budget.ts";
 import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
@@ -402,6 +403,17 @@ export class Runner {
   }
   guarded<T>(key: string, call: () => Promise<T>, wait = false) {
     return guarded(this.outageDeps, key, call, wait);
+  }
+  // A loop's view of the forge: its calls share this run's cooldown and rate-limit sleep with every other loop's.
+  budgeted(loop: string): { forge: Forge; tracker: Tracker } {
+    const forge = budgeted(this.outageDeps, loop, this.forge, ["tracker"]);
+    return {
+      forge,
+      tracker:
+        this.tracker === this.forge.tracker
+          ? forge.tracker!
+          : budgeted(this.outageDeps, loop, this.tracker),
+    };
   }
   private waitPolling(
     ms: number,
