@@ -83,7 +83,7 @@ Tests check external behaviour only: how many reads, forge calls and sessions ha
 
 - Rewriting the planning role to act across projects. The planning role (spec 5) stays per project.
 - The security role's private findings place, which the security role's spec decides, including whether it is shared across projects.
-- Blocking the sandbox's open network, and any per-site rules. The sandbox controls and parent controls specs (17) decide those.
+- Blocking the sandbox's open network, and any per-site rules. The sandbox controls and Parent Controls specs (17) decide those.
 - A package cache shared between sandboxes. Each sandbox keeps a private home by design, so a shared cache needs a sandbox write path that the sandbox controls work must decide.
 - Provider sign-ins. Spec 6 stays paused; runs keep using the person's own CLI sign-ins.
 - Forge limits other than GitHub's. GitLab's and Bitbucket's limits are not in the research, so the shared budget is built for GitHub's two buckets, and other forges follow once their limits are researched.

@@ -1,5 +1,5 @@
 ---
-title: Show the active parent controls rules in doctor
+title: Show the active Parent Controls rules in doctor
 labels: [toddler]
 blocked_by: [242]
 parent: 17
@@ -8,7 +8,7 @@ status: open
 
 ## Parent
 
-[Parent controls](../spec.md)
+[Parent Controls](../spec.md)
 
 ## What to build
 

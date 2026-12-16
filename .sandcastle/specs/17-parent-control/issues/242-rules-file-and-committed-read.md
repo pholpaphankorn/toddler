@@ -1,5 +1,5 @@
 ---
-title: Read the parent controls rules from the committed config and a machine-wide file
+title: Read the Parent Controls rules from the committed config and a machine-wide file
 labels: [toddler]
 blocked_by: [240]
 parent: 17
@@ -8,7 +8,7 @@ status: closed
 
 ## Parent
 
-[Parent controls](../spec.md)
+[Parent Controls](../spec.md)
 
 ## What to build
 
