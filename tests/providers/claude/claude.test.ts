@@ -174,7 +174,7 @@ test("Claude's agent gets its token through setup stdin and its private temp dir
   assert.deepEqual(seen.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
   assert.equal(built.setupStdin, "fake-oauth");
   const run = built.agent.buildPrintCommand({} as never).command;
-  assert.ok(run.includes('CLAUDE_CODE_TMPDIR="$TMPDIR"'));
+  assert.ok(!run.includes("CLAUDE_CODE_TMPDIR"));
   assert.equal(claude.stopSignal, "SIGTERM");
 });
 // Sandcastle runs each sandbox command as `sandbox-exec … /bin/sh -c <command>` (or bwrap …),
