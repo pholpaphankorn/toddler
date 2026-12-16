@@ -21,6 +21,7 @@ import { AttentionError, JobStore, type Job } from "../../src/jobs.ts";
 import { Landing, type LandingDeps } from "../../src/landing/index.ts";
 import { command } from "../../src/process.ts";
 import { rebuild } from "../../src/landing/host-merge.ts";
+import { MergeFixNeeded } from "../../src/landing/merge-fix.ts";
 import { HostError } from "../../src/stage/errors.ts";
 import type { Verified } from "../../src/stage/index.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
@@ -1224,7 +1225,7 @@ const rebuildDeps = (repo: LandingRepo) =>
     gitCommand: command,
   }) as unknown as Parameters<typeof rebuild>[0];
 
-test("rebuild with rebase: a conflict the branch settled in a merge commit goes to a person, not a merge fix round", async () => {
+test("rebuild with rebase: a conflict the branch settled in a merge commit is a merge fix round", async () => {
   await withRepo(async (repo) => {
     repo.git("checkout", "-qb", "other", "main");
     const theirs = repo.commit("other", "work", "theirs");
@@ -1234,7 +1235,8 @@ test("rebuild with rebase: a conflict the branch settled in a merge commit goes 
     const job = { branch: "toddler/local-1", baseBranch: "main" } as Job;
     await assert.rejects(
       rebuild(rebuildDeps(repo), job, "rebase", sha, theirs, "t"),
-      attention("refused", /conflicts/),
+      (error: unknown) =>
+        error instanceof MergeFixNeeded && error.fix.trigger === "conflict",
     );
   });
 });

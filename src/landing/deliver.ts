@@ -99,6 +99,7 @@ export async function deliver(
     if (signal.aborted) return;
     // Recorded before the push: on resume the next round or delivery builds on it either way.
     if (forge.request) deps.store.persist(job, { deliveredSha: sha });
+    else if (landing !== sha) deps.store.persist(job, { rebuiltSha: landing });
     const delivered = await forge.deliver({
       signal: deps.deliverySignal ?? signal,
       branch: job.branch,

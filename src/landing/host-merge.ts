@@ -189,12 +189,8 @@ export async function rebuild(
         await git(["merge", "--no-ff", "--no-verify", "-m", title, sha]);
       else await git(["merge", "--squash", sha]);
     } catch (error) {
-      // sha already holds the base, so a conflict here is not one a merge fix round can settle: a person decides.
       if ((error as { code?: unknown }).code === 1)
-        throw new AttentionError(
-          "refused",
-          `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) conflicts; a merge fix round cannot settle it`,
-        );
+        throw new MergeFixNeeded({ trigger: "conflict", base });
       throw new Error(
         `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) failed: ${(error as Error).message}`,
       );
