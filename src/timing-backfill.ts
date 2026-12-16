@@ -104,6 +104,7 @@ export async function backfillTiming(
       rows.reduce((n, r) => n + (Number(r[at]) || 0), 0);
     let text = "";
     let hashed = { title: "", body: "" };
+    let labels: string[] = [];
     try {
       const file = (await git("ls-tree", "-r", "--name-only", `${sha}^`))
         .split("\n")
@@ -115,6 +116,7 @@ export async function backfillTiming(
         });
         const parsed = localIssue(file.replace(/^.*?specs\//, ""), text);
         hashed = { title: parsed.title, body: parsed.body ?? "" };
+        labels = parsed.labels;
       }
     } catch {
       /* An issue whose text is gone is still landed. */
@@ -141,6 +143,7 @@ export async function backfillTiming(
       issueHash: createHash("sha256")
         .update(`${hashed.title}\0${hashed.body}`)
         .digest("hex"),
+      labels,
       issueText: text,
       baseSha,
       version: toddlerVersion(),

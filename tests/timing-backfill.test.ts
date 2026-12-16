@@ -26,7 +26,7 @@ function fixtureRepo() {
   git("config", "user.name", "t");
   const issues = join(root, ".sandcastle/specs/1-s/issues");
   mkdirSync(issues, { recursive: true });
-  writeFileSync(join(issues, "7-first.md"), "---\ntitle: First\n---\nBody\n");
+  writeFileSync(join(issues, "7-first.md"), "---\ntitle: First\nlabels: [parallel-safe]\n---\nBody\n");
   writeFileSync(join(issues, "8-second.md"), "---\ntitle: Second\n---\nBody\n");
   git("add", ".");
   git("commit", "-qm", "base");
@@ -83,6 +83,14 @@ test("backfill writes marked stage and landed records from old logs and git, onc
     landed.map((l) => [l.issue, l.files, l.added, l.removed]),
     [[7, 2, 4, 0]],
   );
+  assert.deepEqual(
+    got.find((l) => l.event === "picked" && l.issue === 7)!.labels,
+    ["parallel-safe"],
+  );
+  assert.deepEqual(
+    got.find((l) => l.event === "picked" && l.issue === 8),
+    undefined,
+  );
   assert.match(
     got.find((l) => l.event === "picked" && l.issue === 7)!.issueText,
     /title: First/,
@@ -135,15 +143,29 @@ test("backfill of 63 landed issues with 324 stage logs counts 63 and 324", async
   let stages = 0;
   for (let issue = 1; issue <= 63; issue++) {
     const count = issue <= 9 ? 6 : 5; // 9 * 6 + 54 * 5 = 324
-    for (let i = 0; i < count; i++, stages++)
+    // Real log names: several roles and providers, repeated stages.
+    const names = [
+      ["claude", "implementation"],
+      ["codex", "review"],
+      ["claude", "verify"],
+      ["claude", "merge-fix"],
+      ["codex", "review"],
+      ["claude", "review"],
+    ];
+    for (let i = 0; i < count; i++, stages++) {
+      const [provider, role] = names[i];
       writeFileSync(
-        join(logs, `issue-${issue}-claude-review-${1000 + stages}.log`),
+        join(logs, `issue-${issue}-${provider}-${role}-${1000 + stages}.log`),
         "{}\n",
       );
+    }
     writeFileSync(join(root, `f${issue}`), "x\n");
     run("add", ".");
     run("commit", "-qm", `Fix local issue ${issue}: T (#${issue})`);
   }
+  // Logs of an issue that never landed, and a non-log file, are not counted.
+  writeFileSync(join(logs, "issue-900-claude-review-5.log"), "{}\n");
+  writeFileSync(join(logs, "notes.txt"), "x\n");
   assert.equal(stages, 324);
   assert.deepEqual(await backfillTiming(root, join(logs, "timing.jsonl")), {
     issues: 63,
