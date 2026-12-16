@@ -29,6 +29,7 @@ import {
   exec,
   git,
   joined,
+  ontoBase,
   removeWorktree,
   span,
   type Sandbox,
@@ -301,6 +302,9 @@ export class Stage implements StageRunner {
         current = await git(this.host, ["branch", "--show-current"], cwd);
       }
       if (current !== job.branch) throw new Error("Unexpected worktree branch");
+      // A merge fix round builds on the approved head, which already holds the base; a reviewer must see the head as it was implemented.
+      if (role === "implementation" && !job.mergeFix)
+        await ontoBase(this.host, cwd, job);
       // A merge fix round starts from the pushed head and the host's merge of the pinned base; a merge still in progress is kept, unless the job was resumed from an earlier run (dead or cleanly stopped), whose first stage aborts it.
       if (role === "implementation" && job.mergeFix) {
         const merging = await this.gitCommand(
