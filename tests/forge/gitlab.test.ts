@@ -115,6 +115,36 @@ test("GitLab doctor requires Developer access and checks the issue label", async
   await assert.rejects(checks[0][1](), /glab: access denied/);
 });
 
+test("GitLab doctor refuses a merge method the project does not allow for requests", async () => {
+  for (const [option, method, ok] of [
+    ["never", "squash", false],
+    ["always", "merge", false],
+    ["always", "squash", true],
+    ["default_off", "squash", true],
+    ["never", "merge", true],
+  ] as const) {
+    const forge = new GitLabForge(
+      ".",
+      config,
+      async () => "",
+      async () =>
+        JSON.stringify({
+          path_with_namespace: "g/p",
+          default_branch: "main",
+          squash_option: option,
+          permissions: { project_access: { access_level: 30 } },
+        }),
+    );
+    const check = forge.doctorChecks({
+      ...config,
+      landing: "request",
+      mergeMethod: method,
+    })[0][1]();
+    if (ok) await check;
+    else await assert.rejects(check, new RegExp(method));
+  }
+});
+
 test("GitLab doctor fails on open spec children missing the issue label", async () => {
   const issue = (iid: number, labels: string[], description = "") => ({
     iid,

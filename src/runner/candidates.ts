@@ -59,7 +59,7 @@ async function reconcile(deps: CandidateDeps, issues: Issue[]) {
       await deps.guarded(`reconcile #${job.number}`, async () => {
         const polled = await deps.forge.poll({
           branch: job.branch,
-          sha: job.deliveredSha ?? job.reviewedSha!,
+          sha: job.rebuiltSha ?? job.deliveredSha ?? job.reviewedSha!,
           base: job.baseBranch,
         });
         if (polled.state !== "landed") return;

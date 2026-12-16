@@ -29,6 +29,8 @@ export type Defaults = Omit<typeof defaults, "roles"> & {
 export interface Config extends Defaults {
   /** GitHub owner/name whose issues are worked. */
   repository: string;
+  /** How an approved issue is merged: for `request` the forge's merge call, for `push` how toddler rebuilds the branch on the base. Absent: the forge's default, or the branch as it is. No effect on `hold`. */
+  mergeMethod?: "merge" | "squash" | "rebase";
   /** Shell command run inside the sandbox worktree; must exit 0 before a stage is accepted. Empty: no check. */
   verify: string;
   /** Shell command run in each new sandbox before the agent starts (e.g. "npm ci"); must exit 0. Empty: nothing installed. */

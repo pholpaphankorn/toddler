@@ -39,7 +39,7 @@ export async function follow(
       await landing.deps.online?.();
       polled = await forge.poll({
         branch: job.branch,
-        sha,
+        sha: job.rebuiltSha ?? sha,
         base: job.baseBranch,
         pr: job.pr,
       });

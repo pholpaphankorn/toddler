@@ -99,6 +99,11 @@ export function validateConfig(
     throw new Error(`${path}: invalid issues`);
   if (!["request", "hold", "push"].includes(config.landing))
     throw new Error(`${path}: invalid landing`);
+  if (
+    config.mergeMethod !== undefined &&
+    !["merge", "squash", "rebase"].includes(config.mergeMethod)
+  )
+    throw new Error(`${path}: invalid mergeMethod`);
   if (typeof config.adultLabel !== "string")
     throw new Error(`${path}: invalid adultLabel`);
   if (typeof config.readSessions !== "boolean")

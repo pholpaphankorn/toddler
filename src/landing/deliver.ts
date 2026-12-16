@@ -6,6 +6,7 @@ import {
   base as forgeBase,
   merge,
   prove,
+  rebuild,
   verify,
 } from "./host-merge.ts";
 import { CloseRefused } from "../tracker/index.ts";
@@ -72,16 +73,43 @@ export async function deliver(
     await deps.disk?.();
     if (signal.aborted) return;
     await prove(deps, job, sha, base);
+    // Push with a merge method: the proven sha is rebuilt on the base, verified, and that rebuilt sha is what lands.
+    // `sha` stays the branch side, so a moved base merges into it again, never into the rebuild.
+    let landing = sha;
+    const { mergeMethod } = deps.config;
+    if (mergeMethod && deps.config.landing === "push" && !job.pr) {
+      await deps.disk?.();
+      if (signal.aborted) return;
+      landing = await rebuild(
+        deps,
+        job,
+        mergeMethod,
+        sha,
+        base,
+        request(deps, issue, job).title,
+      );
+      await deps.disk?.();
+      if (signal.aborted) return;
+      await verify(deps, job, landing, base, signal);
+      if (signal.aborted) return;
+    }
     // Last: a sleep another call started while this one worked holds the push too.
     await deps.online?.();
     await deps.disk?.();
     if (signal.aborted) return;
     // Recorded before the push: on resume the next round or delivery builds on it either way.
+    // A rebuilt push is polled by its rebuilt sha whatever the forge is; empty when the rebuild is the branch as it is.
     if (forge.request) deps.store.persist(job, { deliveredSha: sha });
+    if (mergeMethod && deps.config.landing === "push" && !job.pr)
+      deps.store.persist(job, {
+        rebuiltSha: landing === sha ? undefined : landing,
+      });
+    else if (!forge.request && landing !== sha)
+      deps.store.persist(job, { rebuiltSha: landing });
     const delivered = await forge.deliver({
       signal: deps.deliverySignal ?? signal,
       branch: job.branch,
-      sha,
+      sha: landing,
       base: job.baseBranch,
       pr: job.pr,
       issue: job.number,

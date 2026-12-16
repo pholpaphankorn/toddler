@@ -3,7 +3,7 @@ title: Choose merge, squash or rebase for requests and for pushes
 labels: [toddler]
 blocked_by: [230]
 parent: 16
-status: open
+status: closed
 ---
 ## Parent
 

@@ -16,6 +16,11 @@ import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
 import { deliverPush, pollPush } from "./push.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
+const githubMethods = {
+  merge: { allow: "allow_merge_commit", flag: "--merge" },
+  squash: { allow: "allow_squash_merge", flag: "--squash" },
+  rebase: { allow: "allow_rebase_merge", flag: "--rebase" },
+} as const;
 interface GitHubRequest {
   url: string;
   state: "OPEN" | "MERGED" | "CLOSED";
@@ -515,6 +520,15 @@ export class GitHubForge implements Forge {
               .allow_auto_merge
           )
             throw new Error("Repository does not allow auto-merge");
+          if (config.landing === "request" && config.mergeMethod) {
+            const allowed = JSON.parse(
+              await this.gh(["api", `repos/${config.repository}`]),
+            );
+            if (!allowed[githubMethods[config.mergeMethod].allow])
+              throw new Error(
+                `Repository does not allow the ${config.mergeMethod} merge method`,
+              );
+          }
           return `${repo.nameWithOwner}, base ${repo.defaultBranchRef.name}, ${repo.viewerPermission}, landing ${config.landing}`;
         },
       ],
@@ -579,21 +593,29 @@ export class GitHubForge implements Forge {
     const repo = JSON.parse(
       await this.gh(["api", `repos/${this.config.repository}`]),
     );
-    const { viewerDefaultMergeMethod } = JSON.parse(
-      await this.gh([
-        "repo",
-        "view",
-        this.config.repository,
-        "--json",
-        "viewerDefaultMergeMethod",
-      ]),
-    );
+    const wanted = this.config.mergeMethod;
+    if (wanted && !repo[githubMethods[wanted].allow])
+      throw new Error(
+        `Pull request cannot be merged: repository does not allow the ${wanted} merge method`,
+      );
+    const { viewerDefaultMergeMethod } = wanted
+      ? {}
+      : JSON.parse(
+          await this.gh([
+            "repo",
+            "view",
+            this.config.repository,
+            "--json",
+            "viewerDefaultMergeMethod",
+          ]),
+        );
     const preferred = {
       MERGE: repo.allow_merge_commit && "--merge",
       SQUASH: repo.allow_squash_merge && "--squash",
       REBASE: repo.allow_rebase_merge && "--rebase",
     }[viewerDefaultMergeMethod as "MERGE" | "SQUASH" | "REBASE"];
     const method =
+      (wanted && githubMethods[wanted].flag) ||
       preferred ||
       (repo.allow_merge_commit
         ? "--merge"
