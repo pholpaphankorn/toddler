@@ -8,11 +8,11 @@ status: closed
 
 ## Parent
 
-[Parent control](../spec.md)
+[Parent Controls](../spec.md)
 
 ## What to build
 
-Move toddler from sandcastle 0.14.0 to 0.19.0. Sandcastle now sets the Claude temp folder itself and adds a temp-folder shim, so toddler's own line that sets it is removed. A worktree whose status check fails is kept, as toddler already does for a kept worktree. Nothing a user sees changes; this is the base the later parent control issues build on.
+Move toddler from sandcastle 0.14.0 to 0.19.0. Sandcastle now sets the Claude temp folder itself and adds a temp-folder shim, so toddler's own line that sets it is removed. A worktree whose status check fails is kept, as toddler already does for a kept worktree. Nothing a user sees changes; this is the base the later Parent Controls issues build on.
 
 ## Acceptance criteria
 

@@ -189,7 +189,7 @@ export class Runner {
   waiting?: Promise<void>;
   gitCommand: Command;
   ghCommand: Command;
-  /** Reads the parent control rules committed at a ref; tests replace it. */
+  /** Reads the Parent Controls rules committed at a ref; tests replace it. */
   readRules = (ref: string) => resolveParentControl(this.root, { ref });
   tracker: Tracker;
   forge: Forge;

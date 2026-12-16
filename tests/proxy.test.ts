@@ -198,7 +198,7 @@ describe("host site proxy", () => {
     assert.equal(seen[1]![1], "P");
     assert.equal(seen[2]![1], "P");
     assert.doesNotMatch(seen[0]![1]!, /network-bind/);
-    const open = confineProfile("P", 4321, true);
+    const open = confineProfile("P", 4321, { loopback: true });
     assert.match(open, /network-bind \(local ip "localhost:\*"\)/);
     assert.match(open, /network-inbound/);
   });

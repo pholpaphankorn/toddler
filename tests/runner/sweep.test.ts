@@ -239,32 +239,41 @@ test("startup keeps a resumable branch checked out in a stale issue directory", 
 });
 
 test("startup removes detached managed verify worktrees and landed branches offline, leaving temporary worktrees alone", async () => {
-  const { runner, events, state } = fixture();
-  state.jobs[1] = {
-    number: 1,
-    branch: "toddler/issue-1",
-    status: "landed",
-    cleaned: true,
-  } as never;
-  runner.tracker.issues = async () => {
-    throw new Error("offline");
-  };
-  const base = runner.gitCommand;
-  const detached = worktree("toddler/verify-2-abc");
-  const temporary = join(tmpdir(), "elsewhere");
-  runner.gitCommand = async (file, args = [], options) => {
-    if (args[0] === "for-each-ref")
-      return "refs/heads/toddler/issue-1\nrefs/heads/toddler/issue-3";
-    if (args.join(" ") === "worktree list --porcelain -z")
-      return `worktree ${detached}\0HEAD abc\0detached\0\0worktree ${temporary}\0branch refs/heads/toddler/issue-1\0\0`;
-    return base(file, args, options);
-  };
-  await runner.sweep();
-  const calls = events.map((e) => e.slice(1).join(" "));
-  assert.ok(calls.includes(`worktree remove --force ${detached}`));
-  assert.ok(!calls.includes("branch -D toddler/issue-1"));
-  assert.ok(!calls.includes(`worktree remove --force ${temporary}`));
-  assert.ok(!calls.includes("branch -D toddler/issue-3"));
+  const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = join(root, "temporary");
+  try {
+    const { runner, events, state } = fixture({}, root);
+    state.jobs[1] = {
+      number: 1,
+      branch: "toddler/issue-1",
+      status: "landed",
+      cleaned: true,
+    } as never;
+    runner.tracker.issues = async () => {
+      throw new Error("offline");
+    };
+    const base = runner.gitCommand;
+    const detached = join(root, ".sandcastle/worktrees/toddler-verify-2-abc");
+    const temporary = join(tmpdir(), "elsewhere");
+    runner.gitCommand = async (file, args = [], options) => {
+      if (args[0] === "for-each-ref")
+        return "refs/heads/toddler/issue-1\nrefs/heads/toddler/issue-3";
+      if (args.join(" ") === "worktree list --porcelain -z")
+        return `worktree ${detached}\0HEAD abc\0detached\0\0worktree ${temporary}\0branch refs/heads/toddler/issue-1\0\0`;
+      return base(file, args, options);
+    };
+    await runner.sweep();
+    const calls = events.map((e) => e.slice(1).join(" "));
+    assert.ok(calls.includes(`worktree remove --force ${detached}`));
+    assert.ok(!calls.includes("branch -D toddler/issue-1"));
+    assert.ok(!calls.includes(`worktree remove --force ${temporary}`));
+    assert.ok(!calls.includes("branch -D toddler/issue-3"));
+  } finally {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("startup sweeps stale issue and verify branches but keeps resumable and attention work", async () => {

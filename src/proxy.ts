@@ -1,4 +1,4 @@
-// Owns the host proxy that enforces parent control's site rules, the env that points a sandbox at it, and confining a Seatbelt sandbox to its port.
+// Owns the host proxy that enforces Parent Controls' site rules, the env that points a sandbox at it, and confining a Seatbelt sandbox to its port.
 import childProcess from "node:child_process";
 import { lookup, type LookupAddress } from "node:dns";
 import { createServer, request, type Server } from "node:http";
@@ -66,7 +66,7 @@ const target = (text: string) => {
 };
 
 const blocked =
-  "HTTP/1.1 403 Forbidden\r\nX-Toddler-Proxy: blocked by parent control\r\n\r\n";
+  "HTTP/1.1 403 Forbidden\r\nX-Toddler-Proxy: blocked by Parent Controls\r\n\r\n";
 
 // Listens on 127.0.0.1 only. Rules are read on every request, so a re-read of the base branch applies at once. The proxy sees host names, never page paths of https, and does not decrypt.
 export async function startSiteProxy(
@@ -86,7 +86,7 @@ export async function startSiteProxy(
         ? address
         : [{ address: address as string, family: family as number }];
       if (!err && loopbackBarred() && list.some((a) => isLoopback(a.address)))
-        return cb(new Error("loopback refused by parent control"));
+        return cb(new Error("loopback refused by Parent Controls"));
       cb(err, address, family);
     })) as never;
   const refuse = (host: string) =>
@@ -108,8 +108,8 @@ export async function startSiteProxy(
     }
     if (refuse(host)) {
       res
-        .writeHead(403, { "X-Toddler-Proxy": "blocked by parent control" })
-        .end("blocked by parent control");
+        .writeHead(403, { "X-Toddler-Proxy": "blocked by Parent Controls" })
+        .end("blocked by Parent Controls");
       return;
     }
     const headers = { ...req.headers, host: url.host };
@@ -209,15 +209,24 @@ export const siteProxyEnv = (proxy?: SiteProxy): Record<string, string> => {
   return env;
 };
 
-// Seatbelt rules, last match wins: no network but the proxy's loopback port, and no DNS service.
-// With `loopback` (the rules allow localhost) the sandbox may also bind, accept and dial on its own loopback.
+// Sandcastle release whose Seatbelt profile this one is kept in step with by hand; tests fail when the installed release differs, as the cue to re-read its profile.
+export const sandcastleProfileVersion = "0.19.0";
+
+export interface ProfileRules {
+  // Whether the sandbox may bind, accept and dial on its own loopback, beyond the proxy's port.
+  loopback?: boolean;
+  // Whether the sandbox may look up the login keychain's Mach service.
+  keychain?: boolean;
+}
+
+// Seatbelt rules appended to Sandcastle's profile, last match wins: no network but the proxy's loopback port, no DNS service, and the SecurityServer service only with `keychain`.
 export const confineProfile = (
   profile: string,
   port: number,
-  loopback = false,
+  { loopback = false, keychain = false }: ProfileRules = {},
 ) =>
   `${profile}
-; toddler parent control: only the host proxy is reachable, and no DNS.
+; toddler Parent Controls, built on Sandcastle ${sandcastleProfileVersion}: only the host proxy is reachable, and no DNS.
 (deny network*)
 (allow network-outbound (remote ip "localhost:${port}"))${
     loopback
@@ -233,6 +242,11 @@ export const confineProfile = (
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.networkd"))
+${
+  keychain
+    ? '(allow mach-lookup (global-name "com.apple.SecurityServer"))'
+    : '(deny mach-lookup (global-name "com.apple.SecurityServer"))'
+}
 `;
 
 const sandboxExec = "/usr/bin/sandbox-exec";
@@ -241,13 +255,13 @@ const sandboxExec = "/usr/bin/sandbox-exec";
 export function confineSandboxes(
   proxy: SiteProxy,
   active: () => boolean,
-  loopback: () => boolean = () => false,
+  rules: () => ProfileRules = () => ({}),
 ): () => void {
   const original = childProcess.spawn;
   const patched = ((command: string, args?: unknown, ...rest: unknown[]) => {
     if (command === "bwrap" && active())
       throw new Error(
-        "parent control site rules cannot be enforced in a Bubblewrap sandbox (Linux/WSL2); refusing to start a stage with open network",
+        "Parent Controls site rules cannot be enforced in a Bubblewrap sandbox (Linux/WSL2); refusing to start a stage with open network",
       );
     if (
       command === sandboxExec &&
@@ -257,7 +271,7 @@ export function confineSandboxes(
     )
       args = [
         "-p",
-        confineProfile(String(args[1]), proxy.port, loopback()),
+        confineProfile(String(args[1]), proxy.port, rules()),
         ...args.slice(2),
       ];
     return (original as (...a: unknown[]) => unknown)(command, args, ...rest);
