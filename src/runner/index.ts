@@ -33,8 +33,11 @@ import {
 } from "./sweep.ts";
 import {
   context,
+  checkTestingRules,
   finderPrompt,
   mergeFixNote,
+  parseCharter,
+  type Charter,
   prompt,
   skillInstructions,
 } from "./prompts.ts";
@@ -998,6 +1001,8 @@ export class Runner {
   finding?: Promise<void>;
   // What the last finder stage ended in, once the shape check kept it.
   found: Finding[] = [];
+  // The charter that stage named in its report.
+  charter?: Charter | "red base";
   // A finder stage takes a slot only when nothing else wants one: no issue ready to start, none waiting to land. It runs on the review role's models.
   startFinder(
     baseBranch: string,
@@ -1031,13 +1036,21 @@ export class Runner {
           job,
           reservation.provider,
           "review",
-          finderPrompt(baseBranch, baseSha),
+          finderPrompt(baseBranch, baseSha, this.state.lastFinderSession),
           reservation,
           false,
           true,
         );
         this.endStage(job, "completed");
-        this.found = checkFindings(result.stdout, this.state);
+        this.charter = parseCharter(result.stdout);
+        const checked = checkTestingRules(
+          this.charter,
+          checkFindings(result.stdout, this.state),
+        );
+        this.found = checked.kept;
+        this.state.droppedFindings =
+          (this.state.droppedFindings ?? 0) + checked.dropped;
+        this.state.lastFinderSession = new Date(this.clock.now()).toISOString();
         this.store.save();
       } catch (error) {
         this.endStage(job, "failed");

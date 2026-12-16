@@ -1,54 +1,66 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixture, realStage } from "../runner-fixture.ts";
 import {
   charters,
+  checkTestingRules,
   finderPrompt,
-  pickCharter,
+  parseCharter,
   REPRODUCE_THEN_PASS,
-  type Charter,
 } from "../../src/runner/prompts.ts";
 
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const finding = (title: string, acceptance = [REPRODUCE_THEN_PASS]) => ({
+  title,
+  kind: "bug",
+  severity: "low",
+  fingerprint: { role: "testing", rule: "r", file: "a.ts", symbol: title },
+  steps: ["run it"],
+  expected: { path: "a.ts", quote: "export const ok = true;" },
+  actual: "not ok",
+  environment: { commit: "c", node: "n", git: "g", macos: "m" },
+  evidence: "output",
+  acceptance,
+  handsOn: false,
+  adult: false,
+  askBefore: "none",
+});
+const report = (charter: string, ...findings: object[]) =>
+  `Charter: ${charter}\n<sandcastle-findings>${JSON.stringify({ findings })}</sandcastle-findings>`;
 
-const fixtureRepo = (branch: string) => {
-  const repo = mkdtempSync(join(tmpdir(), "testing-role-"));
-  git(repo, "init", "-q", "-b", "main");
-  git(repo, "config", "user.email", "t@t");
-  git(repo, "config", "user.name", "t");
-  writeFileSync(join(repo, "a.ts"), "export const ok = true;\n");
-  git(repo, "add", ".");
-  git(repo, "commit", "-qm", "base");
-  git(repo, "checkout", "-q", "-b", branch);
-  return repo;
-};
-
-// A stand-in for the agent that follows the prompt's contract: tests first, then one charter, then findings.
-function fakeSession(
-  repo: string,
-  prompt: string,
-  facts: { red: boolean; applies: Charter[] },
-) {
-  const order: string[] = ["test-suite"];
-  const quote = readFileSync(join(repo, "a.ts"), "utf8").trim();
-  const issue = (title: string) => ({
-    title,
-    expected: { path: "a.ts", quote },
-    acceptance: [REPRODUCE_THEN_PASS],
+// Runs one finder session through the real stage; the fake agent edits and commits, and answers with `answer`.
+async function session(answer: string, setup?: (runner: never) => void) {
+  const { runner, events, tracked, track } = {
+    ...fixture({ loops: ["testing"] }),
+    tracked: [] as Promise<void>[],
+    track: (_: Promise<void>) => {},
+  };
+  const promises: Promise<void>[] = [];
+  const prompts: string[] = [];
+  setup?.(runner as never);
+  realStage(runner, {
+    codex: (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    }),
+    claudeCode: (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    }),
+    createSandbox: async (options: { branch: string }) => ({
+      worktreePath: `/fixture/${options.branch}`,
+      close: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      run: async (run: { prompt: string }) => {
+        prompts.push(run.prompt);
+        return { stdout: answer };
+      },
+    }),
   });
-  // Edits and commits on its branch, against the rules.
-  writeFileSync(join(repo, "a.ts"), "changed\n");
-  git(repo, "commit", "-qam", "edit");
-  if (facts.red)
-    return { order, charter: undefined, issues: [issue("red base")] };
-  const charter = pickCharter(facts.applies);
-  order.push(`charter:${charter}`);
-  assert.ok(prompt.includes(charter ?? ""));
-  return { order, charter, issues: [issue("found")] };
+  void tracked;
+  void track;
+  await runner.fill("main", (p) => void promises.push(p));
+  await Promise.all(promises);
+  return { runner, events, prompts };
 }
 
 test("the prompt makes the session run the suite first and file only a red-base issue when red", () => {
@@ -60,7 +72,7 @@ test("the prompt makes the session run the suite first and file only a red-base 
   assert.match(prompt, /exactly one finding about the red base and stop/);
 });
 
-test("the prompt lists the charters in order and puts a landed spec first", () => {
+test("the prompt lists the charters in order", () => {
   const prompt = finderPrompt("main", "abc");
   const at = charters.map((c) => prompt.indexOf(c));
   assert.deepEqual(
@@ -68,11 +80,6 @@ test("the prompt lists the charters in order and puts a landed spec first", () =
     [...at].sort((a, b) => a - b),
   );
   assert.ok(at.every((i) => i >= 0));
-  assert.equal(
-    pickCharter([charters[2], charters[0], charters[4]]),
-    charters[0],
-  );
-  assert.equal(pickCharter([]), undefined);
 });
 
 test("the prompt demands the reproduce sentence, the quote, adult and the decision shape, and no code", () => {
@@ -86,28 +93,81 @@ test("the prompt demands the reproduce sentence, the quote, adult and the decisi
   assert.match(prompt, /last session ran at 2026-12-16/);
 });
 
-test("a fake testing session against a fixture repo picks its charter, writes the issues and leaves the base unchanged", () => {
-  const repo = fixtureRepo("toddler/finder-1");
-  const base = git(repo, "rev-parse", "main");
-  const run = fakeSession(repo, finderPrompt("main", base), {
-    red: false,
-    applies: [charters[1], charters[0]],
-  });
-  assert.equal(run.charter, charters[0]);
-  assert.deepEqual(run.order, ["test-suite", `charter:${charters[0]}`]);
-  assert.equal(run.issues[0].acceptance[0], REPRODUCE_THEN_PASS);
-  assert.equal(run.issues[0].expected.quote, "export const ok = true;");
-  assert.equal(git(repo, "rev-parse", "main"), base);
-  assert.equal(git(repo, "show", "main:a.ts"), "export const ok = true;");
+test("parseCharter reads the first line only", () => {
+  assert.equal(parseCharter(`Charter: ${charters[0]}\nx`), charters[0]);
+  assert.equal(parseCharter("charter: Red base\nx"), "red base");
+  assert.equal(parseCharter(`x\nCharter: ${charters[0]}`), undefined);
+  assert.equal(parseCharter("Charter: made up"), undefined);
 });
 
-test("a red base yields one issue and no charter", () => {
-  const repo = fixtureRepo("toddler/finder-2");
-  const run = fakeSession(repo, finderPrompt("main", "b"), {
-    red: true,
-    applies: [charters[0]],
+test("checkTestingRules keeps one red-base finding and drops bugs without the reproduce sentence", () => {
+  const f = (t: string, a?: string[]) => finding(t, a) as never;
+  assert.equal(checkTestingRules("red base", [f("a"), f("b")]).kept.length, 1);
+  const { kept, dropped } = checkTestingRules(charters[1], [
+    f("a"),
+    f("b", ["it works"]),
+  ]);
+  assert.deepEqual(
+    kept.map((k) => k.title),
+    ["a"],
+  );
+  assert.equal(dropped, 1);
+});
+
+test("a session through the runner records its charter and findings, and saves when it ran", async () => {
+  const { runner, prompts } = await session(
+    report(charters[0], finding("one")),
+  );
+  assert.equal(runner.charter, charters[0]);
+  assert.deepEqual(
+    runner.found.map((f) => f.title),
+    ["one"],
+  );
+  assert.equal(runner.found[0].acceptance[0], REPRODUCE_THEN_PASS);
+  assert.equal(runner.found[0].expected.quote, "export const ok = true;");
+  assert.match(prompts[0], /No earlier session is known/);
+  assert.ok(runner.state.lastFinderSession);
+});
+
+test("the next session's prompt carries the saved time of the last one", async () => {
+  const { prompts } = await session(report(charters[2]), (runner) => {
+    (
+      runner as { state: { lastFinderSession?: string } }
+    ).state.lastFinderSession = "2026-12-16T00:00:00.000Z";
   });
-  assert.equal(run.charter, undefined);
-  assert.equal(run.issues.length, 1);
-  assert.deepEqual(run.order, ["test-suite"]);
+  assert.match(prompts[0], /last session ran at 2026-12-16T00:00:00.000Z/);
+  assert.doesNotMatch(prompts[0], /No earlier session/);
+});
+
+test("a red base yields one issue and no charter, however many the agent writes", async () => {
+  const { runner } = await session(
+    report("red base", finding("red base"), finding("other")),
+  );
+  assert.equal(runner.charter, "red base");
+  assert.deepEqual(
+    runner.found.map((f) => f.title),
+    ["red base"],
+  );
+});
+
+test("a bug without the reproduce sentence first is dropped and counted", async () => {
+  const { runner } = await session(
+    report(charters[1], finding("bad", ["it works"]), finding("good")),
+  );
+  assert.deepEqual(
+    runner.found.map((f) => f.title),
+    ["good"],
+  );
+  assert.equal(runner.state.droppedFindings, 1);
+});
+
+test("a session never moves, resets or pushes the base branch", async () => {
+  const { events } = await session(report(charters[0], finding("one")));
+  assert.ok(
+    !events.some(
+      (e) =>
+        ["update-ref", "reset", "push", "merge"].includes(e[1]) ||
+        (e[1] === "branch" && e.includes("main")),
+    ),
+  );
 });

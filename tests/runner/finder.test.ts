@@ -16,7 +16,9 @@ const block = (title = "Broken thing") =>
         actual: "not ok",
         environment: { commit: "c", node: "n", git: "g", macos: "m" },
         evidence: "output",
-        acceptance: ["it works"],
+        acceptance: [
+          "a test reproduces this and fails on the base branch, then passes",
+        ],
         handsOn: false,
         adult: false,
         askBefore: "none",

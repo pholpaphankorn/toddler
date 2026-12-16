@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { providerAdapters } from "../providers/index.ts";
 import type { Config, Provider, Role } from "../config/index.ts";
+import type { Finding } from "../findings/index.ts";
 import type { Issue } from "../issues/index.ts";
 import type { Job } from "../jobs.ts";
 import { fence } from "../logtail.ts";
@@ -40,9 +41,24 @@ export const charters = [
 ] as const;
 export type Charter = (typeof charters)[number];
 
-// The first charter that applies, given which ones have something to test.
-export function pickCharter(applies: readonly Charter[]): Charter | undefined {
-  return charters.find((charter) => applies.includes(charter));
+// The charter named on the first line of a report ("Charter: <charter>" or "Charter: red base"), if it names a known one.
+export function parseCharter(report: string): Charter | "red base" | undefined {
+  const line = /^\s*Charter:\s*(.+?)\s*$/i
+    .exec(report.split("\n", 1)[0])?.[1]
+    ?.toLowerCase();
+  if (line === "red base") return "red base";
+  return charters.find((charter) => charter === line);
+}
+
+// The host's check of the testing role's rules: a red base keeps one finding, and a bug's first acceptance criterion is the reproduce sentence. Returns what stays and how many were dropped.
+export function checkTestingRules(
+  charter: Charter | "red base" | undefined,
+  findings: Finding[],
+): { kept: Finding[]; dropped: number } {
+  const kept = (
+    charter === "red base" ? findings.slice(0, 1) : findings
+  ).filter((f) => f.kind !== "bug" || f.acceptance[0] === REPRODUCE_THEN_PASS);
+  return { kept, dropped: findings.length - kept.length };
 }
 
 export const REPRODUCE_THEN_PASS =
@@ -64,7 +80,7 @@ export function finderPrompt(
     (lastSession
       ? `The last session ran at ${lastSession}.\n`
       : `No earlier session is known, so every spec whose issues have all landed counts as landed since the last session.\n`) +
-    `Name the charter you chose in the first line of your report.\n` +
+    `Name the charter you chose in the first line of your report, exactly \`Charter: <charter as listed above>\`, or \`Charter: red base\` when the base is red.\n` +
     `Every bug finding's first acceptance criterion reads exactly: "${REPRODUCE_THEN_PASS}".\n` +
     `Each finding quotes the exact base line its expected behaviour rests on (expected.path, expected.quote), or says none exists.\n` +
     `Mark a finding adult when a person must do it. For a decision you cannot settle from a quoted line, give the question, the options and your recommendation in askBefore.\n` +
