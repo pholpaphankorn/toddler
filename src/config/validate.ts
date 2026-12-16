@@ -31,6 +31,12 @@ export function validateProject(
   for (const key of ["issueCap", "adultIssueCap"])
     if (project[key] !== undefined && !isObject(project[key]))
       throw new Error(`${path}: invalid ${key}`);
+  if (
+    project.askPaths !== undefined &&
+    (!Array.isArray(project.askPaths) ||
+      !project.askPaths.every((p) => typeof p === "string" && p.trim()))
+  )
+    throw new Error(`${path}: askPaths must be a list of path patterns`);
   if (project.roles !== undefined) {
     if (!isObject(project.roles)) throw new Error(`${path}: invalid roles`);
     for (const [role, settings] of Object.entries(project.roles)) {
