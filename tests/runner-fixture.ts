@@ -1,4 +1,6 @@
-import { fileURLToPath } from "node:url";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Runner, type Job } from "../src/runner/index.ts";
 import {
   Stage,
@@ -185,10 +187,19 @@ export function realStage(
   return stage;
 }
 
-export function fixture(
-  overrides: Partial<Config> = {},
-  root = fileURLToPath(new URL("../../", import.meta.url)),
-) {
+// A stage writes its logs under the runner root, and an over-cap verify writes 50 MiB there. The default root is a temp
+// folder of this test process's own, removed when the process exits, so a test run leaves no log behind.
+let scratch: string | undefined;
+function scratchRoot(): string {
+  if (!scratch) {
+    const made = mkdtempSync(join(tmpdir(), "runner-fixture-"));
+    process.once("exit", () => rmSync(made, { recursive: true, force: true }));
+    scratch = made;
+  }
+  return scratch;
+}
+
+export function fixture(overrides: Partial<Config> = {}, root = scratchRoot()) {
   const none = overrides.forge === "none",
     events: string[][] = [],
     delivered = new Set<string>(),
