@@ -225,13 +225,16 @@ export async function ontoBase(
     },
   );
   if (holds) return;
-  // No hooks: they would run code from the branch on the host. --autostash keeps uncommitted files a dead run left.
+  // No hooks: they would run code from the branch on the host. A user's rebase.updateRefs would also move any other
+  // branch pointing into the rebased commits, such as a copy someone kept. --autostash keeps uncommitted files a dead run left.
   const rebased = await host
     .gitCommand(
       "git",
       [
         "-c",
         "core.hooksPath=/dev/null",
+        "-c",
+        "rebase.updateRefs=false",
         "rebase",
         "--no-verify",
         "--autostash",
