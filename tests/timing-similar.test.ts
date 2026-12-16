@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finishedIssues, similarIssues } from "../src/timing-similar.ts";
@@ -84,4 +84,78 @@ test("an issue sharing no word with any finished issue gets no estimate, but sti
   assert.equal(got.estimate, undefined);
   assert.equal(got.shortlist.length, 30);
   assert.equal(similarIssues("cache", []).estimate, undefined);
+});
+
+test("agent picks and overlap neighbours both contribute to the log-minute estimate", () => {
+  const got = similarIssues(
+    "cache invalidation widget",
+    finishedIssues(history()),
+    undefined,
+    [6, 5, 4],
+  );
+  const expected = Math.exp(
+    (Math.log(60) +
+      Math.log(50) +
+      Math.log(40) +
+      Math.log(10) +
+      Math.log(20) +
+      Math.log(30) +
+      Math.log(50) +
+      Math.log(40)) /
+      8,
+  );
+  assert.ok(Math.abs(got.estimate!.minutes - expected) < 1e-9);
+});
+
+test("scores are stored and reused until issue text or rubric changes", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = history(6);
+  writeFileSync(path, readFileSync(path, "utf8").replace(/torn\{$/, ""));
+  let calls = 0;
+  const score = {
+    similar: [1, 2, 3, 4, 5].map((issue) => ({ issue, score: 8 })),
+    taskType: "fix",
+    complexity: 2,
+    expectedFiles: 2,
+    expectedLines: 20,
+    openQuestions: 0,
+    riskyAreas: [],
+  };
+  const run = async (prompt: string) => {
+    calls++;
+    assert.ok(!prompt.includes('"minutes"'));
+    return JSON.stringify(score);
+  };
+  const args = {
+    issue: 100,
+    text: "cache widget",
+    timingPath: path,
+    model: "cheap",
+    run,
+  };
+  const first = await scoreSimilar(args);
+  assert.deepEqual(first.score?.similar, score.similar);
+  assert.equal(first.basis, "agent and word overlap");
+  await scoreSimilar(args);
+  assert.equal(calls, 1);
+  await scoreSimilar({ ...args, text: "cache widget changed" });
+  await scoreSimilar({ ...args, rubricVersion: "next" });
+  assert.equal(calls, 3);
+  const stored = readFileSync(path, "utf8");
+  assert.match(stored, /"model":"cheap"/);
+  assert.match(stored, /"rubricVersion":/);
+});
+
+test("a malformed reply falls back to word overlap", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const result = await scoreSimilar({
+    issue: 100,
+    text: "cache widget",
+    timingPath: history(6),
+    model: "cheap",
+    run: async () => "not JSON",
+  });
+  assert.equal(result.basis, "word overlap only");
+  assert.equal(result.score, undefined);
+  assert.ok(result.estimate);
 });

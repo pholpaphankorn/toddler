@@ -21,7 +21,7 @@ export interface Neighbour {
 export interface SimilarEstimate {
   // The exponential of the mean log minutes of the neighbours, in minutes.
   minutes: number;
-  // The issues the estimate is based on, closest first.
+  // Word-overlap neighbours followed by the agent's picks; an issue may appear twice.
   basedOn: Neighbour[];
 }
 
@@ -107,6 +107,7 @@ export function similarIssues(
   text: string,
   finished: Finished[],
   self?: number,
+  agentPicks: number[] = [],
 ): Similar {
   const candidates = finished.filter((f) => f.issue !== self);
   const tfs = candidates.map((f) => counts(f.text));
@@ -127,8 +128,16 @@ export function similarIssues(
     .sort((a, b) => b.overlap - a.overlap || a.issue - b.issue)
     .slice(0, SHORTLIST_SIZE);
   const basedOn = shortlist.slice(0, NEIGHBOURS).filter((n) => n.overlap > 0);
-  if (basedOn.length === 0) return { shortlist };
+  const agent = agentPicks.slice(0, 3).flatMap((issue) => {
+    const found = shortlist.find((n) => n.issue === issue);
+    return found ? [found] : [];
+  });
+  const combined = [...basedOn, ...agent];
+  if (combined.length === 0) return { shortlist };
   const mean =
-    basedOn.reduce((sum, n) => sum + Math.log(n.minutes), 0) / basedOn.length;
-  return { shortlist, estimate: { minutes: Math.exp(mean), basedOn } };
+    combined.reduce((sum, n) => sum + Math.log(n.minutes), 0) / combined.length;
+  return {
+    shortlist,
+    estimate: { minutes: Math.exp(mean), basedOn: combined },
+  };
 }
