@@ -7,7 +7,7 @@ import type { Tracker } from "../tracker/index.ts";
 
 // Live views of what candidate selection uses, so a collaborator replaced on the Runner (a test double) is the one used.
 export interface CandidateDeps {
-  config: Pick<Config, "autoMerge">;
+  config: Pick<Config, "landing">;
   forge: Forge;
   tracker: Tracker;
   state: State;
@@ -24,14 +24,14 @@ export interface CandidateDeps {
   branch(number: number): string;
 }
 
-// Landed, or approved and waiting on phol: a PR without auto-merge, or a local run without autoMerge.
+// Landed, or approved and waiting on phol: a PR on hold, or a local run on hold.
 export function finished(deps: CandidateDeps, number: number): boolean {
   const job = deps.state.jobs[number];
   return (
     job?.status === "landed" ||
     // With auto-merge on, an approved job with a PR is back from a merge fix and lands again.
     (job?.status === "approved" &&
-      !deps.config.autoMerge &&
+      deps.config.landing === "hold" &&
       (!!job.pr || !deps.forge.request))
   );
 }

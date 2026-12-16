@@ -14,7 +14,7 @@ const quiet = () => {
 };
 
 test("a rate limit sleeps until the reset on the clock, then the run lands everything", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.ghCommand = async () =>
@@ -45,7 +45,7 @@ test("a rate limit sleeps until the reset on the clock, then the run lands every
 });
 
 test("a rate limit whose reset can't be read sleeps 15 minutes", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.ghCommand = async () => {
@@ -62,7 +62,7 @@ test("a rate limit whose reset can't be read sleeps 15 minutes", async () => {
 });
 
 test("an unknown error on one issue's call backs off without holding up other issues", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1), issue(2)];
   const order: string[] = [];
@@ -91,7 +91,7 @@ test("an unknown error on one issue's call backs off without holding up other is
 });
 
 test("the same call failing nonstop for 1 h ends the run with the reason", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   const log: string[] = [];
   const original = console.log;
   console.log = (...args) => void log.push(args.join(" "));
@@ -117,7 +117,7 @@ test("the same call failing nonstop for 1 h ends the run with the reason", async
 });
 
 test("an auth failure ends the run at once with the reason", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   let calls = 0;
@@ -140,7 +140,7 @@ test("an auth failure ends the run at once with the reason", async () => {
 });
 
 test("forge login failure still stops the run when disk space falls low", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   let free = 6_000_000_000;
@@ -166,7 +166,7 @@ test("forge login failure still stops the run when disk space falls low", async 
 });
 
 test("a rate limit on opening the request sleeps and delivers, not stage-failed", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.ghCommand = async () => {
@@ -186,7 +186,7 @@ test("a rate limit on opening the request sleeps and delivers, not stage-failed"
 });
 
 test("a rate limit on hasRequest sleeps, then the issue is asked again and lands", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.ghCommand = async () => {
@@ -208,7 +208,7 @@ const landing = (runner: { landingJobs: Set<number> }) =>
   runner.landingJobs.has(1);
 
 test("a transient error on the landing turn's base lookup backs off, not stage-failed", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   const base = runner.forge.base;
@@ -225,7 +225,7 @@ test("a transient error on the landing turn's base lookup backs off, not stage-f
 });
 
 test("a rate limit holds every new forge call, not just the one that hit it", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1), issue(2)];
   runner.ghCommand = async () =>
@@ -262,7 +262,7 @@ test("a rate limit holds every new forge call, not just the one that hit it", as
 });
 
 test("a persistent HTTP 500 on delivery ends the run after an hour with the reason", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.forge.deliver = async () => {
@@ -280,7 +280,7 @@ test("a persistent HTTP 500 on delivery ends the run after an hour with the reas
 });
 
 test("a base failure and an issue-list failure are separate calls with their own backoff", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const log: string[] = [];
   const original = console.log;
   console.log = (...args) => void log.push(args.join(" "));
@@ -306,7 +306,7 @@ test("a base failure and an issue-list failure are separate calls with their own
 });
 
 test("a locked base failure keeps a pending auto-merge retry, so no false auto-merge-off", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   const base = runner.forge.base;
@@ -335,7 +335,7 @@ test("a locked base failure keeps a pending auto-merge retry, so no false auto-m
 });
 
 test("a retry that falls due during the same fill pass is not lost", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1), issue(2)];
   const hasRequest = runner.forge.hasRequest;
@@ -356,7 +356,7 @@ test("a retry that falls due during the same fill pass is not lost", async () =>
 });
 
 test("a rate limit on reading the comments sleeps, then the issue goes on", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   let now = 1_700_000_000_000;
   runner.clock.now = () => now;
   runner.clock.wait = async (ms, signal) => {
@@ -380,7 +380,7 @@ test("a rate limit on reading the comments sleeps, then the issue goes on", asyn
 });
 
 test("the startup default-branch lookup sleeps on a rate limit instead of ending the session", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   const restore = quiet();
   runner.ghCommand = async () => {
     throw new Error("gh: down");
@@ -402,7 +402,7 @@ test("the startup default-branch lookup sleeps on a rate limit instead of ending
 });
 
 test("a manual-merge recheck ends the run on an expired login and lands a merged request", async () => {
-  const { runner, state } = fixture({ autoMerge: false });
+  const { runner, state } = fixture({ landing: "hold" });
   const restore = quiet();
   const job = (number: number) =>
     ({
@@ -447,7 +447,7 @@ test("a failing command is classified from its stderr, not from its arguments", 
 });
 
 test("planning lets a failing read throw, and a local input error ends the run at once", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   const log: string[] = [];
   const original = console.log;
   console.log = (...args) => void log.push(args.join(" "));

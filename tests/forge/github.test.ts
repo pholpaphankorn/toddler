@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
-test("none forge doctor reports auto-merge setting", async () => {
+test("none forge doctor reports landing", async () => {
   const { NoneForge } = await import("../../src/forge/index.ts");
   const forge = new NoneForge(".");
-  for (const autoMerge of [false, true]) {
-    const [name, check] = forge.doctorChecks({ ...config, autoMerge })[0];
+  for (const landing of ["hold", "request"] as const) {
+    const [name, check] = forge.doctorChecks({ ...config, landing })[0];
     assert.equal(
       `OK ${name}: ${await check()}`,
-      `OK Forge: none (nothing pushed; autoMerge ${autoMerge ? "on" : "off"})`,
+      `OK Forge: none (nothing pushed; landing ${landing})`,
     );
   }
 });
@@ -27,7 +27,7 @@ import { defaults, type Config } from "../../src/config/index.ts";
 
 const config = {
   ...defaults,
-  autoMerge: false,
+  landing: "hold",
   repository: "owner/repo",
   issueLabel: "ready now",
   remote: "origin",
@@ -566,12 +566,12 @@ test("doctor requires GitHub auto-merge only when configured", async () => {
   await forge.doctorChecks(config)[0][1]();
   assert.equal(calls.length, 1);
   await assert.rejects(
-    forge.doctorChecks({ ...config, autoMerge: true })[0][1](),
+    forge.doctorChecks({ ...config, landing: "request" })[0][1](),
     /does not allow auto-merge/,
   );
   assert.deepEqual(calls[2], ["api", "repos/owner/repo"]);
   allowed = true;
-  await forge.doctorChecks({ ...config, autoMerge: true })[0][1]();
+  await forge.doctorChecks({ ...config, landing: "request" })[0][1]();
 });
 
 // One raw `gh pr list --json` row per poll state, plus the precedence overlaps.
@@ -763,7 +763,7 @@ test("GitHub poll: an expired Actions log keeps name and link", async () => {
 
 const deliverRows: {
   name: string;
-  autoMerge: boolean;
+  landing: "request" | "hold" | "push";
   requests: object[];
   push?: Error;
   auto?: Error;
@@ -771,8 +771,37 @@ const deliverRows: {
   calls: string[];
 }[] = [
   {
+    name: "landing push pushes the sha to the base with no request",
+    landing: "push",
+    requests: [],
+    expected: { state: "landed" },
+    calls: ["git push origin abc:refs/heads/main"],
+  },
+  {
+    name: "landing push finding the base moved asks for another host merge",
+    landing: "push",
+    requests: [],
+    push: new Error("! [rejected] abc -> main (fetch first)"),
+    expected: { state: "moved" },
+    calls: ["git push origin abc:refs/heads/main"],
+  },
+  {
+    name: "landing push refused by the base carries the forge words",
+    landing: "push",
+    requests: [],
+    push: new Error(
+      "! [remote rejected] abc -> main (protected branch hook declined)",
+    ),
+    expected: {
+      state: "refused",
+      reason:
+        "Push of abc to main was rejected: ! [remote rejected] abc -> main (protected branch hook declined)",
+    },
+    calls: ["git push origin abc:refs/heads/main"],
+  },
+  {
     name: "a rejected push is refused and nothing else happens",
-    autoMerge: true,
+    landing: "request",
     requests: [{ url: "pr", state: "OPEN" }],
     push: new Error("! [rejected] abc -> branch (non-fast-forward)"),
     expected: {
@@ -784,7 +813,7 @@ const deliverRows: {
   },
   {
     name: "a network error on push is not refused; it is thrown to retry",
-    autoMerge: true,
+    landing: "request",
     requests: [],
     push: new Error("connect ECONNREFUSED 127.0.0.1:443"),
     expected: "PushFailed",
@@ -792,7 +821,7 @@ const deliverRows: {
   },
   {
     name: "a remote rejected push is refused",
-    autoMerge: true,
+    landing: "request",
     requests: [],
     push: new Error(
       "! [remote rejected] abc -> branch (protected branch hook declined)",
@@ -806,7 +835,7 @@ const deliverRows: {
   },
   {
     name: "an SSH permission denial is refused",
-    autoMerge: true,
+    landing: "request",
     requests: [],
     push: new Error("ERROR: Permission to owner/repo.git denied to user."),
     expected: {
@@ -818,7 +847,7 @@ const deliverRows: {
   },
   {
     name: "a GitLab push denial is refused",
-    autoMerge: true,
+    landing: "request",
     requests: [],
     push: new Error(
       "GitLab: You are not allowed to push code to this project.",
@@ -832,7 +861,7 @@ const deliverRows: {
   },
   {
     name: "an open request is reused and auto-merge enabled again",
-    autoMerge: true,
+    landing: "request",
     requests: [{ url: "pr", state: "OPEN" }],
     expected: { state: "waiting", url: "pr" },
     calls: [
@@ -844,8 +873,8 @@ const deliverRows: {
     ],
   },
   {
-    name: "autoMerge off opens the request and waits without enabling",
-    autoMerge: false,
+    name: "landing hold opens the request and waits without enabling",
+    landing: "hold",
     requests: [{ url: "old", state: "CLOSED" }],
     expected: { state: "waiting", url: "created" },
     calls: [
@@ -856,7 +885,7 @@ const deliverRows: {
   },
   {
     name: "a network error enabling auto-merge is not refused; it is thrown to retry",
-    autoMerge: true,
+    landing: "request",
     requests: [{ url: "pr", state: "OPEN" }],
     auto: new Error("connect ECONNREFUSED 127.0.0.1:443"),
     expected: "PushFailed",
@@ -870,7 +899,7 @@ const deliverRows: {
   },
   {
     name: "a clean PR GitHub refuses auto-merge on is merged at once, still waiting",
-    autoMerge: true,
+    landing: "request",
     requests: [{ url: "pr", state: "OPEN" }],
     auto: new Error("Pull request is in clean status"),
     expected: { state: "waiting", url: "pr" },
@@ -889,7 +918,7 @@ for (const row of deliverRows)
     const calls: string[] = [];
     const forge = new GitHubForge(
       "/repo",
-      { ...config, autoMerge: row.autoMerge },
+      { ...config, landing: row.landing },
       async (_, args = []) => {
         calls.push(["git", ...args].join(" "));
         if (row.push) throw row.push;
@@ -935,7 +964,7 @@ test("an interrupted push cannot open a request", async () => {
   const calls: string[] = [];
   const forge = new GitHubForge(
     "/repo",
-    { ...config, autoMerge: true },
+    { ...config, landing: "request" },
     async () => {
       started();
       await blocked;
@@ -974,7 +1003,7 @@ test("request creation enables auto-merge when delivery is allowed to finish", a
   const calls: string[] = [];
   const forge = new GitHubForge(
     "/repo",
-    { ...config, autoMerge: true },
+    { ...config, landing: "request" },
     async () => "",
     async (_, args = []) => {
       calls.push(args.join(" "));
@@ -1018,7 +1047,7 @@ test("fatal cancellation during request creation prevents auto-merge", async () 
   const calls: string[] = [];
   const forge = new GitHubForge(
     "/repo",
-    { ...config, autoMerge: true },
+    { ...config, landing: "request" },
     async () => "",
     async (_, args = []) => {
       calls.push(args.join(" "));

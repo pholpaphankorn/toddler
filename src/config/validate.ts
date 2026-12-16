@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { indexSkills } from "../skills.ts";
 import { machineDir, settingsFile, sharedLimits } from "../machine.ts";
 import { defaults, efforts, providers } from "./defaults.ts";
+import { refusal } from "./combinations.ts";
 import type { Config, Provider } from "./index.ts";
 
 // Refuses invalid values in the project's own settings, before they are merged with the defaults.
@@ -17,6 +18,14 @@ export function validateProject(
       throw new Error(
         `${path}: ${key} is a limit shared by every project; set it in the machine settings file ${settingsFile(machineDir())}`,
       );
+  if (project.autoMerge !== undefined) {
+    if (typeof project.autoMerge !== "boolean")
+      throw new Error(`${path}: invalid autoMerge`);
+    if (project.landing !== undefined)
+      throw new Error(
+        `${path}: set landing or the old autoMerge, not both; autoMerge: true is landing: request and false is landing: hold`,
+      );
+  }
   const isObject = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
   if (project.roles !== undefined) {
@@ -88,8 +97,8 @@ export function validateConfig(
     throw new Error(`${path}: invalid forge`);
   if (!["forge", "files"].includes(config.issues))
     throw new Error(`${path}: invalid issues`);
-  if (typeof config.autoMerge !== "boolean")
-    throw new Error(`${path}: invalid autoMerge`);
+  if (!["request", "hold", "push"].includes(config.landing))
+    throw new Error(`${path}: invalid landing`);
   if (typeof config.adultLabel !== "string")
     throw new Error(`${path}: invalid adultLabel`);
   if (typeof config.readSessions !== "boolean")
@@ -122,8 +131,8 @@ export function validateConfig(
   ] as const)
     if (!Number.isInteger(config[name]) || config[name] < 1)
       throw new Error(`${path}: ${name} must be a whole number, at least 1`);
-  if (config.forge === "none" && config.issues === "forge")
-    throw new Error(`${path}: issues: forge requires a forge other than none`);
+  const refused = refusal(config);
+  if (refused) throw new Error(`${path}: ${refused}`);
   if (
     !Array.isArray(config.providers) ||
     !config.providers.length ||

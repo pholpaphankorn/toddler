@@ -9,7 +9,7 @@ function fresh(
   remote: string[],
   requested: string[] = [],
 ) {
-  const { runner, state, events } = fixture({ autoMerge: true });
+  const { runner, state, events } = fixture({ landing: "request" });
   const git = runner.gitCommand;
   const run: typeof git = async (file, args = [], options) => {
     if (args[0] === "ls-remote")

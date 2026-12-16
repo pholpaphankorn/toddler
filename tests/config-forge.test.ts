@@ -9,6 +9,51 @@ import { fileURLToPath } from "node:url";
 import { readFileSync, chmodSync } from "node:fs";
 import { connect, GitLabForge } from "../src/forge/index.ts";
 
+test("every forge, issues and landing combination loads or is refused with its message, and autoMerge migrates", () => {
+  const root = mkdtempSync(join(tmpdir(), "config-landing-"));
+  mkdirSync(join(root, ".sandcastle"));
+  const load = (value: object) => {
+    writeFileSync(join(root, ".sandcastle/config.json"), JSON.stringify(value));
+    return loadConfig(root, { checkSkillNames: false });
+  };
+  const needsForge = /issues: forge requires a forge other than none/;
+  const pushNeedsForge = /landing: push requires a forge other than none/;
+  try {
+    for (const forge of ["github", "gitlab", "none"] as const)
+      for (const issues of ["forge", "files"] as const)
+        for (const landing of ["request", "hold", "push"] as const) {
+          const config = {
+            forge,
+            issues,
+            landing,
+            ...(forge === "none" ? {} : { repository: "a/b" }),
+          };
+          const refused =
+            forge === "none" &&
+            (issues === "forge"
+              ? needsForge
+              : landing === "push" && pushNeedsForge);
+          if (refused) assert.throws(() => load(config), refused);
+          else assert.equal(load(config).landing, landing);
+        }
+    assert.equal(
+      load({ repository: "a/b", autoMerge: true }).landing,
+      "request",
+    );
+    assert.equal(load({ repository: "a/b", autoMerge: false }).landing, "hold");
+    assert.throws(
+      () => load({ repository: "a/b", autoMerge: true, landing: "push" }),
+      /not both/,
+    );
+    assert.throws(
+      () => load({ repository: "a/b", landing: "squash" }),
+      /invalid landing/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("one-host configuration defaults and rejects incompatible settings", () => {
   const root = mkdtempSync(join(tmpdir(), "config-forge-"));
   mkdirSync(join(root, ".sandcastle"));
@@ -20,8 +65,8 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
     assert.equal(load({ repository: "owner/name" }).forge, "github");
     assert.equal(load({ repository: "owner/name" }).issues, "forge");
     assert.equal(load({ forge: "none" }).issues, "files");
-    assert.equal(load({ repository: "owner/name" }).autoMerge, true);
-    assert.equal(load({ forge: "none", autoMerge: false }).autoMerge, false);
+    assert.equal(load({ repository: "owner/name" }).landing, "request");
+    assert.equal(load({ forge: "none", landing: "hold" }).landing, "hold");
     assert.equal(load({ repository: "a/b" }).landingPollSeconds, 120);
     assert.equal(
       load({ repository: "a/b", landingPollSeconds: 30 }).landingPollSeconds,
@@ -182,7 +227,7 @@ test("init detects GitHub, GitLab, or no forge", () => {
       if (!github && scenario !== "gitlab")
         assert.match(
           result.stdout,
-          /fast-forwarded into the base branch; set "autoMerge": false/,
+          /fast-forwarded into the base branch; set "landing": "hold"/,
         );
     } finally {
       rmSync(root, { recursive: true, force: true });

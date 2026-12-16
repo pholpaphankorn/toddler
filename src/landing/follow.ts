@@ -178,11 +178,11 @@ export async function follow(
         }
         if (delivered.state === "waiting") {
           landing.deps.store.persist(job, {
-            status: config.autoMerge ? "landing" : "approved",
+            status: config.landing === "hold" ? "approved" : "landing",
             pr: delivered.url,
           });
           console.log(`[issue #${job.number}] ${delivered.url}`);
-          if (!config.autoMerge) return "approved";
+          if (config.landing === "hold") return "approved";
         }
         break;
       }

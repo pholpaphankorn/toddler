@@ -1,5 +1,10 @@
 // Owns `toddler doctor`: running and printing the health checks. Leaves what each check does to the config, sandbox, forge and provider modules.
-import { modelsForProvider, providers, type Config } from "../config/index.ts";
+import {
+  modelsForProvider,
+  providers,
+  refusal,
+  type Config,
+} from "../config/index.ts";
 import { command as runCommand } from "../process.ts";
 import { checkSandbox } from "../sandbox.ts";
 import { providerAdapters } from "../providers/index.ts";
@@ -61,6 +66,11 @@ export async function doctor(config: Config, root: string) {
     loginMode() === "server" && config.forge !== "none"
       ? withForgeCli(runCommand, config.forge)
       : undefined;
+  await check("Landing", async () => {
+    const refused = refusal(config);
+    if (refused) throw new Error(refused);
+    return `${config.forge}, issues ${config.issues}, landing ${config.landing}`;
+  });
   for (const [name, action] of connect(
     root,
     config,

@@ -31,7 +31,7 @@ console.log = () => {};
 
 const config: Config = {
   ...defaults,
-  autoMerge: true,
+  landing: "request",
   repository: "example/repo",
   verify: "make check",
   install: "",
@@ -951,7 +951,7 @@ test("recheck: an approved request without auto-merge is re-polled and a hand me
       const { forge } = scripted(repo, [polled]);
       const h = build(repo, {
         forge,
-        config: { autoMerge: false },
+        config: { landing: "hold" },
         job: { status: "approved", pr: PR },
       });
       await h.landing.recheck();
@@ -983,7 +983,7 @@ test("recheck ignores a landed result after cancellation", async () => {
     };
     const h = build(repo, {
       forge,
-      config: { autoMerge: false },
+      config: { landing: "hold" },
       job: { status: "approved", pr: PR },
     });
     const controller = new AbortController();

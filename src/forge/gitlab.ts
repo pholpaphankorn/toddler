@@ -14,6 +14,7 @@ import { validatePushRemote } from "./push-remote.ts";
 import { errorText } from "./errors.ts";
 import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
+import { deliverPush, pollPush } from "./push.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
 interface GitLabRequest {
   iid: number;
@@ -257,21 +258,16 @@ export class GitLabForge implements Forge {
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
   deliver(input: Delivery) {
-    return deliverRequest(
-      this,
-      () =>
-        this.gitCommand(
-          "git",
-          [
-            "push",
-            this.config.remote,
-            `${input.sha}:refs/heads/${input.branch}`,
-          ],
-          { cwd: this.root },
-        ),
-      this.config.autoMerge,
-      input,
-    );
+    const target = this.config.landing === "push" ? input.base : input.branch;
+    const push = () =>
+      this.gitCommand(
+        "git",
+        ["push", this.config.remote, `${input.sha}:refs/heads/${target}`],
+        { cwd: this.root },
+      );
+    return this.config.landing === "push"
+      ? deliverPush(push, input)
+      : deliverRequest(this, push, this.config.landing === "request", input);
   }
   // The list finds the request; the open one is read again for its head pipeline, which the list leaves out.
   async poll(job: {
@@ -279,6 +275,8 @@ export class GitLabForge implements Forge {
     sha: string;
     base: string;
   }): Promise<Polled> {
+    if (this.config.landing === "push")
+      return pollPush(this.gitCommand, this.root, this.config.remote, job);
     const requests: GitLabRequest[] = await this.list(
       `${this.project}/merge_requests?source_branch=${encodeURIComponent(job.branch)}&per_page=100`,
     );
@@ -412,7 +410,7 @@ export class GitLabForge implements Forge {
             ) < 30
           )
             throw new Error("Developer access needed to push issue branches");
-          return `${project.path_with_namespace}, base ${project.default_branch}`;
+          return `${project.path_with_namespace}, base ${project.default_branch}, landing ${config.landing}`;
         },
       ],
       ...(config.issues === "forge"
