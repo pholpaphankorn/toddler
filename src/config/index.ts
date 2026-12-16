@@ -7,7 +7,7 @@ import { resolveParentControl, type ParentControl } from "./parent-control.ts";
 
 export { defaults, efforts, providers };
 export { refusal } from "./combinations.ts";
-export { machineRulesFile } from "./parent-control.ts";
+export { machineRulesFile, resolveParentControl } from "./parent-control.ts";
 export type { ParentControl } from "./parent-control.ts";
 export type Provider = "codex" | "claude";
 export type Role = "implementation" | "review";

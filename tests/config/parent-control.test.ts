@@ -139,6 +139,36 @@ test("a base that cannot be read is refused, naming the ref", () => {
   }
 });
 
+test("a repo on another branch with no key and no machine file still loads", () => {
+  const s = setup(undefined, undefined);
+  try {
+    s.git("branch", "-m", "develop");
+    assert.equal(s.load().parentControl, undefined);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("a repo with no findable base is refused when a machine file exists", () => {
+  const s = setup(undefined, { internet: "off" });
+  try {
+    s.git("branch", "-m", "develop");
+    assert.throws(() => s.load(), /Cannot find the base branch/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("unparsable JSON names its file", () => {
+  const s = setup(undefined, "x");
+  try {
+    writeFileSync(join(s.root, "../home/parent-control.json"), "{nope");
+    assert.throws(() => s.load(), /parent-control\.json: /);
+  } finally {
+    s.cleanup();
+  }
+});
+
 test("a bad value is refused naming the file and field", () => {
   assert.throws(
     () => run({ internet: "maybe" }, undefined),

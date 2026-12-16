@@ -77,7 +77,7 @@ const tries = (root: string, args: string[]) => {
   }
 };
 
-// The branch a run is based on when no ref is given: the remote's default branch, else main or master. Undefined when there is no repository or no commit yet; refused when commits exist but no base can be found.
+// The branch a run is based on when no ref is given: the remote's default branch, else main or master. Undefined when there is no repository, no commit yet, or no base can be found (the caller refuses only if rules could apply).
 function baseRef(root: string): string | undefined {
   if (tries(root, ["rev-parse", "--git-dir"]) === undefined) return undefined;
   if (tries(root, ["rev-parse", "--verify", "-q", "HEAD"]) === undefined)
@@ -91,10 +91,11 @@ function baseRef(root: string): string | undefined {
   for (const name of ["main", "master"])
     if (tries(root, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]))
       return name;
-  throw new Error(
-    "Cannot find the base branch to read parentControl from; fetch it so origin/HEAD is set, or name it main or master",
-  );
+  return undefined;
 }
+
+const noBase =
+  "Cannot find the base branch to read parentControl from; fetch it so origin/HEAD is set, or name it main or master";
 
 // The project's key as committed at `ref`; undefined when there is no config or key at that commit. Any other git failure is refused.
 function committedProject(root: string, ref: string): unknown {
@@ -107,7 +108,12 @@ function committedProject(root: string, ref: string): unknown {
       return undefined;
     throw new Error(`Cannot read parentControl from ${ref}: ${why}`);
   }
-  return text.trim() ? JSON.parse(text).parentControl : undefined;
+  if (!text.trim()) return undefined;
+  try {
+    return JSON.parse(text).parentControl;
+  } catch (e) {
+    throw new Error(`${ref}:.sandcastle/config.json: ${(e as Error).message}`);
+  }
 }
 
 // Reads the project's rules from the commit `ref` (the base branch by default, never the worktree's files) and the machine-wide file, and merges them; undefined when neither sets a key.
@@ -116,19 +122,30 @@ export function resolveParentControl(
   options: { ref?: string; dir?: string } = {},
 ): ParentControl | undefined {
   const found: [Source, Rules][] = [];
+  const machineFile = machineRulesFile(options.dir);
   const ref = options.ref ?? baseRef(root);
+  // With no base to read, rules apply only if the machine file exists or HEAD's config has a key.
+  if (
+    !ref &&
+    tries(root, ["rev-parse", "--verify", "-q", "HEAD"]) &&
+    (existsSync(machineFile) || committedProject(root, "HEAD") !== undefined)
+  )
+    throw new Error(noBase);
   const project = ref ? committedProject(root, ref) : undefined;
   if (project !== undefined)
     found.push([
       "project",
       validateRules(join(root, ".sandcastle/config.json"), project),
     ]);
-  const machineFile = machineRulesFile(options.dir);
-  if (existsSync(machineFile))
-    found.push([
-      "machine",
-      validateRules(machineFile, JSON.parse(readFileSync(machineFile, "utf8"))),
-    ]);
+  if (existsSync(machineFile)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(machineFile, "utf8"));
+    } catch (e) {
+      throw new Error(`${machineFile}: ${(e as Error).message}`);
+    }
+    found.push(["machine", validateRules(machineFile, parsed)]);
+  }
   if (!found.length) return undefined;
   const from: ParentControl["from"] = {};
   for (const [source, rules] of found)
