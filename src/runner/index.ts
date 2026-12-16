@@ -119,6 +119,8 @@ export interface RunnerOptions {
   deadline?: number;
   // Server mode: quota running out ends the run instead of sleeping.
   server?: boolean;
+  // The loops this run holds; none given: every loop the config enables.
+  loops?: readonly string[];
 }
 
 export class Runner {
@@ -128,6 +130,8 @@ export class Runner {
   private adults?: AdultLog;
   // Where the agent CLIs keep sessions, when the project lets toddler read their timestamps.
   sessionRoots?: SessionRoots;
+  // The loops this run holds; a loop not here never starts.
+  readonly loops: readonly string[];
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -292,6 +296,7 @@ export class Runner {
     diskFloor = 5_000_000_000,
     deadline,
     server = false,
+    loops = config.loops,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
@@ -301,6 +306,7 @@ export class Runner {
     this.diskFloor = diskFloor;
     this.deadline = deadline;
     this.server = server;
+    this.loops = loops;
     if (timingPath)
       this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
@@ -1063,6 +1069,8 @@ export class Runner {
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
     this.started = new Date().toISOString();
+    for (const name of this.loops)
+      this.timing?.record("loop-start", undefined, { loop: name });
     this.retried.clear();
     this.retrying = this.config.forge !== "none";
     let failure: { error: unknown } | undefined;
@@ -1094,7 +1102,8 @@ export class Runner {
             !this.interrupted &&
             !failure &&
             !fillWaits &&
-            !this.pastDeadline
+            !this.pastDeadline &&
+            this.loops.includes("implement-review")
           ) {
             try {
               await this.fill(baseBranch, track);
@@ -1250,6 +1259,7 @@ export class Runner {
     const jobs = Object.values(this.state.jobs);
     return {
       stop,
+      loops: [...this.loops],
       ...(this.leftovers && {
         leftovers: {
           removed: this.leftovers.removed.map((l) => l.path),

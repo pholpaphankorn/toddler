@@ -20,6 +20,8 @@ export function attentionSummary(detail: string, log?: string): string {
 
 export interface RunOutcome {
   stop: StopReason;
+  // The loops the run started.
+  loops?: string[];
   // Milliseconds spent sleeping across the run.
   sleptMs: number;
   // Milliseconds the forge was unreachable across the run.
