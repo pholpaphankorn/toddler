@@ -38,7 +38,8 @@ test("a rate limit sleeps until the reset on the clock, then the run lands every
   assert.equal(state.jobs[1].status, "landed");
   assert.deepEqual(outcome.landed, [1]);
   assert.ok(outcome.rateLimitedMs >= 10 * 60_000 - 1000);
-  assert.ok(outcome.rateLimitedMs <= 10 * 60_000 + 1000);
+  // The reset is a whole second, so the wait rounds up by under one second; the second more covers this test's own run time on a busy machine.
+  assert.ok(outcome.rateLimitedMs <= 10 * 60_000 + 2000);
   assert.ok(
     summarize(outcome).lines.some((l) => l.startsWith("Rate-limit sleeps: 10")),
   );

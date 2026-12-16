@@ -53,6 +53,7 @@ test(
           root,
         );
         runner.config.roles = {
+          ...runner.config.roles,
           implementation: { ...runner.config.roles.implementation, skills: [] },
           review: { ...runner.config.roles.review, skills: [] },
         };

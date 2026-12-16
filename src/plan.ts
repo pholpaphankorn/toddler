@@ -5,7 +5,7 @@ import { fillPass, type Fill, type Wait } from "./fill-pass.ts";
 import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
 import { type Reading, type Window } from "./quota/index.ts";
-import { clock, type Scheduler } from "./scheduler.ts";
+import { clock, localWhen, type Scheduler } from "./scheduler.ts";
 
 // What the first fill would start; every reservation is released before returning.
 export function previewFill(
@@ -54,10 +54,7 @@ export function planJson(scheduler: Scheduler, fill: Fill) {
 export function planText(scheduler: Scheduler, fill: Fill): string {
   const { config, quotas } = scheduler;
   const now = scheduler.clock.now();
-  const when = (ms: number) =>
-    ms - now < 86_400_000
-      ? clock(ms)
-      : `${new Date(ms).toISOString().slice(5, 10)} ${clock(ms)}`;
+  const when = (ms: number) => localWhen(ms, now);
   const resets = (w?: Window | null) =>
     w?.resetsAt ? ` (resets ${when(w.resetsAt * 1000)})` : "";
   const left = (name: string, w?: Window | null) =>
