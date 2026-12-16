@@ -10,7 +10,7 @@ import { defaults, type Config } from "../../src/config/index.ts";
 
 const config = {
   ...defaults,
-  autoMerge: false,
+  landing: "hold",
   repository: "owner/repo",
   remote: "origin",
 } as Config;

@@ -163,7 +163,7 @@ const flood = (options?: { onLine?: (line: string) => void }) =>
 
 // Landing verifies hang (or print without end) in a sandbox on a `toddler/verify-` branch; stages never do.
 function landing(onHang: () => void, issues = [1], printing = false) {
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   runner.tracker.issues = async () => issues.map((n) => issue(n));
   let behind = 1;
   const base = runner.gitCommand;

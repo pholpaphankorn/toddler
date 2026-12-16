@@ -232,7 +232,7 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
 });
 
 test("a failing issue keeps its dependents blocked while the others land", async () => {
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   runner.tracker.issues = async () =>
     [1, 2, 3, 4].map((number) => issue(number));
   // 3 depends on 1, 4 depends on 2.
@@ -1442,7 +1442,7 @@ function landing(
   overrides: Partial<Config> = {},
 ) {
   const { runner, state, events } = fixture(
-    { forge: "none", autoMerge: true, issues: "files", ...overrides },
+    { forge: "none", landing: "request", issues: "files", ...overrides },
     repo.root,
   );
   runner.gitCommand = command;
@@ -1504,7 +1504,7 @@ test("regression: a failed local fast-forward never ends in landed and keeps dep
     rmSync(repo.top, { recursive: true, force: true });
   }
 });
-test("a local run without autoMerge stops at approved and does not unblock dependents", async () => {
+test("a local run on hold stops at approved and does not unblock dependents", async () => {
   const { runner, state, events } = fixture({ forge: "none" });
   runner.tracker.issues = async () => [issue(1), issue(2)];
   runner.tracker.blocked = async (item, landed) =>
@@ -1519,7 +1519,7 @@ test("a local run without autoMerge stops at approved and does not unblock depen
 });
 
 test("fake forge: deliver, waiting until auto-merge lands it, and only then do dependents start", async () => {
-  const { runner, state, events } = fixture({ autoMerge: true });
+  const { runner, state, events } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1), issue(2)];
   runner.tracker.blocked = async (item, landed) =>
     item.number === 2 && !landed!(1);
@@ -1566,7 +1566,7 @@ test("fake forge: deliver, waiting until auto-merge lands it, and only then do d
   assert.deepEqual(outcome.landed, [1, 2]);
 });
 test("an issue without a job whose only request is closed is skipped before any agent runs", async () => {
-  const { runner, state, events } = fixture({ autoMerge: true });
+  const { runner, state, events } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   runner.forge.hasRequest = async () => true;
   const outcome = await runner.run("main");
@@ -1575,7 +1575,7 @@ test("an issue without a job whose only request is closed is skipped before any 
   assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 test("fake forge: a refused auto-merge enable ends as auto-merge-off on the next run, not waiting forever", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   runner.forge.deliver = async () => ({
     state: "refused",
     reason: "Could not enable auto-merge on pr: not allowed",
@@ -1593,7 +1593,7 @@ test("fake forge: a refused auto-merge enable ends as auto-merge-off on the next
   assert.equal(polled, 2);
 });
 test("fake forge: ci-failed is a merge fix from the pushed head with check names and tails", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const checks = [
     {
       name: "test",
@@ -2098,7 +2098,7 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
   assert.equal(state.jobs[1].reviewRounds, 2);
 });
 test("a job fixed after a merge fix rejoins landing at the back", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1), issue(2)];
   state.jobs[1] = approvedJob(1);
   state.jobs[2] = approvedJob(2);

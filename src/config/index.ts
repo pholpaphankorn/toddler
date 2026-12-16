@@ -5,6 +5,7 @@ import { defaults, efforts, providers } from "./defaults.ts";
 import { validateConfig, validateProject } from "./validate.ts";
 
 export { defaults, efforts, providers };
+export { refusal } from "./combinations.ts";
 export type Provider = "codex" | "claude";
 export type Role = "implementation" | "review";
 export type Efforts = {
@@ -73,6 +74,10 @@ export function loadConfig(
       ]),
     ) as Defaults["stopAt"],
   };
+  // The old autoMerge reads as a landing value.
+  if (project.autoMerge !== undefined)
+    config.landing = project.autoMerge ? "request" : "hold";
+  delete (config as { autoMerge?: unknown }).autoMerge;
   validateConfig(path, project, config, options);
   return config;
 }

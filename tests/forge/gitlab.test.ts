@@ -9,7 +9,7 @@ import type { Quotas } from "../../src/quota/index.ts";
 
 const config = {
   ...defaults,
-  autoMerge: false,
+  landing: "hold",
   forge: "gitlab",
   repository: "group/sub/project",
   issueLabel: "workflow::ready",
@@ -101,7 +101,7 @@ test("GitLab doctor requires Developer access and checks the issue label", async
       return JSON.stringify(project);
     },
   );
-  const checks = forge.doctorChecks({ ...config, autoMerge: true });
+  const checks = forge.doctorChecks({ ...config, landing: "request" });
   assert.match(await checks[0][1](), /group\/sub\/project.*main/);
   assert.equal(await checks[1][1](), "workflow::ready");
   assert.deepEqual(calls, [
@@ -285,7 +285,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
     let requests = "[]";
     const forge = new GitLabForge(
       ".",
-      { ...config, autoMerge: true },
+      { ...config, landing: "request" },
       git,
       async (_, args = []) => {
         calls.push(args);
@@ -309,7 +309,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
     } as Job;
     const runner = new Runner({
       root: ".",
-      config: { ...config, autoMerge: true },
+      config: { ...config, landing: "request" },
       quotas: {} as Quotas,
       state: { repository: config.repository, jobs: { 3: job } },
       save: () => {},
@@ -731,7 +731,7 @@ const merge = (sha: string) =>
   `glab api ${project}/merge_requests/42/merge --method PUT --field auto_merge=true --raw-field sha=${sha}`;
 const deliverRows: {
   name: string;
-  autoMerge: boolean;
+  landing: "request" | "hold" | "push";
   requests: object[];
   push?: Error;
   auto?: Error;
@@ -739,8 +739,41 @@ const deliverRows: {
   calls: string[];
 }[] = [
   {
+    name: "landing push pushes the sha to the base with no request",
+    landing: "push",
+    requests: [],
+    expected: { state: "landed" },
+    calls: ["git push origin abc:refs/heads/main"],
+  },
+  {
+    name: "landing push finding the base moved asks for another host merge",
+    landing: "push",
+    requests: [],
+    push: new Error("! [rejected] abc -> main (fetch first)"),
+    expected: {
+      state: "moved",
+      reason:
+        "Push of abc to main was rejected: ! [rejected] abc -> main (fetch first)",
+    },
+    calls: ["git push origin abc:refs/heads/main"],
+  },
+  {
+    name: "landing push refused by the base carries the forge words",
+    landing: "push",
+    requests: [],
+    push: new Error(
+      "! [remote rejected] abc -> main (protected branch hook declined)",
+    ),
+    expected: {
+      state: "refused",
+      reason:
+        "Push of abc to main was rejected: ! [remote rejected] abc -> main (protected branch hook declined)",
+    },
+    calls: ["git push origin abc:refs/heads/main"],
+  },
+  {
     name: "a rejected push is refused and nothing else happens",
-    autoMerge: true,
+    landing: "request",
     requests: [{ iid: 42, web_url: "mr/-/merge_requests/42", state: "opened" }],
     push: new Error("! [rejected] abc -> branch (non-fast-forward)"),
     expected: {
@@ -752,7 +785,7 @@ const deliverRows: {
   },
   {
     name: "a network error on push is not refused; it is thrown to retry",
-    autoMerge: true,
+    landing: "request",
     requests: [],
     push: new Error("connect ECONNREFUSED 127.0.0.1:443"),
     expected: "PushFailed",
@@ -760,7 +793,7 @@ const deliverRows: {
   },
   {
     name: "a remote rejected push is refused",
-    autoMerge: true,
+    landing: "request",
     requests: [],
     push: new Error(
       "! [remote rejected] abc -> branch (protected branch hook declined)",
@@ -774,7 +807,7 @@ const deliverRows: {
   },
   {
     name: "an open request is reused and auto-merge enabled again on the pushed SHA",
-    autoMerge: true,
+    landing: "request",
     requests: [{ iid: 42, web_url: "mr/-/merge_requests/42", state: "opened" }],
     expected: { state: "waiting", url: "mr/-/merge_requests/42" },
     calls: [
@@ -784,8 +817,8 @@ const deliverRows: {
     ],
   },
   {
-    name: "autoMerge off opens the request and waits without enabling",
-    autoMerge: false,
+    name: "landing hold opens the request and waits without enabling",
+    landing: "hold",
     requests: [{ iid: 1, web_url: "old", state: "closed" }],
     expected: { state: "waiting", url: "mr/-/merge_requests/42" },
     calls: [
@@ -796,7 +829,7 @@ const deliverRows: {
   },
   {
     name: "a rebase-only project refusing the merge commit is refused",
-    autoMerge: true,
+    landing: "request",
     requests: [{ iid: 42, web_url: "mr/-/merge_requests/42", state: "opened" }],
     auto: new Error("HTTP 406: Branch cannot be merged"),
     expected: {
@@ -816,7 +849,7 @@ for (const row of deliverRows)
     const calls: string[] = [];
     const forge = new GitLabForge(
       "/repo",
-      { ...config, autoMerge: row.autoMerge },
+      { ...config, landing: row.landing },
       async (_, args = []) => {
         calls.push(["git", ...args].join(" "));
         if (row.push) throw row.push;
@@ -842,6 +875,7 @@ for (const row of deliverRows)
       branch: "branch",
       sha: "abc",
       base: "main",
+      issue: 1,
       title: "t",
       body: "b",
     });
@@ -855,7 +889,7 @@ test("GitLab deliver re-enables auto-merge after every push, each time on the SH
   const calls: string[] = [];
   const forge = new GitLabForge(
     "/repo",
-    { ...config, autoMerge: true },
+    { ...config, landing: "request" },
     async (_, args = []) => {
       calls.push(["git", ...args].join(" "));
       return "";
@@ -874,6 +908,7 @@ test("GitLab deliver re-enables auto-merge after every push, each time on the SH
       branch: "branch",
       sha,
       base: "main",
+      issue: 1,
       title: "t",
       body: "b",
     });

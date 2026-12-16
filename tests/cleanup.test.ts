@@ -51,7 +51,7 @@ test("typed stage disk exhaustion retries even when repository space is healthy"
 });
 
 test("landing retries a disk-full close after space returns", async () => {
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   state.jobs[1] = {
     number: 1,
     branch: "toddler/issue-1",
@@ -293,7 +293,7 @@ test("interrupting the final disk wait leaves the unstarted job resumable", asyn
 });
 
 test("landing waits again after base lookup before delivery", async () => {
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   state.jobs[1] = {
     number: 1,
     branch: "toddler/issue-1",
@@ -331,7 +331,7 @@ test("landing waits again after base lookup before delivery", async () => {
 });
 
 test("landing waits before closing an approved local issue with a current base", async () => {
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   state.jobs[1] = {
     number: 1,
     branch: "toddler/issue-1",
@@ -360,7 +360,7 @@ test("landing waits before closing an approved local issue with a current base",
 });
 
 test("a disk drop during the final quota refresh delays the stage", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   let free = 6_000_000_000;
   runner.freeSpace = async () => free;
@@ -385,7 +385,7 @@ test("a disk drop during the final quota refresh delays the stage", async () => 
 });
 
 test("disk is checked again between implementation and review", async () => {
-  const { runner, state, events } = fixture({ autoMerge: true });
+  const { runner, state, events } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   let free = 6_000_000_000;
   runner.freeSpace = async () => free;
@@ -414,7 +414,7 @@ test("disk is checked again between implementation and review", async () => {
 });
 
 test("low disk waits before saving a new job", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   let free = 0;
   runner.freeSpace = async () => free;
@@ -436,7 +436,10 @@ test("low disk waits before saving a new job", async () => {
 });
 
 test("landing waits for disk before preparing its verification", async () => {
-  const { runner, state, events } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state, events } = fixture({
+    forge: "none",
+    landing: "request",
+  });
   state.jobs[1] = {
     number: 1,
     branch: "toddler/issue-1",
@@ -483,7 +486,7 @@ test("landing waits for disk before preparing its verification", async () => {
 });
 
 test("low disk sweeps and waits five minutes without starting or parking a stage, then resumes", async () => {
-  const { runner, events, state } = fixture({ autoMerge: true });
+  const { runner, events, state } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   let free = 3_000_000_000;
   runner.freeSpace = async () => free;
@@ -545,7 +548,7 @@ test("a typed disk-full error waits before retrying even when repository disk is
 });
 
 test("the disk floor comes from the option: below it a stage waits with disk low, above it the stage starts", async () => {
-  const { runner, events, state } = fixture({ autoMerge: true });
+  const { runner, events, state } = fixture({ landing: "request" });
   runner.diskFloor = 20_000_000_000;
   runner.tracker.issues = async () => [issue(1)];
   let free = 12_000_000_000;
@@ -568,7 +571,7 @@ test("the disk floor comes from the option: below it a stage waits with disk low
 });
 
 test("the night cleanup runs before the disk gate decides, and its report survives later passes", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   (runner as unknown as { sweepLeftovers: boolean }).sweepLeftovers = true;
   runner.diskFloor = 20_000_000_000;
   runner.tracker.issues = async () => [issue(1)];
@@ -603,7 +606,7 @@ test("the night cleanup runs before the disk gate decides, and its report surviv
 });
 
 test("a run that ends while disk is low says so in its summary", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   runner.freeSpace = async () => 1_000_000_000;
   const wait = runner.clock.wait;

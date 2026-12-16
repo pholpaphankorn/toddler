@@ -22,7 +22,7 @@ const adapters = (codexLogin = "auth", claudeLogin = "t") => ({
 });
 const config: Config = {
   ...defaults,
-  autoMerge: false,
+  landing: "hold",
   maxParallelIssues: 2,
   repository: "example/repo",
   verify: "make check",

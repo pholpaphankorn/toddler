@@ -11,7 +11,7 @@ const quiet = () => {
 };
 
 test("a hasRequest failure as the forge goes offline waits for the network and asks again, not host-error", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   let online = true;
@@ -32,7 +32,7 @@ test("a hasRequest failure as the forge goes offline waits for the network and a
 });
 
 test("a persistent HTTP 500 on one manual-merge recheck does not hold up healthy work", async () => {
-  const { runner, state } = fixture({ autoMerge: false });
+  const { runner, state } = fixture({ landing: "hold" });
   const restore = quiet();
   // Read real prompts before the fake clock can advance an hour during file I/O.
   const prompts = {
@@ -65,7 +65,10 @@ test("a persistent HTTP 500 on one manual-merge recheck does not hold up healthy
 });
 
 test("a transient comments failure gives the slot back, so another issue runs meanwhile", async () => {
-  const { runner, state } = fixture({ autoMerge: true, maxParallelIssues: 1 });
+  const { runner, state } = fixture({
+    landing: "request",
+    maxParallelIssues: 1,
+  });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1), issue(2)];
   const order: string[] = [];
@@ -87,7 +90,7 @@ test("a transient comments failure gives the slot back, so another issue runs me
 });
 
 test("a rate limit another call starts before delivery holds the delivery too", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   runner.ghCommand = async () => {
@@ -116,7 +119,7 @@ test("a rate limit another call starts before delivery holds the delivery too", 
 });
 
 test("a delivery whose answer was lost is reconciled with the request it opened, not parked", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   let attempts = 0;
@@ -134,7 +137,7 @@ test("a delivery whose answer was lost is reconciled with the request it opened,
 });
 
 test("an expired login cancels active stages instead of waiting for them", async () => {
-  const { runner, quotas } = fixture({ autoMerge: true });
+  const { runner, quotas } = fixture({ landing: "request" });
   const restore = quiet();
   runner.tracker.issues = async () => [issue(1)];
   let stopped = 0;

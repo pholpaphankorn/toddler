@@ -101,7 +101,7 @@ export class Landing {
   // settles; one backing off is skipped, so the run goes on with other work and asks again when its retry is due.
   async recheck(signal?: AbortSignal): Promise<void> {
     const { config, forge, store } = this.deps;
-    if (config.autoMerge || !forge.request) return;
+    if (config.landing !== "hold" || !forge.request) return;
     for (const job of Object.values(store.state.jobs)) {
       if (
         job.status !== "approved" ||

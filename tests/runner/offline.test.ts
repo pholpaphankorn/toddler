@@ -6,7 +6,7 @@ import { summarize } from "../../src/outcome.ts";
 
 // Captures the run log; `online` is flipped by the test, `probes` counts the checks.
 const setup = (overrides = {}) => {
-  const f = fixture({ autoMerge: true, ...overrides });
+  const f = fixture({ landing: "request", ...overrides });
   const log: string[] = [];
   const state = { online: true, probes: 0, probeAt: [] as number[] };
   f.runner.probe = async () => {

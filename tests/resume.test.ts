@@ -8,8 +8,9 @@ function fresh(
   open: { branch: string; head?: string }[],
   remote: string[],
   requested: string[] = [],
+  landing: "request" | "push" = "request",
 ) {
-  const { runner, state, events } = fixture({ autoMerge: true });
+  const { runner, state, events } = fixture({ landing });
   const git = runner.gitCommand;
   const run: typeof git = async (file, args = [], options) => {
     if (args[0] === "ls-remote")
@@ -106,4 +107,22 @@ test("an adopted request records where its head forked from a moved base", async
   runner.tracker.issues = async () => [issue(8)];
   await runner.run("main");
   assert.equal(state.jobs[8].baseSha, "fork8");
+});
+
+test("landing push adopts no open request and deletes no branch: their heads were never reviewed here", async () => {
+  const { runner, state } = fresh(
+    [{ branch: "toddler/issue-7" }],
+    ["toddler/issue-7", "toddler/issue-8"],
+    [],
+    "push",
+  );
+  const pushes: string[][] = [];
+  const git = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args[0] === "push") pushes.push(args);
+    return git(file, args, options);
+  };
+  await runner.resume("main");
+  assert.deepEqual(state.jobs, {});
+  assert.deepEqual(pushes, []);
 });

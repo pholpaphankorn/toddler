@@ -139,7 +139,7 @@ export async function run(mode: string, root: string, config: Config) {
     if (runner.tracker.readFrom) await runner.defaultBranch(true);
     const pass = previewFill(
       runner.scheduler,
-      await runner.candidates(),
+      await runner.candidates(true),
       state.jobs,
     );
     console.log(

@@ -16,7 +16,7 @@ const history = () =>
 
 test("a run writes picked, stages, a landing wait and landed in order", async () => {
   const path = history();
-  const { runner } = fixture({ forge: "github", autoMerge: true });
+  const { runner } = fixture({ forge: "github", landing: "request" });
   runner.timing = new Timing(path, () => runner.clock.now());
   runner.tracker.issues = async () => [issue(1)];
   scripted(runner, { "toddler/issue-1": ["none", "waiting", "landed"] }, []);
@@ -62,7 +62,7 @@ test("a run writes picked, stages, a landing wait and landed in order", async ()
 
 test("a quota wait names its reason and brackets the sleep", async () => {
   const path = history();
-  const { runner, quotas } = fixture({ forge: "none", autoMerge: true });
+  const { runner, quotas } = fixture({ forge: "none", landing: "request" });
   runner.timing = new Timing(path, () => runner.clock.now());
   runner.tracker.issues = async () => [issue(1)];
   let held = true;
@@ -157,7 +157,7 @@ test("a write failure is logged and the run carries on", async () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-timing-"));
   const blocked = join(dir, "file");
   writeFileSync(blocked, "");
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   runner.timing = new Timing(join(blocked, "t.jsonl"));
   runner.tracker.issues = async () => [issue(1)];
   const errors: string[] = [];
