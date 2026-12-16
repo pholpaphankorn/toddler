@@ -122,3 +122,5 @@ export function checkFindings(text: string, state: State): Finding[] {
   }
 }
 export * from "./dedupe.ts";
+export * from "./caps.ts";
+export * from "./caps.ts";

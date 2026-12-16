@@ -125,6 +125,20 @@ export function validateConfig(
     throw new Error(
       `${path}: maxParallelIssues must be a whole number, at least 1`,
     );
+  for (const key of ["issueCap", "adultIssueCap"] as const) {
+    const { count, per } = config[key] as Partial<Config["issueCap"]>;
+    if (
+      !Number.isInteger(count) ||
+      count! < 0 ||
+      !["day", "hour", "run"].includes(per as string)
+    )
+      throw new Error(
+        `${path}: ${key} needs a count (a whole number, 0 or more) and per of day, hour or run`,
+      );
+  }
+  for (const key of ["openIssueLimit", "adultOpenLimit"] as const)
+    if (!Number.isInteger(config[key]) || config[key] < 0)
+      throw new Error(`${path}: ${key} must be a whole number, 0 or more`);
   if (!Number.isInteger(config.maxFailedStages) || config.maxFailedStages < 1)
     throw new Error(
       `${path}: maxFailedStages must be a whole number, at least 1`,

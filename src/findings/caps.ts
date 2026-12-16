@@ -1,0 +1,98 @@
+// Decides which findings that passed the gate are written now and which wait, by each role's caps and open-issue limits.
+import type { IssueCap } from "../config/index.ts";
+import type { State } from "../jobs.ts";
+import type { Finding } from "./index.ts";
+import { norm, type KnownIssue } from "./dedupe.ts";
+
+export type Label = "toddler" | "adult";
+// A finding ready to write, with the label of each issue it becomes: a decision issue and its follow-up are ["adult", "toddler"] and are held together.
+export interface Candidate {
+  finding: Finding;
+  labels: Label[];
+}
+export interface Filed {
+  role: string;
+  label: Label;
+  at: number;
+  run: string;
+}
+export interface Limits {
+  issueCap: IssueCap;
+  openIssueLimit: number;
+  adultIssueCap: IssueCap;
+  adultOpenLimit: number;
+}
+
+const HOUR = 3_600_000;
+const day = (at: number) => {
+  const d = new Date(at);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+};
+const inWindow = (cap: IssueCap, f: Filed, now: number, run: string) =>
+  cap.per === "run"
+    ? f.run === run
+    : cap.per === "hour"
+      ? f.at > now - HOUR && f.at <= now
+      : day(f.at) === day(now);
+
+// Returns the candidates to write now, in order. The rest stay in state.heldFindings, older first, and are offered again on the next call.
+// The caller writes them; it passes `known` (the tracker's open and closed issues) and `run`, an id that changes at each toddler run.
+export function applyCaps(
+  state: State,
+  fresh: Candidate[],
+  known: KnownIssue[],
+  limits: Limits,
+  now: number,
+  run: string,
+): Candidate[] {
+  const filed = (state.filedFindings ?? []).filter(
+    (f) => f.run === run || now - f.at < 48 * HOUR,
+  );
+  state.filedFindings = filed;
+  const spec = (label: Label) =>
+    label === "adult"
+      ? { cap: limits.adultIssueCap, open: limits.adultOpenLimit }
+      : { cap: limits.issueCap, open: limits.openIssueLimit };
+  // Issues written in this call are open too, before the tracker lists them.
+  const admitted: Filed[] = [];
+  const write: Candidate[] = [];
+  const held: Candidate[] = [];
+  const blockedRoles = new Set<string>();
+  for (const c of [...(state.heldFindings ?? []), ...fresh]) {
+    const role = norm(c.finding.fingerprint.role);
+    const fits = (["toddler", "adult"] as Label[]).every((label) => {
+      const n = c.labels.filter((l) => l === label).length;
+      if (!n) return true;
+      const { cap, open } = spec(label);
+      const used = filed.filter(
+        (f) =>
+          f.role === role && f.label === label && inWindow(cap, f, now, run),
+      ).length;
+      const opened =
+        known.filter(
+          (i) =>
+            i.state === "open" &&
+            i.key?.split("|")[0] === role &&
+            (i.labels?.includes("adult") ?? false) === (label === "adult"),
+        ).length +
+        admitted.filter((f) => f.role === role && f.label === label).length;
+      return used + n <= cap.count && opened + n <= open;
+    });
+    // A held finding keeps its place ahead of newer ones from the same role.
+    // Only one that needs the same allowance waits: a held adult finding does not stop a toddler one.
+    const behind = c.labels.some((l) => blockedRoles.has(`${role}/${l}`));
+    if (fits && !behind) {
+      write.push(c);
+      for (const label of c.labels) {
+        const entry = { role, label, at: now, run };
+        filed.push(entry);
+        admitted.push(entry);
+      }
+    } else {
+      for (const label of c.labels) blockedRoles.add(`${role}/${label}`);
+      held.push(c);
+    }
+  }
+  state.heldFindings = held;
+  return write;
+}
