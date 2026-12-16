@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finishedIssues, similarIssues } from "../src/timing-similar.ts";
@@ -110,7 +115,6 @@ test("agent picks and overlap neighbours both contribute to the log-minute estim
 test("scores are stored and reused until issue text or rubric changes", async () => {
   const { scoreSimilar } = await import("../src/timing-score.ts");
   const path = history(6);
-  writeFileSync(path, readFileSync(path, "utf8").replace(/torn\{$/, ""));
   let calls = 0;
   const score = {
     similar: [1, 2, 3, 4, 5].map((issue) => ({ issue, score: 8 })),
@@ -135,6 +139,7 @@ test("scores are stored and reused until issue text or rubric changes", async ()
   };
   const first = await scoreSimilar(args);
   assert.deepEqual(first.score?.similar, score.similar);
+  assert.deepEqual(first.score, score);
   assert.equal(first.basis, "agent and word overlap");
   await scoreSimilar(args);
   assert.equal(calls, 1);
@@ -144,6 +149,87 @@ test("scores are stored and reused until issue text or rubric changes", async ()
   const stored = readFileSync(path, "utf8");
   assert.match(stored, /"model":"cheap"/);
   assert.match(stored, /"rubricVersion":/);
+  const records = stored.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+  assert.deepEqual(
+    records.filter((line) => line.event === "scored")[0].score,
+    score,
+  );
+});
+
+test("an empty history still requests and saves a rubric", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = history(0);
+  let calls = 0;
+  const score = {
+    similar: [],
+    taskType: "fix",
+    complexity: 1,
+    expectedFiles: 1,
+    expectedLines: 2,
+    openQuestions: 0,
+    riskyAreas: [],
+  };
+  const args = {
+    issue: 100,
+    text: "new issue",
+    timingPath: path,
+    model: "cheap",
+    run: async () => {
+      calls++;
+      return JSON.stringify(score);
+    },
+  };
+  assert.deepEqual((await scoreSimilar(args)).score, score);
+  assert.deepEqual((await scoreSimilar(args)).score, score);
+  assert.equal(calls, 1);
+});
+
+test("a newly finished issue does not invalidate a cached score", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = history(4);
+  let calls = 0;
+  const score = {
+    similar: [1, 2, 3, 4].map((issue) => ({ issue, score: 8, minutes: 999 })),
+    taskType: "fix",
+    complexity: 2,
+    expectedFiles: 1,
+    expectedLines: 2,
+    openQuestions: 0,
+    riskyAreas: [],
+    minutes: 999,
+  };
+  const args = {
+    issue: 100,
+    text: "cache widget",
+    timingPath: path,
+    model: "cheap",
+    run: async () => {
+      calls++;
+      return JSON.stringify(score);
+    },
+  };
+  const first = await scoreSimilar(args);
+  appendFileSync(
+    path,
+    [
+      { event: "picked", issue: 5, at: 0, issueText: "cache widget" },
+      { event: "stage-start", issue: 5, at: 0 },
+      { event: "stage-end", issue: 5, at: 60000 },
+      { event: "landed", issue: 5, at: 60000 },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n") + "\n",
+  );
+  const second = await scoreSimilar(args);
+  assert.equal(calls, 1);
+  assert.deepEqual(second.score, first.score);
+  assert.ok(!JSON.stringify(second.score).includes("minutes"));
 });
 
 test("a malformed reply falls back to word overlap", async () => {
@@ -158,4 +244,25 @@ test("a malformed reply falls back to word overlap", async () => {
   assert.equal(result.basis, "word overlap only");
   assert.equal(result.score, undefined);
   assert.ok(result.estimate);
+});
+
+test("a stalled scorer is cancelled and falls back to word overlap", async (t) => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal: AbortSignal | undefined;
+  const result = scoreSimilar({
+    issue: 100,
+    text: "cache widget",
+    timingPath: history(6),
+    model: "cheap",
+    run: async (_, given) => {
+      signal = given;
+      return await new Promise<string>(() => {});
+    },
+  });
+  t.mock.timers.tick(30_000);
+  const got = await result;
+  assert.equal(signal?.aborted, true);
+  assert.equal(got.basis, "word overlap only");
+  assert.ok(got.estimate);
 });

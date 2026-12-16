@@ -1,5 +1,14 @@
 // Owns the record of when issues were picked, stages ran, waits happened and landing happened. Leaves deciding when to do any of it to other files.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,9 +56,23 @@ export class Timing {
   record(event: string, issue?: number, fields: Record<string, unknown> = {}) {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
+      let separator = "";
+      if (existsSync(this.path)) {
+        const fd = openSync(this.path, "r");
+        try {
+          const size = fstatSync(fd).size;
+          if (size) {
+            const last = Buffer.alloc(1);
+            readSync(fd, last, 0, 1, size - 1);
+            if (last[0] !== 10) separator = "\n";
+          }
+        } finally {
+          closeSync(fd);
+        }
+      }
       appendFileSync(
         this.path,
-        `${JSON.stringify({ v: TIMING_SCHEMA, event, issue, at: this.now(), ...fields })}\n`,
+        `${separator}${JSON.stringify({ v: TIMING_SCHEMA, event, issue, at: this.now(), ...fields })}\n`,
       );
     } catch (error) {
       console.error(

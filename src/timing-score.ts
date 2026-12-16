@@ -16,20 +16,23 @@ export interface Score {
 
 function parseScore(
   value: unknown,
-  candidates: Set<number>,
+  candidates?: Set<number>,
 ): Score | undefined {
   if (!value || typeof value !== "object") return;
   const s = value as Score;
   if (
     !Array.isArray(s.similar) ||
-    s.similar.length !== Math.min(5, candidates.size)
+    s.similar.length > 5 ||
+    (candidates !== undefined &&
+      s.similar.length !== Math.min(5, candidates.size))
   )
     return;
   const ids = new Set<number>();
   for (const item of s.similar) {
     if (
       !item ||
-      !candidates.has(item.issue) ||
+      !Number.isInteger(item.issue) ||
+      (candidates !== undefined && !candidates.has(item.issue)) ||
       ids.has(item.issue) ||
       !Number.isFinite(item.score) ||
       item.score < 0 ||
@@ -58,7 +61,15 @@ function parseScore(
     !s.riskyAreas.every((x) => typeof x === "string")
   )
     return;
-  return s;
+  return {
+    similar: s.similar.map(({ issue, score }) => ({ issue, score })),
+    taskType: s.taskType,
+    complexity: s.complexity,
+    expectedFiles: s.expectedFiles,
+    expectedLines: s.expectedLines,
+    openQuestions: s.openQuestions,
+    riskyAreas: s.riskyAreas,
+  };
 }
 
 export async function scoreSimilar({
@@ -73,7 +84,7 @@ export async function scoreSimilar({
   text: string;
   timingPath: string;
   model: string;
-  run: (prompt: string) => Promise<string>;
+  run: (prompt: string, signal: AbortSignal) => Promise<string>;
   rubricVersion?: string;
 }) {
   const finished = finishedIssues(timingPath);
@@ -92,19 +103,38 @@ export async function scoreSimilar({
           saved.rubricVersion === rubricVersion &&
           saved.model === model
         )
-          score = parseScore(saved.score, candidates);
+          score = parseScore(saved.score);
       } catch {
         /* Ignore torn history lines. */
       }
     }
-  if (!score && shortlist.length) {
+  if (!score) {
     const history = shortlist.map((n) => {
       const f = finished.find((f) => f.issue === n.issue)!;
       return { issue: f.issue, text: f.text };
     });
     const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues. Never estimate time. Return JSON only: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history })}`;
     try {
-      score = parseScore(JSON.parse(await run(prompt)), candidates);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const aborted = new Promise<never>((_, reject) =>
+          controller.signal.addEventListener(
+            "abort",
+            () => reject(new Error("scoring timed out")),
+            { once: true },
+          ),
+        );
+        score = parseScore(
+          JSON.parse(
+            await Promise.race([run(prompt, controller.signal), aborted]),
+          ),
+          candidates,
+        );
+      } finally {
+        clearTimeout(timer);
+        controller.abort();
+      }
       if (score)
         new Timing(timingPath).record("scored", issue, {
           issueHash: hash,
