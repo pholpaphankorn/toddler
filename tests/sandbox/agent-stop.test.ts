@@ -50,6 +50,8 @@ async function withAgent(
     child: number,
     seconds: number,
     root: string,
+    // Settles once the agent's sandbox command has ended.
+    ended: Promise<unknown>,
   ) => Promise<void>,
 ) {
   const seconds = 600 + Math.floor(Math.random() * 300);
@@ -118,7 +120,7 @@ async function withAgent(
     const inside = await readiness;
     child = hostPid(inside, (cmd) => cmd.includes(`sleep\0${seconds}`));
     assert.ok(child, `no host process for sandbox pid ${inside}`);
-    await check(sandbox, child, seconds, root);
+    await check(sandbox, child, seconds, root, agent);
   } finally {
     try {
       try {
@@ -167,26 +169,52 @@ for (const [provider, handled, signal, extra] of [
   );
 }
 
+// macOS has no setsid(1); perl's POSIX::setsid does the same.
+const selfDetached = (seconds: number) =>
+  `bash -c 'trap "" INT TERM; perl -MPOSIX -e "setsid; exec @ARGV" nohup sleep ${seconds} >/dev/null 2>&1 & child=$!; trap "exit 1" INT; echo READY $child; wait'`;
+
 test(
   "the sweep kills a self-detached command that ignores INT and TERM",
-  { timeout: 30_000, skip },
+  {
+    timeout: 30_000,
+    skip:
+      process.platform === "darwin"
+        ? skip
+        : "under Bubblewrap the sandbox's PID namespace ends a self-detached command with the agent",
+  },
+  (t) =>
+    withAgent({}, selfDetached, t.signal, async (sandbox, child) => {
+      await stopAgent(sandbox, "SIGINT", 2_000);
+      assert.ok(alive(child), "detached sleep died early");
+      const killed = await sweepSandbox(sandbox, 1);
+      assert.ok(killed.length > 0);
+      while (alive(child)) {
+        t.signal.throwIfAborted();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      assert.equal(alive(child), false);
+    }),
+);
+
+test(
+  "under Bubblewrap a self-detached command that ignores INT and TERM ends with the agent",
+  {
+    timeout: 30_000,
+    skip:
+      process.platform === "darwin"
+        ? "Seatbelt shares the host's PIDs, so the sweep ends a self-detached command"
+        : skip,
+  },
   (t) =>
     withAgent(
       {},
-      // macOS has no setsid(1); perl's POSIX::setsid does the same.
-      (seconds) =>
-        `bash -c 'trap "" INT TERM; perl -MPOSIX -e "setsid; exec @ARGV" nohup sleep ${seconds} >/dev/null 2>&1 & child=$!; trap "exit 1" INT; echo READY $child; wait'`,
+      selfDetached,
       t.signal,
-      async (sandbox, child) => {
+      async (sandbox, child, _seconds, _root, ended) => {
         await stopAgent(sandbox, "SIGINT", 2_000);
-        assert.ok(alive(child), "detached sleep died early");
-        const killed = await sweepSandbox(sandbox, 1);
-        assert.ok(killed.length > 0);
-        while (alive(child)) {
-          t.signal.throwIfAborted();
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-        assert.equal(alive(child), false);
+        await ended;
+        assert.equal(alive(child), false, "detached sleep outlived the agent");
+        assert.deepEqual(await sweepSandbox(sandbox, 1), []);
       },
     ),
 );
