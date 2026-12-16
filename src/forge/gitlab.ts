@@ -4,6 +4,7 @@ import { type Issue } from "../issues/index.ts";
 import { command, type Command } from "../process.ts";
 import { type Config } from "../config/index.ts";
 import { logTails } from "../logtail.ts";
+import { createFindingIssue } from "../tracker/index.ts";
 import {
   type AdultHistory,
   type Spec,
@@ -108,6 +109,36 @@ export class GitLabForge implements Forge {
             assignees: (item.assignees ?? []).map((who: any) => who.username),
           }))
           .sort((a: Issue, b: Issue) => a.number - b.number),
+      createFinding: (finding, role, label) =>
+        createFindingIssue(
+          finding,
+          role,
+          label === "adult" ? config.adultLabel : config.issueLabel,
+          {
+            existing: async (foundBy) =>
+              (
+                await this.list(
+                  `${this.project}/issues?state=all&labels=${encodeURIComponent(foundBy)}&per_page=100`,
+                )
+              ).map((item: any) => ({
+                number: item.iid,
+                body: item.description,
+              })),
+            create: async ({ title, body, labels }) =>
+              (
+                await this.api(`${this.project}/issues`, [
+                  "--method",
+                  "POST",
+                  "-f",
+                  `title=${title}`,
+                  "-f",
+                  `description=${body}`,
+                  "-f",
+                  `labels=${labels.join(",")}`,
+                ])
+              ).iid,
+          },
+        ),
       // Spec and blockers are the lines the issue body carries.
       lineage: (issue) => {
         const lines = (issue.body ?? "").split(/\r?\n/);

@@ -735,6 +735,7 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
     await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
   `,
   );
+  // A backstop only: a machine running other suites at once can take several seconds just to start the child.
   const result = spawnSync(process.execPath, [child], {
     encoding: "utf8",
     timeout: 30000,

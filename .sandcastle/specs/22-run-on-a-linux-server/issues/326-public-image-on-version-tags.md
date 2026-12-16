@@ -3,7 +3,7 @@ title: Publish the image to GitHub Container Registry on version tags
 labels: [toddler, parallel-safe]
 blocked_by: [325]
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent
