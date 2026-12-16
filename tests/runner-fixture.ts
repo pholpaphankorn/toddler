@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Runner, type Job } from "../src/runner/index.ts";
 import {
@@ -185,10 +187,25 @@ export function realStage(
   return stage;
 }
 
-export function fixture(
-  overrides: Partial<Config> = {},
-  root = fileURLToPath(new URL("../../", import.meta.url)),
-) {
+// A stage writes its logs under the runner root, and an over-cap verify writes 50 MiB there. The default root is a
+// folder of this test process's own, removed when the process exits, so a test run leaves no log behind. It sits in the
+// checkout's ignored node_modules/.cache, not the system temp folder: the sweep leaves every worktree under the temp
+// folder alone, so a root there would hide the managed worktrees the cleanup tests expect it to remove.
+let scratch: string | undefined;
+function scratchRoot(): string {
+  if (!scratch) {
+    const parent = fileURLToPath(
+      new URL("../node_modules/.cache/", import.meta.url),
+    );
+    mkdirSync(parent, { recursive: true });
+    const made = mkdtempSync(join(parent, "runner-fixture-"));
+    process.once("exit", () => rmSync(made, { recursive: true, force: true }));
+    scratch = made;
+  }
+  return scratch;
+}
+
+export function fixture(overrides: Partial<Config> = {}, root = scratchRoot()) {
   const none = overrides.forge === "none",
     events: string[][] = [],
     delivered = new Set<string>(),
