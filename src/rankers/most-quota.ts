@@ -1,5 +1,5 @@
 // Owns the most-quota ranking of candidate issues. Leaves loading and choosing a ranker to rankers/index.ts.
-import { weeklyLeft } from "../quota/reading.ts";
+import { weeklyLeft } from "../quota/index.ts";
 import type { Ranker } from "./index.ts";
 
 // Weekly left for the model, then five-hour, then a coin flip; `running` is ignored.

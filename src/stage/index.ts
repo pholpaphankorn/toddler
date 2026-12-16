@@ -10,10 +10,10 @@ import {
   type Provider,
   type Role,
 } from "../config/index.ts";
-import { stopAgent } from "../sandbox/agent.ts";
-import { sweepSandbox } from "../sandbox/sweep.ts";
-import type { LimitSignal } from "../providers/adapter.ts";
-import type { StreamLimit } from "../providers/shared.ts";
+import { stopAgent } from "../sandbox/index.ts";
+import { sweepSandbox } from "../sandbox/index.ts";
+import type { LimitSignal } from "../providers/index.ts";
+import type { StreamLimit } from "../providers/index.ts";
 import { runAgent, usageOf } from "./agent-run.ts";
 import { verifySha } from "./verify.ts";
 import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";
@@ -641,3 +641,4 @@ export class Stage implements StageRunner {
     }
   }
 }
+export * from "./errors.ts";

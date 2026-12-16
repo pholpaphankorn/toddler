@@ -13,8 +13,8 @@ import {
   StageFailure,
   WorktreeBroken,
 } from "./errors.ts";
-import { stripSignalListeners } from "../sandbox/sweep.ts";
-import type { sweepSandbox } from "../sandbox/sweep.ts";
+import { stripSignalListeners } from "../sandbox/index.ts";
+import type { sweepSandbox } from "../sandbox/index.ts";
 import type { SandboxProvider, SandcastleApi } from "./index.ts";
 
 // What these helpers use of a Stage.

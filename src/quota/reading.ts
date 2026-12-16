@@ -6,7 +6,7 @@ import {
   LoginError,
   RateLimitedError,
   ScopeError,
-} from "../providers/shared.ts";
+} from "../providers/index.ts";
 import type { MachineStore } from "../machine.ts";
 import { validateUsage } from "./engine.ts";
 

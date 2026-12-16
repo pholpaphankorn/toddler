@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { configPath, loadConfig, providers } from "../config/index.ts";
 import { providerAdapters } from "../providers/index.ts";
-import { codexLoginSource, holdsLogin } from "../providers/codex/login.ts";
+import { codexLoginSource, holdsLogin } from "../providers/codex/index.ts";
 import { loginMode } from "../machine.ts";
 import { connect } from "../forge/index.ts";
 import { writeKit } from "../kit/index.ts";

@@ -4,9 +4,9 @@ import type { Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";
 import { AttentionError, type Job } from "../jobs.ts";
 import { fence } from "../logtail.ts";
-import { reviewReport, type ReviewReport } from "../review/verdict.ts";
+import { reviewReport, type ReviewReport } from "../review/index.ts";
 import type { Reservation } from "../scheduler.ts";
-import { StageFailure } from "../stage/errors.ts";
+import { StageFailure } from "../stage/index.ts";
 import { toddlerVersion } from "../timing.ts";
 import type { Runner } from "./index.ts";
 

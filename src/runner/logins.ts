@@ -2,7 +2,7 @@
 import { providerAdapters } from "../providers/index.ts";
 import type { Provider } from "../config/index.ts";
 import type { Reservation, Scheduler } from "../scheduler.ts";
-import { StageFailure } from "../stage/errors.ts";
+import { StageFailure } from "../stage/index.ts";
 
 // Per provider: the renewal in flight and how many have succeeded, so parallel stages share one renewal.
 export type Renewals = Map<

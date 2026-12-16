@@ -6,3 +6,5 @@ export const providerAdapters = {
   claude: claudeAdapter(),
 };
 export type ProviderAdapters = typeof providerAdapters;
+export * from "./adapter.ts";
+export * from "./shared.ts";
