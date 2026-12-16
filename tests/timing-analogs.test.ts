@@ -4,6 +4,74 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { analogEstimate } from "../src/timing-analogs.ts";
 
+test("estimates verified analogs using pooled history in a new project", async () => {
+  const dir = mkdtempSync(join(process.cwd(), ".analog-test-"));
+  try {
+    const url = "https://github.com/a/b/pull/1";
+    const result = await analogEstimate({
+      issue: 1,
+      text: "new project task",
+      timingPath: join(dir, "timing.jsonl"),
+      finished: [],
+      pooled: [
+        [
+          { issue: 1, text: "small", minutes: 10, added: 10, removed: 0 },
+          { issue: 2, text: "large", minutes: 100, added: 100, removed: 0 },
+        ],
+      ],
+      shortlist: [],
+      taskType: "feature",
+      run: async () =>
+        JSON.stringify([
+          { url, why: "similar", files: 1, added: 10, removed: 0, hours: 999 },
+        ]),
+      github: async () => ({
+        merged_at: "2020-01-02T00:00:00Z",
+        created_at: "2020-01-01T00:00:00Z",
+        changed_files: 1,
+        additions: 10,
+        deletions: 0,
+      }),
+    });
+    assert.equal(result?.basis, "analogs");
+    assert.deepEqual(
+      result?.analogs.map((a) => a.url),
+      [url],
+    );
+    assert.ok(Math.abs(result!.minutes! - 10) < 1e-8);
+    assert.equal(result?.analogs[0].hours, 24);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("skips lookup when neither project nor pooled sizes can be fitted", async () => {
+  let searched = false;
+  const result = await analogEstimate({
+    issue: 1,
+    text: "new project task",
+    timingPath: "unused",
+    finished: [],
+    pooled: [
+      [
+        { issue: 1, text: "a", minutes: 10, added: 10, removed: 0 },
+        { issue: 2, text: "b", minutes: 20, added: 10, removed: 0 },
+      ],
+    ],
+    shortlist: [],
+    taskType: "feature",
+    run: async () => {
+      searched = true;
+      return "[]";
+    },
+    github: async () => {
+      throw new Error("unexpected lookup");
+    },
+  });
+  assert.equal(result, undefined);
+  assert.equal(searched, false);
+});
+
 test("validates analogs and estimates from change size", async () => {
   const links = [1, 2, 3, 4].map((n) => `https://github.com/a/b/pull/${n}`);
   const dir = mkdtempSync(join(process.cwd(), ".analog-test-"));

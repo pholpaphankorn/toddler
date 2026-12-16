@@ -110,11 +110,13 @@ export async function workOnce(
         } catch {
           /* History is optional. */
         }
+        const pooled = pooledHistory(runner.timing.path);
         const analog = await analogEstimate({
           issue: issue.number,
           text: `${issue.title}\n${issue.body ?? ""}`,
           timingPath: runner.timing.path,
           finished,
+          pooled,
           shortlist: result.shortlist,
           taskType: result.score?.taskType ?? "",
           run: (prompt) =>
@@ -158,7 +160,7 @@ export async function workOnce(
               provider: runner.config.providers[0] ?? "",
             },
             finished,
-            pooledHistory(runner.timing.path),
+            pooled,
             runner.config.parallelLabel,
             issue.number,
             result.score?.similar

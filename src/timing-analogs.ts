@@ -25,6 +25,7 @@ export async function analogEstimate(args: {
   text: string;
   timingPath: string;
   finished: Finished[];
+  pooled?: Finished[][];
   shortlist: Neighbour[];
   taskType: string;
   run: (prompt: string) => Promise<string>;
@@ -35,6 +36,7 @@ export async function analogEstimate(args: {
     text,
     timingPath,
     finished,
+    pooled = [],
     shortlist,
     taskType,
     run,
@@ -45,14 +47,14 @@ export async function analogEstimate(args: {
     finished.some((f) => f.issue !== issue && f.rubric?.taskType === taskType)
   )
     return;
-  const rows = finished.filter(
-    (f) =>
-      f.issue !== issue &&
-      f.added !== undefined &&
-      f.removed !== undefined &&
-      f.added + f.removed > 0 &&
-      f.minutes > 0,
-  );
+  const usable = (f: Finished) =>
+    f.added !== undefined &&
+    f.removed !== undefined &&
+    f.added + f.removed > 0 &&
+    f.minutes > 0;
+  let rows = finished.filter((f) => f.issue !== issue && usable(f));
+  if (new Set(rows.map((f) => f.added! + f.removed!)).size < 2)
+    rows = [...rows, ...pooled.flat().filter(usable)];
   const xs = rows.map((f) => Math.log(f.added! + f.removed!));
   const ys = rows.map((f) => Math.log(f.minutes));
   const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -60,6 +62,7 @@ export async function analogEstimate(args: {
   const variance = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
   const slope =
     xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / variance;
+  if (rows.length < 2 || !variance) return;
   const hash = createHash("sha256").update(text).digest("hex");
   let candidates: Analog[] | undefined;
   try {
@@ -137,8 +140,6 @@ export async function analogEstimate(args: {
     }
   }
   if (!analogs.length)
-    return { basis: "analogs" as const, analogs, dropped, minutes: undefined };
-  if (rows.length < 2 || !variance)
     return { basis: "analogs" as const, analogs, dropped, minutes: undefined };
   const size = percentile(
     analogs.map((a) => a.added + a.removed),
