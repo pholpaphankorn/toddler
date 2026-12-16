@@ -258,6 +258,7 @@ test("a verify that prints without end is stopped at 50 MB and goes back with th
     failStage(job, error);
     counted.push(job.failedStages!);
   };
+  const started = Date.now();
   await runner.run("main");
   assert.deepEqual(counted, [1]);
   assert.equal(prompts.length, 2);
@@ -266,15 +267,13 @@ test("a verify that prints without end is stopped at 50 MB and goes back with th
   assert.equal(state.jobs[1].status, "approved");
   // The stage log holds the output up to the cap, and not much past it.
   const dir = join(root, ".sandcastle/logs");
+  const sizes = readdirSync(dir)
+    .filter((name) => name.startsWith("issue-1-"))
+    .map((name) => statSync(join(dir, name)))
+    .filter((stat) => stat.mtimeMs >= started - 1000)
+    .map((stat) => stat.size);
   const cap = 50 * 1024 * 1024;
-  const read = () =>
-    readdirSync(dir)
-      .filter((name) => name.startsWith("issue-1-"))
-      .map((name) => statSync(join(dir, name)).size);
-  // The log stream flushes after the stage returns, so wait for it to settle.
-  for (let i = 0; i < 100 && !read().some((size) => size >= cap); i++)
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(read().some((size) => size >= cap && size < cap + 4096));
+  assert.ok(sizes.some((size) => size >= cap && size < cap + 4096));
   rmSync(root, { recursive: true, force: true });
 });
 
