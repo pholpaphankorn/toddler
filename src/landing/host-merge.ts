@@ -1,13 +1,13 @@
-// Owns merging the base into a job's branch on the host: the base, ancestry, the chain proof, the merge and its verify; leaves the merge fix round and delivering to merge-fix.ts and Landing.
+// Owns merging the base into a job's branch on the host: the base, ancestry, the chain proof, the merge and its verify; leaves the merge fix round and delivering to merge-fix.ts and deliver.ts.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BaseFailed } from "../forge/index.ts";
-import { CloseRefused } from "../tracker/index.ts";
 import { AttentionError, type Job } from "../jobs.ts";
 import { HostError } from "../stage/errors.ts";
 import type { LandingDeps } from "./index.ts";
 import { MergeFixNeeded } from "./merge-fix.ts";
+import { close } from "./deliver.ts";
 
 export type HostMergeDeps = Pick<
   LandingDeps,
@@ -24,19 +24,6 @@ export type HostMergeDeps = Pick<
   | "offlineAfter"
 >;
 
-// The host commits last handed to the forge on top of reviewedSha (host merges, close commit), if any.
-export async function pushed(
-  deps: HostMergeDeps,
-  job: Job,
-): Promise<string | undefined> {
-  const sha = job.deliveredSha;
-  if (
-    sha &&
-    sha !== job.reviewedSha &&
-    (await ancestor(deps, job.reviewedSha!, sha))
-  )
-    return sha;
-}
 // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
 // Under the landing lock (`locked`) it never waits: a failure throws BaseFailed so the caller backs off after the lock is released.
 export async function base(
@@ -78,21 +65,6 @@ export async function ancestor(
   } catch (error) {
     if ((error as { code?: unknown }).code === 1) return false;
     throw error;
-  }
-}
-// The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
-export async function close(
-  deps: HostMergeDeps,
-  job: Job,
-): Promise<string | undefined> {
-  try {
-    return await deps.tracker.close(job.number, job.reviewedSha!);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
-    if (error instanceof CloseRefused)
-      throw new AttentionError("refused", error.message);
-    if (error instanceof HostError) throw error;
-    throw new HostError((error as Error).message);
   }
 }
 // First-parent from sha down to reviewedSha: at most one close commit right on reviewedSha, then clean host merges
