@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { indexSkills } from "../skills.ts";
 import { machineDir, settingsFile, sharedLimits } from "../machine.ts";
 import { defaults, efforts, providers } from "./defaults.ts";
+import { loopNames } from "../loops.ts";
 import { refusal } from "./combinations.ts";
 import type { Config, Provider } from "./index.ts";
 
@@ -106,6 +107,13 @@ export function validateConfig(
     config.issues = "files";
   if (!["github", "gitlab", "none"].includes(config.forge))
     throw new Error(`${path}: invalid forge`);
+  if (
+    !Array.isArray(config.loops) ||
+    config.loops.some((name) => !loopNames.includes(name as never))
+  )
+    throw new Error(
+      `${path}: invalid loops; valid loops are ${loopNames.join(", ")}`,
+    );
   if (!["forge", "files"].includes(config.issues))
     throw new Error(`${path}: invalid issues`);
   if (!["request", "hold", "push"].includes(config.landing))
