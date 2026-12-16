@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Owns starting the program and reporting its last error. Leaves every command body to other files.
 import { main } from "./cli/index.ts";
 
 // This runner uses subscriptions exclusively; avoid accidental metered API use.

@@ -29,7 +29,7 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/runner/sweep.ts`           | Orchestration  | The startup sweep of leftover worktrees and branches, the worktree lookups, cleaning landed issues                      | When they run, the run loop                      |
 | `src/runner/candidates.ts`      | Orchestration  | Candidate selection: which open issues may start now, the request check it asks, whether an issue is finished           | The fill pass, the run loop                      |
 | `src/scheduler.ts`              | Orchestration  | Clock, reservations, when to wake and what fits in the time left                                                        | What a stage does                                |
-| `src/fill.ts`                   | Orchestration  | One fill pass: which issues start now and why others wait                                                               | Ranking order, running the issues                |
+| `src/fill-pass.ts`              | Orchestration  | One fill pass: which issues start now and why others wait                                                               | Ranking order, running the issues                |
 | `src/plan.ts`                   | Orchestration  | Preview of a fill as text or JSON                                                                                       | Deciding the fill itself                         |
 | `src/stage/index.ts`            | Orchestration  | One stage in a sandbox: worktree, agent call, verify                                                                    | Which stage runs next, delivery                  |
 | `src/stage/errors.ts`           | Orchestration  | Host and stage failures, timeout errors, a broken worktree                                                              | Raising and handling them                        |
@@ -58,6 +58,8 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/timing.ts`                 | Domain         | When issues were picked, stages ran, waits happened and landing happened                                                | Deciding when to do any of it                    |
 | `src/rankers/balanced.ts`       | Domain         | The `balanced` ranking of candidate issues                                                                              | Loading and choosing a ranker                    |
 | `src/rankers/most-quota.ts`     | Domain         | The `most-quota` ranking of candidate issues                                                                            | Loading and choosing a ranker                    |
+| `src/adults.ts`                 | Domain         | The adult history: reading agent session files and the time an adult spent on an issue                                  | The tracker, the timing records                  |
+| `src/stream-quota.ts`           | Domain         | Quota read from rate-limit events in a provider stage streams, shared on the machine                                    | Reading provider usage                           |
 | `src/forge/index.ts`            | Adapters       | The `Forge` interface, delivery types and `connect()`                                                                   | Each forge's API calls                           |
 | `src/forge/errors.ts`           | Adapters       | Forge error classification and push failure types                                                                       | Running forge calls                              |
 | `src/forge/fetch.ts`            | Adapters       | The locked, shared base fetch                                                                                           | What is done with the fetched base               |
@@ -88,7 +90,33 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/sandbox.ts`                | Infrastructure | Choosing Seatbelt or Bubblewrap, secret-free setup, doctor's sandbox row                                                | What runs inside the sandbox                     |
 | `src/sandbox/agent.ts`          | Infrastructure | Private agent home, stopping agents (host PID lookup), stop signals                                                     | The sandbox sweep, running an agent's work       |
 | `src/sandbox/sweep.ts`          | Infrastructure | Stripping sandcastle's signal listeners, killing leftover processes (`/proc` and lsof sweep)                            | The private agent home, stopping the agent       |
+| `src/leftovers.ts`              | Infrastructure | Finding and cleaning leftover worktrees, sandbox roots and temp directories                                             | When cleanup runs                                |
+| `src/gitauth.ts`                | Infrastructure | The forge token way to git: credential helper, git identity, token checks                                               | Running git, the forge calls                     |
 | `src/process.ts`                | Infrastructure | Running commands, the command type, subscription environment                                                            | What the commands are for                        |
 | `src/logtail.ts`                | Infrastructure | Cutting and cleaning CI and verify output, secret removal                                                               | Fetching the logs                                |
+
+## Test folders
+
+Tests sit beside the module they cover, under `tests/<folder>/` for a folder under `src/`.
+
+| Folder             | Covers                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `tests/` (root)    | Single-file modules and cross-cutting behaviour: scheduler, plan, fill pass, stream quota, sandbox, logins, timing |
+| `tests/cli/`       | Command bodies: run session, skill, forge smoke check                                                              |
+| `tests/config/`    | Config roles                                                                                                       |
+| `tests/fixtures/`  | Sample data: limits, ranking, smoke, state                                                                         |
+| `tests/forge/`     | Forge fetch, push remote, GitHub and GitLab                                                                        |
+| `tests/issues/`    | Issue labels                                                                                                       |
+| `tests/kit/`       | The planning kit                                                                                                   |
+| `tests/landing/`   | The Landing                                                                                                        |
+| `tests/providers/` | Claude and Codex adapters                                                                                          |
+| `tests/quota/`     | Quota readings                                                                                                     |
+| `tests/rankers/`   | Ranker loading and orderings                                                                                       |
+| `tests/runner/`    | The run loop: forge failures, cooldowns, offline waits                                                             |
+| `tests/sandbox/`   | Agent stop and sandbox sweep                                                                                       |
+| `tests/stage/`     | Stages                                                                                                             |
+| `tests/tracker/`   | Tracker base and files tracker                                                                                     |
+
+Helpers used across tests (`bubblewrap.ts`, `seatbelt.ts`, `native-sandbox.ts`, `runner-fixture.ts`, `landing-repo.ts`, `quiet-console.ts`) live in the `tests/` root.
 
 Secrets: a secret reaches a sandbox only through the setup command's stdin into a private `0600` file, never a command line, an environment export, a toddler flag, a git remote URL or `.git/config` (see `hostOnlyVariables` in `src/sandbox/agent.ts`).

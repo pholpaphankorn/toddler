@@ -1,3 +1,4 @@
+// Owns notifying Terminal and iTerm. Leaves when to notify to other files.
 import { execFile } from "node:child_process";
 import { closeSync, constants, openSync, writeSync } from "node:fs";
 import { promisify } from "node:util";

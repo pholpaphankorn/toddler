@@ -1,3 +1,4 @@
+// Owns finding and cleaning leftover worktrees, sandbox roots and temp directories. Leaves when cleanup runs to other files.
 import { execFile } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

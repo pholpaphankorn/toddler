@@ -1,3 +1,4 @@
+// Owns job and state records, loading and saving state.json, and attention errors. Leaves running jobs to other files.
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import type { Provider } from "./config/index.ts";
 import type { ReviewReport } from "./review/verdict.ts";

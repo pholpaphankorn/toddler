@@ -1,3 +1,4 @@
+// Owns choosing Seatbelt or Bubblewrap, the secret-free setup and doctor's sandbox row. Leaves what runs inside the sandbox to other files.
 import {
   createBindMountSandboxProvider,
   type BindMountSandboxProviderConfig,

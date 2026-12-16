@@ -1,3 +1,4 @@
+// Owns the run's Markdown summary and writing it to a file. Leaves deciding the outcome to outcome.ts.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { redact } from "./logtail.ts";

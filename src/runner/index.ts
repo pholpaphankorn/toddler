@@ -46,7 +46,7 @@ import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
-import { fillPass } from "../fill.ts";
+import { fillPass } from "../fill-pass.ts";
 import {
   attentionSummary,
   type RunOutcome,

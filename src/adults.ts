@@ -1,3 +1,4 @@
+// Owns the adult history: reading agent session files and the time an adult spent on an issue. Leaves the tracker and the timing records to other files.
 import {
   closeSync,
   existsSync,
