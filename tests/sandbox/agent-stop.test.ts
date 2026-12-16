@@ -120,11 +120,16 @@ async function withAgent(
     // namespace makes that differ from the host's. READY can come before the
     // child execs, while its command line is still bash's, which holds
     // `sleep <seconds>` with a space; its PID is the same after the exec.
+    // During the exec itself the command line reads empty for a moment, so
+    // look again until it matches.
     const inside = await readiness;
-    child = hostPid(inside, (cmd) =>
-      new RegExp(`sleep[\\0 ]${seconds}(\\D|$)`).test(cmd),
-    );
-    assert.ok(child, `no host process for sandbox pid ${inside}`);
+    const isChild = (cmd: string) =>
+      new RegExp(`sleep[\\0 ]${seconds}(\\D|$)`).test(cmd);
+    while (!(child = hostPid(inside, isChild))) {
+      if (signal.aborted)
+        assert.fail(`no host process for sandbox pid ${inside}`);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     await check(sandbox, child, seconds, root, agent);
   } finally {
     try {
@@ -230,7 +235,7 @@ test(
 );
 
 test(
-  "the sweep kills an agent that ignores its signal past the grace period and spares host processes",
+  "stopAgent kills an agent that ignores its signal past the grace period, and the sweep spares host processes",
   { timeout: 30_000, skip },
   (t) =>
     withAgent(
@@ -238,21 +243,29 @@ test(
       (seconds) =>
         `bash -c 'trap "" INT TERM; sleep ${seconds} & child=$!; echo READY $child; wait'`,
       t.signal,
-      async (sandbox, child, seconds, root) => {
+      async (sandbox, child, seconds, root, ended) => {
         const host = spawn("sleep", [String(seconds + 1)], {
           cwd: root,
           stdio: "ignore",
         });
         try {
           await stopAgent(sandbox, "SIGTERM", 300);
-          assert.ok(alive(child), "agent stopped on its own");
-          const killed = await sweepSandbox(sandbox, 1);
-          assert.ok(!killed.includes(host.pid!));
+          // Once the grace period ends, stopAgent SIGKILLs the agent's process
+          // group (issue 177), and the sleep is in that group. Both end before
+          // the sweep runs, so stopAgent alone ended them. A killed sleep
+          // still answers signal 0 until it is reaped, hence the wait. The
+          // race rejects at the test's timeout, so cleanup still runs when
+          // the agent never ends.
+          await Promise.race([
+            ended,
+            once(t.signal, "abort").then(() => t.signal.throwIfAborted()),
+          ]);
           while (alive(child)) {
             t.signal.throwIfAborted();
             await new Promise<void>((resolve) => setImmediate(resolve));
           }
-          assert.equal(alive(child), false);
+          const killed = await sweepSandbox(sandbox, 1);
+          assert.ok(!killed.includes(host.pid!));
           assert.ok(running(`sleep ${seconds + 1}`), "host sleep was killed");
         } finally {
           host.kill("SIGKILL");
