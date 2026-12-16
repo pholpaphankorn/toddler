@@ -120,11 +120,16 @@ async function withAgent(
     // namespace makes that differ from the host's. READY can come before the
     // child execs, while its command line is still bash's, which holds
     // `sleep <seconds>` with a space; its PID is the same after the exec.
+    // During the exec itself the command line reads empty for a moment, so
+    // look again until it matches.
     const inside = await readiness;
-    child = hostPid(inside, (cmd) =>
-      new RegExp(`sleep[\\0 ]${seconds}(\\D|$)`).test(cmd),
-    );
-    assert.ok(child, `no host process for sandbox pid ${inside}`);
+    const isChild = (cmd: string) =>
+      new RegExp(`sleep[\\0 ]${seconds}(\\D|$)`).test(cmd);
+    while (!(child = hostPid(inside, isChild))) {
+      if (signal.aborted)
+        assert.fail(`no host process for sandbox pid ${inside}`);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     await check(sandbox, child, seconds, root, agent);
   } finally {
     try {
