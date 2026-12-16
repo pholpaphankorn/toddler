@@ -63,28 +63,61 @@ export function validateRules(file: string, rules: unknown): Rules {
   return r as Rules;
 }
 
-// The project's key as committed at `ref`; undefined when there is no repository, commit, config or key.
+const git = (root: string, args: string[]) =>
+  execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+const tries = (root: string, args: string[]) => {
+  try {
+    return git(root, args).trim();
+  } catch {
+    return undefined;
+  }
+};
+
+// The branch a run is based on when no ref is given: the remote's default branch, else main or master. Undefined when there is no repository or no commit yet; refused when commits exist but no base can be found.
+function baseRef(root: string): string | undefined {
+  if (tries(root, ["rev-parse", "--git-dir"]) === undefined) return undefined;
+  if (tries(root, ["rev-parse", "--verify", "-q", "HEAD"]) === undefined)
+    return undefined;
+  const remote = tries(root, [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD",
+  ]);
+  if (remote) return remote;
+  for (const name of ["main", "master"])
+    if (tries(root, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]))
+      return name;
+  throw new Error(
+    "Cannot find the base branch to read parentControl from; fetch it so origin/HEAD is set, or name it main or master",
+  );
+}
+
+// The project's key as committed at `ref`; undefined when there is no config or key at that commit. Any other git failure is refused.
 function committedProject(root: string, ref: string): unknown {
   let text: string;
   try {
-    text = execFileSync("git", ["show", `${ref}:.sandcastle/config.json`], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return undefined;
+    text = git(root, ["show", `${ref}:.sandcastle/config.json`]);
+  } catch (e) {
+    const why = String((e as { stderr?: unknown }).stderr ?? e).trim();
+    if (/does not exist in|exists on disk, but not in/.test(why))
+      return undefined;
+    throw new Error(`Cannot read parentControl from ${ref}: ${why}`);
   }
   return text.trim() ? JSON.parse(text).parentControl : undefined;
 }
 
-// Reads the project's rules from the commit `ref` (HEAD of the base branch's checkout by default, never the worktree's files) and the machine-wide file, and merges them; undefined when neither sets a key.
+// Reads the project's rules from the commit `ref` (the base branch by default, never the worktree's files) and the machine-wide file, and merges them; undefined when neither sets a key.
 export function resolveParentControl(
   root: string,
   options: { ref?: string; dir?: string } = {},
 ): ParentControl | undefined {
   const found: [Source, Rules][] = [];
-  const project = committedProject(root, options.ref ?? "HEAD");
+  const ref = options.ref ?? baseRef(root);
+  const project = ref ? committedProject(root, ref) : undefined;
   if (project !== undefined)
     found.push([
       "project",

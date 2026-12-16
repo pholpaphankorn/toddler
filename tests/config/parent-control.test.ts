@@ -34,7 +34,7 @@ function setup(project?: unknown, machine?: unknown) {
     const saved = process.env.TODDLER_HOME;
     process.env.TODDLER_HOME = home;
     try {
-      return loadConfig(root, { checkSkillNames: false, base: "main" });
+      return loadConfig(root, { checkSkillNames: false });
     } finally {
       if (saved === undefined) delete process.env.TODDLER_HOME;
       else process.env.TODDLER_HOME = saved;
@@ -122,6 +122,18 @@ test("a branch that edits the rules does not change what a run reads", () => {
     s.git("checkout", "-q", "main");
     s.write({ internet: "on" }); // an uncommitted edit is not read either
     assert.equal(s.load().parentControl?.internet, "off");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("a base that cannot be read is refused, naming the ref", () => {
+  const s = setup({ internet: "off" });
+  try {
+    assert.throws(
+      () => loadConfig(s.root, { checkSkillNames: false, base: "nope" }),
+      /Cannot read parentControl from nope/,
+    );
   } finally {
     s.cleanup();
   }
