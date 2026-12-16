@@ -1030,6 +1030,7 @@ export class Runner {
       reviewRounds: 0,
       mergeFixRounds: 0,
     } satisfies Job;
+    const startedAt = new Date(this.clock.now()).toISOString();
     this.finding = (async () => {
       try {
         const result = await this.stage(
@@ -1050,7 +1051,8 @@ export class Runner {
         this.found = checked.kept;
         this.state.droppedFindings =
           (this.state.droppedFindings ?? 0) + checked.dropped;
-        this.state.lastFinderSession = new Date(this.clock.now()).toISOString();
+        if (this.charter && this.charter !== "red base")
+          this.state.lastFinderSession = startedAt;
         this.store.save();
       } catch (error) {
         this.endStage(job, "failed");

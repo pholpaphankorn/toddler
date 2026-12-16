@@ -161,6 +161,33 @@ test("a bug without the reproduce sentence first is dropped and counted", async 
   assert.equal(runner.state.droppedFindings, 1);
 });
 
+test("a non-bug finding without the reproduce sentence first is dropped too", async () => {
+  const other = (t: string, a?: string[]) => ({
+    ...finding(t, a),
+    kind: "improvement",
+  });
+  const { runner } = await session(
+    report(charters[1], other("bad", ["it works"]), other("good")),
+  );
+  assert.deepEqual(
+    runner.found.map((f) => f.title),
+    ["good"],
+  );
+});
+
+test("a red-base session does not save its time", async () => {
+  const { runner } = await session(report("red base", finding("red base")));
+  assert.equal(runner.state.lastFinderSession, undefined);
+});
+
+test("the saved time is when the session started", async () => {
+  const { runner } = await session(report(charters[0], finding("one")));
+  assert.ok(
+    (runner.state.lastFinderSession ?? "z") <=
+      new Date(runner.clock.now()).toISOString(),
+  );
+});
+
 test("a session never moves, resets or pushes the base branch", async () => {
   const { events } = await session(report(charters[0], finding("one")));
   assert.ok(
