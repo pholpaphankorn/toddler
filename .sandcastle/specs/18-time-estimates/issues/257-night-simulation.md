@@ -3,7 +3,7 @@ title: Simulate tonight's queue 1,000 times to give a finish time at the median 
 labels: [toddler, parallel-safe]
 blocked_by: [253]
 parent: 18
-status: open
+status: closed
 ---
 
 ## Parent
