@@ -6,6 +6,7 @@ import {
   writeFile,
   rm,
   lstat,
+  mkdir,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,8 @@ import {
   CloseRefused,
   LocalInputError,
   type AdultHistory,
+  type Finding,
+  type WrittenFinding,
   type Spec,
   type Tracker,
 } from "./index.ts";
@@ -25,14 +28,154 @@ export class FilesTracker implements Tracker {
   private git: Command;
   private ref?: string;
   private issueLabel: string;
+  private adultLabel: string;
   constructor(
     root: string,
     git: Command = command,
     issueLabel: string = "toddler",
+    adultLabel: string = "adult",
   ) {
     this.root = root;
     this.git = git;
     this.issueLabel = issueLabel;
+    this.adultLabel = adultLabel;
+  }
+  // Drops a finding's holding branch after its commit was written on a base that moved, so the number is free again.
+  async discardFinding(branch: string): Promise<void> {
+    await this.git("git", ["update-ref", "-d", `refs/heads/${branch}`], {
+      cwd: this.root,
+    });
+  }
+  // The host's commit on `base` that adds `finding` as an issue file in the role's findings spec (created on the role's
+  // first finding), numbered one above the highest issue number in use on `base` or in a pending finding branch.
+  // The commit is held by the branch `toddler/finding-<number>`, created only if absent: git's own ref lock is the
+  // cross-process lock, so two writers never keep the same number. The caller lands the branch.
+  // The labels are fixed here: `label` (toddler or adult) and the role's `found-by` label, and no other.
+  async writeFinding(
+    finding: Finding,
+    role: string,
+    label: "toddler" | "adult",
+    base: string,
+  ): Promise<WrittenFinding> {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const pending = (
+        await this.git(
+          "git",
+          [
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads/toddler/finding-*",
+          ],
+          { cwd: this.root },
+        )
+      )
+        .split("\n")
+        .map((name) => Number(/finding-(\d+)$/.exec(name)?.[1] ?? 0));
+      const written = await this.commitFinding(
+        finding,
+        role,
+        [
+          label === "adult" ? this.adultLabel : this.issueLabel,
+          `found-by-${role}`,
+        ],
+        base,
+        Math.max(0, ...pending),
+      );
+      const branch = `toddler/finding-${written.number}`;
+      try {
+        await this.git(
+          "git",
+          ["update-ref", `refs/heads/${branch}`, written.sha, ""],
+          { cwd: this.root },
+        );
+        return { ...written, branch };
+      } catch {
+        // Another writer took the number first: number again.
+      }
+    }
+    throw new Error("Could not claim a finding number");
+  }
+  private async commitFinding(
+    finding: Finding,
+    role: string,
+    labels: string[],
+    base: string,
+    floor: number,
+  ): Promise<Omit<WrittenFinding, "branch">> {
+    const directory = await mkdtemp(join(tmpdir(), "toddler-finding-"));
+    try {
+      await this.git("git", ["worktree", "add", "--detach", directory, base], {
+        cwd: this.root,
+      });
+      const specs = join(directory, ".sandcastle/specs");
+      const all = existsSync(specs)
+        ? await readdir(specs, { recursive: true })
+        : [];
+      const number =
+        Math.max(
+          floor,
+          ...all.map((file) =>
+            Number(/^\d+-[^/]+\/issues\/(\d+)/.exec(file)?.[1] ?? 0),
+          ),
+        ) + 1;
+      const title = role[0].toUpperCase() + role.slice(1);
+      const slug = `${role}-findings`;
+      const names = [...new Set(all.map((file) => file.split("/")[0]))];
+      let folder = names.find((name) => name.replace(/^\d+-/, "") === slug);
+      if (!folder) {
+        const next =
+          Math.max(
+            0,
+            ...names.map((name) => Number(/^(\d+)-/.exec(name)?.[1] ?? 0)),
+          ) + 1;
+        folder = `${next}-${slug}`;
+        await mkdir(join(specs, folder), { recursive: true });
+        await writeFile(
+          join(specs, folder, "spec.md"),
+          `# ${title} findings\n\nIssues the ${role} role found, written by toddler's host.\n`,
+        );
+      }
+      const file = `${folder}/issues/${number}-${
+        finding.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 50) || "finding"
+      }.md`;
+      await mkdir(join(specs, folder, "issues"), { recursive: true });
+      await writeFile(
+        join(specs, file),
+        [
+          `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: []\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+          `## Parent\n\n[${title} findings](../spec.md)`,
+          `## What to build\n\n### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
+          `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}\n`,
+        ].join("\n\n"),
+      );
+      await this.git("git", ["add", "-A", ".sandcastle/specs"], {
+        cwd: directory,
+      });
+      await this.git(
+        "git",
+        [
+          "commit",
+          "--no-verify",
+          "-qm",
+          `Add ${role} finding ${number}: ${finding.title}`,
+        ],
+        { cwd: directory },
+      );
+      return {
+        number,
+        file: `.sandcastle/specs/${file}`,
+        sha: await this.git("git", ["rev-parse", "HEAD"], { cwd: directory }),
+      };
+    } finally {
+      await this.git("git", ["worktree", "remove", "--force", directory], {
+        cwd: this.root,
+      });
+      await rm(directory, { recursive: true, force: true });
+    }
   }
   readFrom(ref: string) {
     this.ref = ref;
@@ -378,6 +521,13 @@ export function localIssue(
     const pair = /^(\w+):\s*(.*)$/.exec(line.trim());
     if (pair) fields[pair[1]] = pair[2];
   }
+  // A quoted value is JSON, so a title with `: `, `#` or a leading `[` reads back as written.
+  if (fields.title?.startsWith('"'))
+    try {
+      fields.title = JSON.parse(fields.title);
+    } catch {
+      // Not valid JSON: keep it as written.
+    }
   const list = (value = "") =>
     value
       .replace(/^\[|\]$/g, "")

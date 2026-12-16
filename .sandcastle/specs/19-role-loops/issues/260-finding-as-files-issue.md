@@ -3,7 +3,7 @@ title: Write a finding as an issue file in the role's findings spec
 labels: [toddler]
 blocked_by: [229]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
