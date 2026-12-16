@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
 import { weeklyLeft } from "../../../src/quota/reading.ts";
 import type { LimitSignal } from "../../../src/providers/adapter.ts";
@@ -328,9 +328,11 @@ while [ ! -e '${listed}' ]; do sleep 0.1; done
         ["-C", sandbox.worktreePath, "rev-parse", "--git-common-dir"],
         { encoding: "utf8" },
       ).trim();
+      // git prints the common dir absolute from a linked worktree, which
+      // join would append to the worktree's path.
       for (const config of [
         join(repo, ".git/config"),
-        join(sandbox.worktreePath, common, "config"),
+        resolve(sandbox.worktreePath, common, "config"),
       ])
         assert.ok(!readFileSync(config, "utf8").includes(token));
     } finally {
