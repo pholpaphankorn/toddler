@@ -19,6 +19,7 @@ export {
 export { fetchTiming } from "./fetch.ts";
 
 export interface Delivery {
+  hold?: boolean;
   signal?: AbortSignal;
   branch: string;
   sha: string;

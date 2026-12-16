@@ -763,6 +763,7 @@ test("GitHub poll: an expired Actions log keeps name and link", async () => {
 
 const deliverRows: {
   name: string;
+  hold?: boolean;
   landing: "request" | "hold" | "push";
   requests: object[];
   push?: Error;
@@ -770,6 +771,19 @@ const deliverRows: {
   expected: object | "PushFailed";
   calls: string[];
 }[] = [
+  {
+    name: "a per-job hold opens a request even when landing is push",
+    landing: "push",
+    hold: true,
+    requests: [{ url: "old", state: "CLOSED" }],
+    expected: { state: "waiting", url: "created" },
+    calls: [
+      "gh pr list --repo owner/repo --head branch --state all --json url,state",
+      "git push origin abc:refs/heads/branch",
+      "gh pr list --repo owner/repo --head branch --state all --json url,state",
+      "gh pr create",
+    ],
+  },
   {
     name: "landing push pushes the sha to the base with no request",
     landing: "push",
@@ -944,6 +958,7 @@ for (const row of deliverRows)
       },
     );
     const deliver = forge.deliver({
+      hold: row.hold,
       branch: "branch",
       sha: "abc",
       base: "main",

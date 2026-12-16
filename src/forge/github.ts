@@ -320,8 +320,8 @@ export class GitHubForge implements Forge {
   }
   // With no request to say "Closes #N", landing by push closes the forge issue itself; none when the tracker is not the forge.
   // A job that already has a request (adopted before the switch to push) stays on the request path.
-  private viaPush(job: { pr?: string }) {
-    return this.config.landing === "push" && !job.pr;
+  private viaPush(job: { pr?: string; hold?: boolean }) {
+    return this.config.landing === "push" && !job.pr && !job.hold;
   }
   closeIssue(issue: number) {
     return this.config.issues === "forge"
@@ -345,7 +345,12 @@ export class GitHubForge implements Forge {
       ]);
     return this.viaPush(input)
       ? deliverPush(push, input)
-      : deliverRequest(this, push, this.config.landing !== "hold", input);
+      : deliverRequest(
+          this,
+          push,
+          this.config.landing !== "hold" && !input.hold,
+          input,
+        );
   }
   // One read, mapped in the seam's precedence; failing Actions jobs then get their log tails.
   async poll(job: {
@@ -587,6 +592,28 @@ export class GitHubForge implements Forge {
             ])
         : []),
     ];
+  }
+  async disableAutoMerge(url: string) {
+    const pr = JSON.parse(
+      await this.gh([
+        "pr",
+        "view",
+        url,
+        "--repo",
+        this.config.repository,
+        "--json",
+        "autoMergeRequest",
+      ]),
+    );
+    if (pr.autoMergeRequest)
+      await this.gh([
+        "pr",
+        "merge",
+        url,
+        "--repo",
+        this.config.repository,
+        "--disable-auto",
+      ]);
   }
   // Tied to the pushed SHA: a foreign push in between is never merged or armed.
   async enableAutoMerge(url: string, sha: string) {

@@ -16,6 +16,7 @@ import { HostError } from "../stage/index.ts";
 import { modelList } from "../config/index.ts";
 import type { HostMergeDeps } from "./host-merge.ts";
 import type { LandingDeps } from "./index.ts";
+import { changesParentControl, holdReason } from "./parent-control.ts";
 
 // The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
 export async function close(
@@ -52,6 +53,22 @@ export async function deliver(
   while (!signal.aborted) {
     const { ref } = await forgeBase(deps, job, signal, true);
     const base = await deps.git(["rev-parse", ref]);
+    const hold = await changesParentControl(deps.git, base, job.reviewedSha!);
+    if (hold && !forge.request) {
+      if (sha !== job.reviewedSha)
+        await deps.git([
+          "update-ref",
+          `refs/heads/${job.branch}`,
+          sha,
+          job.reviewedSha!,
+        ]);
+      deps.store.persist(job, {
+        deliveredSha: sha,
+        holdReviewedSha: job.reviewedSha,
+        holdReason,
+      });
+      return { sha, delivered: { state: "waiting", url: job.branch } };
+    }
     if (!(await ancestor(deps, base, sha))) {
       await deps.disk?.();
       if (signal.aborted) return;
@@ -77,7 +94,7 @@ export async function deliver(
     // `sha` stays the branch side, so a moved base merges into it again, never into the rebuild.
     let landing = sha;
     const { mergeMethod } = deps.config;
-    if (mergeMethod && deps.config.landing === "push" && !job.pr) {
+    if (mergeMethod && deps.config.landing === "push" && !job.pr && !hold) {
       await deps.disk?.();
       if (signal.aborted) return;
       landing = await rebuild(
@@ -100,7 +117,7 @@ export async function deliver(
     // Recorded before the push: on resume the next round or delivery builds on it either way.
     // A rebuilt push is polled by its rebuilt sha whatever the forge is; empty when the rebuild is the branch as it is.
     if (forge.request) deps.store.persist(job, { deliveredSha: sha });
-    if (mergeMethod && deps.config.landing === "push" && !job.pr)
+    if (mergeMethod && deps.config.landing === "push" && !job.pr && !hold)
       deps.store.persist(job, {
         rebuiltSha: landing === sha ? undefined : landing,
       });
@@ -113,9 +130,17 @@ export async function deliver(
       base: job.baseBranch,
       pr: job.pr,
       issue: job.number,
+      hold,
       ...request(deps, issue, job),
     });
-    if (delivered.state !== "moved") return { sha, delivered };
+    if (delivered.state !== "moved") {
+      if (delivered.state === "waiting")
+        deps.store.persist(job, {
+          holdReviewedSha: hold ? job.reviewedSha : undefined,
+          holdReason: hold ? holdReason : undefined,
+        });
+      return { sha, delivered };
+    }
     // A "moved" that left the base where it was is a refusal in disguise: retrying would loop on the lock.
     const after = await forgeBase(deps, job, signal, true);
     if ((await deps.git(["rev-parse", after.ref])) === base)

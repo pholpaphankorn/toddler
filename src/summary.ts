@@ -40,7 +40,8 @@ export function renderSummary(outcome: RunOutcome): string {
     "## Waiting",
     ...list([
       ...outcome.waiting.map(
-        (job) => `#${job.number}: waiting on you (${job.ref})`,
+        (job) =>
+          `#${job.number}: waiting on you (${job.ref})${job.reason ? `: ${brief(job.reason)}` : ""}`,
       ),
       ...(outcome.cutOff ?? []).map(
         (n) => `#${n}: landing cut off (${cutOffCause(outcome.stop.kind)})`,

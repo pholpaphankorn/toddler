@@ -9,6 +9,7 @@ import type { Command } from "../process.ts";
 import type { Verified } from "../stage/index.ts";
 import type { Clock } from "../scheduler.ts";
 import type { Timing } from "../timing.ts";
+export { changesParentControl, holdReason } from "./parent-control.ts";
 
 // What a job left landing as; undefined when the run was interrupted (state is left to resume).
 export type LandingEvent =
@@ -101,11 +102,17 @@ export class Landing {
   // settles; one backing off is skipped, so the run goes on with other work and asks again when its retry is due.
   async recheck(signal?: AbortSignal): Promise<void> {
     const { config, forge, store } = this.deps;
-    if (config.landing !== "hold" || !forge.request) return;
+    if (
+      config.landing !== "hold" &&
+      !Object.values(store.state.jobs).some((job) => job.holdReason)
+    )
+      return;
     for (const job of Object.values(store.state.jobs)) {
       if (
         job.status !== "approved" ||
-        !job.pr ||
+        (config.landing !== "hold" &&
+          (!job.holdReason || job.holdReviewedSha !== job.reviewedSha)) ||
+        (!job.pr && (!job.holdReason || !!forge.request)) ||
         this.rechecked.has(job.number)
       )
         continue;
@@ -117,6 +124,7 @@ export class Landing {
             branch: job.branch,
             sha: job.deliveredSha ?? job.reviewedSha!,
             base: job.baseBranch,
+            pr: job.pr,
           });
           if (signal?.aborted) return;
           this.deps.recovered?.(key);
@@ -127,6 +135,7 @@ export class Landing {
           this.deps.store.persist(job, {
             status: "landed",
             attention: undefined,
+            holdReason: undefined,
           });
           this.deps.store.landedThisRun.add(job.number);
           await this.noteLanded(job);
