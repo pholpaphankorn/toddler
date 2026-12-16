@@ -15,6 +15,7 @@ import { validatePushRemote } from "./push-remote.ts";
 import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
 import { deliverPush, pollPush } from "./push.ts";
+import { createFindingIssue } from "../tracker/forge-finding.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
 const githubMethods = {
   merge: { allow: "allow_merge_commit", flag: "--merge" },
@@ -269,6 +270,43 @@ export class GitHubForge implements Forge {
         closes: `Closes #${issue.number}\n\n`,
       }),
       branch: (number) => `toddler/issue-${number}`,
+      createFinding: (finding, role, label) =>
+        createFindingIssue(
+          finding,
+          role,
+          label === "adult" ? config.adultLabel : config.issueLabel,
+          {
+            existing: async (foundBy) =>
+              (
+                JSON.parse(
+                  await gh([
+                    "api",
+                    "--paginate",
+                    "--slurp",
+                    `repos/${config.repository}/issues?state=all&labels=${encodeURIComponent(foundBy)}&per_page=100`,
+                  ]),
+                ).flat() as {
+                  number: number;
+                  body: string | null;
+                  pull_request?: unknown;
+                }[]
+              ).filter((item) => !item.pull_request),
+            create: async ({ title, body, labels }) =>
+              JSON.parse(
+                await gh([
+                  "api",
+                  "--method",
+                  "POST",
+                  `repos/${config.repository}/issues`,
+                  "-f",
+                  `title=${title}`,
+                  "-f",
+                  `body=${body}`,
+                  ...labels.flatMap((name) => ["-f", `labels[]=${name}`]),
+                ]),
+              ).number,
+          },
+        ),
       close: async () => undefined,
       spec: async (id) => {
         const [owner, name] = config.repository.split("/");
