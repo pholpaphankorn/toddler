@@ -34,6 +34,7 @@ const rules = (over: Partial<ParentControl>): ParentControl => ({
 const connectThrough = (proxy: SiteProxy, host: string, port: number) =>
   new Promise<{ status: number; body?: string }>((resolve, reject) => {
     const req = request({
+      agent: false,
       host: "127.0.0.1",
       port: proxy.port,
       method: "CONNECT",
@@ -132,6 +133,7 @@ describe("host site proxy", () => {
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         request(
           {
+            agent: false,
             host: "127.0.0.1",
             port: proxy.port,
             path: `http://127.0.0.1:${webPort}/x?y=1`,
