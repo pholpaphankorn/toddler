@@ -3,7 +3,7 @@ title: Blank every key from the env file in the sandbox
 labels: [toddler]
 blocked_by: [240]
 parent: 17
-status: open
+status: closed
 ---
 
 ## Parent
