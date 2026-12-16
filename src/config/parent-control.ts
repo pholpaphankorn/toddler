@@ -19,7 +19,7 @@ export type ParentControl = {
   allowSites: string[][];
   localhost: boolean;
   keychain: boolean;
-  /** Which files set each field, for doctor. */
+  /** Files contributing each field; restrictive boolean defaults count when another file sets it. */
   from: Partial<Record<keyof Rules, Source[]>>;
 };
 
@@ -162,6 +162,15 @@ export function resolveParentControl(
   for (const [source, rules] of found)
     for (const key of Object.keys(rules) as (keyof Rules)[])
       (from[key] ??= []).push(source);
+  if (found.some(([, rules]) => rules.internet === "off"))
+    from.internet = found
+      .filter(([, rules]) => rules.internet === "off")
+      .map(([source]) => source);
+  for (const key of ["localhost", "keychain"] as const)
+    if (from[key] && found.some(([, rules]) => rules[key] !== true))
+      from[key] = found
+        .filter(([, rules]) => rules[key] !== true)
+        .map(([source]) => source);
   return {
     internet: found.some(([, r]) => r.internet === "off") ? "off" : "on",
     blockSites: [...new Set(found.flatMap(([, r]) => r.blockSites ?? []))],

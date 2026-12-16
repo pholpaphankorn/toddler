@@ -12,8 +12,10 @@ import { readUsage, type Reading, type Window } from "../quota/index.ts";
 import { ScopeError } from "../providers/index.ts";
 import { builtinRankers, loadRanker } from "../rankers/index.ts";
 import { connect } from "../forge/index.ts";
-import { envFileKeys } from "../sandbox/index.ts";
+import { envFileKeys, hostOnlyVariables } from "../sandbox/index.ts";
+import { join } from "node:path";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
+import { configPath, machineRulesFile } from "../config/index.ts";
 
 export async function doctor(config: Config, root: string) {
   let failures = 0;
@@ -46,11 +48,44 @@ export async function doctor(config: Config, root: string) {
     return "installed";
   });
   await check("Sandbox", () => checkSandbox());
+  const rules = config.parentControl;
+  if (!rules) {
+    await check("Parent control", async () => "no rules set (default)");
+  } else {
+    const sources = (field: keyof typeof rules.from) =>
+      rules.from[field]
+        ?.map((source) =>
+          source === "project" ? configPath(root) : machineRulesFile(),
+        )
+        .join(", ") ?? "no rule set (default)";
+    await check(
+      "Parent control internet",
+      async () => `${rules.internet} (${sources("internet")})`,
+    );
+    await check(
+      "Parent control blockSites",
+      async () =>
+        `${rules.blockSites.length ? rules.blockSites.join(", ") : "none"} (${sources("blockSites")})`,
+    );
+    await check(
+      "Parent control allowSites",
+      async () =>
+        `${rules.allowSites.length ? rules.allowSites.map((list) => `[${list.join(", ")}]`).join(" and ") : "none"} (${sources("allowSites")})`,
+    );
+    await check(
+      "Parent control localhost",
+      async () => `${rules.localhost} (${sources("localhost")})`,
+    );
+    await check(
+      "Parent control keychain",
+      async () => `${rules.keychain} (${sources("keychain")})`,
+    );
+  }
   await check("Env file", async () => {
     const keys = envFileKeys(root);
     return keys.length
-      ? `blanked in the sandbox: ${keys.join(", ")}; a project that needs one there must set it another way`
-      : "no keys in .sandcastle/.env to blank";
+      ? `blanked in the sandbox from ${join(root, ".sandcastle/.env")}: ${keys.join(", ")}; built-in host-only keys: ${hostOnlyVariables.join(", ")}; a project that needs one there must set it another way`
+      : `no keys in .sandcastle/.env to blank; built-in host-only keys blanked: ${hostOnlyVariables.join(", ")}`;
   });
   if (loginMode() === "server") {
     const report = await serverGitCheck({ root, forge: config.forge });
