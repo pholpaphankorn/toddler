@@ -161,3 +161,15 @@ test("forge none surfaces a local startup error at once, without backing off", a
     .finally(restore);
   assert.ok(runner.clock.now() - started < 1000);
 });
+
+test("defaultBranch reads the parent control rules from the run's real base ref", async () => {
+  const { runner } = fixture({});
+  const refs: string[] = [];
+  runner.readRules = (ref) => {
+    refs.push(ref);
+    return undefined;
+  };
+  const base = await runner.forge.base("main");
+  await runner.defaultBranch();
+  assert.deepEqual(refs, [base.ref]);
+});

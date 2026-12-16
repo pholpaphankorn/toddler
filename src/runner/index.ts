@@ -1,4 +1,5 @@
 // Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to issue.ts, disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
+import { resolveParentControl } from "../config/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { psPids, type Pids } from "../machine.ts";
 import {
@@ -187,6 +188,8 @@ export class Runner {
   waiting?: Promise<void>;
   gitCommand: Command;
   ghCommand: Command;
+  /** Reads the parent control rules committed at a ref; tests replace it. */
+  readRules = (ref: string) => resolveParentControl(this.root, { ref });
   tracker: Tracker;
   forge: Forge;
   // Agent work holds a slot; landing is host work and takes none.
@@ -716,6 +719,8 @@ export class Runner {
     this.retrying = !plan && this.config.forge !== "none";
     const base = await this.base("base");
     this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
+    // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
+    this.config.parentControl = this.readRules(base.ref);
     return base.branch;
   }
   async work(

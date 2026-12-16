@@ -288,6 +288,7 @@ export function fixture(
       verification: "",
     };
   };
+  runner.readRules = () => runner.config.parentControl;
   return { runner, events, state, quotas };
 }
 // A fake forge: only deliver and poll are scripted, per job, in order.
