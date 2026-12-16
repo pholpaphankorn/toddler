@@ -565,7 +565,7 @@ export class Runner {
   }
   private adultsAt?: number;
   // Spec and blockers as the tracker knows them; a failed read leaves them out.
-  async lineage(issue: Issue) {
+  async lineage(issue: Issue): Promise<{ spec?: number; blockers?: number[] }> {
     try {
       return (await this.tracker.lineage?.(issue)) ?? {};
     } catch {

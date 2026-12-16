@@ -90,7 +90,23 @@ export class Landing {
       // A binary file shows "-" for both counts.
       const sum = (at: number) =>
         rows.reduce((n, row) => n + (Number(row[at]) || 0), 0);
-      size = { files: rows.length, added: sum(0), removed: sum(1) };
+      size = {
+        files: rows.length,
+        changedFiles: (
+          await git([
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            job.sizeBase ?? job.baseSha,
+            job.reviewedSha ?? job.branch,
+          ])
+        )
+          .split("\0")
+          .filter(Boolean),
+        added: sum(0),
+        removed: sum(1),
+      };
     } catch {
       /* A change that cannot be measured is still landed. */
     }

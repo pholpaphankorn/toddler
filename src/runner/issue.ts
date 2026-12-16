@@ -8,6 +8,7 @@ import { reviewReport, type ReviewReport } from "../review/index.ts";
 import type { Reservation } from "../scheduler.ts";
 import { StageFailure } from "../stage/index.ts";
 import { toddlerVersion } from "../timing.ts";
+import { scoreSimilar } from "../timing-score.ts";
 import type { Runner } from "./index.ts";
 
 export class StageCancelled extends Error {}
@@ -52,16 +53,62 @@ export async function workOnce(
       throw error;
     }
   }
+  const lineage = await runner.lineage(issue);
+  const spec =
+    lineage.spec === undefined
+      ? undefined
+      : await runner.tracker.spec(lineage.spec).catch(() => undefined);
   runner.timing?.pick(issue.number, {
     issueHash: createHash("sha256")
       .update(`${issue.title}\0${issue.body ?? ""}`)
       .digest("hex"),
     issueText: `${issue.title}\n${issue.body ?? ""}`,
     labels: issue.labels,
-    ...(await runner.lineage(issue)),
+    ...lineage,
+    ...(spec && { specText: `${spec.title}\n${spec.body}` }),
     baseSha: job.baseSha,
     version: toddlerVersion(),
   });
+  try {
+    if (runner.timing) {
+      const provider = "codex";
+      const model = "gpt-5.1-codex-mini";
+      const scoring =
+        runner.config.providers.includes(provider) &&
+        runner.scheduler.quotas.available(provider, model)
+          ? runner.scheduler.reserve(provider, model)
+          : undefined;
+      try {
+        const result = await scoreSimilar({
+          issue: issue.number,
+          text: `${issue.title}\n${issue.body ?? ""}`,
+          timingPath: runner.timing.path,
+          model,
+          signal: scoring
+            ? AbortSignal.any([scoring.signal, runner.stopping.signal])
+            : AbortSignal.abort(),
+          run: (prompt, signal) =>
+            runner.stages.score
+              ? runner.stages.score(
+                  job.baseSha,
+                  provider,
+                  model,
+                  prompt,
+                  signal,
+                )
+              : Promise.reject(new Error("Scoring unavailable")),
+        });
+        console.log(
+          `[issue #${issue.number}] estimate: ${result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
+        );
+      } finally {
+        scoring?.release();
+      }
+    }
+  } catch (error) {
+    first?.release();
+    throw error;
+  }
   let held = first;
   const takeResumed = () => {
     const taken = resumed;
