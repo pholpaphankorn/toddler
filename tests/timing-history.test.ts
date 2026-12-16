@@ -78,6 +78,41 @@ test("runner scores a picked issue once and stores the rubric", async () => {
   assert.equal(calls, 1);
 });
 
+test("scoring uses Codex when Claude implements, and skips Claude-only runs", async () => {
+  for (const providers of [["claude", "codex"], ["claude"]] as const) {
+    const path = join(temp(), "scores.jsonl");
+    const { runner } = fixture({
+      forge: "none",
+      landing: "request",
+      providers: [...providers],
+      ranking: "most-remaining",
+    });
+    runner.timing = new Timing(path);
+    runner.tracker.issues = async () => [issue(1, ["toddler"])];
+    let calls = 0;
+    stub(runner).score = async (_sha, provider, model) => {
+      calls++;
+      assert.equal(provider, "codex");
+      assert.equal(model, "gpt-5.1-codex-mini");
+      return JSON.stringify({
+        similar: [],
+        taskType: "fix",
+        complexity: 1,
+        expectedFiles: 1,
+        expectedLines: 2,
+        openQuestions: 0,
+        riskyAreas: [],
+      });
+    };
+    await runner.run("main");
+    assert.equal(calls, providers.includes("codex" as never) ? 1 : 0);
+    assert.equal(
+      read(path).filter((line) => line.event === "scored").length,
+      calls,
+    );
+  }
+});
+
 test("a fake run records outcomes, rounds, tokens, the issue as picked, and run lines, all versioned", async () => {
   const path = join(temp(), "t.jsonl");
   const { runner } = fixture({ forge: "none", landing: "request" });

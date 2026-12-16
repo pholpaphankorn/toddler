@@ -71,11 +71,13 @@ export async function workOnce(
   });
   try {
     if (runner.timing) {
-      const provider = first?.provider ?? "codex";
-      const model = provider === "codex" ? "gpt-6.1-terra" : "claude-haiku-4-5";
-      const scoring = runner.scheduler.quotas.available(provider, model)
-        ? runner.scheduler.reserve(provider, model)
-        : undefined;
+      const provider = "codex";
+      const model = "gpt-5.1-codex-mini";
+      const scoring =
+        runner.config.providers.includes(provider) &&
+        runner.scheduler.quotas.available(provider, model)
+          ? runner.scheduler.reserve(provider, model)
+          : undefined;
       try {
         const result = await scoreSimilar({
           issue: issue.number,

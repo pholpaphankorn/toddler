@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { Timing } from "./timing.ts";
 import { finishedIssues, similarIssues } from "./timing-similar.ts";
 
-export const RUBRIC_VERSION = "2";
+export const RUBRIC_VERSION = "3";
 export interface Score {
   similar: { issue: number; score: number }[];
   taskType: string;
@@ -122,7 +122,7 @@ export async function scoreSimilar({
     /* History is optional. */
   }
   if (!cached) {
-    let attempted = false;
+    let replied = false;
     const history = shortlist.map((n) => {
       const f = finished.find((f) => f.issue === n.issue)!;
       return {
@@ -159,10 +159,10 @@ export async function scoreSimilar({
         }),
       };
     });
-    const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues and complexity examples. Never estimate time. Return JSON only: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history, anchors })}`;
+    const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues and complexity examples. Never estimate time. Return JSON in a <toddler-score> block: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history, anchors })}`;
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
+      const timer = setTimeout(() => controller.abort(), 300_000);
       try {
         const callSignal = signal
           ? AbortSignal.any([signal, controller.signal])
@@ -175,16 +175,17 @@ export async function scoreSimilar({
             { once: true },
           ),
         );
-        attempted = true;
-        score = parseScore(
-          JSON.parse(
-            await Promise.race([
-              Promise.resolve().then(() => run(prompt, callSignal)),
-              aborted,
-            ]),
-          ),
-          candidates,
-        );
+        const reply = await Promise.race([
+          Promise.resolve().then(() => run(prompt, callSignal)),
+          aborted,
+        ]);
+        callSignal.throwIfAborted();
+        replied = true;
+        const json =
+          reply.match(
+            /<toddler-score>\s*([\s\S]*?)\s*<\/toddler-score>/,
+          )?.[1] ?? reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1);
+        score = parseScore(JSON.parse(json), candidates);
       } finally {
         clearTimeout(timer);
         controller.abort();
@@ -192,7 +193,7 @@ export async function scoreSimilar({
     } catch {
       /* A failed or malformed response falls back to word overlap. */
     }
-    if (attempted)
+    if (replied)
       new Timing(timingPath).record("scored", issue, {
         issueHash: hash,
         rubricVersion,

@@ -250,21 +250,23 @@ test("a stalled scorer is cancelled and falls back to word overlap", async (t) =
   const { scoreSimilar } = await import("../src/timing-score.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let signal: AbortSignal | undefined;
+  const path = history(6);
   const result = scoreSimilar({
     issue: 100,
     text: "cache widget",
-    timingPath: history(6),
+    timingPath: path,
     model: "cheap",
     run: async (_, given) => {
       signal = given;
       return await new Promise<string>(() => {});
     },
   });
-  t.mock.timers.tick(30_000);
+  t.mock.timers.tick(300_000);
   const got = await result;
   assert.equal(signal?.aborted, true);
   assert.equal(got.basis, "word overlap only");
   assert.ok(got.estimate);
+  assert.doesNotMatch(readFileSync(path, "utf8"), /"event":"scored"/);
 });
 
 test("agent picks remain contributors after leaving the shortlist", () => {
@@ -294,7 +296,7 @@ test("a synchronously throwing scorer falls back without an unhandled rejection"
   assert.equal(result.basis, "word overlap only");
 });
 
-test("failed scores are reused across models for unchanged issue text", async () => {
+test("malformed replies are reused across models for unchanged issue text", async () => {
   const { scoreSimilar } = await import("../src/timing-score.ts");
   const path = history(6);
   let calls = 0;
@@ -312,6 +314,39 @@ test("failed scores are reused across models for unchanged issue text", async ()
   const result = await scoreSimilar({ ...args, model: "second" });
   assert.equal(calls, 1);
   assert.equal(result.basis, "word overlap only");
+});
+
+test("an interrupted score is retried and a fenced reply is read", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = history(0);
+  const controller = new AbortController();
+  let calls = 0;
+  const score = {
+    similar: [],
+    taskType: "fix",
+    complexity: 1,
+    expectedFiles: 1,
+    expectedLines: 2,
+    openQuestions: 0,
+    riskyAreas: [],
+  };
+  const args = {
+    issue: 100,
+    text: "new issue",
+    timingPath: path,
+    model: "cheap",
+    run: async () => {
+      calls++;
+      if (calls === 1) {
+        controller.abort();
+        throw new Error("stopped");
+      }
+      return `Here is the result:\n\`\`\`json\n${JSON.stringify(score)}\n\`\`\``;
+    },
+  };
+  await scoreSimilar({ ...args, signal: controller.signal });
+  assert.deepEqual((await scoreSimilar(args)).score, score);
+  assert.equal(calls, 2);
 });
 
 test("unreadable history leaves scoring optional", async () => {
