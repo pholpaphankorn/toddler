@@ -3,9 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaults, efforts, providers } from "./defaults.ts";
 import { validateConfig, validateProject } from "./validate.ts";
+import { resolveParentControl, type ParentControl } from "./parent-control.ts";
 
 export { defaults, efforts, providers };
 export { refusal } from "./combinations.ts";
+export { machineRulesFile } from "./parent-control.ts";
+export type { ParentControl } from "./parent-control.ts";
 export type Provider = "codex" | "claude";
 export type Role = "implementation" | "review";
 export type Efforts = {
@@ -37,6 +40,8 @@ export interface Config extends Defaults {
   install: string;
   /** Shell command run in the sandbox after each implementation stage (e.g. "npm run format"); any changes it makes are committed before verify and review. Empty: not run. */
   format: string;
+  /** What agents may reach: the stricter of the committed project key and the machine-wide file. Absent: no rules. */
+  parentControl?: ParentControl;
 }
 
 export function configPath(root: string): string {
@@ -46,7 +51,7 @@ export function configPath(root: string): string {
 // Project settings in <root>/.sandcastle/config.json override the defaults above.
 export function loadConfig(
   root: string,
-  options: { checkSkillNames?: boolean } = {},
+  options: { checkSkillNames?: boolean; base?: string } = {},
 ): Config {
   const path = configPath(root);
   if (!existsSync(path))
@@ -81,6 +86,9 @@ export function loadConfig(
     config.landing = project.autoMerge ? "request" : "hold";
   delete (config as { autoMerge?: unknown }).autoMerge;
   validateConfig(path, project, config, options);
+  // Rules come from committed state, so the working copy's key is ignored.
+  delete (config as { parentControl?: unknown }).parentControl;
+  config.parentControl = resolveParentControl(root, { ref: options.base });
   return config;
 }
 
