@@ -117,9 +117,13 @@ async function withAgent(
         },
       );
     // READY names the sleep by its number inside the sandbox; Bubblewrap's PID
-    // namespace makes that differ from the host's.
+    // namespace makes that differ from the host's. READY can come before the
+    // child execs, while its command line is still bash's, which holds
+    // `sleep <seconds>` with a space; its PID is the same after the exec.
     const inside = await readiness;
-    child = hostPid(inside, (cmd) => cmd.includes(`sleep\0${seconds}`));
+    child = hostPid(inside, (cmd) =>
+      new RegExp(`sleep[\\0 ]${seconds}(\\D|$)`).test(cmd),
+    );
     assert.ok(child, `no host process for sandbox pid ${inside}`);
     await check(sandbox, child, seconds, root, agent);
   } finally {
