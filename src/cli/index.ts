@@ -57,7 +57,9 @@ export async function main() {
       root,
       join(root, ".sandcastle/logs/timing.jsonl"),
     );
-    return console.log(`Backfilled ${issues} issues and ${stages} stages`);
+    return console.log(
+      `Wrote ${issues} issues and ${stages} stages (lines already there are skipped)`,
+    );
   }
   if (mode === "init") return init(root);
   if (mode === "setup") {

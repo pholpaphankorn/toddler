@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
@@ -60,7 +61,7 @@ const read = (path: string) =>
 test("backfill writes marked stage and landed records from old logs and git, once", async () => {
   const { root, timing } = fixtureRepo();
   assert.deepEqual(await backfillTiming(root, timing), {
-    issues: 2,
+    issues: 1,
     stages: 2,
   });
   const got = read(timing);
@@ -79,17 +80,29 @@ test("backfill writes marked stage and landed records from old logs and git, onc
   const landed = got.filter((l) => l.event === "landed");
   assert.deepEqual(
     landed.map((l) => [l.issue, l.files, l.added, l.removed]),
-    [
-      [7, 2, 4, 0],
-      [8, 1, 0, 1],
-    ],
+    [[7, 2, 4, 0]],
   );
   assert.match(
     got.find((l) => l.event === "picked" && l.issue === 7)!.issueText,
     /title: First/,
   );
 
+  assert.equal(
+    got.find((l) => l.event === "picked")!.issueHash,
+    createHash("sha256").update("First\0Body\n").digest("hex"),
+  );
+  assert.ok(got.every((l) => Number.isInteger(l.at)));
+
+  // A touched log (new, fractional mtime) is still the same stage.
+  const logPath = join(
+    root,
+    ".sandcastle/logs/issue-7-codex-review-1100000.log",
+  );
+  utimesSync(logPath, 1_200_000.4567, 1_200_000.4567);
   const before = readFileSync(timing, "utf8");
-  await backfillTiming(root, timing);
+  assert.deepEqual(await backfillTiming(root, timing), {
+    issues: 0,
+    stages: 0,
+  });
   assert.equal(readFileSync(timing, "utf8"), before);
 });

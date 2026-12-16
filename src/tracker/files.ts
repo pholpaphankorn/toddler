@@ -357,7 +357,7 @@ async function closeIssueFile(root: string, number: number): Promise<boolean> {
 }
 // .sandcastle/specs/<spec-number>-<slug>/issues/<number>-<slug>.md (next to that spec's spec.md), with optional "key: value" frontmatter
 // (title, labels: [a, b], blocked_by: [1, 2], status: closed). Issue numbers are unique across specs.
-function localIssue(
+export function localIssue(
   file: string,
   text: string,
 ): Issue & {

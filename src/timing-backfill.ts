@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { command } from "./process.ts";
+import { localIssue } from "./tracker/index.ts";
 import { Timing, toddlerVersion, type TimingLine } from "./timing.ts";
 
 const LOG_NAME = /^issue-(\d+)-([a-z]+)-(.+)-(\d+)\.log$/;
@@ -31,8 +32,9 @@ function head(path: string): string {
 const key = (line: Record<string, unknown>) =>
   [line.event, line.issue, line.at, line.role, line.provider].join("\0");
 
-// Writes `picked`, `stage-start`, `stage-end` and `landed` lines, marked `backfilled`, for every issue landed by a
-// "Fix local issue N:" commit. Safe to run again: a line already there is skipped, and so is an issue with lines of its own.
+// Writes `picked`, `stage-start`, `stage-end` and `landed` lines, marked `backfilled`, for every issue with old stage logs
+// that was landed by a "Fix local issue N:" commit. Safe to run again: a line already there is skipped (a stage by its
+// issue, role, provider and the start in its log's name), and so is an issue with lines of its own. Returns what it wrote.
 export async function backfillTiming(
   root: string,
   timingPath: string,
@@ -71,15 +73,13 @@ export async function backfillTiming(
     .split("\n")
     .filter(Boolean);
   const seen = new Set<number>();
-  let issues = 0;
-  let stages = 0;
   // Oldest first, so the history reads in time order.
   for (const row of landed.reverse()) {
     const [sha, seconds, subject] = row.split("\t");
     const issue = Number(SUBJECT.exec(subject)?.[1]);
-    if (!issue || seen.has(issue) || own.has(issue)) continue;
+    if (!issue || seen.has(issue) || own.has(issue) || !logs.has(issue))
+      continue;
     seen.add(issue);
-    issues++;
     const rows = (await git("diff", "--numstat", `${sha}^`, sha))
       .split("\n")
       .filter(Boolean)
@@ -88,11 +88,19 @@ export async function backfillTiming(
     const sum = (at: number) =>
       rows.reduce((n, r) => n + (Number(r[at]) || 0), 0);
     let text = "";
+    let hashed = { title: "", body: "" };
     try {
       const file = (await git("ls-tree", "-r", "--name-only", `${sha}^`))
         .split("\n")
         .find((f) => f.includes(`/issues/${issue}-`));
-      if (file) text = await git("show", `${sha}^:${file}`);
+      if (file) {
+        text = await command("git", ["show", `${sha}^:${file}`], {
+          cwd: root,
+          raw: true,
+        });
+        const parsed = localIssue(file.replace(/^.*?specs\//, ""), text);
+        hashed = { title: parsed.title, body: parsed.body ?? "" };
+      }
     } catch {
       /* An issue whose text is gone is still landed. */
     }
@@ -106,7 +114,7 @@ export async function backfillTiming(
           provider,
           role,
           start: Number(start),
-          end: statSync(path).mtimeMs,
+          end: Math.round(statSync(path).mtimeMs),
           model: model ?? "unknown",
         };
       })
@@ -115,13 +123,14 @@ export async function backfillTiming(
       event: "picked",
       issue,
       at: found[0]?.start ?? Number(seconds) * 1000,
-      issueHash: createHash("sha256").update(text).digest("hex"),
+      issueHash: createHash("sha256")
+        .update(`${hashed.title}\0${hashed.body}`)
+        .digest("hex"),
       issueText: text,
       baseSha,
       version: toddlerVersion(),
     });
     for (const s of found) {
-      stages++;
       const fields = { role: s.role, provider: s.provider, model: s.model };
       lines.push({ event: "stage-start", issue, at: s.start, ...fields });
       lines.push({ event: "stage-end", issue, at: s.end, ...fields });
@@ -137,9 +146,20 @@ export async function backfillTiming(
     });
   }
   const timing = new Timing(timingPath);
+  let issues = 0;
+  let stages = 0;
+  // A stage-end follows its stage-start: if the start was already there, so was the end.
+  let skipEnd = false;
   for (const { event, issue, at, ...fields } of lines) {
-    if (have.has(key({ event, issue, at, ...fields }))) continue;
+    if (event === "stage-end") {
+      if (skipEnd) continue;
+    } else if (have.has(key({ event, issue, at, ...fields }))) {
+      skipEnd = event === "stage-start";
+      continue;
+    } else skipEnd = false;
     timing.record(event, issue, { at, backfilled: true, ...fields });
+    if (event === "picked") issues++;
+    if (event === "stage-start") stages++;
   }
   return { issues, stages };
 }
