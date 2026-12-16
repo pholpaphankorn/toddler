@@ -20,3 +20,4 @@ One automated test runs the whole testing path with a fake agent: a session pick
 - [ ] The issue carries its fingerprint, its repro and the reproduce-then-pass criterion.
 - [ ] Running the same session a second time writes nothing new, because the dedupe skips the open issue.
 - [ ] The test reads the written issue back from the scratch repository's tracker.
+- [ ] A second fake session whose finding quotes a decided base line writes a `toddler` issue, and one whose undecided finding is in an askBefore class writes one `adult` decision issue and one follow-up blocked by it.

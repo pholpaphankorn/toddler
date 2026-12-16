@@ -12,11 +12,11 @@ status: open
 
 ## What to build
 
-Before selecting work, toddler checks issues against the configured tracker schema and required toddler labels. The role may propose corrections, while the host applies only schema-valid corrections that do not guess missing task intent.
+Before selecting work, toddler checks issues against the configured tracker schema and required toddler labels. The role may propose corrections, while the host applies only schema-valid corrections that do not guess missing task intent. Missing or ambiguous intent is written as an `adult` issue that asks for the intent, and the malformed issue is blocked by it.
 
 ## Acceptance criteria
 
 - [ ] Invalid issue shape and missing required labels are reported before selection.
 - [ ] Safe format-only repairs are written by the host through the configured tracker.
-- [ ] Missing or ambiguous intent is surfaced rather than invented.
+- [ ] Missing or ambiguous intent is asked for in an `adult` issue that blocks the malformed one, rather than invented.
 - [ ] The repair preserves unrelated issue content and fields.

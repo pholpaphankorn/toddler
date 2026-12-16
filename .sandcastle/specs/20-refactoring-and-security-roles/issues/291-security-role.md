@@ -1,7 +1,7 @@
 ---
 title: Add a security finder role with private disclosure
 labels: [toddler]
-blocked_by: [229, 260, 267, 265]
+blocked_by: [229, 260, 265, 267, 276, 277]
 parent: 20
 status: open
 ---
@@ -12,7 +12,7 @@ status: open
 
 ## What to build
 
-A maintainer can enable a security loop that runs dependency, secret, and static-analysis scans on the host without an agent, then uses bounded agent review only for new findings or sensitive changes. It performs weekly threat modelling and red-team exercises only in disposable repositories, verifies findings before triage, and never implements fixes. An unpublished exploitable vulnerability is prepared only for a private security advisory where supported; if private disclosure is unavailable, the loop stores details only in a gitignored local file and stops for a person. It never puts those details in public issues, logs, or model prompts. The role uses spec 19's finding gate and caps.
+A maintainer can enable a security loop that runs dependency, secret, and static-analysis scans on the host without an agent, then uses bounded agent review only for new findings or sensitive changes. It performs weekly threat modelling and red-team exercises only in disposable repositories, verifies findings before triage, and never implements fixes. An unpublished exploitable vulnerability is prepared only for a private security advisory where supported; if private disclosure is unavailable, the loop stores details only in a gitignored local file and stops for a person. It never puts those details in public issues, logs, or model prompts. Each step that needs a person with forge access becomes an adult hands-on issue that says only that a private disclosure needs them. The role uses spec 19's finding gate, labelling rule and caps.
 
 ## Acceptance criteria
 
@@ -25,4 +25,5 @@ A maintainer can enable a security loop that runs dependency, secret, and static
 - [ ] Where private advisories are supported, the workflow prepares a private advisory and requires a person with forge access to create or manage it.
 - [ ] Without private advisory support, full details remain only in a gitignored local security file and the loop stops for private disclosure.
 - [ ] Public issues are limited to already-public vulnerabilities and non-sensitive hardening work.
-- [ ] Findings use the shared validation, deduplication, and cap gates, and tests verify each private/public destination boundary.
+- [ ] A finding that needs private disclosure is written as an adult hands-on issue whose text holds no vulnerability details.
+- [ ] Findings use the shared validation, deduplication, labelling, and cap gates, and tests verify each private/public destination boundary.

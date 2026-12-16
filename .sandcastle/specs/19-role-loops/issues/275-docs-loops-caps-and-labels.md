@@ -12,7 +12,7 @@ status: open
 
 ## What to build
 
-The README and the glossary explain what a loop is, how `toddler run --loop` picks loops, what a finding is, what the daily and open-issue caps are, and what the `toddler` and `found-by-<role>` labels mean. A person who wants only the implement-review loop reads how to run it alone.
+The README and the glossary explain what a loop is, how `toddler run --loop` picks loops, what a finding is, what the daily and open-issue caps are, and what the `toddler`, `adult` and `found-by-<role>` labels mean. They also explain the labelling rule, how a person answers a decision issue, the adult cap and the "Decision toddler made" section. A person who wants only the implement-review loop reads how to run it alone.
 
 ## Acceptance criteria
 
