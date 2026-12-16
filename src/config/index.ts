@@ -17,7 +17,7 @@ export async function rulesForBase(
   return { ...resolved, rules: readRules(resolved.ref) };
 }
 export type Provider = "codex" | "claude";
-export type Role = "implementation" | "review";
+export type Role = "implementation" | "review" | "testing";
 export type Efforts = {
   codex?: (typeof efforts.codex)[number];
   claude?: (typeof efforts.claude)[number];
