@@ -232,10 +232,7 @@ export async function cleanLanded(deps: SweepDeps): Promise<void> {
       git(["update-ref", "-d", `refs/remotes/${remote}/${job.branch}`]),
     );
     // Landing by push never published the issue branch: one of that name on the remote is someone else's.
-    if (
-      deps.config.forge !== "none" &&
-      (deps.config.landing !== "push" || job.pr)
-    )
+    if (deps.config.forge !== "none" && (!job.landedByPush || job.pr))
       await bestEffort(`delete remote branch ${job.branch}`, () =>
         git(["push", remote, "--delete", job.branch]).catch((error) => {
           // Already gone is success.

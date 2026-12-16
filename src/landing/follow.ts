@@ -41,7 +41,7 @@ export async function follow(
         branch: job.branch,
         sha,
         base: job.baseBranch,
-        issue: job.number,
+        pr: job.pr,
       });
     } catch (error) {
       // A failed poll is no verdict: ask again next time.
@@ -105,7 +105,24 @@ export async function follow(
     switch (polled.state) {
       case "landed":
         landing.uncommitted.delete(job.number);
-        landing.deps.store.persist(job, { status: "landed" });
+        // Landed by push: no request closes the forge issue, so it is closed here, after landed is saved and retried by the runner if it fails.
+        const closing =
+          config.landing === "push" && !job.pr
+            ? forge.closeIssue?.(job.number)
+            : undefined;
+        landing.deps.store.persist(job, {
+          status: "landed",
+          ...(config.landing === "push" && !job.pr && { landedByPush: true }),
+          ...(closing && { closePending: true }),
+        });
+        if (closing)
+          await closing().then(
+            () => landing.deps.store.persist(job, { closePending: undefined }),
+            (error) =>
+              console.error(
+                `[issue #${job.number}] could not close the issue, will retry: ${(error as Error).message}`,
+              ),
+          );
         landing.deps.store.landedThisRun.add(job.number);
         waiting.end?.();
         await landing.noteLanded(job);
@@ -162,7 +179,7 @@ export async function follow(
         const { delivered } = result;
         if (delivered.state === "refused")
           throw new AttentionError(
-            config.landing === "push" ? "push-refused" : "refused",
+            config.landing === "push" && !job.pr ? "push-refused" : "refused",
             delivered.reason,
           );
         if (delivered.state === "uncommitted") {

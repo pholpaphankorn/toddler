@@ -8,16 +8,18 @@ import type { Delivered, Delivery, Polled } from "./index.ts";
 export async function deliverPush(
   push: () => Promise<unknown>,
   input: Delivery,
-  // Run once the push is on the base: with no request to say "Closes #N", the forge issue is closed here.
-  close?: () => Promise<unknown>,
 ): Promise<Delivered> {
   try {
     await push();
   } catch (error) {
     const message = (error as Error).message;
-    if (classifyForgeError(error) === "rate-limit" || !isRejection(message))
+    // Git's own ref status line is definitive, whatever a hook's words mention.
+    const refRejected = /^\s*! \[(remote )?rejected\]/m.test(message);
+    if (
+      !refRejected &&
+      (classifyForgeError(error) === "rate-limit" || !isRejection(message))
+    )
       throw new PushFailed(error);
-    // Git's own ref status line, not a hook's words that happen to mention it.
     if (
       /^\s*! \[rejected\]\s.*\((non-fast-forward|fetch first)\)\s*$/m.test(
         message,
@@ -32,10 +34,6 @@ export async function deliverPush(
       reason: `Push of ${input.sha} to ${input.base} was rejected: ${message}`,
     };
   }
-  // Interrupted after the push: the next poll finds it on the base and closes the issue.
-  if (input.signal?.aborted)
-    throw new PushFailed(new Error("interrupted before closing the issue"));
-  await close?.();
   return { state: "landed" };
 }
 // With no request to read, the job is landed once its SHA is on the remote base.
@@ -44,8 +42,6 @@ export async function pollPush(
   root: string,
   remote: string,
   job: { sha: string; base: string },
-  // A push that landed but whose closure failed or was cut off is finished here, before the job is recorded as landed.
-  close?: () => Promise<unknown>,
 ): Promise<Polled> {
   await fetchBase(root, remote, job.base, run);
   try {
@@ -58,6 +54,5 @@ export async function pollPush(
     if ((error as { code?: unknown }).code === 1) return { state: "none" };
     throw error;
   }
-  await close?.();
   return { state: "landed" };
 }

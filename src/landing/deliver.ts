@@ -83,6 +83,7 @@ export async function deliver(
       branch: job.branch,
       sha,
       base: job.baseBranch,
+      pr: job.pr,
       issue: job.number,
       ...request(deps, issue, job),
     });

@@ -2,7 +2,7 @@
 import type { Issue } from "../issues/index.ts";
 import type { Config } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
-import type { State } from "../jobs.ts";
+import type { Job, State } from "../jobs.ts";
 import type { Tracker } from "../tracker/index.ts";
 
 // Live views of what candidate selection uses, so a collaborator replaced on the Runner (a test double) is the one used.
@@ -11,8 +11,10 @@ export interface CandidateDeps {
   forge: Forge;
   tracker: Tracker;
   state: State;
+  persist(job: Job, changes: Partial<Job>): void;
   working: Map<number, unknown>;
   landingJobs: Set<number>;
+  landedThisRun?: Set<number>;
   started: string;
   requested: Map<number, boolean | undefined>;
   sweepPending: boolean;
@@ -35,10 +37,43 @@ export function finished(deps: CandidateDeps, number: number): boolean {
       (!!job.pr || !deps.forge.request))
   );
 }
+// Landing by push, finished off whatever the open backlog says: a closure that failed is retried, and a push that reached
+// the base but whose issue left the backlog (closed by the pushed commit) is recorded as landed.
+async function reconcile(deps: CandidateDeps, issues: Issue[]) {
+  if (deps.config.landing !== "push") return;
+  for (const job of Object.values(deps.state.jobs)) {
+    if (deps.working.has(job.number) || deps.landingJobs.has(job.number))
+      continue;
+    const close = () => deps.forge.closeIssue?.(job.number);
+    if (job.status === "landed" && job.closePending) {
+      await deps.guarded(`close #${job.number}`, async () => {
+        await close()?.();
+        deps.persist(job, { closePending: undefined });
+      });
+    } else if (
+      (job.status === "approved" || job.status === "landing") &&
+      !job.pr &&
+      job.reviewedSha &&
+      !issues.some((issue) => issue.number === job.number)
+    ) {
+      await deps.guarded(`reconcile #${job.number}`, async () => {
+        const polled = await deps.forge.poll({
+          branch: job.branch,
+          sha: job.deliveredSha ?? job.reviewedSha!,
+          base: job.baseBranch,
+        });
+        if (polled.state !== "landed") return;
+        deps.persist(job, { status: "landed", landedByPush: true });
+        deps.landedThisRun?.add(job.number);
+      });
+    }
+  }
+}
 export async function candidates(deps: CandidateDeps): Promise<Issue[]> {
   const issues = await deps.forgeRead("fill issues", () =>
     deps.tracker.issues(),
   );
+  await reconcile(deps, issues);
   if (deps.sweepPending) await deps.sweep(issues);
   await deps.noteAdults(issues);
   const result: Issue[] = [];

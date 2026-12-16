@@ -775,10 +775,7 @@ const deliverRows: {
     landing: "push",
     requests: [],
     expected: { state: "landed" },
-    calls: [
-      "git push origin abc:refs/heads/main",
-      "gh issue close 1 --repo owner/repo",
-    ],
+    calls: ["git push origin abc:refs/heads/main"],
   },
   {
     name: "landing push finding the base moved asks for another host merge",

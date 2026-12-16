@@ -1167,7 +1167,24 @@ test("landing push: a hook that mentions non-fast-forward is a refusal, not a mo
   });
 });
 
-test("landing push: a push that landed but whose closure was missed is closed on the next poll", async () => {
+test("landing push: a hook that mentions a rate limit is still a refusal, pushed once", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    const hook = join(repo.top, "remote/hooks/pre-receive");
+    writeFileSync(
+      hook,
+      "#!/bin/sh\necho x >> \"$0.count\"\necho 'rate limit: no pushes today' >&2\nexit 1\n",
+    );
+    chmodSync(hook, 0o755);
+    await assert.rejects(
+      h.land(),
+      attention("push-refused", /rate limit: no pushes today/),
+    );
+    assert.equal(readFileSync(`${hook}.count`, "utf8"), "x\n");
+  });
+});
+
+test("landing push: polling a landed push leaves closing the issue to landing", async () => {
   await withRepo(async (repo) => {
     const h = pushLanding(repo);
     repo.git("push", "-q", "origin", `${repo.reviewed}:refs/heads/main`);
@@ -1175,10 +1192,9 @@ test("landing push: a push that landed but whose closure was missed is closed on
       branch: "toddler/local-1",
       sha: repo.reviewed,
       base: "main",
-      issue: 1,
     });
     assert.deepEqual(polled, { state: "landed" });
-    assert.deepEqual(h.gh, [["issue", "close", "1", "--repo", "example/repo"]]);
+    assert.deepEqual(h.gh, []);
   });
 });
 

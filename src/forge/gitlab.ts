@@ -258,6 +258,10 @@ export class GitLabForge implements Forge {
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
   // With no request to say "Closes #N", landing by push closes the forge issue itself; none when the tracker is not the forge.
+  // A job that already has a request (adopted before the switch to push) stays on the request path.
+  private viaPush(job: { pr?: string }) {
+    return this.config.landing === "push" && !job.pr;
+  }
   closeIssue(issue: number) {
     return this.config.issues === "forge"
       ? () =>
@@ -270,32 +274,26 @@ export class GitLabForge implements Forge {
       : undefined;
   }
   deliver(input: Delivery) {
-    const target = this.config.landing === "push" ? input.base : input.branch;
+    const target = this.viaPush(input) ? input.base : input.branch;
     const push = () =>
       this.gitCommand(
         "git",
         ["push", this.config.remote, `${input.sha}:refs/heads/${target}`],
         { cwd: this.root },
       );
-    return this.config.landing === "push"
-      ? deliverPush(push, input, this.closeIssue(input.issue))
-      : deliverRequest(this, push, this.config.landing === "request", input);
+    return this.viaPush(input)
+      ? deliverPush(push, input)
+      : deliverRequest(this, push, this.config.landing !== "hold", input);
   }
   // The list finds the request; the open one is read again for its head pipeline, which the list leaves out.
   async poll(job: {
     branch: string;
     sha: string;
     base: string;
-    issue?: number;
+    pr?: string;
   }): Promise<Polled> {
-    if (this.config.landing === "push")
-      return pollPush(
-        this.gitCommand,
-        this.root,
-        this.config.remote,
-        job,
-        job.issue === undefined ? undefined : this.closeIssue(job.issue),
-      );
+    if (this.viaPush(job))
+      return pollPush(this.gitCommand, this.root, this.config.remote, job);
     const requests: GitLabRequest[] = await this.list(
       `${this.project}/merge_requests?source_branch=${encodeURIComponent(job.branch)}&per_page=100`,
     );

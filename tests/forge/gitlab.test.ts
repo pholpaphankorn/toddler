@@ -743,10 +743,7 @@ const deliverRows: {
     landing: "push",
     requests: [],
     expected: { state: "landed" },
-    calls: [
-      "git push origin abc:refs/heads/main",
-      "glab api projects/group%2Fsub%2Fproject/issues/1 -X PUT -f state_event=close",
-    ],
+    calls: ["git push origin abc:refs/heads/main"],
   },
   {
     name: "landing push finding the base moved asks for another host merge",
