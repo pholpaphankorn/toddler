@@ -80,3 +80,9 @@ test("a near title in the same role is recorded and not filed", () => {
     { action: "file" },
   );
 });
+test("the same near duplicate on a second run is recorded once", () => {
+  const state: State = { repository: "r", jobs: {} };
+  run(finding("other", "Crash in open"), state);
+  run(finding("other", "Crash in open"), state);
+  assert.equal(state.nearDuplicates?.length, 1);
+});

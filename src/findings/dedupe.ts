@@ -23,7 +23,8 @@ export type Dedupe =
   | { action: "skip" }
   | { action: "regression"; of: number };
 
-const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+export const norm = (text: string) =>
+  text.toLowerCase().replace(/\s+/g, " ").trim();
 
 // Role, rule or charter, file and symbol; never a line number, so moving code keeps the key.
 export const findingKey = (print: Finding["fingerprint"]) =>
@@ -31,6 +32,16 @@ export const findingKey = (print: Finding["fingerprint"]) =>
 
 export const keyMarker = (print: Finding["fingerprint"]) =>
   `<!-- toddler-key: ${findingKey(print)} -->`;
+
+// What a writer adds to an issue body so a later dedupe reads the key back and sees a regression's origin.
+export const findingNotes = (finding: {
+  fingerprint?: Finding["fingerprint"];
+  regressionOf?: number;
+}) =>
+  [
+    finding.regressionOf ? `Regression of #${finding.regressionOf}.` : "",
+    finding.fingerprint ? keyMarker(finding.fingerprint) : "",
+  ].filter(Boolean);
 
 export const readKey = (body: string | null | undefined) =>
   /<!-- toddler-key: (.+?) -->/.exec(body ?? "")?.[1];
@@ -77,11 +88,15 @@ export function dedupeFinding(
       near(issue.title, finding.title),
   );
   if (twin) {
-    (state.nearDuplicates ??= []).push({
-      role,
-      title: finding.title,
-      of: twin.number,
-    });
+    const list = (state.nearDuplicates ??= []);
+    // A nightly run that meets the same finding again records it once.
+    if (
+      !list.some(
+        (n) =>
+          n.role === role && n.title === finding.title && n.of === twin.number,
+      )
+    )
+      list.push({ role, title: finding.title, of: twin.number });
     return { action: "skip" };
   }
   return { action: "file" };

@@ -5,6 +5,7 @@ import { command, type Command } from "../process.ts";
 import { type Config } from "../config/index.ts";
 import { logTails } from "../logtail.ts";
 import { createFindingIssue } from "../tracker/index.ts";
+import { readKey } from "../findings/index.ts";
 import {
   type AdultHistory,
   type Spec,
@@ -109,6 +110,21 @@ export class GitLabForge implements Forge {
             assignees: (item.assignees ?? []).map((who: any) => who.username),
           }))
           .sort((a: Issue, b: Issue) => a.number - b.number),
+      knownIssues: async () =>
+        (await this.list(`${this.project}/issues?state=all&per_page=100`)).map(
+          (item: any) => {
+            const closed = item.state === "closed";
+            return {
+              number: item.iid,
+              title: item.title,
+              state: closed ? ("closed" as const) : ("open" as const),
+              labels: item.labels,
+              key: readKey(item.description),
+              closedAt: item.closed_at ? Date.parse(item.closed_at) : undefined,
+              wontfix: closed && item.labels.includes("wontfix"),
+            };
+          },
+        ),
       createFinding: (finding, role, label) =>
         createFindingIssue(
           finding,

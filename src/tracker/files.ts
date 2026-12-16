@@ -11,6 +11,7 @@ import {
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readKey, findingNotes, type KnownIssue } from "../findings/index.ts";
 import { type Issue } from "../issues/index.ts";
 import { command, type Command } from "../process.ts";
 import {
@@ -149,7 +150,8 @@ export class FilesTracker implements Tracker {
           `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: []\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
           `## Parent\n\n[${title} findings](../spec.md)`,
           `## What to build\n\n### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
-          `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}\n`,
+          `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`,
+          [...findingNotes(finding), ""].join("\n"),
         ].join("\n\n"),
       );
       await this.git("git", ["add", "-A", ".sandcastle/specs"], {
@@ -250,6 +252,42 @@ export class FilesTracker implements Tracker {
         body,
         labels,
       }));
+  }
+  async knownIssues(): Promise<KnownIssue[]> {
+    const head = this.ref ?? "HEAD";
+    const files = (await this.files()).filter(([file]) =>
+      /^[^/]+\/issues\/[^/]+\.md$/.test(file),
+    );
+    return Promise.all(
+      files.map(async ([file, text]) => {
+        const issue = localIssue(file, await text());
+        const known: KnownIssue = {
+          number: issue.number,
+          title: issue.title,
+          state: issue.closed ? "closed" : "open",
+          labels: issue.labels,
+          key: readKey(issue.body),
+        };
+        if (issue.closed) {
+          known.wontfix = issue.labels.includes("wontfix");
+          // The file's last commit is when it was closed.
+          const when = await this.git(
+            "git",
+            [
+              "log",
+              "-1",
+              "--format=%ct",
+              head,
+              "--",
+              `.sandcastle/specs/${file}`,
+            ],
+            { cwd: this.root },
+          ).catch(() => "");
+          if (Number(when)) known.closedAt = Number(when) * 1000;
+        }
+        return known;
+      }),
+    );
   }
   async blocked(
     issue: Issue,
