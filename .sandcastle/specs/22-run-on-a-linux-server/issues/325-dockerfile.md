@@ -3,7 +3,7 @@ title: Dockerfile for running toddler in a container
 labels: [toddler]
 blocked_by: [321]
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent

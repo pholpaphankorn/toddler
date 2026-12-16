@@ -4,6 +4,7 @@ import {
   type BindMountSandboxProviderConfig,
   type MountConfig,
 } from "@ai-hero/sandcastle";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -110,8 +111,40 @@ function findPrivateRoot(name: string): string | undefined {
 }
 
 // Doctor's sandbox row.
-export async function checkSandbox(platform: string = process.platform) {
-  await sandboxProvider({}, platform);
+export const dockerSandboxFix =
+  "In a container, restart it with: docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined (see docs/docker.md). On Ubuntu 24.04+ hosts also run on the host: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (apparmor_parser inside the container cannot help)";
+
+export async function checkSandbox(
+  platform: string = process.platform,
+  inContainer: boolean = existsSync("/.dockerenv"),
+) {
+  try {
+    await sandboxProvider({}, platform);
+    // Sandcastle's probe skips --proc, which real runs mount and which a
+    // container without systempaths=unconfined refuses.
+    if (platform === "linux" && platform === process.platform) {
+      const r = spawnSync("bwrap", [
+        "--unshare-user",
+        "--unshare-pid",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "true",
+      ]);
+      if (r.status !== 0)
+        throw new Error(
+          `bwrap cannot mount /proc: ${String(r.stderr ?? r.error).trim()}`,
+        );
+    }
+  } catch (e) {
+    if (!inContainer) throw e;
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(`${msg}\n${dockerSandboxFix}`);
+  }
   return `${sandboxName(platform)} available (never falls back to unsandboxed execution)`;
 }
 

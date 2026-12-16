@@ -53,6 +53,11 @@ npm link        # puts `toddler` on your PATH, pointing at this checkout
 Keep it linked rather than packed: Node does not strip types from files under
 `node_modules`, so a tarball install would not run.
 
+### Docker
+
+A `Dockerfile` runs toddler on Linux in a container (Bubblewrap sandbox, secrets
+via `-e NAME` or `--env-file`). See [docs/docker.md](docs/docker.md).
+
 ## Use it in a project
 
 ```sh

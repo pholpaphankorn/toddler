@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { bubblewrapSkip } from "./bubblewrap.ts";
-import { isSandboxRoot, sandboxName } from "../src/sandbox.ts";
+import {
+  dockerSandboxFix,
+  isSandboxRoot,
+  sandboxName,
+} from "../src/sandbox.ts";
 
 test("the sandbox is chosen by platform", () => {
   assert.equal(sandboxName("darwin"), "Seatbelt");
@@ -20,7 +24,7 @@ test("both sandboxes' private roots are recognised", () => {
 });
 
 // Sandcastle checks Bubblewrap once per process, so each case is its own process.
-const checkIn = (platform: string, path?: string) => {
+const checkIn = (platform: string, path?: string, inContainer?: boolean) => {
   const script = fileURLToPath(new URL("../src/sandbox.ts", import.meta.url));
   try {
     const out = execFileSync(
@@ -29,7 +33,7 @@ const checkIn = (platform: string, path?: string) => {
         "--input-type=module",
         "-e",
         `import { checkSandbox } from ${JSON.stringify(script)};
-try { console.log("OK " + await checkSandbox(${JSON.stringify(platform)})); }
+try { console.log("OK " + await checkSandbox(${JSON.stringify(platform)}, ${JSON.stringify(inContainer)})); }
 catch (e) { console.log("FAIL " + e.message); }`,
       ],
       {
@@ -54,9 +58,14 @@ test(
         "#!/bin/sh\necho 'bwrap: No permissions to create new namespace' >&2\nexit 1\n",
       );
       chmodSync(join(bin, "bwrap"), 0o755);
-      const row = checkIn("linux", `${bin}:${process.env.PATH}`);
+      const row = checkIn("linux", `${bin}:${process.env.PATH}`, false);
       assert.match(row, /^FAIL /);
       assert.match(row, /sudo apparmor_parser/);
+      assert.doesNotMatch(row, /docker run/);
+      const inDocker = checkIn("linux", `${bin}:${process.env.PATH}`, true);
+      assert.match(inDocker, /^FAIL /);
+      assert.ok(inDocker.includes(dockerSandboxFix));
+      assert.match(inDocker, /docker run --security-opt seccomp=unconfined/);
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
