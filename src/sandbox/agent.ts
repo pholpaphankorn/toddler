@@ -1,7 +1,9 @@
 // Owns the private-home agent, the stop signal and stopAgent; leaves the sandbox sweep and stripping sandcastle's signal listeners to sweep.ts.
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { parseEnv } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Host-only variables, blanked in every sandbox environment (the sandbox
@@ -25,9 +27,23 @@ export const hostOnlyVariables = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN_FILE",
 ];
-// The env toddler gives the sandbox provider.
-export const blankedSandboxEnv = () =>
-  Object.fromEntries(hostOnlyVariables.map((name) => [name, ""]));
+// Every key in the project's .sandcastle/.env, which Sandcastle copies into each sandbox.
+export const envFileKeys = (root: string): string[] => {
+  const file = join(root, ".sandcastle/.env");
+  return existsSync(file)
+    ? Object.keys(parseEnv(readFileSync(file, "utf8")))
+    : [];
+};
+
+// The env toddler gives the sandbox provider: the host-only variables and every
+// key in the project's env file, all blank.
+export const blankedSandboxEnv = (root?: string) =>
+  Object.fromEntries(
+    [...hostOnlyVariables, ...(root ? envFileKeys(root) : [])].map((name) => [
+      name,
+      "",
+    ]),
+  );
 
 // Sandcastle supplies HOME and TMPDIR for each private Seatbelt sandbox.
 export function privateHomeAgent(
