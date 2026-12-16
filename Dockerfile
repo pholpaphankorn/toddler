@@ -1,6 +1,6 @@
-# toddler on Linux: Node 22, Bubblewrap, forge and agent CLIs at pinned versions.
+# toddler on Linux: Node 26, Bubblewrap, forge and agent CLIs at pinned versions.
 # No secret belongs in this file, a build argument or an image layer; see docs/docker.md.
-FROM node:22.18-bookworm-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 ARG GH_VERSION=2.74.0
 ARG GLAB_VERSION=1.60.0

@@ -1,6 +1,6 @@
 # Running toddler in Docker
 
-The image (see `Dockerfile`) holds Node 22, git, Bubblewrap, procps, lsof, `gh`, `glab`, and
+The image (see `Dockerfile`) holds Node 26, git, Bubblewrap, procps, lsof, `gh`, `glab`, and
 `claude` and `codex` at pinned versions (build arguments `CLAUDE_VERSION`, `CODEX_VERSION`,
 `GH_VERSION`, `GLAB_VERSION`). It runs as the non-root user `toddler` with
 `TODDLER_LOGIN=server` and `TODDLER_HOME=/home/toddler/.toddler`, a volume.
