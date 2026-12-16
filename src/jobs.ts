@@ -73,6 +73,10 @@ export interface State {
   droppedFlaky?: number;
   // Not filed: an open issue in the same role has a near title.
   nearDuplicates?: { role: string; title: string; of: number }[];
+  // Findings that passed the gate but wait for a cap or the open-issue limit, in the order found.
+  heldFindings?: import("./findings/index.ts").Candidate[];
+  // When each finding was written, for the cap windows.
+  filedFindings?: import("./findings/index.ts").Filed[];
 }
 
 export function loadState(path: string, repository: string): State {

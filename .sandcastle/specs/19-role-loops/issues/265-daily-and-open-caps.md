@@ -3,7 +3,7 @@ title: Cap each role's new issues by a configurable count and window, and its op
 labels: [toddler]
 blocked_by: [263, 264]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
