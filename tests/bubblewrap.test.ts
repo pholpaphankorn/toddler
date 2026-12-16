@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as sandcastle from "@ai-hero/sandcastle";
 import "../src/quota/index.ts"; // loads before the providers it cycles with
 import { bubblewrapSkip as skip } from "./bubblewrap.ts";
@@ -64,12 +64,21 @@ const listed = (needle: string) =>
 async function inSandbox<T>(
   repo: string,
   action: (sandbox: sandcastle.Sandbox) => Promise<T>,
+  options: { path?: string } = {},
 ): Promise<T> {
-  const sandbox = await sandcastle.createSandbox({
-    cwd: repo,
-    branch: "bwrap",
-    sandbox: await sandboxProvider(),
-  });
+  const hostPath = process.env.PATH;
+  // The sandbox reads the host PATH, and binds its directories, when it is created.
+  if (options.path !== undefined) process.env.PATH = options.path;
+  let sandbox: sandcastle.Sandbox;
+  try {
+    sandbox = await sandcastle.createSandbox({
+      cwd: repo,
+      branch: "bwrap",
+      sandbox: await sandboxProvider(),
+    });
+  } finally {
+    if (options.path !== undefined) process.env.PATH = hostPath;
+  }
   try {
     return await action(sandbox);
   } finally {
@@ -84,18 +93,32 @@ test(
     const { root, repo } = repoWith();
     const marker = `toddler-host-${randomBytes(6).toString("hex")}`;
     writeFileSync(join(tmpdir(), marker), "");
+    // Sandcastle binds each PATH directory read-only at its host path, so a
+    // PATH entry under /home, such as CI's ~/.local/bin, would put that home in
+    // the sandbox's /home. Without one, /home holds only the sandbox's own.
+    const path = process.env
+      .PATH!.split(":")
+      .filter((dir) => !dir.startsWith("/home/"))
+      .join(":");
     try {
-      await inSandbox(repo, async (sandbox) => {
-        const run = (c: string) => sandbox.exec(c).then((r) => r.stdout.trim());
-        assert.equal(await run("echo $HOME"), "/home/agent");
-        assert.equal(await run("echo $TMPDIR"), "/tmp");
-        assert.equal(await run(`ls /tmp | grep -c ${marker} || true`), "0");
-        assert.equal(
-          await run(`test -e /proc/${process.pid} && echo seen || echo hidden`),
-          "hidden",
-        );
-        assert.equal(await run("ls /home"), "agent");
-      });
+      await inSandbox(
+        repo,
+        async (sandbox) => {
+          const run = (c: string) =>
+            sandbox.exec(c).then((r) => r.stdout.trim());
+          assert.equal(await run("echo $HOME"), "/home/agent");
+          assert.equal(await run("echo $TMPDIR"), "/tmp");
+          assert.equal(await run(`ls /tmp | grep -c ${marker} || true`), "0");
+          assert.equal(
+            await run(
+              `test -e /proc/${process.pid} && echo seen || echo hidden`,
+            ),
+            "hidden",
+          );
+          assert.equal(await run("ls /home"), "agent");
+        },
+        { path },
+      );
     } finally {
       rmSync(join(tmpdir(), marker), { force: true });
       rmSync(root, { recursive: true, force: true });
@@ -111,16 +134,35 @@ test(
     const { root, repo } = repoWith({ CLAUDE_CODE_OAUTH_TOKEN: token });
     try {
       await inSandbox(repo, async (sandbox) => {
+        let reported!: (digest: string) => void;
+        const digest = new Promise<string>((resolve) => {
+          reported = resolve;
+        });
+        // The command reports a digest, since the token typed into it would be
+        // on its own command line, and runs until the listing has been taken.
         const running = sandbox.exec(
-          'test "$CLAUDE_CODE_OAUTH_TOKEN" = \'' +
-            token +
-            "' && echo same; sleep 3",
+          'printf "TOKEN %s\\n" "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | sha256sum | cut -d" " -f1)"; ' +
+            "while [ ! -e .listed ]; do sleep 0.1; done",
+          {
+            onLine: (line) => {
+              const match = /^TOKEN ([0-9a-f]{64})$/.exec(line.trim());
+              if (match) reported(match[1]);
+            },
+          },
         );
-        await new Promise((r) => setTimeout(r, 1500));
+        const given = await Promise.race([
+          digest,
+          running.then(() => undefined),
+        ]);
         const shown = listed(token);
-        const result = await running;
+        writeFileSync(join(sandbox.worktreePath, ".listed"), "");
+        await running;
+        assert.equal(
+          given,
+          createHash("sha256").update(token).digest("hex"),
+          "the agent's CLAUDE_CODE_OAUTH_TOKEN is not the declared one",
+        );
         assert.equal(shown, 0, "the process listing shows the token");
-        assert.match(result.stdout, /same/);
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
