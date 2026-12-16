@@ -10,6 +10,8 @@ export interface Finished {
   issue: number;
   text: string;
   minutes: number;
+  added?: number;
+  removed?: number;
   specText?: string;
   changedFiles?: string[];
   complexity?: number;
@@ -114,6 +116,7 @@ export function finishedIssues(timingPath: string): Finished[] {
   const minutes = new Map<number, number>();
   const specs = new Map<number, string>();
   const files = new Map<number, string[]>();
+  const sizes = new Map<number, { added: number; removed: number }>();
   const rubrics = new Map<number, Rubric>();
   const labels = new Map<number, string[]>();
   const providers = new Map<number, string>();
@@ -136,6 +139,8 @@ export function finishedIssues(timingPath: string): Finished[] {
         );
     } else if (line.event === "landed") {
       landed.add(issue);
+      if (typeof line.added === "number" && typeof line.removed === "number")
+        sizes.set(issue, { added: line.added, removed: line.removed });
       if (Array.isArray(line.changedFiles))
         files.set(
           issue,
@@ -164,6 +169,7 @@ export function finishedIssues(timingPath: string): Finished[] {
       issue,
       text: text.get(issue)!,
       minutes: minutes.get(issue)!,
+      ...sizes.get(issue),
       specText: specs.get(issue),
       changedFiles: files.get(issue),
       complexity: rubrics.get(issue)?.complexity,
