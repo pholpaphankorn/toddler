@@ -24,6 +24,8 @@ function report(
     server?: boolean;
     authenticatedFetch?: boolean;
     persistedHeader?: boolean;
+    detached?: boolean;
+    fetchUrl?: string;
   } = {},
 ) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "doctor-rules-")));
@@ -64,6 +66,11 @@ function report(
     assert.equal(result.status, 0, result.stderr);
   }
   const bin = join(top, "bin");
+  if (options.detached)
+    assert.equal(
+      spawnSync("git", ["checkout", "--detach", "-q"], { cwd: root }).status,
+      0,
+    );
   mkdirSync(bin);
   if (dirty)
     writeFileSync(
@@ -92,7 +99,13 @@ function report(
         issues: "files",
         landing: "hold",
         repository: "test/repo",
-        parentControl: { internet: "off" },
+        parentControl: {
+          internet: "off",
+          blockSites: ["project.example"],
+          allowSites: ["shared.example", "project.example"],
+          localhost: true,
+          keychain: true,
+        },
       }),
     );
     git(["add", ".sandcastle/config.json"]);
@@ -106,6 +119,16 @@ function report(
       "new base",
     ]);
     git(["push", "origin", "main"]);
+    if (options.fetchUrl)
+      git([
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        "https://github.com/test/repo",
+      ]);
+    if (options.fetchUrl)
+      git(["remote", "set-url", "origin", options.fetchUrl]);
     git(["reset", "--hard", old]);
     git(["update-ref", "refs/remotes/origin/main", old]);
     git([
@@ -122,7 +145,7 @@ function report(
   if (options.authenticatedFetch) {
     writeFileSync(
       join(bin, "git"),
-      '#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ]; then echo https://github.com/test/repo; exit 0; fi\nif [ "$1" = fetch ] && [ "$GIT_CONFIG_KEY_1" != credential.https://github.com.helper ]; then exit 1; fi\nexec /usr/bin/git "$@"\n',
+      `#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ] && [ "$3" != --push ]; then echo ${options.fetchUrl ?? "https://github.com/test/repo"}; exit 0; fi\nif [ "$1" = fetch ]; then\n  [ "$GIT_CONFIG_KEY_1" = credential.https://github.com.helper ] || exit 1\n  ${options.fetchUrl ? `exec /usr/bin/git fetch '${join(top, "remote.git")}' refs/heads/main:refs/remotes/origin/main` : ":"}\nfi\nexec /usr/bin/git "$@"\n`,
     );
     chmodSync(join(bin, "git"), 0o755);
   }
@@ -135,7 +158,7 @@ function report(
     assert.equal(result.status, 0);
   }
   try {
-    const script = `globalThis.fetch = async () => new Response(JSON.stringify({data:{viewer:{login:"test"}}})); import { loadConfig, resolveParentControl } from ${JSON.stringify(configModule)}; import { stageEnvironment } from ${JSON.stringify(new URL("../../src/cli/sandbox-env.ts", import.meta.url).href)}; import { doctor } from ${JSON.stringify(doctorModule)}; const config = loadConfig(process.cwd(), { checkSkillNames: false }); config.providers = []; console.log('RUN_SETTINGS ' + JSON.stringify({rules: resolveParentControl(process.cwd(), ${options.unborn ? "{local:true}" : "{ref:'HEAD'}"}), env: stageEnvironment(process.cwd(), {port:1, stop:async()=>{}})})); await doctor(config, process.cwd());`;
+    const script = `globalThis.fetch = async () => new Response(JSON.stringify({data:{viewer:{login:"test"}}})); import { loadConfig } from ${JSON.stringify(configModule)}; import { fixture } from ${JSON.stringify(new URL("../runner-fixture.ts", import.meta.url).href)}; import { connect } from ${JSON.stringify(new URL("../../src/forge/index.ts", import.meta.url).href)}; import { serverGit } from ${JSON.stringify(new URL("../../src/cli/run.ts", import.meta.url).href)}; import { stageEnvironment } from ${JSON.stringify(new URL("../../src/cli/sandbox-env.ts", import.meta.url).href)}; import { doctor } from ${JSON.stringify(doctorModule)}; const config = loadConfig(process.cwd(), { checkSkillNames: false }); config.providers = []; const {runner} = fixture(config, process.cwd()); runner.gitCommand = serverGit(config); runner.forge = connect(process.cwd(), runner.config, runner.gitCommand).forge; if (${!options.unborn && !options.detached}) await runner.defaultBranch(true); console.log('RUN_SETTINGS ' + JSON.stringify({rules: runner.config.parentControl, env: stageEnvironment(process.cwd(), {port:1, stop:async()=>{}})})); await doctor(config, process.cwd());`;
     const result = spawnSync(
       process.execPath,
       ["--input-type=module", "-e", script],
@@ -265,6 +288,7 @@ test("doctor reports each resolved rule and its source files", () => {
       localhost: false,
       keychain: false,
     },
+    true,
   );
   const rows = output.split("\n");
   const rules = settings.rules;
@@ -351,6 +375,14 @@ test("doctor reports default rules before the first local commit", () => {
   assert.match(output, /OK   Parent control: no rules set \(default\)/);
 });
 
+test("doctor reports defaults and branch readiness in a detached checkout", () => {
+  const { output } = report(undefined, undefined, false, false, {
+    detached: true,
+  });
+  assert.match(output, /OK   Parent control: no rules set \(default\)/);
+  assert.match(output, /FAIL .*branch/i);
+});
+
 test("doctor uses server identity when reporting blanked environment keys", () => {
   const { output } = report(undefined, undefined, false, false, {
     server: true,
@@ -369,6 +401,21 @@ test("doctor fetches parent rules using server credentials", () => {
     authenticatedFetch: true,
   });
   assert.match(output, /OK   Parent control internet: off/);
+});
+
+test("doctor accepts a different fetch path and scopes credentials to the forge", () => {
+  for (const fetchUrl of [
+    "https://github.com/mirror/repo",
+    "https://unrelated.example/test/repo",
+    "http://github.com/test/repo",
+  ]) {
+    const { output } = report({ internet: "on" }, undefined, true, false, {
+      server: true,
+      authenticatedFetch: true,
+      fetchUrl,
+    });
+    assert.match(output, /OK   Parent control internet: off/);
+  }
 });
 
 test("doctor refuses to fetch when git configuration contains a credential", () => {

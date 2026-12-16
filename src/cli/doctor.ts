@@ -16,11 +16,8 @@ import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import {
-  serverGitCheck,
-  withCredentialHelper,
-  withForgeCli,
-} from "../gitauth.ts";
+import { serverGitCheck, withForgeCli } from "../gitauth.ts";
+import { serverGit } from "./run.ts";
 import {
   configPath,
   machineRulesFile,
@@ -77,45 +74,7 @@ export async function doctor(config: Config, root: string) {
     loginMode() === "server" && config.forge !== "none"
       ? withForgeCli(runCommand, config.forge)
       : undefined;
-  const git = async (file: string, args: string[] = [], options = {}) => {
-    if (
-      loginMode() !== "server" ||
-      config.forge === "none" ||
-      args[0] !== "fetch"
-    )
-      return runCommand(file, args, options);
-    const remote = (
-      await runCommand("git", ["remote", "get-url", config.remote], {
-        cwd: root,
-      })
-    ).trim();
-    let host: string;
-    try {
-      const url = new URL(remote);
-      if (url.protocol !== "https:" && url.protocol !== "http:")
-        return runCommand(file, args, options);
-      if (
-        url.pathname
-          .replace(/^\//, "")
-          .replace(/\.git\/?$/, "")
-          .replace(/\/$/, "") !== config.repository
-      )
-        throw new Error(
-          "Configured fetch remote does not match the forge repository",
-        );
-      host = url.origin;
-    } catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-      return runCommand(file, args, options);
-    }
-    return withCredentialHelper(
-      runCommand,
-      config.forge,
-      process.env,
-      host,
-    )(file, args, options);
-  };
-  const forge = connect(root, config, git, doctorGh).forge;
+  const forge = connect(root, config, serverGit(config), doctorGh).forge;
   let rules: Config["parentControl"];
   let rulesResolved = false;
   try {
@@ -126,14 +85,25 @@ export async function doctor(config: Config, root: string) {
         .status === 1 &&
       spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd: root }).status ===
         0;
+    const detached =
+      config.forge === "none" &&
+      !unborn &&
+      spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd: root }).status !==
+        0;
+    if (detached)
+      await check("Branch", async () => {
+        throw new Error("Check out a branch for local issues to start from");
+      });
     rules = unborn
       ? resolveParentControl(root, { local: true })
-      : (
-          await rulesForBase(
-            () => forge.base(),
-            (ref) => resolveParentControl(root, { ref }),
-          )
-        ).rules;
+      : detached
+        ? resolveParentControl(root, { ref: "HEAD" })
+        : (
+            await rulesForBase(
+              () => forge.base(),
+              (ref) => resolveParentControl(root, { ref }),
+            )
+          ).rules;
     rulesResolved = true;
   } catch (error) {
     await check("Parent control", async () => {
