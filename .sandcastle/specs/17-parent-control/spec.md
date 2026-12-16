@@ -20,7 +20,7 @@ Three rules are set by phol:
 
 Site rules run through a CONNECT proxy that toddler runs on the host. The sandbox may connect only to the proxy's localhost port, and DNS is denied, so a tool that ignores the proxy setting fails closed. The localhost and Keychain rules are written into toddler's own Seatbelt profile, built on Sandcastle's public bind-mount provider. Sandcastle's profile is not changed upstream.
 
-Sandcastle is upgraded from 0.14.0 to 0.19.0 first, because 0.19.0 adds the network and Mach-service options the profile needs. Every key in `.sandcastle/.env` is then blanked in the sandbox. Claude stages set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which strips credentials from the commands an agent runs.
+Sandcastle is upgraded from 0.14.0 to 0.19.0 first, because 0.19.0 adds the network and Mach-service options the profile needs. Every key in `.sandcastle/.env` is then blanked in the sandbox. Claude stages do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`: it forces Claude Code's default permission mode, which refuses every command in a `--print` stage, and Claude Code already keeps its own token out of the commands it runs.
 
 The rules are read from the committed config on the base branch, not the agent's worktree. An issue that edits the rules lands only after phol merges it by hand. `doctor` shows the active rules.
 
@@ -46,7 +46,7 @@ The rules are read from the committed config on the base branch, not the agent's
 - **The host proxy.** Toddler runs a CONNECT proxy on the host with the allow and block lists. The sandbox connects only to the proxy's localhost port, DNS is denied, and `HTTPS_PROXY` points at the proxy. A host on the block list, or off the allow list while the internet is off, gets a refusal. The proxy sees the host name, not the page path, and it does not decrypt traffic. Claude Code supports HTTP proxies, not SOCKS.
 - **Node's fetch.** Node's `fetch` uses the proxy only with `NODE_USE_ENV_PROXY=1`. Toddler sets it for every stage, so a tool built on it does not fail closed without warning.
 - **Keychain and localhost.** The localhost rule and the Keychain rule are written into toddler's own Seatbelt profile, built on Sandcastle's public bind-mount provider. When `keychain` is off, the sandbox is denied the `com.apple.SecurityServer` Mach service. When `localhost` is off, the sandbox may still connect to the proxy's own port, which the site rules need, and to no other localhost port. The profile is the only place that exception lives.
-- **Claude subprocess scrub.** Claude stages set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, after the check in the Seatbelt profile confirms it works there.
+- **No Claude subprocess scrub.** Claude stages do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`. Under Seatbelt and in Docker it refused every command, and Claude Code keeps its own token out of commands without it (issue 246).
 - **Landing guard.** A branch that edits the `parentControl` key in `.sandcastle/config.json` lands only after phol merges it by hand. It uses the hold landing setting from spec 16: the issue waits for phol. This check is part of landing, not a separate review.
 - **Doctor.** `doctor` shows one row per active rule: internet, block and allow lists, localhost, Keychain, and the environment keys that are blanked. A row names the file that set it, the project or the machine-wide one.
 - **Vocabulary.** A GLOSSARY entry for **Parent control** names the rules, the two files, and the difference from the sandbox: the sandbox is the boundary, and parent control sets what phol allows through it.
