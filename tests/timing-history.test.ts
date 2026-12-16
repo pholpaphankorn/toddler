@@ -25,6 +25,7 @@ test("runner scores a picked issue once and stores the rubric", async () => {
   runner.timing = new Timing(path);
   runner.tracker.issues = async () => [issue(1, ["toddler"])];
   let calls = 0;
+  let lookups = 0;
   const response = JSON.stringify({
     similar: [],
     taskType: "fix",
@@ -51,6 +52,10 @@ test("runner scores a picked issue once and stores the rubric", async () => {
       exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
       close: async () => ({}),
       run: async ({ agent, prompt }: any) => {
+        if (prompt.startsWith("Search GitHub")) {
+          lookups++;
+          return { stdout: "[]" };
+        }
         calls++;
         assert.match(
           agent.buildPrintCommand({ prompt }).command,
@@ -63,6 +68,7 @@ test("runner scores a picked issue once and stores the rubric", async () => {
   stage.run = stageRun;
   await runner.run("main");
   assert.equal(calls, 1);
+  assert.equal(lookups, 0); // no history to fit analogs on, so no lookup
   assert.equal(
     read(path).find((line) => line.event === "scored")?.score.complexity,
     1,
@@ -90,7 +96,8 @@ test("scoring uses Codex when Claude implements, and skips Claude-only runs", as
     runner.timing = new Timing(path);
     runner.tracker.issues = async () => [issue(1, ["toddler"])];
     let calls = 0;
-    stub(runner).score = async (_sha, provider, model) => {
+    stub(runner).score = async (_sha, provider, model, prompt) => {
+      if (prompt.startsWith("Search GitHub")) return "[]";
       calls++;
       assert.equal(provider, "codex");
       assert.equal(model, "gpt-5.1-codex-mini");
