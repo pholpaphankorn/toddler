@@ -3,7 +3,7 @@ title: Move one issue's pipeline into runner/issue.ts
 labels: [toddler]
 blocked_by: [225]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
