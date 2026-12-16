@@ -17,6 +17,7 @@ export interface Finding {
   askBefore: "none" | "outside-repository" | "delete-important-data";
   decision?: { question: string; options: string[]; recommendation: string };
   private?: boolean;
+  repro?: string;
 }
 
 const nonempty = (value: unknown): value is string =>
@@ -64,6 +65,7 @@ function valid(value: unknown): value is Finding {
     ) &&
     (fingerprint.role !== "security" || typeof value.private === "boolean") &&
     (value.private === undefined || typeof value.private === "boolean") &&
+    (value.repro === undefined || typeof value.repro === "string") &&
     (decision === undefined ||
       (record(decision) &&
         nonempty(decision.question) &&
