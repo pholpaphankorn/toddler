@@ -24,6 +24,7 @@ import { realClock, type Clock } from "../scheduler.ts";
 import { loadRanker } from "../rankers/index.ts";
 import { bundledSkillsPath } from "../skills.ts";
 import { planJson, planText, previewFill } from "../plan.ts";
+import { calibration, calibrationText } from "../timing-calibration.ts";
 import { registerProject } from "../timing-model.ts";
 import {
   gitIdentity,
@@ -174,7 +175,13 @@ export async function run(mode: string, root: string, config: Config) {
       console.log(
         process.argv.includes("--json")
           ? JSON.stringify(planJson(runner.scheduler, pass), null, 2)
-          : planText(runner.scheduler, pass),
+          : planText(
+              runner.scheduler,
+              pass,
+              calibrationText(
+                calibration(join(root, ".sandcastle/logs/timing.jsonl")),
+              ),
+            ),
       );
       return;
     }

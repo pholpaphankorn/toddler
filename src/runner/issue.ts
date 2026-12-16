@@ -8,7 +8,7 @@ import { reviewReport, type ReviewReport } from "../review/index.ts";
 import type { Reservation } from "../scheduler.ts";
 import { StageFailure } from "../stage/index.ts";
 import { toddlerVersion } from "../timing.ts";
-import { scoreSimilar } from "../timing-score.ts";
+import { RUBRIC_VERSION, scoreSimilar } from "../timing-score.ts";
 import { estimate, pooledHistory } from "../timing-model.ts";
 import { finishedIssues } from "../timing-similar.ts";
 import { analogEstimate } from "../timing-analogs.ts";
@@ -186,6 +186,21 @@ export async function workOnce(
         } catch {
           /* The model is optional; the similar estimate still stands. */
         }
+        // Analogs give a median only; the model gives a band.
+        const median =
+          analog?.minutes ?? corrected?.median ?? result.estimate?.minutes;
+        if (median !== undefined)
+          runner.timing.record("estimated", issue.number, {
+            median,
+            band:
+              analog?.minutes !== undefined ? null : (corrected?.band ?? null),
+            basis:
+              analog?.minutes !== undefined
+                ? "analogs"
+                : (corrected?.basis ?? result.basis),
+            scorer: model,
+            rubricVersion: RUBRIC_VERSION,
+          });
         console.log(
           `[issue #${issue.number}] estimate: ${analog?.minutes !== undefined ? `${Math.round(analog.minutes)} minutes (analogs)\n${analog.analogs.map((a) => `${a.url}: ${a.why}; ${a.files} files, +${a.added}/-${a.removed}; open to merge: ${a.hours.toFixed(1)} hours (note only)`).join("\n")}` : corrected ? `${Math.round(corrected.median)} minutes (${Math.round(corrected.band[0])}-${Math.round(corrected.band[1])}, ${corrected.basis}${corrected.lowConfidence ? ", low confidence" : ""})` : result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
         );

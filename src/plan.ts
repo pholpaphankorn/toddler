@@ -51,7 +51,11 @@ export function planJson(scheduler: Scheduler, fill: Fill) {
   };
 }
 
-export function planText(scheduler: Scheduler, fill: Fill): string {
+export function planText(
+  scheduler: Scheduler,
+  fill: Fill,
+  calibrationLine?: string,
+): string {
   const { config, quotas } = scheduler;
   const now = scheduler.clock.now();
   const when = (ms: number) => localWhen(ms, now);
@@ -173,5 +177,6 @@ export function planText(scheduler: Scheduler, fill: Fill): string {
       ? `Would ${wake.detail.replace(/^sleeping/, "sleep")}`
       : "Would sleep: no",
   );
+  if (calibrationLine) out.push("", calibrationLine);
   return out.join("\n");
 }
