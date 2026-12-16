@@ -47,7 +47,7 @@ export function bareExec<T>(sandcastle: unknown): T {
 }
 export const config: Config = {
   ...defaults,
-  autoMerge: false,
+  landing: "hold",
   maxParallelIssues: 2,
   repository: "example/repo",
   verify: "make check",
@@ -258,7 +258,7 @@ export function fixture(
         return {
           state: !delivered.has(branch)
             ? "none"
-            : overrides.autoMerge
+            : overrides.landing === "request"
               ? "landed"
               : "waiting",
         };

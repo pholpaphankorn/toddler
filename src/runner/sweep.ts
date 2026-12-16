@@ -11,7 +11,7 @@ import type { Tracker } from "../tracker/index.ts";
 // Live views of what the sweep uses, so a collaborator replaced on the Runner (a test double) is the one used.
 export interface SweepDeps {
   root: string;
-  config: { remote: string; forge: string };
+  config: { remote: string; forge: string; landing: string };
   gitCommand: Command;
   tracker: Tracker;
   state: State;
@@ -231,7 +231,8 @@ export async function cleanLanded(deps: SweepDeps): Promise<void> {
     await bestEffort(`delete tracking ref ${remote}/${job.branch}`, () =>
       git(["update-ref", "-d", `refs/remotes/${remote}/${job.branch}`]),
     );
-    if (deps.config.forge !== "none")
+    // Landing by push never published the issue branch: one of that name on the remote is someone else's.
+    if (deps.config.forge !== "none" && (!job.landedByPush || job.pr))
       await bestEffort(`delete remote branch ${job.branch}`, () =>
         git(["push", remote, "--delete", job.branch]).catch((error) => {
           // Already gone is success.

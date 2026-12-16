@@ -41,6 +41,7 @@ export async function follow(
         branch: job.branch,
         sha,
         base: job.baseBranch,
+        pr: job.pr,
       });
     } catch (error) {
       // A failed poll is no verdict: ask again next time.
@@ -104,7 +105,24 @@ export async function follow(
     switch (polled.state) {
       case "landed":
         landing.uncommitted.delete(job.number);
-        landing.deps.store.persist(job, { status: "landed" });
+        // Landed by push: no request closes the forge issue, so it is closed here, after landed is saved and retried by the runner if it fails.
+        const closing =
+          config.landing === "push" && !job.pr
+            ? forge.closeIssue?.(job.number)
+            : undefined;
+        landing.deps.store.persist(job, {
+          status: "landed",
+          ...(config.landing === "push" && !job.pr && { landedByPush: true }),
+          ...(closing && { closePending: true }),
+        });
+        if (closing)
+          await closing().then(
+            () => landing.deps.store.persist(job, { closePending: undefined }),
+            (error) =>
+              console.error(
+                `[issue #${job.number}] could not close the issue, will retry: ${(error as Error).message}`,
+              ),
+          );
         landing.deps.store.landedThisRun.add(job.number);
         waiting.end?.();
         await landing.noteLanded(job);
@@ -160,7 +178,10 @@ export async function follow(
         sha = result.sha;
         const { delivered } = result;
         if (delivered.state === "refused")
-          throw new AttentionError("refused", delivered.reason);
+          throw new AttentionError(
+            config.landing === "push" && !job.pr ? "push-refused" : "refused",
+            delivered.reason,
+          );
         if (delivered.state === "uncommitted") {
           // Not stuck and not refused: phol's edits are theirs to commit or discard, and the next poll delivers again.
           if (!landing.uncommitted.has(job.number))
@@ -178,11 +199,11 @@ export async function follow(
         }
         if (delivered.state === "waiting") {
           landing.deps.store.persist(job, {
-            status: config.autoMerge ? "landing" : "approved",
+            status: config.landing === "hold" ? "approved" : "landing",
             pr: delivered.url,
           });
           console.log(`[issue #${job.number}] ${delivered.url}`);
-          if (!config.autoMerge) return "approved";
+          if (config.landing === "hold") return "approved";
         }
         break;
       }

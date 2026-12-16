@@ -368,7 +368,7 @@ test("a crash during push prevents request creation while notification waits", a
   const calls: string[] = [];
   const forge = new GitHubForge(
     h.dir,
-    { ...config, autoMerge: true },
+    { ...config, landing: "request" },
     async () => {
       pushStarted();
       await blockedPush;
@@ -424,7 +424,7 @@ for (const mode of ["crash", "forced"] as const) {
         target === "request"
           ? new GitHubForge(
               h.dir,
-              { ...config, autoMerge: true },
+              { ...config, landing: "request" },
               async () => "",
               async (_, args = []) => {
                 calls.push(args.join(" "));
@@ -508,7 +508,7 @@ test("GitLab push interrupted gracefully restores auto-merge before restart", as
   };
   const forge = new GitLabForge(
     "/repo",
-    { ...config, autoMerge: true },
+    { ...config, landing: "request" },
     async () => {
       autoMerge = false;
       started();

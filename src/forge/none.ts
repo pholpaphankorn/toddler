@@ -106,11 +106,7 @@ export class NoneForge implements Forge {
   }
   doctorChecks(config: Config): [string, () => Promise<string>][] {
     return [
-      [
-        "Forge",
-        async () =>
-          `none (nothing pushed; autoMerge ${config.autoMerge ? "on" : "off"})`,
-      ],
+      ["Forge", async () => `none (nothing pushed; landing ${config.landing})`],
     ];
   }
 }

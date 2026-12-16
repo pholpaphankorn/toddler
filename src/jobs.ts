@@ -32,7 +32,9 @@ export interface Job {
       | "request-closed"
       | "auto-merge-off"
       | "landing-stuck"
-      | "refused";
+      | "refused"
+      // Landing by push, turned down by the base: not retried until the job is reset by hand.
+      | "push-refused";
     detail: string;
     log?: string;
     at: string;
@@ -53,6 +55,10 @@ export interface Job {
   reviewerModel?: string;
   report?: ReviewReport;
   pr?: string;
+  // Landed by a push to the base: the issue branch was never published, so cleanup leaves a remote one of that name alone.
+  landedByPush?: boolean;
+  // Landed by push, but closing the forge issue has not gone through yet.
+  closePending?: boolean;
 }
 export interface State {
   repository: string;

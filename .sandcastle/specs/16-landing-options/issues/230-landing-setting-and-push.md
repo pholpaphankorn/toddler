@@ -3,7 +3,7 @@ title: Land approved issues by pushing to the base, with one combination table
 labels: [toddler]
 blocked_by: [229]
 parent: 16
-status: open
+status: closed
 ---
 ## Parent
 

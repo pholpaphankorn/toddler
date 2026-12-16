@@ -14,6 +14,7 @@ import type { Delivery, Forge, Polled } from "./index.ts";
 import { validatePushRemote } from "./push-remote.ts";
 import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
+import { deliverPush, pollPush } from "./push.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
 interface GitHubRequest {
   url: string;
@@ -312,25 +313,44 @@ export class GitHubForge implements Forge {
     await fetchBase(this.root, this.config.remote, branch!, this.gitCommand);
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
+  // With no request to say "Closes #N", landing by push closes the forge issue itself; none when the tracker is not the forge.
+  // A job that already has a request (adopted before the switch to push) stays on the request path.
+  private viaPush(job: { pr?: string }) {
+    return this.config.landing === "push" && !job.pr;
+  }
+  closeIssue(issue: number) {
+    return this.config.issues === "forge"
+      ? () =>
+          this.gh([
+            "issue",
+            "close",
+            String(issue),
+            "--repo",
+            this.config.repository,
+          ])
+      : undefined;
+  }
   deliver(input: Delivery) {
-    return deliverRequest(
-      this,
-      () =>
-        this.git([
-          "push",
-          this.config.remote,
-          `${input.sha}:refs/heads/${input.branch}`,
-        ]),
-      this.config.autoMerge,
-      input,
-    );
+    const target = this.viaPush(input) ? input.base : input.branch;
+    const push = () =>
+      this.git([
+        "push",
+        this.config.remote,
+        `${input.sha}:refs/heads/${target}`,
+      ]);
+    return this.viaPush(input)
+      ? deliverPush(push, input)
+      : deliverRequest(this, push, this.config.landing !== "hold", input);
   }
   // One read, mapped in the seam's precedence; failing Actions jobs then get their log tails.
   async poll(job: {
     branch: string;
     sha: string;
     base: string;
+    pr?: string;
   }): Promise<Polled> {
+    if (this.viaPush(job))
+      return pollPush(this.gitCommand, this.root, this.config.remote, job);
     const requests: GitHubRequest[] = JSON.parse(
       await this.gh([
         "pr",
@@ -490,12 +510,12 @@ export class GitHubForge implements Forge {
               "Repository write permission needed to push issue branches",
             );
           if (
-            config.autoMerge &&
+            config.landing === "request" &&
             !JSON.parse(await this.gh(["api", `repos/${config.repository}`]))
               .allow_auto_merge
           )
             throw new Error("Repository does not allow auto-merge");
-          return `${repo.nameWithOwner}, base ${repo.defaultBranchRef.name}, ${repo.viewerPermission}`;
+          return `${repo.nameWithOwner}, base ${repo.defaultBranchRef.name}, ${repo.viewerPermission}, landing ${config.landing}`;
         },
       ],
       ...(config.issues === "forge"

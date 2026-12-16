@@ -327,7 +327,7 @@ const listing = (branch: string) =>
 
 test("a landed issue's worktrees, branches, tracking ref and remote branch are deleted; a failing delete is only logged", async () => {
   const { runner, events, state } = fixture({
-    autoMerge: true,
+    landing: "request",
     forge: "github",
   });
   const base = runner.gitCommand;
@@ -360,7 +360,7 @@ test("a landed issue's worktrees, branches, tracking ref and remote branch are d
 });
 
 test("a landed job holds no verify output", async () => {
-  const { runner, state } = fixture({ autoMerge: true, forge: "github" });
+  const { runner, state } = fixture({ landing: "request", forge: "github" });
   stub(runner).impl = async (_job, _p, role) => ({
     sha: "reviewed",
     stdout:
@@ -424,7 +424,7 @@ test("verify removes its worktree and branch, clean or dirty, and a failing dele
 
 test("a hand-merged request landed by recheck is cleaned in the same pass", async () => {
   const { runner, events, state } = fixture({
-    autoMerge: false,
+    landing: "hold",
     forge: "github",
   });
   const base = runner.gitCommand;

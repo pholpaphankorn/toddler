@@ -12,7 +12,7 @@ const realDeliver = (push: (n: number) => void) => {
     "/repo",
     {
       ...defaults,
-      autoMerge: true,
+      landing: "request",
       repository: "owner/repo",
       remote: "origin",
     } as Config,
@@ -34,7 +34,7 @@ const realDeliver = (push: (n: number) => void) => {
 };
 
 test("a push failing with ECONNREFUSED does not park the issue and lands once it succeeds", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   const real = realDeliver((n) => {
@@ -53,7 +53,7 @@ test("a push failing with ECONNREFUSED does not park the issue and lands once it
 });
 
 test("a real remote rejection of the push still needs attention as refused", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   const real = realDeliver(() => {
@@ -67,7 +67,7 @@ test("a real remote rejection of the push still needs attention as refused", asy
 });
 
 test("a 403 outside a push or merge is not refused", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   runner.forge.deliver = async () => {
@@ -78,7 +78,7 @@ test("a 403 outside a push or merge is not refused", async () => {
 });
 
 test("a landing poll that fails twice then succeeds lands the request", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   const poll = runner.forge.poll;
@@ -96,7 +96,7 @@ test("a landing poll that fails twice then succeeds lands the request", async ()
 });
 
 test("a network error enabling auto-merge retries the enable instead of parking", async () => {
-  const { runner, state } = fixture({ autoMerge: true });
+  const { runner, state } = fixture({ landing: "request" });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   const deliver = runner.forge.deliver;
@@ -119,7 +119,7 @@ test("a network error enabling auto-merge retries the enable instead of parking"
 });
 
 test("a push that fails on authentication ends the run at once with the reason", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   realStage(runner);
   runner.tracker.issues = async () => [issue(1)];
   runner.forge.deliver = async () => {
@@ -409,7 +409,7 @@ test("git broken in a worktree costs one stage failure; the worktree is recreate
 });
 
 test("a failing merge fix check starts another merge fix round with the check as the note", async () => {
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   runner.tracker.issues = async () => [issue(1)];
   let behind = 2;
   const base = runner.gitCommand;

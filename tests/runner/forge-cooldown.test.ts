@@ -20,7 +20,7 @@ const good = (): Reading => ({
 });
 
 test("quota polling keeps its 120 s interval while a forge rate limit sleeps", async () => {
-  const { runner } = fixture({ autoMerge: true });
+  const { runner } = fixture({ landing: "request" });
   const restore = quiet();
   // A virtual clock: timers fire in order, one per turn, so concurrent waits don't add up.
   let now = 1_000_000_000_000;

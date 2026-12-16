@@ -51,12 +51,22 @@ export async function smokeForge(
     forge: kind,
     repository,
     remote: "origin",
-    autoMerge: true,
+    landing: "request",
   } as Config;
   const connect = (autoMerge: boolean) =>
     gitlab
-      ? new GitLabForge(dir, { ...config, autoMerge }, run, run)
-      : new GitHubForge(dir, { ...config, autoMerge }, run, run);
+      ? new GitLabForge(
+          dir,
+          { ...config, landing: autoMerge ? "request" : "hold" },
+          run,
+          run,
+        )
+      : new GitHubForge(
+          dir,
+          { ...config, landing: autoMerge ? "request" : "hold" },
+          run,
+          run,
+        );
   const forge = connect(true);
   const project = `projects/${encodeURIComponent(repository)}`;
   const branch = `toddler-smoke-${Date.now()}`;
@@ -109,6 +119,7 @@ export async function smokeForge(
     const delivery = {
       branch,
       base,
+      issue: 1,
       title: "toddler smoke forge (scratch, closed when done)",
       body: "Opened by `toddler smoke forge`; it closes this request and deletes the branch when it finishes.",
     };

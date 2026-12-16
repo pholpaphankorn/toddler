@@ -3,11 +3,126 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/config/index.ts";
+import { defaults, loadConfig, type Config } from "../src/config/index.ts";
+
+const loadDefaults = (over: Partial<Config>) =>
+  ({
+    ...defaults,
+    repository: "a/b",
+    ...over,
+  }) as Config;
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync, chmodSync } from "node:fs";
 import { connect, GitLabForge } from "../src/forge/index.ts";
+
+test("doctor refuses each refused combination with the message config loading gives", () => {
+  const root = mkdtempSync(join(tmpdir(), "doctor-landing-"));
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  mkdirSync(join(root, ".sandcastle"));
+  try {
+    for (const [config, message] of [
+      [
+        { forge: "none", issues: "forge", landing: "request" },
+        "issues: forge requires a forge other than none",
+      ],
+      [
+        { forge: "none", issues: "files", landing: "push" },
+        "landing: push requires a forge other than none",
+      ],
+    ] as const) {
+      writeFileSync(
+        join(root, ".sandcastle/config.json"),
+        JSON.stringify(config),
+      );
+      assert.throws(
+        () => loadConfig(root, { checkSkillNames: false }),
+        message,
+      );
+      const result = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("../src/main.ts", import.meta.url)), "doctor"],
+        { cwd: root, encoding: "utf8" },
+      );
+      assert.notEqual(result.status, 0);
+      assert.ok((result.stderr + result.stdout).includes(message));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("doctor's forge row shows the landing mode for every forge", async () => {
+  const run = async (_: string, args: string[] = []) =>
+    args[0] === "repo"
+      ? JSON.stringify({
+          nameWithOwner: "a/b",
+          viewerPermission: "WRITE",
+          defaultBranchRef: { name: "main" },
+        })
+      : JSON.stringify({
+          allow_auto_merge: true,
+          default_branch: "main",
+          path_with_namespace: "a/b",
+          permissions: { project_access: { access_level: 40 } },
+        });
+  for (const forge of ["github", "gitlab", "none"] as const)
+    for (const landing of ["request", "hold", "push"] as const) {
+      const config = loadDefaults({ forge, landing });
+      const [, check] = connect(
+        ".",
+        config,
+        run as never,
+        run as never,
+      ).forge.doctorChecks(config)[0];
+      assert.match(await check(), new RegExp(`landing ${landing}`));
+    }
+});
+
+test("every forge, issues and landing combination loads or is refused with its message, and autoMerge migrates", () => {
+  const root = mkdtempSync(join(tmpdir(), "config-landing-"));
+  mkdirSync(join(root, ".sandcastle"));
+  const load = (value: object) => {
+    writeFileSync(join(root, ".sandcastle/config.json"), JSON.stringify(value));
+    return loadConfig(root, { checkSkillNames: false });
+  };
+  const needsForge = /issues: forge requires a forge other than none/;
+  const pushNeedsForge = /landing: push requires a forge other than none/;
+  try {
+    for (const forge of ["github", "gitlab", "none"] as const)
+      for (const issues of ["forge", "files"] as const)
+        for (const landing of ["request", "hold", "push"] as const) {
+          const config = {
+            forge,
+            issues,
+            landing,
+            ...(forge === "none" ? {} : { repository: "a/b" }),
+          };
+          const refused =
+            forge === "none" &&
+            (issues === "forge"
+              ? needsForge
+              : landing === "push" && pushNeedsForge);
+          if (refused) assert.throws(() => load(config), refused);
+          else assert.equal(load(config).landing, landing);
+        }
+    assert.equal(
+      load({ repository: "a/b", autoMerge: true }).landing,
+      "request",
+    );
+    assert.equal(load({ repository: "a/b", autoMerge: false }).landing, "hold");
+    assert.throws(
+      () => load({ repository: "a/b", autoMerge: true, landing: "push" }),
+      /not both/,
+    );
+    assert.throws(
+      () => load({ repository: "a/b", landing: "squash" }),
+      /invalid landing/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("one-host configuration defaults and rejects incompatible settings", () => {
   const root = mkdtempSync(join(tmpdir(), "config-forge-"));
@@ -20,8 +135,8 @@ test("one-host configuration defaults and rejects incompatible settings", () => 
     assert.equal(load({ repository: "owner/name" }).forge, "github");
     assert.equal(load({ repository: "owner/name" }).issues, "forge");
     assert.equal(load({ forge: "none" }).issues, "files");
-    assert.equal(load({ repository: "owner/name" }).autoMerge, true);
-    assert.equal(load({ forge: "none", autoMerge: false }).autoMerge, false);
+    assert.equal(load({ repository: "owner/name" }).landing, "request");
+    assert.equal(load({ forge: "none", landing: "hold" }).landing, "hold");
     assert.equal(load({ repository: "a/b" }).landingPollSeconds, 120);
     assert.equal(
       load({ repository: "a/b", landingPollSeconds: 30 }).landingPollSeconds,
@@ -182,7 +297,7 @@ test("init detects GitHub, GitLab, or no forge", () => {
       if (!github && scenario !== "gitlab")
         assert.match(
           result.stdout,
-          /fast-forwarded into the base branch; set "autoMerge": false/,
+          /fast-forwarded into the base branch; set "landing": "hold"/,
         );
     } finally {
       rmSync(root, { recursive: true, force: true });

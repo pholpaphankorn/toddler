@@ -23,11 +23,17 @@ export interface Delivery {
   branch: string;
   sha: string;
   base: string;
+  // The job's request, if it has one.
+  pr?: string;
+  // The issue being landed.
+  issue: number;
   title: string;
   body: string;
 }
 export type Delivered =
-  | { state: "landed" | "moved" }
+  | { state: "landed" }
+  // Push landing: the base moved; `reason` is the forge's own words, kept in case it did not.
+  | { state: "moved"; reason?: string }
   | { state: "waiting"; url: string }
   | { state: "refused"; reason: string }
   // Only NoneForge: the checked-out base has uncommitted edits the landing would touch; wait for phol to commit them.
@@ -53,10 +59,18 @@ export type Polled = (
 export interface Forge {
   tracker?: Tracker;
   base(branch?: string): Promise<{ branch: string; ref: string }>;
-  // Hands over one finished SHA; only NoneForge returns landed or moved.
+  // Hands over one finished SHA; NoneForge and landing by push return landed, moved or refused; a job with a `pr` stays on the request path.
   deliver(job: Delivery): Promise<Delivered>;
-  // `base` is the base branch name; only NoneForge needs it.
-  poll(job: { branch: string; sha: string; base: string }): Promise<Polled>;
+  // `base` is the base branch name; NoneForge and landing by push read it.
+  // `pr` marks a job that has a request.
+  poll(job: {
+    branch: string;
+    sha: string;
+    base: string;
+    pr?: string;
+  }): Promise<Polled>;
+  // Landing by push has no request to say "Closes #N": the forge issue is closed here; none when the tracker is not the forge.
+  closeIssue?(issue: number): (() => Promise<unknown>) | undefined;
   doctorChecks(config: Config): [string, () => Promise<string>][];
   // What this forge calls its requests; none on NoneForge.
   request?: { name: string };

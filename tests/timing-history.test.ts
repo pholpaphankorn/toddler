@@ -21,7 +21,7 @@ const temp = () => mkdtempSync(join(tmpdir(), "toddler-history-"));
 
 test("a fake run records outcomes, rounds, tokens, the issue as picked, and run lines, all versioned", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner } = fixture({ forge: "none", autoMerge: true });
+  const { runner } = fixture({ forge: "none", landing: "request" });
   runner.timing = new Timing(path, () => runner.clock.now());
   runner.tracker.issues = async () => [issue(1, ["toddler"])];
   runner.tracker.lineage = () => ({ spec: 5, blockers: [2, 3] });
@@ -78,7 +78,7 @@ test("a fake run records outcomes, rounds, tokens, the issue as picked, and run 
 
 test("a failed stage records its reason, and a merge fix round its number and trigger", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner, state } = fixture({ forge: "none", autoMerge: true });
+  const { runner, state } = fixture({ forge: "none", landing: "request" });
   runner.timing = new Timing(path, () => runner.clock.now());
   runner.tracker.issues = async () => [issue(1)];
   let tries = 0;
@@ -98,7 +98,7 @@ test("a failed stage records its reason, and a merge fix round its number and tr
   assert.equal(state.jobs[1].status, "landed");
 
   const mend = join(temp(), "m.jsonl");
-  const second = fixture({ forge: "none", autoMerge: true });
+  const second = fixture({ forge: "none", landing: "request" });
   second.runner.timing = new Timing(mend);
   second.runner.tracker.issues = async () => [issue(1)];
   second.state.jobs[1] = {
@@ -120,7 +120,7 @@ test("a failed stage records its reason, and a merge fix round its number and tr
 
 test("a run that sleeps writes sleeping spans with their result", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner, quotas } = fixture({ forge: "none", autoMerge: true });
+  const { runner, quotas } = fixture({ forge: "none", landing: "request" });
   runner.timing = new Timing(path, () => runner.clock.now());
   runner.tracker.issues = async () => [issue(1)];
   let held = true;
