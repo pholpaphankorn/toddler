@@ -3,7 +3,7 @@ title: Find similar finished issues by word overlap and give a similar-issue est
 labels: [toddler]
 blocked_by: [250]
 parent: 18
-status: open
+status: closed
 ---
 
 ## Parent

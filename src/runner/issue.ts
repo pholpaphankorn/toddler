@@ -56,6 +56,7 @@ export async function workOnce(
     issueHash: createHash("sha256")
       .update(`${issue.title}\0${issue.body ?? ""}`)
       .digest("hex"),
+    issueText: `${issue.title}\n${issue.body ?? ""}`,
     labels: issue.labels,
     ...(await runner.lineage(issue)),
     baseSha: job.baseSha,
