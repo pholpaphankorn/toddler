@@ -1,7 +1,7 @@
 // Owns `toddler doctor`: running and printing the health checks. Leaves what each check does to the config, sandbox, forge and provider modules.
 import { modelsForProvider, providers, type Config } from "../config/index.ts";
 import { command as runCommand } from "../process.ts";
-import { checkSandbox } from "../sandbox.ts";
+import { checkSandbox, sandboxOwnedEnvironmentKeys } from "../sandbox.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { claudeLoginSource } from "../providers/claude/index.ts";
 import { codexLoginSource } from "../providers/codex/index.ts";
@@ -13,7 +13,16 @@ import { ScopeError } from "../providers/index.ts";
 import { builtinRankers, loadRanker } from "../rankers/index.ts";
 import { connect } from "../forge/index.ts";
 import { envFileKeys } from "../sandbox/index.ts";
+import { stageEnvironment } from "./sandbox-env.ts";
+import { join } from "node:path";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
+import { serverGit } from "./run.ts";
+import {
+  configPath,
+  machineRulesFile,
+  resolveParentControl,
+  rulesForBase,
+} from "../config/index.ts";
 
 export async function doctor(config: Config, root: string) {
   let failures = 0;
@@ -46,12 +55,7 @@ export async function doctor(config: Config, root: string) {
     return "installed";
   });
   await check("Sandbox", () => checkSandbox());
-  await check("Env file", async () => {
-    const keys = envFileKeys(root);
-    return keys.length
-      ? `blanked in the sandbox: ${keys.join(", ")}; a project that needs one there must set it another way`
-      : "no keys in .sandcastle/.env to blank";
-  });
+  let gitSafe = true;
   if (loginMode() === "server") {
     const report = await serverGitCheck({ root, forge: config.forge });
     for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
@@ -59,7 +63,8 @@ export async function doctor(config: Config, root: string) {
       failures++;
       console.log(`FAIL Git: ${failure}`);
     }
-    if (!report.failures.length)
+    gitSafe = report.failures.length === 0;
+    if (gitSafe)
       console.log(
         "OK   Git: no persisted credential; token via credential helper",
       );
@@ -68,12 +73,69 @@ export async function doctor(config: Config, root: string) {
     loginMode() === "server" && config.forge !== "none"
       ? withForgeCli(runCommand, config.forge)
       : undefined;
-  for (const [name, action] of connect(
-    root,
-    config,
-    undefined,
-    doctorGh,
-  ).forge.doctorChecks(config))
+  const forge = connect(root, config, serverGit(config), doctorGh).forge;
+  let rules: Config["parentControl"];
+  let rulesResolved = false;
+  try {
+    if (!gitSafe) throw new Error("Git checks failed; base fetch skipped");
+    rules = (
+      await rulesForBase(
+        () => forge.base(),
+        (ref) => resolveParentControl(root, { ref }),
+      )
+    ).rules;
+    rulesResolved = true;
+  } catch (error) {
+    await check("Parent control", async () => {
+      throw error;
+    });
+  }
+  if (rulesResolved && !rules) {
+    await check("Parent control", async () => "no rules set (default)");
+  } else if (rules) {
+    const sources = (field: keyof typeof rules.from) =>
+      rules.from[field]
+        ?.map((source) =>
+          source === "project" ? configPath(root) : machineRulesFile(),
+        )
+        .join(", ") ?? "no rule set (default)";
+    await check(
+      "Parent control internet",
+      async () => `${rules.internet} (${sources("internet")})`,
+    );
+    await check(
+      "Parent control blockSites",
+      async () =>
+        `${rules.blockSites.length ? rules.blockSites.join(", ") : "none"} (${sources("blockSites")})`,
+    );
+    await check(
+      "Parent control allowSites",
+      async () =>
+        `${rules.allowSites.length ? rules.allowSites.map((list) => `[${list.join(", ")}]`).join(" and ") : "none"} (${sources("allowSites")})`,
+    );
+    await check(
+      "Parent control localhost",
+      async () => `${rules.localhost} (${sources("localhost")})`,
+    );
+    await check(
+      "Parent control keychain",
+      async () => `${rules.keychain} (${sources("keychain")})`,
+    );
+  }
+  await check("Env file", async () => {
+    const proxy = { port: 1, stop: async () => {} };
+    const blanked = Object.entries(stageEnvironment(root, proxy))
+      .filter(([, value]) => value === "")
+      .map(([key]) => key);
+    const keys = envFileKeys(root).filter(
+      (key) => blanked.includes(key) && !sandboxOwnedEnvironmentKeys.has(key),
+    );
+    const builtIn = Object.entries(stageEnvironment(undefined, proxy))
+      .filter(([key, value]) => value === "" && blanked.includes(key))
+      .map(([key]) => key);
+    return `blanked in the sandbox from ${join(root, ".sandcastle/.env")}: ${keys.length ? keys.join(", ") : "none"}; built-in and sandbox keys: ${builtIn.join(", ")}`;
+  });
+  for (const [name, action] of forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {

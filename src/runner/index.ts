@@ -1,5 +1,5 @@
 // Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to issue.ts, disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
-import { resolveParentControl } from "../config/index.ts";
+import { resolveParentControl, rulesForBase } from "../config/index.ts";
 import { changesParentControl, holdReason } from "../landing/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { psPids, type Pids } from "../machine.ts";
@@ -726,10 +726,10 @@ export class Runner {
   // The default branch a run starts from, found under the same retry policy as the run itself.
   async defaultBranch(plan = false): Promise<string> {
     this.retrying = !plan && this.config.forge !== "none";
-    const base = await this.base("base");
+    const base = await rulesForBase(() => this.base("base"), this.readRules);
     this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
     // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
-    this.config.parentControl = this.readRules(base.ref);
+    this.config.parentControl = base.rules;
     return base.branch;
   }
   async work(

@@ -9,6 +9,13 @@ export { defaults, efforts, providers };
 export { refusal } from "./combinations.ts";
 export { machineRulesFile, resolveParentControl } from "./parent-control.ts";
 export type { ParentControl } from "./parent-control.ts";
+export async function rulesForBase(
+  base: () => Promise<{ branch: string; ref: string }>,
+  readRules: (ref: string) => ParentControl | undefined,
+) {
+  const resolved = await base();
+  return { ...resolved, rules: readRules(resolved.ref) };
+}
 export type Provider = "codex" | "claude";
 export type Role = "implementation" | "review";
 export type Efforts = {

@@ -6,13 +6,8 @@ import { fileURLToPath } from "node:url";
 import { type Config } from "../config/index.ts";
 import { command, command as runCommand, type Command } from "../process.ts";
 import { sandboxProvider } from "../sandbox.ts";
-import { blankedSandboxEnv } from "../sandbox/index.ts";
-import {
-  confineSandboxes,
-  siteProxyEnv,
-  startSiteProxy,
-  type SiteProxy,
-} from "../proxy.ts";
+import { stageEnvironment } from "./sandbox-env.ts";
+import { confineSandboxes, startSiteProxy, type SiteProxy } from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
@@ -30,7 +25,6 @@ import { loadRanker } from "../rankers/index.ts";
 import { bundledSkillsPath } from "../skills.ts";
 import { planJson, planText, previewFill } from "../plan.ts";
 import {
-  sandboxEnv,
   gitIdentity,
   identityEnv,
   serverStartup,
@@ -55,11 +49,7 @@ export async function sandboxedStage(
         readonly: true,
       },
     ],
-    env: {
-      ...blankedSandboxEnv(root),
-      ...siteProxyEnv(proxy),
-      ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
-    },
+    env: stageEnvironment(root, proxy),
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),
@@ -77,7 +67,7 @@ export async function sandboxedStage(
 }
 
 // In server mode git gets the forge token through a credential helper; host mode is untouched.
-const serverGit = (config: Config): Command =>
+export const serverGit = (config: Config): Command =>
   loginMode() === "server" && config.forge !== "none"
     ? withCredentialHelper(runCommand, config.forge)
     : runCommand;

@@ -3,7 +3,7 @@ title: Show the active Parent Controls rules in doctor
 labels: [toddler]
 blocked_by: [242]
 parent: 17
-status: open
+status: closed
 ---
 
 ## Parent
