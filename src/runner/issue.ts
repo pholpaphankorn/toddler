@@ -11,6 +11,9 @@ import { toddlerVersion } from "../timing.ts";
 import { scoreSimilar } from "../timing-score.ts";
 import { estimate, pooledHistory } from "../timing-model.ts";
 import { finishedIssues } from "../timing-similar.ts";
+import { analogEstimate } from "../timing-analogs.ts";
+import { command } from "../process.ts";
+import { withForgeCli } from "../gitauth.ts";
 import type { Runner } from "./index.ts";
 
 export class StageCancelled extends Error {}
@@ -101,6 +104,47 @@ export async function workOnce(
               : Promise.reject(new Error("Scoring unavailable")),
         });
         let corrected: ReturnType<typeof estimate>;
+        let finished: ReturnType<typeof finishedIssues> = [];
+        try {
+          finished = finishedIssues(runner.timing.path);
+        } catch {
+          /* History is optional. */
+        }
+        const analog = await analogEstimate({
+          issue: issue.number,
+          text: `${issue.title}\n${issue.body ?? ""}`,
+          timingPath: runner.timing.path,
+          finished,
+          shortlist: result.shortlist,
+          taskType: result.score?.taskType ?? "",
+          run: (prompt) =>
+            runner.stages.score
+              ? runner.stages.score(
+                  job.baseSha,
+                  provider,
+                  model,
+                  prompt,
+                  scoring
+                    ? AbortSignal.any([
+                        scoring.signal,
+                        runner.stopping.signal,
+                        AbortSignal.timeout(300_000),
+                      ])
+                    : AbortSignal.abort(),
+                )
+              : Promise.reject(new Error("Lookup unavailable")),
+          github: async (url) => {
+            const match = url.match(
+              /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/,
+            )!;
+            return JSON.parse(
+              await withForgeCli(command, "github")("gh", [
+                "api",
+                `repos/${match[1]}/${match[2]}/pulls/${match[3]}`,
+              ]),
+            );
+          },
+        });
         try {
           const text = `${issue.title}\n${issue.body ?? ""}`;
           corrected = estimate(
@@ -113,7 +157,7 @@ export async function workOnce(
               labels: issue.labels,
               provider: runner.config.providers[0] ?? "",
             },
-            finishedIssues(runner.timing.path),
+            finished,
             pooledHistory(runner.timing.path),
             runner.config.parallelLabel,
             issue.number,
@@ -126,7 +170,7 @@ export async function workOnce(
           /* The model is optional; the similar estimate still stands. */
         }
         console.log(
-          `[issue #${issue.number}] estimate: ${corrected ? `${Math.round(corrected.median)} minutes (${Math.round(corrected.band[0])}-${Math.round(corrected.band[1])}, ${corrected.basis}${corrected.lowConfidence ? ", low confidence" : ""})` : result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
+          `[issue #${issue.number}] estimate: ${analog?.minutes !== undefined ? `${Math.round(analog.minutes)} minutes (analogs)\n${analog.analogs.map((a) => `${a.url}: ${a.why}; ${a.files} files, +${a.added}/-${a.removed}; open to merge: ${a.hours.toFixed(1)} hours (note only)`).join("\n")}` : corrected ? `${Math.round(corrected.median)} minutes (${Math.round(corrected.band[0])}-${Math.round(corrected.band[1])}, ${corrected.basis}${corrected.lowConfidence ? ", low confidence" : ""})` : result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
         );
       } finally {
         scoring?.release();
