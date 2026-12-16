@@ -806,10 +806,10 @@ export class Runner {
     return failed(this.scheduler, error, provider, reservation, started);
   }
   prompt(role: Role): Promise<string> {
-    return prompt(this, role);
+    return prompt({ root: this.root, config: this.config }, role);
   }
   skillInstructions(provider: Provider, role: Role, job: Job): string {
-    return skillInstructions(this, provider, role, job);
+    return skillInstructions({ config: this.config }, provider, role, job);
   }
   context(issue: Issue, job: Job): Promise<string | undefined> {
     return context(
@@ -1494,7 +1494,7 @@ export class Runner {
     }
   }
   mergeFixNote(job: Job): string {
-    return mergeFixNote(this, job);
+    return mergeFixNote({ config: this.config }, job);
   }
   // Marks a failure of a forge or tracker read under its own `key`, so only those back off (a local input error or anything else ends the run).
   private async forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
