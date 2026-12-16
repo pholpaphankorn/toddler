@@ -44,6 +44,7 @@ function valid(value: unknown): value is Finding {
     record(expected) &&
     nonempty(expected.path) &&
     nonempty(expected.quote) &&
+    !/[\r\n\u2028\u2029]/.test(expected.quote) &&
     nonempty(value.actual) &&
     record(environment) &&
     [
@@ -53,7 +54,8 @@ function valid(value: unknown): value is Finding {
       environment.macos,
     ].every(nonempty) &&
     nonempty(value.evidence) &&
-    value.evidence.split(/\r\n|\r|\n/).length <= 40 &&
+    value.evidence.replace(/(?:\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/).length <=
+      40 &&
     strings(value.acceptance) &&
     typeof value.handsOn === "boolean" &&
     typeof value.adult === "boolean" &&
@@ -61,6 +63,7 @@ function valid(value: unknown): value is Finding {
       value.askBefore as string,
     ) &&
     (fingerprint.role !== "security" || typeof value.private === "boolean") &&
+    (value.private === undefined || typeof value.private === "boolean") &&
     (decision === undefined ||
       (record(decision) &&
         nonempty(decision.question) &&
@@ -72,13 +75,36 @@ function valid(value: unknown): value is Finding {
 // A malformed block is discarded as a whole and counted once, without retaining its contents.
 export function checkFindings(text: string, state: State): Finding[] {
   try {
-    const matches = [
-      ...text.matchAll(
-        /<sandcastle-findings>\s*([\s\S]*?)<\/sandcastle-findings>/g,
-      ),
-    ];
-    if (matches.length !== 1) throw new Error("Invalid findings block");
-    const value: unknown = JSON.parse(matches[0][1]);
+    const open = "<sandcastle-findings>";
+    const close = "</sandcastle-findings>";
+    const start = text.indexOf(open);
+    if (start < 0) throw new Error("Invalid findings block");
+    const payload = text.slice(start + open.length).trimStart();
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let end = -1;
+    if (payload[0] !== "{") throw new Error("Invalid findings block");
+    for (let i = 0; i < payload.length; i++) {
+      const char = payload[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === "\\") escaped = true;
+        else if (char === '"') inString = false;
+      } else if (char === '"') inString = true;
+      else if (char === "{" || char === "[") depth++;
+      else if (char === "}" || char === "]") {
+        if (--depth === 0) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    if (end < 0) throw new Error("Invalid findings block");
+    const value: unknown = JSON.parse(payload.slice(0, end));
+    const tail = payload.slice(end).trimStart();
+    if (!tail.startsWith(close) || tail.slice(close.length).includes(open))
+      throw new Error("Invalid findings block");
     if (
       !record(value) ||
       !Array.isArray(value.findings) ||

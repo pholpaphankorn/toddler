@@ -128,3 +128,50 @@ test("finding blocks pass shape validation or are dropped and counted", () => {
   assert.deepEqual(checkFindings(block({ ...valid, title: "" }), state), []);
   assert.equal(state.droppedFindings, 1);
 });
+
+test("closing tags inside JSON strings do not end the findings block", () => {
+  const state: import("../../src/jobs.ts").State = {
+    repository: "repo",
+    jobs: {},
+  };
+  const value = {
+    ...finding(),
+    evidence: "Text </sandcastle-findings> inside evidence",
+  };
+  assert.deepEqual(checkFindings(block(value), state), [value]);
+  assert.deepEqual(checkFindings(block(value) + block(finding()), state), []);
+  assert.equal(state.droppedFindings, 1);
+});
+
+test("newline-terminated evidence counts actual lines including internal blanks", () => {
+  const state: import("../../src/jobs.ts").State = {
+    repository: "repo",
+    jobs: {},
+  };
+  const value = {
+    ...finding(),
+    evidence: Array(39).fill("line").join("\n") + "\n\n",
+  };
+  assert.deepEqual(checkFindings(block(value), state), [value]);
+  assert.deepEqual(
+    checkFindings(
+      block({ ...value, evidence: value.evidence + "line\n" }),
+      state,
+    ),
+    [],
+  );
+  assert.equal(state.droppedFindings, 1);
+});
+
+test("multiline expected quotes and nonboolean private flags are dropped", () => {
+  const state: import("../../src/jobs.ts").State = {
+    repository: "repo",
+    jobs: {},
+  };
+  for (const value of [
+    { ...finding(), expected: { path: "README.md", quote: "one\ntwo" } },
+    { ...finding(), private: "false" },
+  ])
+    assert.deepEqual(checkFindings(block(value), state), []);
+  assert.equal(state.droppedFindings, 2);
+});
