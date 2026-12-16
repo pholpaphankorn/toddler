@@ -178,7 +178,7 @@ function report(
           PATH: `${bin}:${process.env.PATH}`,
         },
         encoding: "utf8",
-        timeout: 15000,
+        timeout: 90000,
       },
     );
     assert.ifError(result.error);

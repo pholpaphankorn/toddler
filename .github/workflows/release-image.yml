@@ -1,0 +1,62 @@
+name: Publish container image
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+
+permissions:
+  packages: write
+
+concurrency:
+  group: publish-container-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare image tags
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a vMAJOR.MINOR.PATCH tag"; exit 1; }
+          image="ghcr.io/${REPOSITORY,,}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "version=$image:$VERSION" >> "$GITHUB_OUTPUT"
+          newest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          echo "latest=$([[ "$VERSION" == "$newest" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push version
+        env:
+          IMAGE: ${{ steps.image.outputs.version }}
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          docker image rm "$IMAGE"
+          docker pull "$IMAGE"
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Smoke published image
+        env:
+          IMAGE: ${{ steps.image.outputs.version }}
+        run: scripts/smoke-docker.sh "$IMAGE"
+      - name: Publish latest
+        if: steps.image.outputs.latest == 'true'
+        env:
+          VERSION: ${{ steps.image.outputs.version }}
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          docker tag "$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
