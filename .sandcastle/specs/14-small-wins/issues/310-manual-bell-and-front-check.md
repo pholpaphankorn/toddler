@@ -21,3 +21,14 @@ A person checks issue 188's bell and window step by hand on a real Mac, once in 
 - [ ] In iTerm, the same two moments ring the bell and bring the run's window and tab to the front.
 - [ ] With macOS's permission to control the terminal refused, the run carries on and the refusal is in its log.
 - [ ] The result is recorded in this issue, with toddler's commit, the macOS version and the Terminal and iTerm versions.
+
+## Result
+
+Terminal, on a Mac in full screen, with toddler at `d58441c` (`node scripts/check-terminal-notify.ts`), macOS 27.2.1, Terminal 2.15:
+
+- Bell: rang in the captain's run. Accepted as enough for the Terminal check.
+- Window and tab forced to the front: not done in full screen. The captain accepted the bell as the result, so this is a known gap, not a fix.
+- iTerm: not run (not installed on this Mac).
+- Refused Automation permission: not run.
+
+The issue stays open for the iTerm run and the refused-permission case.
