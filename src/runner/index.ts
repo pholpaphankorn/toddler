@@ -924,17 +924,17 @@ export class Runner {
         ...(this.finding ? [FINDER_ISSUE] : []),
       ],
     );
+    this.heldByQuota = pass.heldByQuota;
+    this.heldIssues = pass.waits
+      .filter((wait) => wait.reason.kind === "quota")
+      .map((wait) => wait.issue.number);
+    this.syncQuotaSpans();
     // Between the finder's length and the stage timeout only a finder still fits: ready work waits for the next run.
     if (this.pastDeadline) {
       for (const { reservation } of pass.starts) reservation.release();
       if (pass.starts.length || pass.waits.length || pass.landing.length)
         return;
     }
-    this.heldByQuota = pass.heldByQuota;
-    this.heldIssues = pass.waits
-      .filter((wait) => wait.reason.kind === "quota")
-      .map((wait) => wait.issue.number);
-    this.syncQuotaSpans();
     for (const issue of pass.landing) land(issue);
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
@@ -1217,9 +1217,11 @@ export class Runner {
             !failure &&
             !fillWaits &&
             !this.pastDeadlineIn(
-              this.loops.includes("implement-review")
-                ? Math.min(this.config.stageTimeoutMinutes, FINDER_MINUTES)
-                : FINDER_MINUTES,
+              !this.loops.includes("implement-review")
+                ? FINDER_MINUTES
+                : this.loops.includes("testing")
+                  ? Math.min(this.config.stageTimeoutMinutes, FINDER_MINUTES)
+                  : this.config.stageTimeoutMinutes,
             ) &&
             this.loops.length
           ) {
