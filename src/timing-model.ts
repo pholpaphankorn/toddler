@@ -35,7 +35,7 @@ export interface Estimate {
   median: number;
   // The 15th and 85th percentile, in minutes.
   band: [number, number];
-  basis: "similar" | "ridge" | "pooled";
+  basis: "similar" | "ridge" | "pooled" | "median";
   lowConfidence: boolean;
 }
 
