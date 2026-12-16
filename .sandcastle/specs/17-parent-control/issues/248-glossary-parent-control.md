@@ -3,7 +3,7 @@ title: Add a GLOSSARY entry for Parent Controls
 labels: [toddler]
 blocked_by: [242]
 parent: 17
-status: open
+status: closed
 ---
 
 ## Parent

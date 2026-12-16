@@ -25,8 +25,11 @@ _Avoid_: step, phase, turn
 **Job**: toddler's saved record of one issue's progress through its stages and landing (where it stands, its rounds, its branch, what was reviewed and delivered, and any attention), kept across runs.
 _Avoid_: task, ticket
 
-**Sandbox**: the boundary toddler puts around one agent: what it may read, write and reach on phol's machine. Toddler owns it; it is never the provider's own sandbox or permission mode.
+**Sandbox**: the boundary toddler puts around one agent: what it may read, write and reach on phol's machine. Toddler owns it; it is never the provider's own sandbox or permission mode. What phol allows through it is set by **Parent Controls**.
 _Avoid_: container, jail
+
+**Parent Controls**: the rules phol sets for what an agent in the sandbox may reach: the internet and named sites, localhost, and the macOS Keychain. They live in the `parentControl` key of `.sandcastle/config.json` and in one machine-wide file, `parent-control.json` in toddler's per-user config folder; the stricter rule from either file wins. The sandbox is the boundary; Parent Controls are what phol allows through that boundary.
+_Avoid_: permissions, sandbox rules
 
 **Stop threshold**: the least quota left, per provider and per window (five-hour or weekly), at which toddler stops using that provider, or that provider for one model, until a fresh reading is above it again.
 _Avoid_: reserve, limit
