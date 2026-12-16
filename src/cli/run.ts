@@ -91,7 +91,10 @@ export async function startSiteControl(config: Config) {
   const unconfine = confineSandboxes(
     proxy,
     () => config.parentControl !== undefined,
-    () => config.parentControl?.localhost === true,
+    () => ({
+      loopback: config.parentControl?.localhost === true,
+      keychain: config.parentControl?.keychain === true,
+    }),
   );
   return {
     proxy,
