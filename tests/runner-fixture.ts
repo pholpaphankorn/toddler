@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { Runner, type Job } from "../src/runner.ts";
+import { Runner, type Job } from "../src/runner/index.ts";
 import {
   Stage,
   type StageRequest,

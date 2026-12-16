@@ -1,7 +1,7 @@
 // Owns taking the runner lock and clearing a stale one; leaves the run log and the run itself to other files.
 import { readFileSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
-import type { Pids } from "../runner.ts";
+import type { Pids } from "../runner/index.ts";
 import type { RunLog } from "./run-log.ts";
 
 // Takes the lock. A lock whose pid is alive with the recorded start time refuses;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
 import { landingRepo } from "./landing-repo.ts";
 import { command } from "../src/process.ts";
-import type { Job } from "../src/runner.ts";
+import type { Job } from "../src/runner/index.ts";
 
 test("a job saved mid-stage resumes with failedStages unchanged and lands", async () => {
   const { runner, state } = fixture();

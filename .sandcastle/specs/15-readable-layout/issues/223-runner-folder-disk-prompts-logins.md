@@ -3,7 +3,7 @@ title: Move the runner into a folder with disk, prompts and logins
 labels: [toddler]
 blocked_by: [222]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
