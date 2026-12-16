@@ -49,7 +49,7 @@ export async function sandboxedStage(
       },
     ],
     env: {
-      ...blankedSandboxEnv(),
+      ...blankedSandboxEnv(root),
       ...sandboxEnv(loginMode() === "server" ? gitIdentity() : undefined),
     },
   });

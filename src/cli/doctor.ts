@@ -12,6 +12,7 @@ import { readUsage, type Reading, type Window } from "../quota/index.ts";
 import { ScopeError } from "../providers/index.ts";
 import { builtinRankers, loadRanker } from "../rankers/index.ts";
 import { connect } from "../forge/index.ts";
+import { envFileKeys } from "../sandbox/index.ts";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
 
 export async function doctor(config: Config, root: string) {
@@ -45,6 +46,12 @@ export async function doctor(config: Config, root: string) {
     return "installed";
   });
   await check("Sandbox", () => checkSandbox());
+  await check("Env file", async () => {
+    const keys = envFileKeys(root);
+    return keys.length
+      ? `blanked in the sandbox: ${keys.join(", ")}; a project that needs one there must set it another way`
+      : "no keys in .sandcastle/.env to blank";
+  });
   if (loginMode() === "server") {
     const report = await serverGitCheck({ root, forge: config.forge });
     for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
