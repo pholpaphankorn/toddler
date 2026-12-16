@@ -1,5 +1,5 @@
 ---
-title: Hold a branch that edits the parent control rules for phol to merge
+title: Hold a branch that edits the parent controls rules for phol to merge
 labels: [toddler]
 blocked_by: [242]
 parent: 17
@@ -8,7 +8,7 @@ status: closed
 
 ## Parent
 
-[Parent control](../spec.md)
+[Parent controls](../spec.md)
 
 ## What to build
 

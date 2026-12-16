@@ -1,4 +1,4 @@
-// Owns the host proxy that enforces parent control's site rules, the env that points a sandbox at it, and confining a Seatbelt sandbox to its port.
+// Owns the host proxy that enforces parent controls' site rules, the env that points a sandbox at it, and confining a Seatbelt sandbox to its port.
 import childProcess from "node:child_process";
 import { lookup, type LookupAddress } from "node:dns";
 import { createServer, request, type Server } from "node:http";
@@ -66,7 +66,7 @@ const target = (text: string) => {
 };
 
 const blocked =
-  "HTTP/1.1 403 Forbidden\r\nX-Toddler-Proxy: blocked by parent control\r\n\r\n";
+  "HTTP/1.1 403 Forbidden\r\nX-Toddler-Proxy: blocked by parent controls\r\n\r\n";
 
 // Listens on 127.0.0.1 only. Rules are read on every request, so a re-read of the base branch applies at once. The proxy sees host names, never page paths of https, and does not decrypt.
 export async function startSiteProxy(
@@ -86,7 +86,7 @@ export async function startSiteProxy(
         ? address
         : [{ address: address as string, family: family as number }];
       if (!err && loopbackBarred() && list.some((a) => isLoopback(a.address)))
-        return cb(new Error("loopback refused by parent control"));
+        return cb(new Error("loopback refused by parent controls"));
       cb(err, address, family);
     })) as never;
   const refuse = (host: string) =>
@@ -108,8 +108,8 @@ export async function startSiteProxy(
     }
     if (refuse(host)) {
       res
-        .writeHead(403, { "X-Toddler-Proxy": "blocked by parent control" })
-        .end("blocked by parent control");
+        .writeHead(403, { "X-Toddler-Proxy": "blocked by parent controls" })
+        .end("blocked by parent controls");
       return;
     }
     const headers = { ...req.headers, host: url.host };
@@ -226,7 +226,7 @@ export const confineProfile = (
   { loopback = false, keychain = false }: ProfileRules = {},
 ) =>
   `${profile}
-; toddler parent control, built on Sandcastle ${sandcastleProfileVersion}: only the host proxy is reachable, and no DNS.
+; toddler parent controls, built on Sandcastle ${sandcastleProfileVersion}: only the host proxy is reachable, and no DNS.
 (deny network*)
 (allow network-outbound (remote ip "localhost:${port}"))${
     loopback
@@ -261,7 +261,7 @@ export function confineSandboxes(
   const patched = ((command: string, args?: unknown, ...rest: unknown[]) => {
     if (command === "bwrap" && active())
       throw new Error(
-        "parent control site rules cannot be enforced in a Bubblewrap sandbox (Linux/WSL2); refusing to start a stage with open network",
+        "parent controls site rules cannot be enforced in a Bubblewrap sandbox (Linux/WSL2); refusing to start a stage with open network",
       );
     if (
       command === sandboxExec &&

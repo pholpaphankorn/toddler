@@ -203,7 +203,7 @@ async function withRepo(run: (repo: LandingRepo) => Promise<void>) {
   }
 }
 
-test("landing holds parent control edits for phol but lands other config edits normally", async () => {
+test("landing holds parent controls edits for phol but lands other config edits normally", async () => {
   for (const changesRules of [true, false]) {
     await withRepo(async (repo) => {
       mkdirSync(join(repo.root, ".sandcastle"));
@@ -287,7 +287,7 @@ test("interrupted delivery does not mark an older request as a completed hold", 
   });
 });
 
-test("a local parent control edit waits until phol merges the branch", async () => {
+test("a local parent controls edit waits until phol merges the branch", async () => {
   await withRepo(async (repo) => {
     mkdirSync(join(repo.root, ".sandcastle"));
     const sha = repo.commit(

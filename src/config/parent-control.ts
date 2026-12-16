@@ -1,4 +1,4 @@
-// Owns reading and merging the parent control rules from the committed project config and the machine-wide file; leaves enforcing them to the sandbox.
+// Owns reading and merging the parent controls rules from the committed project config and the machine-wide file; leaves enforcing them to the sandbox.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

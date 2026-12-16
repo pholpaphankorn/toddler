@@ -1,4 +1,4 @@
-# Parent control
+# Parent controls
 
 ## Problem Statement
 
@@ -10,7 +10,7 @@ Nothing guards the rules themselves. A branch that an agent lands can edit the c
 
 ## Solution
 
-Toddler gets a parent control: rules that say what an agent may reach, read from a committed config that an agent cannot change. The rules are set in the `parentControl` key of `.sandcastle/config.json` and in one machine-wide file that applies to all projects. The stricter rule from either file wins. With no key, toddler behaves as it does today.
+Toddler gets parent controls: rules that say what an agent may reach, read from a committed config that an agent cannot change. The rules are set in the `parentControl` key of `.sandcastle/config.json` and in one machine-wide file that applies to all projects. The stricter rule from either file wins. With no key, toddler behaves as it does today.
 
 Three rules are set by phol:
 
@@ -49,7 +49,7 @@ The rules are read from the committed config on the base branch, not the agent's
 - **No Claude subprocess scrub.** Claude stages do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`. Under Seatbelt and in Docker it refused every command, and Claude Code keeps its own token out of commands without it (issue 246).
 - **Landing guard.** A branch that edits the `parentControl` key in `.sandcastle/config.json` lands only after phol merges it by hand. It uses the hold landing setting from spec 16: the issue waits for phol. This check is part of landing, not a separate review.
 - **Doctor.** `doctor` shows one row per active rule: internet, block and allow lists, localhost, Keychain, and the environment keys that are blanked. A row names the file that set it, the project or the machine-wide one.
-- **Vocabulary.** A GLOSSARY entry for **Parent control** names the rules, the two files, and the difference from the sandbox: the sandbox is the boundary, and parent control sets what phol allows through it.
+- **Vocabulary.** A GLOSSARY entry for **Parent controls** names the rules, the two files, and the difference from the sandbox: the sandbox is the boundary, and parent controls set what phol allows through it.
 
 ## Testing Decisions
 
@@ -76,5 +76,5 @@ The rules are read from the committed config on the base branch, not the agent's
 - Spec 15 (readable layout, issues 200 to 229) comes first. Issue 240 lists 229 in `blocked_by`.
 - Issues 240 to 249 are reserved for this spec.
 - Choices recorded: the site rules go through toddler's own profile now, not a request to sandcastle; the rules sit in both the project file and a machine-wide file, the stricter winning; an issue that edits the rules is held for phol; every `.env` key is blanked.
-- Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Sandbox**, **Parent control**).
+- Vocabulary: [GLOSSARY.md](../../../GLOSSARY.md) (**Sandbox**, **Parent controls**).
 - Prior decisions still hold: [spec 7](../7-harness-boundary/spec.md), which kept forge tokens out of sandboxes, and [spec 16](../16-landing-options/spec.md), whose hold setting the landing guard reuses.
