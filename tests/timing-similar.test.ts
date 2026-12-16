@@ -6,15 +6,31 @@ import { join } from "node:path";
 import { finishedIssues, similarIssues } from "../src/timing-similar.ts";
 
 const MIN = 60000;
-// A fixed history: issues 1-40 landed. Issues 1-6 are about "cache"; the rest about unrelated words.
+// A fixed history: issues 1-6 share fewer and fewer words with "cache invalidation widget"; the rest are unrelated. Every text also holds common words.
+const SIMILAR = [
+  "cache invalidation widget",
+  "cache invalidation extra2",
+  "cache widget extra3 alpha3",
+  "cache extra4 beta4 gamma4",
+  "invalidation extra5 delta5 eps5 zeta5",
+  "widget extra6 eta6 theta6 iota6 kappa6 lambda6",
+];
 function history(count = 40) {
   const lines: object[] = [];
   for (let n = 1; n <= count; n++) {
-    const text =
-      n <= 6
-        ? `cache invalidation widget ${"cache ".repeat(n)}`
-        : `unrelated${n} topic${n} filler${n}`;
-    lines.push({ event: "picked", issue: n, at: 0, issueText: text });
+    const text = `the and for ${n <= 6 ? SIMILAR[n - 1] : `unrelated${n} topic${n} filler${n}`}`;
+    // The picked line as the live recorder writes it.
+    lines.push({
+      v: 1,
+      event: "picked",
+      issue: n,
+      at: 0,
+      issueHash: "h",
+      issueText: text,
+      labels: [],
+      baseSha: "b",
+      version: "1",
+    });
     // Issue n takes n*10 minutes over two stages.
     lines.push({ event: "stage-start", issue: n, at: 0 });
     lines.push({ event: "stage-end", issue: n, at: n * 5 * MIN });
@@ -37,10 +53,17 @@ test("the shortlist holds 30 finished issues, and the estimate averages the log 
   assert.equal(finished.length, 40);
   const got = similarIssues("cache invalidation widget", finished);
   assert.equal(got.shortlist.length, 30);
-  // Only issues 1-6 share words; the 5 closest are all among them.
+  // Only issues 1-6 share words; they rank by how much they share.
   const based = got.estimate!.basedOn;
-  assert.equal(based.length, 5);
-  assert.ok(based.every((n) => n.overlap > 0 && n.issue <= 6));
+  assert.deepEqual(
+    based.map((n) => n.issue),
+    [1, 2, 3, 5, 4], // 5 shares "invalidation", rarer than 4's "cache"
+  );
+  assert.ok(
+    based.every(
+      (n, i) => n.overlap > 0 && (i === 0 || n.overlap < based[i - 1].overlap),
+    ),
+  );
   const expected = Math.exp(
     based.reduce((s, n) => s + Math.log(n.issue * 10), 0) / 5,
   );

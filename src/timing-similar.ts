@@ -32,17 +32,34 @@ export interface Similar {
   estimate?: SimilarEstimate;
 }
 
-// The distinct lowercase words of a text, three letters or longer.
-function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
+// The lowercase words of a text, three letters or longer, with how often each occurs.
+function counts(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const w of text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])
+    out.set(w, (out.get(w) ?? 0) + 1);
+  return out;
 }
 
-// Shared words over all words either text has (0 to 1).
-function overlap(a: Set<string>, b: Set<string>): number {
-  let shared = 0;
-  for (const word of a) if (b.has(word)) shared++;
-  const total = a.size + b.size - shared;
-  return total === 0 ? 0 : shared / total;
+type Vector = Map<string, number>;
+
+// TF-IDF weights: a word in every text weighs nothing, a rare word weighs most.
+function weigh(tf: Map<string, number>, idf: Map<string, number>): Vector {
+  const out: Vector = new Map();
+  for (const [w, n] of tf) {
+    const weight = n * (idf.get(w) ?? 0);
+    if (weight > 0) out.set(w, weight);
+  }
+  return out;
+}
+
+// Cosine of two weighted vectors (0 to 1).
+function cosine(a: Vector, b: Vector): number {
+  let dot = 0;
+  for (const [w, x] of a) dot += x * (b.get(w) ?? 0);
+  const norm = (v: Vector) =>
+    Math.sqrt([...v.values()].reduce((s, x) => s + x * x, 0));
+  const d = norm(a) * norm(b);
+  return d === 0 ? 0 : dot / d;
 }
 
 // Issues that landed, with the text they were picked with and the minutes of their stages.
@@ -91,12 +108,20 @@ export function similarIssues(
   finished: Finished[],
   self?: number,
 ): Similar {
-  const mine = words(text);
-  const shortlist = finished
-    .filter((f) => f.issue !== self)
-    .map((f) => ({
+  const candidates = finished.filter((f) => f.issue !== self);
+  const tfs = candidates.map((f) => counts(f.text));
+  const mineTf = counts(text);
+  // Document frequency over the finished texts and the new one.
+  const df = new Map<string, number>();
+  for (const tf of [...tfs, mineTf])
+    for (const w of tf.keys()) df.set(w, (df.get(w) ?? 0) + 1);
+  const idf = new Map<string, number>();
+  for (const [w, n] of df) idf.set(w, Math.log((tfs.length + 1) / n));
+  const mine = weigh(mineTf, idf);
+  const shortlist = candidates
+    .map((f, i) => ({
       issue: f.issue,
-      overlap: overlap(mine, words(f.text)),
+      overlap: cosine(mine, weigh(tfs[i], idf)),
       minutes: f.minutes,
     }))
     .sort((a, b) => b.overlap - a.overlap || a.issue - b.issue)
