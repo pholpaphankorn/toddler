@@ -12,10 +12,16 @@ import { readUsage, type Reading, type Window } from "../quota/index.ts";
 import { ScopeError } from "../providers/index.ts";
 import { builtinRankers, loadRanker } from "../rankers/index.ts";
 import { connect } from "../forge/index.ts";
-import { envFileKeys, hostOnlyVariables } from "../sandbox/index.ts";
+import { envFileKeys } from "../sandbox/index.ts";
+import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
-import { configPath, machineRulesFile } from "../config/index.ts";
+import {
+  configPath,
+  machineRulesFile,
+  resolveParentControl,
+  rulesForBase,
+} from "../config/index.ts";
 
 export async function doctor(config: Config, root: string) {
   let failures = 0;
@@ -48,10 +54,29 @@ export async function doctor(config: Config, root: string) {
     return "installed";
   });
   await check("Sandbox", () => checkSandbox());
-  const rules = config.parentControl;
-  if (!rules) {
+  const doctorGh =
+    loginMode() === "server" && config.forge !== "none"
+      ? withForgeCli(runCommand, config.forge)
+      : undefined;
+  const forge = connect(root, config, undefined, doctorGh).forge;
+  let rules: Config["parentControl"];
+  let rulesResolved = false;
+  try {
+    rules = (
+      await rulesForBase(
+        () => forge.base(),
+        (ref) => resolveParentControl(root, { ref }),
+      )
+    ).rules;
+    rulesResolved = true;
+  } catch (error) {
+    await check("Parent control", async () => {
+      throw error;
+    });
+  }
+  if (rulesResolved && !rules) {
     await check("Parent control", async () => "no rules set (default)");
-  } else {
+  } else if (rules) {
     const sources = (field: keyof typeof rules.from) =>
       rules.from[field]
         ?.map((source) =>
@@ -82,10 +107,15 @@ export async function doctor(config: Config, root: string) {
     );
   }
   await check("Env file", async () => {
-    const keys = envFileKeys(root);
-    return keys.length
-      ? `blanked in the sandbox from ${join(root, ".sandcastle/.env")}: ${keys.join(", ")}; built-in host-only keys: ${hostOnlyVariables.join(", ")}; a project that needs one there must set it another way`
-      : `no keys in .sandcastle/.env to blank; built-in host-only keys blanked: ${hostOnlyVariables.join(", ")}`;
+    const proxy = rules ? { port: 1, stop: async () => {} } : undefined;
+    const blanked = Object.entries(stageEnvironment(root, proxy))
+      .filter(([, value]) => value === "")
+      .map(([key]) => key);
+    const keys = envFileKeys(root).filter((key) => blanked.includes(key));
+    const builtIn = Object.entries(stageEnvironment(undefined, proxy))
+      .filter(([key, value]) => value === "" && blanked.includes(key))
+      .map(([key]) => key);
+    return `blanked in the sandbox from ${join(root, ".sandcastle/.env")}: ${keys.length ? keys.join(", ") : "none"}; built-in and sandbox keys: ${builtIn.join(", ")}`;
   });
   if (loginMode() === "server") {
     const report = await serverGitCheck({ root, forge: config.forge });
@@ -99,16 +129,7 @@ export async function doctor(config: Config, root: string) {
         "OK   Git: no persisted credential; token via credential helper",
       );
   }
-  const doctorGh =
-    loginMode() === "server" && config.forge !== "none"
-      ? withForgeCli(runCommand, config.forge)
-      : undefined;
-  for (const [name, action] of connect(
-    root,
-    config,
-    undefined,
-    doctorGh,
-  ).forge.doctorChecks(config))
+  for (const [name, action] of forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {
     await check(`${provider} login`, async () => {
