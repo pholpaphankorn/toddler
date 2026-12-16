@@ -73,9 +73,9 @@ export interface State {
   droppedFlaky?: number;
   // Not filed: an open issue in the same role has a near title.
   // Findings that passed the gate but wait for a cap or the open-issue limit, in the order found.
-  heldFindings?: import("./findings/caps.ts").Candidate[];
+  heldFindings?: import("./findings/index.ts").Candidate[];
   // When each finding was written, for the cap windows.
-  filedFindings?: import("./findings/caps.ts").Filed[];
+  filedFindings?: import("./findings/index.ts").Filed[];
   nearDuplicates?: { role: string; title: string; of: number }[];
 }
 
