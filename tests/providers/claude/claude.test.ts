@@ -366,7 +366,7 @@ test("server-mode renewLogin starts no command", async () => {
     else process.env.TODDLER_LOGIN = saved;
   }
 });
-test("the Keychain is not read when CLAUDE_CONFIG_DIR is set", async () => {
+test("a set CLAUDE_CONFIG_DIR reads its own Keychain entry only without a login file", async () => {
   const { claudeCredentials } =
     await import("../../../src/providers/claude/login.ts");
   const { mkdtempSync, writeFileSync } = await import("node:fs");
@@ -396,4 +396,15 @@ test("the Keychain is not read when CLAUDE_CONFIG_DIR is set", async () => {
     if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = saved;
   }
+});
+
+test("the Keychain entry is named for the config folder Claude Code uses", async () => {
+  const { claudeKeychainService } =
+    await import("../../../src/providers/claude/login.ts");
+  // 6fa2ad2a is sha256("/fixture/claude-config") cut to 8 hex digits, computed with shasum.
+  assert.equal(
+    claudeKeychainService("/fixture/claude-config"),
+    "Claude Code-credentials-6fa2ad2a",
+  );
+  assert.equal(claudeKeychainService(undefined), "Claude Code-credentials");
 });
