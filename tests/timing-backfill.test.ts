@@ -26,7 +26,10 @@ function fixtureRepo() {
   git("config", "user.name", "t");
   const issues = join(root, ".sandcastle/specs/1-s/issues");
   mkdirSync(issues, { recursive: true });
-  writeFileSync(join(issues, "7-first.md"), "---\ntitle: First\nlabels: [parallel-safe]\n---\nBody\n");
+  writeFileSync(
+    join(issues, "7-first.md"),
+    "---\ntitle: First\nlabels: [parallel-safe]\n---\nBody\n",
+  );
   writeFileSync(join(issues, "8-second.md"), "---\ntitle: Second\n---\nBody\n");
   git("add", ".");
   git("commit", "-qm", "base");
