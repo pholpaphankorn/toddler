@@ -3,7 +3,7 @@ title: Add the exploratory-testing and bug-report skills to the testing role
 labels: [toddler, parallel-safe]
 blocked_by: [229]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
