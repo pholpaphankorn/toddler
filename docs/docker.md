@@ -22,7 +22,7 @@ docker run --rm -it \
 Run it inside a git checkout mounted at `/work`; toddler never clones. `--user` makes the
 container write `.sandcastle/` and worktrees in the mount as the checkout's owner (the image's
 own user is uid 10001, which usually differs). Home and `TODDLER_HOME` are world-writable and git
-trusts `/work`, so any uid works. Use the checkout owner's uid (`stat -c %u:%g .`), never `$(id -u)` and never 0: when docker
+trusts `/work`, so any uid works. Use the checkout owner's uid (`stat -c %u:%g .`; on macOS `stat -f %u:%g .`), never `$(id -u)` and never 0: when docker
 runs as root, `id -u` is 0 and toddler would run as root in the container. If root owns the
 checkout, `chown` it to an unprivileged user or omit `--user` (the image's `toddler` user,
 uid 10001). The example keeps state in a bind mount you own
@@ -49,9 +49,8 @@ enough, so no seccomp profile file ships: `scripts/smoke-docker.sh` passes with 
 Hosts differ in which of the three they need. The Docker Desktop tried runs no AppArmor and
 reports its default seccomp profile as unconfined (`docker info`), so only
 `systempaths=unconfined` mattered there. Pass all three anyway, so one command works on every
-host. A narrower custom
-seccomp profile is a later tightening, not a requirement. The `docker` job in
-`.github/workflows/ci.yml` runs the smoke script on every pull request.
+host. A narrower custom seccomp profile is a later tightening, not a requirement. The `docker`
+job in `.github/workflows/ci.yml` runs the smoke script on every pull request.
 
 ## Ubuntu 24.04+ hosts
 
