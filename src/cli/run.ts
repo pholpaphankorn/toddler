@@ -23,6 +23,7 @@ import { Stage } from "../stage/index.ts";
 import { realClock, type Clock } from "../scheduler.ts";
 import { loadRanker } from "../rankers/index.ts";
 import { bundledSkillsPath } from "../skills.ts";
+import { adultMinutes, estimateAdults } from "../adult-estimate.ts";
 import { planJson, planText, previewFill } from "../plan.ts";
 import { registerProject } from "../timing-model.ts";
 import {
@@ -171,10 +172,24 @@ export async function run(mode: string, root: string, config: Config) {
         await runner.candidates(true),
         state.jobs,
       );
+      const open = await runner.tracker.issues();
+      const blockedBy = new Map<number, number[]>();
+      for (const issue of open)
+        blockedBy.set(
+          issue.number,
+          (await runner.lineage(issue)).blockers ?? [],
+        );
+      const adults = estimateAdults(
+        open
+          .filter((issue) => issue.labels.includes(config.adultLabel))
+          .map((issue) => issue.number),
+        blockedBy,
+        adultMinutes(join(root, ".sandcastle/logs/timing.jsonl")),
+      );
       console.log(
         process.argv.includes("--json")
-          ? JSON.stringify(planJson(runner.scheduler, pass), null, 2)
-          : planText(runner.scheduler, pass),
+          ? JSON.stringify(planJson(runner.scheduler, pass, adults), null, 2)
+          : planText(runner.scheduler, pass, adults),
       );
       return;
     }
