@@ -126,10 +126,8 @@ export const claudeAdapter = (
     return {
       setupCommand: `cat > ${tokenFile}`,
       setupStdin: await readLogin(),
-      // Claude defaults to /tmp on macOS even when TMPDIR is set; keep its
-      // internal files inside Seatbelt's private temp directory.
       agent: privateHomeAgent(agent, {
-        env: `export CLAUDE_CODE_TMPDIR="$TMPDIR"; export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${tokenFile})"; rm -f ${tokenFile}; `,
+        env: `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${tokenFile})"; rm -f ${tokenFile}; `,
       }),
     };
   },

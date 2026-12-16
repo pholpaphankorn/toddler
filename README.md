@@ -484,8 +484,8 @@ stopped or swept, or how the Claude token reaches the agent.
 
 `toddler smoke` explicitly makes four small subscription model calls
 in a disposable Seatbelt sandbox to check actual authentication and model access.
-Pass `claude` or `codex` to test only one provider. Claude's own temporary
-files are directed to Seatbelt's private temp directory with `CLAUDE_CODE_TMPDIR`.
+Pass `claude` or `codex` to test only one provider. Sandcastle directs Claude's own temporary
+files to Seatbelt's private temp directory.
 
 `toddler smoke forge <github|gitlab> <scratch-repository>` checks forge
 behaviours toddler relies on but nobody has tried yet. Run it by hand, never in
