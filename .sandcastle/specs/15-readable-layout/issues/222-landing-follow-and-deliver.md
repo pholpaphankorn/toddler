@@ -3,7 +3,7 @@ title: Move the request follow and delivery into landing
 labels: [toddler]
 blocked_by: [221]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

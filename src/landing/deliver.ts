@@ -1,0 +1,101 @@
+// Owns delivering a job's exact SHA to the forge, closing the issue and naming the request; leaves following the request to follow.ts and the host merge to host-merge.ts.
+import type { Delivered } from "../forge/index.ts";
+import { MergeFixNeeded } from "./merge-fix.ts";
+import {
+  ancestor,
+  base as forgeBase,
+  merge,
+  prove,
+  verify,
+} from "./host-merge.ts";
+import { CloseRefused } from "../tracker/index.ts";
+import type { Issue } from "../issues/index.ts";
+import { AttentionError, type Job } from "../jobs.ts";
+import { HostError } from "../stage/errors.ts";
+import { modelList } from "../config/index.ts";
+import type { HostMergeDeps } from "./host-merge.ts";
+import type { LandingDeps } from "./index.ts";
+
+// The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
+export async function close(
+  deps: HostMergeDeps,
+  job: Job,
+): Promise<string | undefined> {
+  try {
+    return await deps.tracker.close(job.number, job.reviewedSha!);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
+    if (error instanceof CloseRefused)
+      throw new AttentionError("refused", error.message);
+    if (error instanceof HostError) throw error;
+    throw new HostError((error as Error).message);
+  }
+}
+// Holds the landing turn: merge the base in when it moved, verify, hand the exact SHA to the forge.
+export async function deliver(
+  deps: LandingDeps,
+  issue: Issue,
+  job: Job,
+  sha: string,
+  signal: AbortSignal,
+): Promise<{ sha: string; delivered: Delivered } | undefined> {
+  const { forge } = deps;
+  if ((await deps.git(["rev-parse", job.branch])) !== job.reviewedSha)
+    throw new AttentionError(
+      "refused",
+      "Branch changed after review; refusing to publish",
+    );
+  await deps.disk?.();
+  if (signal.aborted) return;
+  if (sha === job.reviewedSha) sha = (await close(deps, job)) ?? sha;
+  while (!signal.aborted) {
+    const { ref } = await forgeBase(deps, job, signal, true);
+    const base = await deps.git(["rev-parse", ref]);
+    if (!(await ancestor(deps, base, sha))) {
+      await deps.disk?.();
+      if (signal.aborted) return;
+      const ended = deps.timing?.span("host-merge", job.number);
+      try {
+        sha = await merge(deps, job, sha, base);
+      } catch (error) {
+        ended?.({
+          result: error instanceof MergeFixNeeded ? "conflict" : "error",
+        });
+        throw error;
+      }
+      ended?.({ result: "merged" });
+      await deps.disk?.();
+      if (signal.aborted) return;
+      await verify(deps, job, sha, base, signal);
+      if (signal.aborted) return;
+    }
+    await deps.disk?.();
+    if (signal.aborted) return;
+    await prove(deps, job, sha, base);
+    // Last: a sleep another call started while this one worked holds the push too.
+    await deps.online?.();
+    await deps.disk?.();
+    if (signal.aborted) return;
+    // Recorded before the push: on resume the next round or delivery builds on it either way.
+    if (forge.request) deps.store.persist(job, { deliveredSha: sha });
+    const delivered = await forge.deliver({
+      signal: deps.deliverySignal ?? signal,
+      branch: job.branch,
+      sha,
+      base: job.baseBranch,
+      ...request(deps, issue, job),
+    });
+    if (delivered.state !== "moved") return { sha, delivered };
+    console.log(
+      `[issue #${job.number}] ${job.baseBranch} moved; merging again`,
+    );
+  }
+}
+export function request(deps: LandingDeps, issue: Issue, job: Job) {
+  const { config, tracker } = deps;
+  const { ref, closes } = tracker.requestReference(issue);
+  return {
+    title: `Fix ${ref}: ${issue.title}`.slice(0, 200),
+    body: `## Summary\n\nIssue ${ref} → implementation → review → ${deps.forge.request?.name ?? "pull request"}\n\n${job.report?.summary ?? "Adopted from an open request."}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report?.validation ?? "see the request"}\n\n${config.verify.trim() ? `Coordinator verification (\`${config.verify}\`): passed.` : "Coordinator verification: none configured."}\n\nReviewed by ${job.reviewerModel ?? (job.reviewer ? modelList(config.roles.review.models[job.reviewer])[0] : "an earlier run")} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
+  };
+}
