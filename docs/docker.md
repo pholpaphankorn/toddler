@@ -32,11 +32,10 @@ another uid. Without `--user` the image's own user is used and a named volume
 
 ## Why the three `--security-opt` flags
 
-Bubblewrap needs unprivileged user namespaces and mounts its own `/proc`. Docker's default
-profile is expected to block that in three places (this reasoning is not yet confirmed by a
-CI run; see the issue's evidence for status):
+Bubblewrap needs unprivileged user namespaces and mounts its own `/proc`. Docker's defaults
+can block that in three places:
 
-- `seccomp=unconfined`: the default seccomp profile refuses `unshare`/`clone` with
+- `seccomp=unconfined`: a default seccomp profile can refuse `unshare`/`clone` with
   `CLONE_NEWUSER` for non-root users.
 - `apparmor=unconfined`: the default AppArmor profile (and Ubuntu 24.04's
   restriction on user namespaces) denies the mounts Bubblewrap makes.
@@ -44,16 +43,21 @@ CI run; see the issue's evidence for status):
   Bubblewrap can mount a fresh `/proc`.
 
 Without them `toddler doctor` prints `FAIL Sandbox: …` with the fix. The container is still
-bounded by Docker itself, and the agent runs inside Bubblewrap within it. The flags are
-documented as three options and no seccomp profile file ships. That is the working answer until
-the `docker` CI job on `ubuntu-24.04` has run; if it fails, a profile file replaces the flags.
-A narrower custom seccomp profile is a later tightening, not a requirement. The proof is
-`scripts/smoke-docker.sh`, run by the `docker` job in `.github/workflows/ci.yml`.
+bounded by Docker itself, and the agent runs inside Bubblewrap within it. The three flags are
+enough, so no seccomp profile file ships: `scripts/smoke-docker.sh` passes with them on GitHub's
+`ubuntu-24.04` runner (amd64, with the host setting below) and on Docker Desktop for Mac (arm64).
+Hosts differ in which of the three they need. The Docker Desktop tried runs no AppArmor and
+reports its default seccomp profile as unconfined (`docker info`), so only
+`systempaths=unconfined` mattered there. Pass all three anyway, so one command works on every
+host. A narrower custom
+seccomp profile is a later tightening, not a requirement. The `docker` job in
+`.github/workflows/ci.yml` runs the smoke script on every pull request.
 
 ## Ubuntu 24.04+ hosts
 
-The flags are expected not to be enough there (not yet observed): the host's `kernel.apparmor_restrict_unprivileged_userns=1`
-also applies to the now-unconfined container process. Run
+The flags are likely not enough there: the host's `kernel.apparmor_restrict_unprivileged_userns=1`
+also applies to the now-unconfined container process. The CI `docker` job sets the host setting
+before its smoke, so the flags alone have not been tried on such a host. Run
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on the host (or give `bwrap`
 an AppArmor allowance). The CI `docker` job does the former.
 
