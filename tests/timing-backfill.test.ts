@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -73,8 +74,8 @@ test("backfill writes marked stage and landed records from old logs and git, onc
     [
       ["stage-start", "implementation", "claude", "m-1", 1_000_000],
       ["stage-end", "implementation", "claude", "m-1", 1_060_000],
-      ["stage-start", "review", "codex", "unknown", 1_100_000],
-      ["stage-end", "review", "codex", "unknown", 1_130_000],
+      ["stage-start", "review", "codex", "gpt-6.2-sol", 1_100_000],
+      ["stage-end", "review", "codex", "gpt-6.2-sol", 1_130_000],
     ],
   );
   const landed = got.filter((l) => l.event === "landed");
@@ -105,4 +106,47 @@ test("backfill writes marked stage and landed records from old logs and git, onc
     stages: 0,
   });
   assert.equal(readFileSync(timing, "utf8"), before);
+
+  // Removing the earliest log does not make the picked line new.
+  rmSync(
+    join(root, ".sandcastle/logs/issue-7-claude-implementation-1000000.log"),
+  );
+  assert.deepEqual(await backfillTiming(root, timing), {
+    issues: 0,
+    stages: 0,
+  });
+  assert.equal(readFileSync(timing, "utf8"), before);
+});
+
+test("backfill of 63 landed issues with 324 stage logs counts 63 and 324", async () => {
+  const root = mkdtempSync(join(tmpdir(), "toddler-backfill-many-"));
+  const run = (...args: string[]) => {
+    const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  run("init", "-q", "-b", "main");
+  run("config", "user.email", "t@example.com");
+  run("config", "user.name", "t");
+  const logs = join(root, ".sandcastle/logs");
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(root, "base"), "0\n");
+  run("add", ".");
+  run("commit", "-qm", "base");
+  let stages = 0;
+  for (let issue = 1; issue <= 63; issue++) {
+    const count = issue <= 9 ? 6 : 5; // 9 * 6 + 54 * 5 = 324
+    for (let i = 0; i < count; i++, stages++)
+      writeFileSync(
+        join(logs, `issue-${issue}-claude-review-${1000 + stages}.log`),
+        "{}\n",
+      );
+    writeFileSync(join(root, `f${issue}`), "x\n");
+    run("add", ".");
+    run("commit", "-qm", `Fix local issue ${issue}: T (#${issue})`);
+  }
+  assert.equal(stages, 324);
+  assert.deepEqual(await backfillTiming(root, join(logs, "timing.jsonl")), {
+    issues: 63,
+    stages: 324,
+  });
 });

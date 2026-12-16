@@ -12,6 +12,8 @@ import {
 import { join } from "node:path";
 import { command } from "./process.ts";
 import { localIssue } from "./tracker/index.ts";
+import { defaults } from "./config/defaults.ts";
+import { modelList } from "./config/index.ts";
 import { Timing, toddlerVersion, type TimingLine } from "./timing.ts";
 
 const LOG_NAME = /^issue-(\d+)-([a-z]+)-(.+)-(\d+)\.log$/;
@@ -29,8 +31,22 @@ function head(path: string): string {
 }
 
 // The dedupe key of a line: what happened, to which issue, when.
+// A picked or landed line happens once per issue, so its time is not part of the key.
 const key = (line: Record<string, unknown>) =>
-  [line.event, line.issue, line.at, line.role, line.provider].join("\0");
+  (line.event === "picked" || line.event === "landed"
+    ? [line.event, line.issue]
+    : [line.event, line.issue, line.at, line.role, line.provider]
+  ).join("\0");
+
+// Codex logs hold no model name, so a log without one gets the role's default model for its provider.
+function defaultModel(provider: string, role: string): string | undefined {
+  const roles = defaults.roles as Record<
+    string,
+    { models: Record<string, string | string[]> }
+  >;
+  const setting = roles[role]?.models[provider];
+  return setting === undefined ? undefined : modelList(setting)[0];
+}
 
 // Writes `picked`, `stage-start`, `stage-end` and `landed` lines, marked `backfilled`, for every issue with old stage logs
 // that was landed by a "Fix local issue N:" commit. Safe to run again: a line already there is skipped (a stage by its
@@ -115,7 +131,7 @@ export async function backfillTiming(
           role,
           start: Number(start),
           end: Math.round(statSync(path).mtimeMs),
-          model: model ?? "unknown",
+          model: model ?? defaultModel(provider, role) ?? "unknown",
         };
       })
       .sort((a, b) => a.start - b.start);
