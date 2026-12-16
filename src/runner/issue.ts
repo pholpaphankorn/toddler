@@ -14,6 +14,12 @@ import { finishedIssues } from "../timing-similar.ts";
 import { analogEstimate } from "../timing-analogs.ts";
 import { command } from "../process.ts";
 import { withForgeCli } from "../gitauth.ts";
+import {
+  cachedBacktest,
+  backtestText,
+  chooseEstimate,
+  modelScorer,
+} from "../timing-backtest.ts";
 import type { Runner } from "./index.ts";
 
 export class StageCancelled extends Error {}
@@ -149,7 +155,9 @@ export async function workOnce(
         });
         try {
           const text = `${issue.title}\n${issue.body ?? ""}`;
-          corrected = estimate(
+          const history = finishedIssues(runner.timing.path);
+          const pooled = pooledHistory(runner.timing.path);
+          const model = estimate(
             {
               text,
               taskType: result.score?.taskType ?? "",
@@ -159,7 +167,7 @@ export async function workOnce(
               labels: issue.labels,
               provider: runner.config.providers[0] ?? "",
             },
-            finished,
+            history,
             pooled,
             runner.config.parallelLabel,
             issue.number,
@@ -168,6 +176,13 @@ export async function workOnce(
               .sort((a, b) => b.score - a.score)
               .map((s) => s.issue),
           );
+          const check = await cachedBacktest(
+            history,
+            pooled,
+            runner.config.parallelLabel,
+          );
+          console.log(`[issue #${issue.number}] ${backtestText(check)}`);
+          corrected = chooseEstimate(model, history, check);
         } catch {
           /* The model is optional; the similar estimate still stands. */
         }

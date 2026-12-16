@@ -59,6 +59,12 @@ export interface Tracker {
     label: "toddler" | "adult",
     base: string,
   ): Promise<WrittenFinding>;
+  // Creates a finding as a labelled forge issue through the host's forge access; no file changes. Never twice for one fingerprint.
+  createFinding?(
+    finding: Finding,
+    role: string,
+    label: "toddler" | "adult",
+  ): Promise<{ number: number }>;
   // Drops a written finding's branch so its number is free to take again.
   discardFinding?(branch: string): Promise<void>;
   // The SHA to deliver for reviewedSha: a host commit that closes the issue, or undefined when the request's merge closes it.
@@ -72,3 +78,4 @@ export class LocalInputError extends Error {
   }
 }
 export * from "./files.ts";
+export * from "./forge-finding.ts";

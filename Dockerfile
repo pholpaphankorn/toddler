@@ -24,6 +24,7 @@ RUN npm ci --omit=dev
 COPY src ./src
 COPY prompts ./prompts
 COPY vendor ./vendor
+COPY skills ./skills
 COPY scripts ./scripts
 RUN chmod +x src/main.ts && ln -s /opt/toddler/src/main.ts /usr/local/bin/toddler
 

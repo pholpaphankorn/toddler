@@ -973,6 +973,7 @@ test("a scoped weekly stop applies only to the matching model and lifts on recov
   const scopedConfig = {
     ...config,
     roles: {
+      ...config.roles,
       implementation: {
         ...config.roles.implementation,
         models: {
@@ -1002,6 +1003,7 @@ test("a model stop aborts only sessions on that model", async () => {
   const scopedConfig = {
     ...config,
     roles: {
+      ...config.roles,
       implementation: {
         ...config.roles.implementation,
         models: {
@@ -1237,6 +1239,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
       forge: "none",
       issues: "files",
       roles: {
+        ...config.roles,
         implementation: {
           ...config.roles.implementation,
           skills: ["tdd", "ponytail"],
@@ -1292,6 +1295,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
   const { runner } = fixture({
     forge: "none",
     roles: {
+      ...config.roles,
       implementation: { ...config.roles.implementation, skills: [] },
       review: { ...config.roles.review, skills: ["tdd"] },
     },
@@ -2348,6 +2352,7 @@ test("every configured model stopped by scoped weekly readings: nothing starts a
   const scopedConfig = {
     ...config,
     roles: {
+      ...config.roles,
       implementation: {
         ...config.roles.implementation,
         models: { codex: "codex-a", claude: "claude-fable" },
@@ -2450,6 +2455,7 @@ test("project config overrides defaults, must name a repository, and verify is o
       verify: "npm test",
       stopAt: { codex: { weekly: 20 } },
       roles: {
+        ...config.roles,
         implementation: { models: { claude: "a" } },
         review: { models: { claude: "b" } },
       },
@@ -2708,6 +2714,7 @@ test("a model-scoped limit hands the next stage to the second model without coun
     ...config,
     providers: ["claude"] as Provider[],
     roles: {
+      ...config.roles,
       ...config.roles,
       implementation: {
         ...config.roles.implementation,

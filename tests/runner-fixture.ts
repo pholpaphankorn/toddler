@@ -60,7 +60,7 @@ export const config: Config = {
 // The shipped role prompts, read once so a scenario's stage path reads no file. While a file read is in flight, the
 // run loop's poll wait moves the fake clock two minutes every event-loop turn: on a busy machine an hour passed before
 // the stage started, and a --for deadline cancelled it.
-const shipped: Record<Role, string> = {
+const shipped: Partial<Record<Role, string>> = {
   implementation: await prompt({ root: "", config }, "implementation"),
   review: await prompt({ root: "", config }, "review"),
 };
@@ -310,7 +310,9 @@ export function fixture(overrides: Partial<Config> = {}, root = scratchRoot()) {
   });
   const read = runner.prompt.bind(runner);
   runner.prompt = async (role) =>
-    runner.config.roles[role].prompt ? read(role) : shipped[role];
+    runner.config.roles[role].prompt
+      ? read(role)
+      : (shipped[role] ?? read(role));
   stub(runner).impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {

@@ -72,6 +72,7 @@ test("config: lists are accepted, bad lists name the setting", () => {
       defaults.roles.implementation.models.claude,
       "m1",
       "m2",
+      defaults.roles.testing.models.claude as string,
     ]);
     write("single");
     assert.equal(loadConfig(root).roles.review.models.claude, "single");
