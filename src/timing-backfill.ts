@@ -12,8 +12,7 @@ import {
 import { join } from "node:path";
 import { command } from "./process.ts";
 import { localIssue } from "./tracker/index.ts";
-import { defaults } from "./config/defaults.ts";
-import { modelList } from "./config/index.ts";
+import { defaults, modelList } from "./config/index.ts";
 import { Timing, toddlerVersion, type TimingLine } from "./timing.ts";
 
 const LOG_NAME = /^issue-(\d+)-([a-z]+)-(.+)-(\d+)\.log$/;
