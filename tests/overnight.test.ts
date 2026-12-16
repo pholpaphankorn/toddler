@@ -329,17 +329,21 @@ test("files a reviewer leaves uncommitted are discarded and its verdict is used"
 });
 
 test("a reviewer that moved commits is reset and the review re-runs without committing", async () => {
-  let heads = 0;
+  // The first review ends one commit past where it began: the stage's first HEAD read after that agent sees it.
+  let moved = false;
   const { runner, state, calls, runs, prompts, failed } = misbehaving(
     {},
     (args, cwd) => {
-      // The first review ends one commit past where it began.
       if (args.join(" ") === "rev-parse HEAD" && cwd) {
-        heads++;
-        return heads === 4 ? "moved" : "reviewed";
+        const head = moved ? "moved" : "reviewed";
+        moved = false;
+        return head;
       }
     },
-    clean,
+    (role, n) => {
+      moved = role === "review" && n === 1;
+      return clean(role);
+    },
   );
   await runner.run("main");
   assert.equal(runs.review, 2);

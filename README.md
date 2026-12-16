@@ -330,7 +330,14 @@ while it is available, and move to another provider for good once it is stopped.
 Implementation and review are always separate sessions.
 
 Each issue branches from the fetched default branch of `remote` (default `origin`),
-with its base SHA recorded in local state. Agents commit locally; the host verifies a
+with its base SHA recorded in local state. That state belongs to one checkout, but
+`toddler/*` branches are shared by every worktree of the repository, so a new job can
+find its branch left by an earlier run on an older base. Before the implementation stage,
+such a branch is rebased onto the recorded base (a fast-forward when it has no commits
+of its own); when its commits do not rebase cleanly it starts over from the base, and
+the run log names its earlier head. Uncommitted files in a kept worktree are carried
+along; when they would be overwritten, the issue needs attention before any agent runs.
+Agents commit locally; the host verifies a
 clean worktree and runs the project's `verify` command, if set. A structured approving
 review of the exact resulting SHA is required before that SHA is pushed to
 `toddler/issue-N` (`toddler/local-N` for local issues) and a request is opened.
@@ -446,7 +453,8 @@ is cleared at the next start and logged, and a previous log with no `run ended:`
 A crash (or a second Ctrl-C) can also leave a stage's processes running;
 `lsof +D .sandcastle/worktrees` lists them.
 To retry a deliberately closed PR, stop the runner and remove only that issue's job
-entry from `state.json`, then inspect/reuse its existing branch before restarting.
+entry from `state.json`, then inspect its existing branch before restarting: the new job
+rebases it onto the current base, or starts it over from the base when it does not rebase cleanly.
 
 ## Vendored skills
 

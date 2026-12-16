@@ -1,4 +1,4 @@
-// Owns the sandbox work of a stage: creating and tearing down a sandbox, commands run in it, host git, removing a worktree, abandoning unfinished git steps; leaves when to do them to index.ts.
+// Owns the sandbox work of a stage: creating and tearing down a sandbox, commands run in it, host git, removing a worktree, abandoning unfinished git steps, bringing a branch onto its base; leaves when to do them to index.ts.
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import type { WriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -202,6 +202,85 @@ export async function abortUnfinished(
     console.log(`[stage] aborting ${name} left in progress by a dead run`);
     await ok(args);
   }
+}
+// A branch an earlier run left behind can predate the base a new job pinned: state.json is per checkout but branches are
+// shared by every worktree of the repository, and Sandcastle checks out an existing branch as it is. The checks after the
+// agent need the base in the branch, so it is put there before the agent spends a stage: rebased when its own commits
+// replay cleanly (a fast-forward when it has none), otherwise started over from the base.
+export async function ontoBase(
+  host: SandboxHost,
+  cwd: string,
+  job: { number: number; branch: string; baseSha: string },
+): Promise<void> {
+  const head = await git(host, ["rev-parse", "HEAD"], cwd);
+  const holds = await git(
+    host,
+    ["merge-base", "--is-ancestor", job.baseSha, head],
+    cwd,
+  ).then(
+    () => true,
+    (error) => {
+      if ((error as { code?: unknown }).code !== 1) throw error;
+      return false;
+    },
+  );
+  if (holds) return;
+  // No hooks: they would run code from the branch on the host. A user's rebase.updateRefs would also move any other
+  // branch pointing into the rebased commits, such as a copy someone kept. --autostash keeps uncommitted files a dead run left.
+  const rebased = await host
+    .gitCommand(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "rebase.updateRefs=false",
+        "rebase",
+        "--no-verify",
+        "--autostash",
+        job.baseSha,
+      ],
+      { cwd },
+    )
+    .then(
+      () => true,
+      (error) => {
+        // 1 is a conflict; anything else leaves the worktree in a state only a rebuild from the branch clears.
+        if ((error as { code?: unknown }).code !== 1)
+          throw new WorktreeBroken((error as Error).message, cwd);
+        return false;
+      },
+    );
+  if (rebased) {
+    console.log(
+      `[issue #${job.number}] ${job.branch} predated base ${job.baseSha}: rebased onto it`,
+    );
+    return;
+  }
+  // A rebase that refused to start (an untracked file in the way) has nothing to abort; one left half-done detaches HEAD.
+  await host
+    .gitCommand(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "rebase", "--abort"],
+      { cwd },
+    )
+    .catch(() => {});
+  if ((await git(host, ["branch", "--show-current"], cwd)) !== job.branch)
+    throw new WorktreeBroken(
+      `Could not abort the rebase of ${job.branch} onto ${job.baseSha}`,
+      cwd,
+    );
+  // --keep, not --hard: it refuses rather than overwrite an uncommitted file the base changes.
+  try {
+    await host.gitCommand("git", ["reset", "--keep", job.baseSha], { cwd });
+  } catch (error) {
+    throw new StageFailure(
+      `${job.branch} predates base ${job.baseSha}, does not rebase onto it, and uncommitted files keep it from starting over: ${(error as Error).message}`,
+    );
+  }
+  console.log(
+    `[issue #${job.number}] ${job.branch} predated base ${job.baseSha} and did not rebase onto it: started over from the base; its earlier head was ${head}`,
+  );
 }
 // A sandbox on `branch`, a new worktree at `baseBranch`.
 export async function createSandbox(
