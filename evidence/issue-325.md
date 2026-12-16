@@ -1,107 +1,97 @@
 # Issue 325: Dockerfile evidence
 
-## Current status: written, not yet observed
+## Status: observed on two Docker hosts
 
-No Docker proof exists yet. Every stage so far ran on macOS with the Docker
-client installed but no daemon (`Cannot connect to the Docker daemon`; no
-colima, OrbStack, podman or lima either), and stages may not push, so the
-`docker` CI job could not run. Nothing below is claimed as observed.
+`scripts/smoke-docker.sh` has run in full, and passed, on two hosts:
 
-Written: `Dockerfile`, `.dockerignore`, `scripts/smoke-docker.sh`, the `docker`
-job in `.github/workflows/ci.yml`, `docs/docker.md` (linked from the README).
+- GitHub Actions `ubuntu-24.04` (amd64), the `docker` job of run 49633564036, on
+  the branch before it was rebased onto the current main.
+- Docker Desktop for Mac (arm64, Docker 28.0.4, LinuxKit kernel 6.10), on the
+  branch as it lands: rebased onto the current main, with the smoke script
+  printing every check's observation.
 
-The `docker` job (or `scripts/smoke-docker.sh` on a Linux Docker host) checks
-every acceptance criterion except the documentation one: non-root start, tool
-versions, Bubblewrap smoke (`user: toddler`, `private /tmp: [inside]`, run with
-`--unshare-pid --proc --dev` like real runs), doctor Sandbox row with and
-without the flags, image history and env free of secrets, `TODDLER_HOME` volume
-surviving a restart, and doctor on a host-mounted checkout under the caller uid.
+The pull request's own `docker` job runs the same script again on the version
+that lands.
 
-Note on the doctor row: Sandcastle's own probe only runs `bwrap --ro-bind / / true`,
-so `checkSandbox` (src/sandbox.ts) now also runs bwrap with `--unshare-pid --dev
---proc`, making the row fail without `systempaths=unconfined` like real runs.
-The Bubblewrap smoke step in the script still must pass before the three-flag
-answer is accepted.
+## Flag proof verdict
 
-Checked without Docker:
+The three documented flags are enough, so no seccomp profile file ships:
+`--security-opt seccomp=unconfined --security-opt apparmor=unconfined
+--security-opt systempaths=unconfined`. With them the Bubblewrap smoke and the
+doctor sandbox row pass on both hosts. Without them the doctor sandbox row fails
+on both hosts and prints the `docker run --security-opt ...` fix line.
 
-- `npm test` passes (681 at last run), including a Linux unit test that
-  `checkSandbox('linux', true)` appends the exact `docker run --security-opt ...`
-  fix line the smoke depends on.
-- `npm view` confirms `@anthropic-ai/claude-code@2.1.347` and `@openai/codex@0.177.4`.
-- gh 2.74.0 and glab 1.60.0 release URLs return HTTP 200 for linux amd64/arm64,
-  and the tarball paths match the Dockerfile extraction.
+Which flags a host needs differs. On the Docker Desktop above (`docker info`
+reports no AppArmor and its default seccomp profile as unconfined), only
+`systempaths=unconfined` mattered. Bubblewrap smoke
+(`--unshare-user --unshare-pid --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc`)
+for each set of flags there:
+
+| Flags passed           | Result                                                              |
+| ---------------------- | ------------------------------------------------------------------- |
+| none                   | `bwrap: Can't mount proc on /newroot/proc: Operation not permitted` |
+| seccomp                | same failure                                                        |
+| apparmor               | same failure                                                        |
+| seccomp + apparmor     | same failure                                                        |
+| systempaths            | `user: toddler`                                                     |
+| seccomp + systempaths  | `user: toddler`                                                     |
+| apparmor + systempaths | `user: toddler`                                                     |
+| all three              | `user: toddler`                                                     |
+
+On `ubuntu-24.04` the job sets `kernel.apparmor_restrict_unprivileged_userns=0`
+on the host first. Without the flags Bubblewrap there cannot create a namespace
+at all (`bwrap: No permissions to create new namespace`). Which single flags
+that host needs was not measured; the documented answer stays all three.
+
+## Acceptance criteria
+
+| Criterion                                     | GitHub `ubuntu-24.04`                                                                                              | Docker Desktop arm64                                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Image builds; starts non-root                 | built; `id -u` is not 0                                                                                            | built; `uid: 10001`                                                                                                |
+| Doctor sandbox row with the flags             | `OK   Sandbox: Bubblewrap available`                                                                               | `OK   Sandbox: Bubblewrap available`                                                                               |
+| Doctor sandbox row without them, with the fix | `FAIL Sandbox: ... bwrap: No permissions to create new namespace ...` and the `docker run --security-opt ...` line | `FAIL Sandbox: bwrap cannot mount /proc: ... Operation not permitted` and the `docker run --security-opt ...` line |
+| Bubblewrap smoke: own user, private `/tmp`    | `user: toddler (uid 10001)`, `private /tmp: [inside]`                                                              | `user: toddler (uid 10001)`, `private /tmp: [inside]`                                                              |
+| Pinned tools                                  | see below                                                                                                          | see below                                                                                                          |
+| No secret in history or image env             | history and env printed; scan passed                                                                               | `no secret-looking text in the history or the image env`                                                           |
+| `TODDLER_HOME` survives a restart             | volume step passed (printed nothing then)                                                                          | `marker after restart: kept`                                                                                       |
+| Host-mounted checkout under `--user`          | `OK   Sandbox`                                                                                                     | `OK   Sandbox`                                                                                                     |
+
+The documentation criterion is met by reading: `docs/docker.md` passes secrets
+only by `-e NAME` or `--env-file` and says never `-e NAME=value`, a build
+argument or an image layer.
+
+Both hosts print `FAIL` rows for Codex and Claude logins and quota. The smoke
+gives the container no login, so those rows are expected and are not part of
+the flags verdict.
+
+Tool versions observed on both hosts: git 2.39.5, lsof 4.95.0, procps-ng 4.0.2,
+gh 2.74.0, glab 1.60.0, Claude Code 2.1.347, codex-cli 0.177.4, bubblewrap 0.8.0.
+
+## Reading the GitHub run
+
+An earlier note here said run 49633564036 skipped the doctor row without the
+flags, the history and env scan, and the volume check. It did not: the job log
+shows each section's header and output, then `all docker checks passed`. The
+volume check printed only its header because a passing `test` prints nothing.
+The smoke script now prints what each check observed (`uid:`, the secret scan
+result and `marker after restart:`), so a log reader sees every check run.
+
+The changed checks can fail. A derived image running as root stops the script
+at `uid: 0` with exit 1. A derived image with `ENV GH_TOKEN=...` fails the
+history scan. A restart without the volume fails to read the marker.
 
 ## Pinning of git, lsof and procps
 
-The base image is pinned by digest (`node:22.18-bookworm-slim@sha256:752ea8a2...`,
-fetched from the Docker Hub registry), fixing the Debian bookworm snapshot. The
-apt packages install from the live bookworm repos, so security point releases
-can still move them; exact `package=version` pins would break the build when
-Debian retires old versions. The smoke script asserts the series instead: git
-2.39.x, lsof 4.95, procps-ng 4.0.x (unverified: no daemon here to confirm the
-version strings; the first CI run will).
+The base image is pinned by digest (`node:22.18-bookworm-slim@sha256:752ea8a2...`),
+fixing the Debian bookworm snapshot. The apt packages install from the live
+bookworm repos, so security point releases can still move them; exact
+`package=version` pins would break the build when Debian retires old versions.
+The smoke script asserts the series instead: git 2.39.x, lsof 4.95, procps-ng
+4.0.x, which both hosts showed.
 
-## Re-check 2026-12-16 (round 8)
+## Doctor probe
 
-`docker info` again: `Cannot connect to the Docker daemon at unix:///var/run/docker.sock`
-(client 28.0.4 only; no colima/OrbStack). The stage cannot push, so the `docker` CI job
-cannot run either. The five unobserved criteria stay unobserved; nothing was fabricated.
-To close them: run the `docker` job on `ubuntu-24.04` (or `scripts/smoke-docker.sh` on a
-Linux Docker host) and paste the output under "CI output" below.
-
-## Re-check 2026-12-16 (round 7)
-
-`docker info` still fails (`Cannot connect to the Docker daemon at unix:///var/run/docker.sock`);
-this macOS host has no daemon and the stage may not push, so neither the `docker` CI job nor
-`scripts/smoke-docker.sh` could run. The review findings about unobserved Docker criteria
-stay open for that reason; nothing was fabricated, and the flags-vs-profile verdict below is
-still expected, not observed. Fixed the docs contradiction: the `docs/docker.md` example now
-uses a bind mount (`$HOME/.toddler-docker`) with `--user`; a named volume is described only
-for runs without `--user`.
-
-## Re-check 2026-12-16 (round 6)
-
-Still no Docker daemon here (`docker info`: `Cannot connect to the Docker daemon`), so
-the proof is still not observed; nothing was fabricated. Fixed the root-uid finding:
-`docs/docker.md` now uses `--user "$(stat -c %u:%g .)"` (checkout owner, never 0).
-`scripts/smoke-docker.sh` still uses `id -u`; it runs as the unprivileged CI user.
-
-## Re-check 2026-12-16
-
-Review round 5 asked for observed output. Re-checked: `docker info` still fails
-with `Cannot connect to the Docker daemon` on this macOS host (no colima,
-OrbStack or podman), and stages may not push, so the `docker` CI job cannot
-run. No output was fabricated. The proof remains outstanding until the job runs
-on `ubuntu-24.04`.
-
-## Flag proof (expected, not observed)
-
-Documented set: `--security-opt seccomp=unconfined --security-opt
-apparmor=unconfined --security-opt systempaths=unconfined`; no seccomp profile
-file ships. Ubuntu 24.04 hosts probably also need
-`kernel.apparmor_restrict_unprivileged_userns=0` (in the CI job and docs).
-If the three flags fail on `ubuntu-24.04`, replace them with a profile file.
-
-## CI output
-
-Observed on GitHub Actions, run 49633564036, `docker` job (ubuntu-24.04),
-commit 406385e. Only `docs/docker.md` and this file changed after that commit,
-so the image and smoke script tested are the ones on the branch.
-
-- Image built and named `toddler:ci`.
-- Non-root: `user: toddler (uid 10001)`.
-- Pinned tools: git 2.39.5, lsof 4.95.0, procps-ng 4.0.2, gh 2.74.0, glab 1.60.0,
-  Claude Code 2.1.347, codex-cli 0.177.4, bubblewrap 0.8.0.
-- Bubblewrap smoke with the documented flags: `private /tmp: [inside]`.
-- `toddler doctor` sandbox row with the flags: `OK Sandbox: Bubblewrap available`.
-- Doctor's Codex rows fail in CI: no Codex login is seeded into the container
-  (`FAIL codex login`, `FAIL codex quota`). They are not part of the flags verdict.
-
-Not observed in that run: the doctor sandbox row without the flags, the image
-history and env scan, and the TODDLER_HOME volume restart check. The job printed
-none of them before it reported success.
-
-Flags-vs-profile verdict: the three documented flags work on ubuntu-24.04 for
-the Bubblewrap smoke and the sandbox row. Whether they are needed (against a
-seccomp profile file) is still unobserved.
+Sandcastle's own probe only runs `bwrap --ro-bind / / true`, which passes in a
+container without `systempaths=unconfined`. So `checkSandbox` (`src/sandbox.ts`)
+also runs bwrap with `--unshare-pid --dev --proc`, as real runs do. On Docker
+Desktop that extra probe is what fails without the flags.
