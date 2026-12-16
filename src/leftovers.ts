@@ -117,7 +117,9 @@ export async function findLeftovers(
     const at = real(path);
     const name = basename(at);
     if (at.startsWith(managed + "/")) {
-      if (!/^toddler-(?:verify-\d+-.+|(?:issue|local)-\d+)$/.test(name))
+      if (
+        !/^toddler-(?:verify-\d+-.+|finder-\d+|(?:issue|local)-\d+)$/.test(name)
+      )
         continue;
       if (name.startsWith("toddler-verify-")) {
         const attached = lines

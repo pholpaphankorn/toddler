@@ -17,6 +17,7 @@ export interface SweepDeps {
   state: State;
   working: Map<number, { issue: Issue; provider: Provider }>;
   landingJobs: Set<number>;
+  finding?: Promise<void>;
   sweepPending: boolean;
   sweeping?: Promise<void>;
   guarded<T>(key: string, call: () => Promise<T>): Promise<T | undefined>;
@@ -125,7 +126,7 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
     if (!lines.includes("detached")) continue;
     const name = lines[0].match(
       // One path segment only: a checkout under .sandcastle/worktrees/toddler-verify-N-… would otherwise match from its own path.
-      /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-[^/]+|(?:issue|local)-\d+))$/,
+      /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-[^/]+|finder-\d+|(?:issue|local)-\d+))$/,
     )?.[1];
     if (
       name &&
@@ -157,12 +158,16 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
     for (const branch of new Set(names)) {
       const verify = /^toddler\/verify-(\d+)-/.exec(branch);
       const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
+      const finder = /^toddler\/finder-\d+$/.test(branch);
       const number = Number((verify ?? issue)?.[1]);
       const job = deps.state.jobs[number];
-      if (verify || job?.status === "landed" ? phase !== 0 : phase !== 1)
+      if (
+        verify || finder || job?.status === "landed" ? phase !== 0 : phase !== 1
+      )
         continue;
       if (
-        (!verify && !issue) ||
+        (!verify && !issue && !finder) ||
+        (finder && deps.finding) ||
         deps.working.has(number) ||
         deps.landingJobs.has(number)
       )

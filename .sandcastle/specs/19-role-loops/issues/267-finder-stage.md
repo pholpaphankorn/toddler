@@ -3,7 +3,7 @@ title: Run a finder stage that reads the base branch and ends in findings
 labels: [toddler]
 blocked_by: [266, 262]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent

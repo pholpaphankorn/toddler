@@ -9,6 +9,10 @@ import {
   type Role,
 } from "./config/index.ts";
 import { labels, type Issue } from "./issues/index.ts";
+import { weeklyLeft } from "./quota/index.ts";
+
+// Points above the stop thresholds a provider must still have for a finder stage.
+const SPARE_MARGIN = 30;
 import type { Ranker } from "./rankers/index.ts";
 import type { LimitSignal } from "./providers/index.ts";
 import { type Quotas } from "./quota/index.ts";
@@ -137,6 +141,21 @@ export class Scheduler {
       provider = sticky;
     else provider = this.ranked(role)[0];
     return provider && this.reserve(provider, model(provider));
+  }
+  // Spare quota: like pick, but only a provider with SPARE_MARGIN points left above its stop thresholds, so a finder never takes the quota the next issue or review needs.
+  pickSpare(role: Role, issue: Issue): Reservation | undefined {
+    const reservation = this.pick(role, issue);
+    if (!reservation) return undefined;
+    const reading = this.quotas.reading(reservation.provider);
+    const stop = this.config.stopAt[reservation.provider];
+    const spare =
+      !!reading &&
+      (reading.fiveHour?.remainingPercent ?? 100) >=
+        stop.fiveHour + SPARE_MARGIN &&
+      weeklyLeft(reading, reservation.model, reservation.provider) >=
+        stop.weekly + SPARE_MARGIN;
+    if (!spare) reservation.release();
+    return spare ? reservation : undefined;
   }
   reserve(provider: Provider, model: string): Reservation {
     const controller = new AbortController();
