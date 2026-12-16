@@ -28,7 +28,7 @@ const issue = (n: number, symbol: string, rest: Partial<KnownIssue>) => ({
   ...rest,
 });
 const known: KnownIssue[] = [
-  issue(1, "open", { labels: ["toddler"] }),
+  issue(1, "open", { labels: ["toddler"], title: "Crash in open" }),
   issue(2, "adult", { labels: ["adult"] }),
   issue(3, "recent", { state: "closed", closedAt: NOW - 10 * DAY }),
   issue(4, "old", { state: "closed", closedAt: NOW - 91 * DAY }),
