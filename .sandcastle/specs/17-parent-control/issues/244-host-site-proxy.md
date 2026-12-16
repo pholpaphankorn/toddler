@@ -3,7 +3,7 @@ title: Run a host proxy that blocks and allows websites for agents
 labels: [toddler]
 blocked_by: [242]
 parent: 17
-status: open
+status: closed
 ---
 
 ## Parent
