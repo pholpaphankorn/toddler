@@ -20,18 +20,30 @@ export async function landFinding(
   for (let attempt = 0; ; attempt++) {
     const base = await forge.base(baseBranch);
     const written = await tracker.writeFinding(finding, role, label, base.ref);
-    const delivered = await forge.deliver({
-      signal,
-      branch: written.branch,
-      sha: written.sha,
-      base: base.branch,
-      issue: written.number,
-      title: `Add ${role} finding ${written.number}: ${finding.title}`.slice(
-        0,
-        200,
-      ),
-      body: `## Summary\n\nThe ${role} role found a problem. toddler's host wrote it as ${written.file}.\n`,
-    });
+    let delivered: Delivered;
+    try {
+      delivered = await forge.deliver({
+        signal,
+        branch: written.branch,
+        sha: written.sha,
+        base: base.branch,
+        issue: written.number,
+        title: `Add ${role} finding ${written.number}: ${finding.title}`.slice(
+          0,
+          200,
+        ),
+        body: `## Summary\n\nThe ${role} role found a problem. toddler's host wrote it as ${written.file}.\n`,
+      });
+    } catch (error) {
+      await tracker.discardFinding?.(written.branch);
+      throw error;
+    }
+    if (
+      delivered.state !== "landed" &&
+      delivered.state !== "waiting" &&
+      delivered.state !== "moved"
+    )
+      await tracker.discardFinding?.(written.branch);
     if (delivered.state !== "moved" || attempt >= 4)
       return { number: written.number, branch: written.branch, delivered };
     await tracker.discardFinding?.(written.branch);

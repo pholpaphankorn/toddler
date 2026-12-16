@@ -62,11 +62,7 @@ export class FilesTracker implements Tracker {
       const pending = (
         await this.git(
           "git",
-          [
-            "for-each-ref",
-            "--format=%(refname:short)",
-            "refs/heads/toddler/finding-*",
-          ],
+          ["for-each-ref", "--format=%(refname:short)", "refs/heads/toddler"],
           { cwd: this.root },
         )
       )
@@ -258,6 +254,42 @@ export class FilesTracker implements Tracker {
     const files = (await this.files()).filter(([file]) =>
       /^[^/]+\/issues\/[^/]+\.md$/.test(file),
     );
+    const branches = (
+      await this.git(
+        "git",
+        ["for-each-ref", "--format=%(refname)", "refs/heads/toddler"],
+        { cwd: this.root },
+      )
+    )
+      .split("\n")
+      .filter((ref) => /^refs\/heads\/toddler\/finding-\d+$/.test(ref));
+    for (const branch of branches) {
+      const number = /finding-(\d+)$/.exec(branch)?.[1];
+      if (!number) continue;
+      const landed = await this.git(
+        "git",
+        ["merge-base", "--is-ancestor", branch, head],
+        { cwd: this.root },
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (landed) continue;
+      const tree = await this.git(
+        "git",
+        ["ls-tree", "-r", "--name-only", branch, "--", ".sandcastle/specs"],
+        { cwd: this.root },
+      );
+      const path = tree
+        .split("\n")
+        .find((name) => new RegExp(`/issues/${number}-[^/]+\\.md$`).test(name));
+      if (path)
+        files.push([
+          path.slice(".sandcastle/specs/".length),
+          () =>
+            this.git("git", ["show", `${branch}:${path}`], { cwd: this.root }),
+        ]);
+    }
     return Promise.all(
       files.map(async ([file, text]) => {
         const issue = localIssue(file, await text());
