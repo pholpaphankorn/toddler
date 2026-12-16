@@ -753,7 +753,11 @@ const deliverRows: {
     landing: "push",
     requests: [],
     push: new Error("! [rejected] abc -> main (fetch first)"),
-    expected: { state: "moved" },
+    expected: {
+      state: "moved",
+      reason:
+        "Push of abc to main was rejected: ! [rejected] abc -> main (fetch first)",
+    },
     calls: ["git push origin abc:refs/heads/main"],
   },
   {

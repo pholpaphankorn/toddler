@@ -49,6 +49,8 @@ export async function candidates(deps: CandidateDeps): Promise<Issue[]> {
       deps.landingJobs.has(issue.number) ||
       // Needs attention since this run started: skipped until the next run.
       (attention && attention.at >= deps.started) ||
+      // A base that refused the push would refuse it again: left until the job is reset by hand.
+      attention?.reason === "push-refused" ||
       finished(deps, issue.number) ||
       // Its comments read is backing off: it takes no slot until the retry is due.
       deps.backingOff(`comments #${issue.number}`)

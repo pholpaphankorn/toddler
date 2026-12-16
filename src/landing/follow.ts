@@ -41,6 +41,7 @@ export async function follow(
         branch: job.branch,
         sha,
         base: job.baseBranch,
+        issue: job.number,
       });
     } catch (error) {
       // A failed poll is no verdict: ask again next time.
@@ -160,7 +161,10 @@ export async function follow(
         sha = result.sha;
         const { delivered } = result;
         if (delivered.state === "refused")
-          throw new AttentionError("refused", delivered.reason);
+          throw new AttentionError(
+            config.landing === "push" ? "push-refused" : "refused",
+            delivered.reason,
+          );
         if (delivered.state === "uncommitted") {
           // Not stuck and not refused: phol's edits are theirs to commit or discard, and the next poll delivers again.
           if (!landing.uncommitted.has(job.number))

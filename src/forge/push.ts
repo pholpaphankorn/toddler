@@ -17,13 +17,24 @@ export async function deliverPush(
     const message = (error as Error).message;
     if (classifyForgeError(error) === "rate-limit" || !isRejection(message))
       throw new PushFailed(error);
-    if (/non-fast-forward|fetch first/i.test(message))
-      return { state: "moved" };
+    // Git's own ref status line, not a hook's words that happen to mention it.
+    if (
+      /^\s*! \[rejected\]\s.*\((non-fast-forward|fetch first)\)\s*$/m.test(
+        message,
+      )
+    )
+      return {
+        state: "moved",
+        reason: `Push of ${input.sha} to ${input.base} was rejected: ${message}`,
+      };
     return {
       state: "refused",
       reason: `Push of ${input.sha} to ${input.base} was rejected: ${message}`,
     };
   }
+  // Interrupted after the push: the next poll finds it on the base and closes the issue.
+  if (input.signal?.aborted)
+    throw new PushFailed(new Error("interrupted before closing the issue"));
   await close?.();
   return { state: "landed" };
 }
@@ -33,6 +44,8 @@ export async function pollPush(
   root: string,
   remote: string,
   job: { sha: string; base: string },
+  // A push that landed but whose closure failed or was cut off is finished here, before the job is recorded as landed.
+  close?: () => Promise<unknown>,
 ): Promise<Polled> {
   await fetchBase(root, remote, job.base, run);
   try {
@@ -41,9 +54,10 @@ export async function pollPush(
       ["merge-base", "--is-ancestor", job.sha, `${remote}/${job.base}`],
       { cwd: root },
     );
-    return { state: "landed" };
   } catch (error) {
     if ((error as { code?: unknown }).code === 1) return { state: "none" };
     throw error;
   }
+  await close?.();
+  return { state: "landed" };
 }

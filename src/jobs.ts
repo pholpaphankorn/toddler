@@ -32,7 +32,9 @@ export interface Job {
       | "request-closed"
       | "auto-merge-off"
       | "landing-stuck"
-      | "refused";
+      | "refused"
+      // Landing by push, turned down by the base: not retried until the job is reset by hand.
+      | "push-refused";
     detail: string;
     log?: string;
     at: string;

@@ -257,6 +257,18 @@ export class GitLabForge implements Forge {
     await fetchBase(this.root, this.config.remote, branch!, this.gitCommand);
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
+  // With no request to say "Closes #N", landing by push closes the forge issue itself; none when the tracker is not the forge.
+  closeIssue(issue: number) {
+    return this.config.issues === "forge"
+      ? () =>
+          this.api(`${this.project}/issues/${issue}`, [
+            "-X",
+            "PUT",
+            "-f",
+            "state_event=close",
+          ])
+      : undefined;
+  }
   deliver(input: Delivery) {
     const target = this.config.landing === "push" ? input.base : input.branch;
     const push = () =>
@@ -266,19 +278,7 @@ export class GitLabForge implements Forge {
         { cwd: this.root },
       );
     return this.config.landing === "push"
-      ? deliverPush(
-          push,
-          input,
-          this.config.issues === "forge"
-            ? () =>
-                this.api(`${this.project}/issues/${input.issue}`, [
-                  "-X",
-                  "PUT",
-                  "-f",
-                  "state_event=close",
-                ])
-            : undefined,
-        )
+      ? deliverPush(push, input, this.closeIssue(input.issue))
       : deliverRequest(this, push, this.config.landing === "request", input);
   }
   // The list finds the request; the open one is read again for its head pipeline, which the list leaves out.
@@ -286,9 +286,16 @@ export class GitLabForge implements Forge {
     branch: string;
     sha: string;
     base: string;
+    issue?: number;
   }): Promise<Polled> {
     if (this.config.landing === "push")
-      return pollPush(this.gitCommand, this.root, this.config.remote, job);
+      return pollPush(
+        this.gitCommand,
+        this.root,
+        this.config.remote,
+        job,
+        job.issue === undefined ? undefined : this.closeIssue(job.issue),
+      );
     const requests: GitLabRequest[] = await this.list(
       `${this.project}/merge_requests?source_branch=${encodeURIComponent(job.branch)}&per_page=100`,
     );

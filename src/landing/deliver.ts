@@ -87,6 +87,18 @@ export async function deliver(
       ...request(deps, issue, job),
     });
     if (delivered.state !== "moved") return { sha, delivered };
+    // A "moved" that left the base where it was is a refusal in disguise: retrying would loop on the lock.
+    const after = await forgeBase(deps, job, signal, true);
+    if ((await deps.git(["rev-parse", after.ref])) === base)
+      return {
+        sha,
+        delivered: {
+          state: "refused",
+          reason:
+            delivered.reason ??
+            `Push of ${sha} to ${job.baseBranch} was rejected as out of date, but the base did not move`,
+        },
+      };
     console.log(
       `[issue #${job.number}] ${job.baseBranch} moved; merging again`,
     );

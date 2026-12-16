@@ -313,6 +313,19 @@ export class GitHubForge implements Forge {
     await fetchBase(this.root, this.config.remote, branch!, this.gitCommand);
     return { branch: branch!, ref: `${this.config.remote}/${branch}` };
   }
+  // With no request to say "Closes #N", landing by push closes the forge issue itself; none when the tracker is not the forge.
+  closeIssue(issue: number) {
+    return this.config.issues === "forge"
+      ? () =>
+          this.gh([
+            "issue",
+            "close",
+            String(issue),
+            "--repo",
+            this.config.repository,
+          ])
+      : undefined;
+  }
   deliver(input: Delivery) {
     const target = this.config.landing === "push" ? input.base : input.branch;
     const push = () =>
@@ -322,20 +335,7 @@ export class GitHubForge implements Forge {
         `${input.sha}:refs/heads/${target}`,
       ]);
     return this.config.landing === "push"
-      ? deliverPush(
-          push,
-          input,
-          this.config.issues === "forge"
-            ? () =>
-                this.gh([
-                  "issue",
-                  "close",
-                  String(input.issue),
-                  "--repo",
-                  this.config.repository,
-                ])
-            : undefined,
-        )
+      ? deliverPush(push, input, this.closeIssue(input.issue))
       : deliverRequest(this, push, this.config.landing === "request", input);
   }
   // One read, mapped in the seam's precedence; failing Actions jobs then get their log tails.
@@ -343,9 +343,16 @@ export class GitHubForge implements Forge {
     branch: string;
     sha: string;
     base: string;
+    issue?: number;
   }): Promise<Polled> {
     if (this.config.landing === "push")
-      return pollPush(this.gitCommand, this.root, this.config.remote, job);
+      return pollPush(
+        this.gitCommand,
+        this.root,
+        this.config.remote,
+        job,
+        job.issue === undefined ? undefined : this.closeIssue(job.issue),
+      );
     const requests: GitHubRequest[] = JSON.parse(
       await this.gh([
         "pr",

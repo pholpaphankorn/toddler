@@ -1141,12 +1141,44 @@ test("landing push: a base that refuses the push is needs attention with the for
     const before = h.remoteMain();
     await assert.rejects(
       h.land(),
-      attention("refused", /protected branch hook declined/),
+      attention("push-refused", /protected branch hook declined/),
     );
     assert.equal(h.job.status, "approved");
     assert.equal(h.remoteMain(), before);
     assert.equal(repo.git("rev-parse", "toddler/local-1"), repo.reviewed);
     assert.deepEqual(h.gh, []);
+  });
+});
+
+test("landing push: a hook that mentions non-fast-forward is a refusal, not a moved base", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    const hook = join(repo.top, "remote/hooks/pre-receive");
+    writeFileSync(
+      hook,
+      "#!/bin/sh\necho 'non-fast-forward fetch first, says the hook' >&2\nexit 1\n",
+    );
+    chmodSync(hook, 0o755);
+    await assert.rejects(
+      h.land(),
+      attention("push-refused", /non-fast-forward fetch first, says the hook/),
+    );
+    assert.deepEqual(h.gh, []);
+  });
+});
+
+test("landing push: a push that landed but whose closure was missed is closed on the next poll", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    repo.git("push", "-q", "origin", `${repo.reviewed}:refs/heads/main`);
+    const polled = await h.forge.poll({
+      branch: "toddler/local-1",
+      sha: repo.reviewed,
+      base: "main",
+      issue: 1,
+    });
+    assert.deepEqual(polled, { state: "landed" });
+    assert.deepEqual(h.gh, [["issue", "close", "1", "--repo", "example/repo"]]);
   });
 });
 

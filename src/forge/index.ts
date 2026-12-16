@@ -29,7 +29,9 @@ export interface Delivery {
   body: string;
 }
 export type Delivered =
-  | { state: "landed" | "moved" }
+  | { state: "landed" }
+  // Push landing: the base moved; `reason` is the forge's own words, kept in case it did not.
+  | { state: "moved"; reason?: string }
   | { state: "waiting"; url: string }
   | { state: "refused"; reason: string }
   // Only NoneForge: the checked-out base has uncommitted edits the landing would touch; wait for phol to commit them.
@@ -58,7 +60,13 @@ export interface Forge {
   // Hands over one finished SHA; only NoneForge returns landed or moved.
   deliver(job: Delivery): Promise<Delivered>;
   // `base` is the base branch name; only NoneForge needs it.
-  poll(job: { branch: string; sha: string; base: string }): Promise<Polled>;
+  // `issue` lets landing by push finish closing the forge issue.
+  poll(job: {
+    branch: string;
+    sha: string;
+    base: string;
+    issue?: number;
+  }): Promise<Polled>;
   doctorChecks(config: Config): [string, () => Promise<string>][];
   // What this forge calls its requests; none on NoneForge.
   request?: { name: string };

@@ -952,6 +952,8 @@ export class Runner {
   async resume(baseBranch: string): Promise<void> {
     if (
       Object.keys(this.state.jobs).length ||
+      // Push landing has no requests: an open one was never reviewed or verified here.
+      this.config.landing === "push" ||
       !this.forge.request ||
       !this.forge.openRequests
     )
