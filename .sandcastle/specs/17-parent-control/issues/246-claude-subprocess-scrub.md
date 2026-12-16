@@ -1,6 +1,6 @@
 ---
 title: Strip credentials from Claude's subprocesses inside the sandbox
-labels: [toddler]
+labels: [toddler, on-hold]
 blocked_by: [240]
 parent: 17
 status: open
