@@ -3,8 +3,18 @@ import { request } from "node:http";
 import { createServer, connect } from "node:net";
 import { after, before, describe, it } from "node:test";
 import type { ParentControl } from "../src/config/index.ts";
+import childProcess, { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer as createHttp } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSandbox } from "@ai-hero/sandcastle";
+import { nativeSandbox, sandboxSkip } from "./native-sandbox.ts";
 import {
   allowed,
+  confineProfile,
+  confineSandboxes,
+  isLoopback,
   siteProxyEnv,
   startSiteProxy,
   type SiteProxy,
@@ -14,7 +24,7 @@ const rules = (over: Partial<ParentControl>): ParentControl => ({
   internet: "on",
   blockSites: [],
   allowSites: [],
-  localhost: false,
+  localhost: true,
   keychain: false,
   from: {},
   ...over,
@@ -91,6 +101,155 @@ describe("host site proxy", () => {
       await proxy.stop();
     }
   });
+
+  it("refuses loopback targets unless localhost is allowed", async () => {
+    const proxy = await startSiteProxy(
+      () => rules({ localhost: false }),
+      () => [],
+    );
+    try {
+      for (const host of ["127.0.0.1", "localhost", "[::1]"])
+        assert.equal((await connectThrough(proxy, host, port)).status, 403);
+    } finally {
+      await proxy.stop();
+    }
+    assert.ok(isLoopback("::ffff:127.0.0.1") && !isLoopback("example.com"));
+  });
+
+  it("forwards plain http after the host check", async () => {
+    const web = createHttp((req, res) => res.end(`hello ${req.url}`));
+    await new Promise<void>((r) => web.listen(0, "127.0.0.1", r));
+    const webPort = (web.address() as { port: number }).port;
+    const ask = (proxy: SiteProxy) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        request(
+          {
+            host: "127.0.0.1",
+            port: proxy.port,
+            path: `http://127.0.0.1:${webPort}/x?y=1`,
+            headers: { host: `127.0.0.1:${webPort}` },
+          },
+          (res) => {
+            let body = "";
+            res.on("data", (d) => (body += d));
+            res.on("end", () => resolve({ status: res.statusCode!, body }));
+          },
+        )
+          .on("error", reject)
+          .end();
+      });
+    try {
+      for (const [over, status] of [
+        [{}, 200],
+        [{ blockSites: ["127.0.0.1"] }, 403],
+        [{ localhost: false }, 403],
+      ] as [Partial<ParentControl>, number][]) {
+        const proxy = await startSiteProxy(
+          () => rules(over),
+          () => [],
+        );
+        try {
+          const got = await ask(proxy);
+          assert.equal(got.status, status);
+          if (status === 200) assert.equal(got.body, "hello /x?y=1");
+        } finally {
+          await proxy.stop();
+        }
+      }
+    } finally {
+      web.close();
+    }
+  });
+
+  it("confines Seatbelt profiles to the proxy port while active", () => {
+    const original = childProcess.spawn;
+    const seen: string[][] = [];
+    childProcess.spawn = ((_c: string, args: string[]) => {
+      seen.push(args);
+      return {} as never;
+    }) as never;
+    let on = true;
+    const undo = confineSandboxes(
+      { port: 4321, stop: async () => {} },
+      () => on,
+    );
+    try {
+      childProcess.spawn("/usr/bin/sandbox-exec", ["-p", "P", "--", "x"]);
+      on = false;
+      childProcess.spawn("/usr/bin/sandbox-exec", ["-p", "P", "--", "x"]);
+      childProcess.spawn("ls", ["-p", "P"]);
+    } finally {
+      undo();
+    }
+    assert.notEqual(childProcess.spawn, original);
+    childProcess.spawn = original;
+    assert.equal(seen[0]![1], confineProfile("P", 4321));
+    assert.match(seen[0]![1]!, /\(deny network\*\)[\s\S]*localhost:4321/);
+    assert.equal(seen[1]![1], "P");
+    assert.equal(seen[2]![1], "P");
+  });
+
+  it(
+    "a real sandbox reaches only the proxy: direct connections and DNS fail",
+    {
+      skip:
+        sandboxSkip ||
+        (process.platform !== "darwin" && "Seatbelt confinement only"),
+    },
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "toddler-proxy-"));
+      const proxy = await startSiteProxy(
+        () => rules({ blockSites: ["blocked.test"] }),
+        () => [],
+      );
+      const undo = confineSandboxes(proxy, () => true);
+      try {
+        execFileSync("git", ["init", "-q", "-b", "main", root]);
+        execFileSync("git", [
+          "-C",
+          root,
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.invalid",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "i",
+        ]);
+        const sandbox = await createSandbox({
+          cwd: root,
+          branch: "net",
+          sandbox: await nativeSandbox({
+            env: { P: String(proxy.port), U: String(port) },
+          }),
+        });
+        try {
+          const probe = (code: string) =>
+            sandbox.exec(`node -e '${code}'; echo rc=$?`);
+          const dial = (p: string) =>
+            `require("net").connect(${p},"127.0.0.1").on("connect",()=>process.exit(0)).on("error",()=>process.exit(1))`;
+          assert.match((await probe(dial("process.env.P"))).stdout, /rc=0/);
+          assert.match((await probe(dial("process.env.U"))).stdout, /rc=1/);
+          assert.match(
+            (
+              await probe(
+                'require("dns").lookup("example.com",e=>process.exit(e?1:0))',
+              )
+            ).stdout,
+            /rc=1/,
+          );
+        } finally {
+          await sandbox.close();
+        }
+      } finally {
+        undo();
+        await proxy.stop();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("refuses plain requests and bad targets", async () => {
     const proxy = await startSiteProxy(

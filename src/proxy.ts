@@ -1,6 +1,9 @@
-// Owns the host CONNECT proxy that enforces parent control's site rules and the env that points a sandbox at it; leaves confining the sandbox to that port to the sandbox profile.
-import { createServer, type Server } from "node:http";
-import { connect, type Socket } from "node:net";
+// Owns the host proxy that enforces parent control's site rules, the env that points a sandbox at it, and confining a Seatbelt sandbox to its port.
+import childProcess from "node:child_process";
+import { lookup, type LookupAddress } from "node:dns";
+import { createServer, request, type Server } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
+import { connect, isIP, type Socket } from "node:net";
 import type { ParentControl } from "./config/index.ts";
 
 // Hosts a provider's model calls need; always reachable, whatever the rules say.
@@ -31,6 +34,19 @@ export function allowed(
   return !rules.blockSites.some((p) => matches(p, host));
 }
 
+// Whether `host` names this machine, by name or address.
+export const isLoopback = (host: string): boolean => {
+  host = host
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "0.0.0.0" || host === "::" || host === "::1") return true;
+  if (isIP(host) === 4) return host.startsWith("127.");
+  const mapped = /^::ffff:(.+)$/.exec(host)?.[1];
+  return mapped !== undefined && isLoopback(mapped);
+};
+
 export interface SiteProxy {
   port: number;
   stop(): Promise<void>;
@@ -42,14 +58,74 @@ const target = (text: string) => {
   return m ? { host: m[1] ?? m[2]!, port: Number(m[3]) } : undefined;
 };
 
-// Listens on 127.0.0.1 only. Rules are read on every request, so a re-read of the base branch applies at once. The proxy sees host names, never page paths, and does not decrypt.
+const blocked =
+  "HTTP/1.1 403 Forbidden\r\nX-Toddler-Proxy: blocked by parent control\r\n\r\n";
+
+// Listens on 127.0.0.1 only. Rules are read on every request, so a re-read of the base branch applies at once. The proxy sees host names, never page paths of https, and does not decrypt.
 export async function startSiteProxy(
   rules: () => ParentControl | undefined,
   providers: () => readonly string[],
 ): Promise<SiteProxy> {
   const sockets = new Set<Socket>();
-  const server: Server = createServer((_req, res) => {
-    res.writeHead(405, { Allow: "CONNECT" }).end("toddler proxy: CONNECT only");
+  // Loopback is refused unless the rules allow localhost; checked on the resolved address too, so a name that points at loopback cannot slip by.
+  const loopbackBarred = () => rules()?.localhost === false;
+  const guardedLookup = ((
+    host: string,
+    opts: object,
+    cb: (...a: unknown[]) => void,
+  ) =>
+    lookup(host, opts, (err, address, family) => {
+      const list: LookupAddress[] = Array.isArray(address)
+        ? address
+        : [{ address: address as string, family: family as number }];
+      if (!err && loopbackBarred() && list.some((a) => isLoopback(a.address)))
+        return cb(new Error("loopback refused by parent control"));
+      cb(err, address, family);
+    })) as never;
+  const refuse = (host: string) =>
+    !allowed(rules(), providers(), host) ||
+    (loopbackBarred() && isLoopback(host));
+  const server: Server = createServer((req, res) => {
+    // Plain http arrives with an absolute URL: check the host, then forward.
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "");
+    } catch {
+      res.writeHead(400).end("toddler proxy: bad request");
+      return;
+    }
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (url.protocol !== "http:") {
+      res.writeHead(400).end("toddler proxy: http only");
+      return;
+    }
+    if (refuse(host)) {
+      res
+        .writeHead(403, { "X-Toddler-Proxy": "blocked by parent control" })
+        .end("blocked by parent control");
+      return;
+    }
+    const headers = { ...req.headers, host: url.host };
+    delete (headers as Record<string, unknown>)["proxy-connection"];
+    const out = request(
+      {
+        host,
+        port: url.port || 80,
+        method: req.method,
+        path: url.pathname + url.search,
+        headers,
+        lookup: guardedLookup,
+      },
+      (up) => {
+        res.writeHead(up.statusCode ?? 502, up.headers);
+        up.pipe(res);
+      },
+    );
+    out.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.pipe(out);
   });
   server.on("connection", (s) => {
     sockets.add(s);
@@ -62,18 +138,19 @@ export async function startSiteProxy(
       client.end("HTTP/1.1 400 Bad Request\r\n\r\n");
       return;
     }
-    if (!allowed(rules(), providers(), to.host)) {
-      client.end(
-        "HTTP/1.1 403 Forbidden\r\nX-Toddler-Proxy: blocked by parent control\r\n\r\n",
-      );
+    if (refuse(to.host)) {
+      client.end(blocked);
       return;
     }
-    const upstream = connect(to.port, to.host, () => {
-      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head.length) upstream.write(head);
-      upstream.pipe(client);
-      client.pipe(upstream);
-    });
+    const upstream = connect(
+      { port: to.port, host: to.host, lookup: guardedLookup },
+      () => {
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length) upstream.write(head);
+        upstream.pipe(client);
+        client.pipe(upstream);
+      },
+    );
     sockets.add(upstream);
     upstream.on("close", () => {
       sockets.delete(upstream);
@@ -113,8 +190,52 @@ export const siteProxyEnv = (proxy?: SiteProxy): Record<string, string> => {
       "http_proxy",
     ])
       env[name] = url;
-    // Localhost must not bypass the proxy's only door; the profile denies it anyway.
+    // Localhost must not bypass the proxy's only door; a confined sandbox reaches nothing else.
     env.NO_PROXY = env.no_proxy = "";
   }
   return env;
 };
+
+// Seatbelt rules, last match wins: no network but the proxy's loopback port, and no DNS service.
+export const confineProfile = (profile: string, port: number) =>
+  `${profile}
+; toddler parent control: only the host proxy is reachable, and no DNS.
+(deny network*)
+(allow network-outbound (remote ip "localhost:${port}"))
+(deny mach-lookup
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.mDNSResponder")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.networkd"))
+`;
+
+const sandboxExec = "/usr/bin/sandbox-exec";
+
+// Sandcastle builds its Seatbelt profile with open egress and takes no option to narrow it, so every sandbox-exec this process starts (while `active()` says so) gets the confining rules appended. Bubblewrap has no such hook yet. Returns the undo.
+export function confineSandboxes(
+  proxy: SiteProxy,
+  active: () => boolean,
+): () => void {
+  const original = childProcess.spawn;
+  const patched = ((command: string, args?: unknown, ...rest: unknown[]) => {
+    if (
+      command === sandboxExec &&
+      Array.isArray(args) &&
+      args[0] === "-p" &&
+      active()
+    )
+      args = [
+        "-p",
+        confineProfile(String(args[1]), proxy.port),
+        ...args.slice(2),
+      ];
+    return (original as (...a: unknown[]) => unknown)(command, args, ...rest);
+  }) as typeof childProcess.spawn;
+  childProcess.spawn = patched;
+  syncBuiltinESMExports();
+  return () => {
+    if (childProcess.spawn === patched) childProcess.spawn = original;
+    syncBuiltinESMExports();
+  };
+}

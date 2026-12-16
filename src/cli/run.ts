@@ -7,7 +7,12 @@ import { type Config } from "../config/index.ts";
 import { command, command as runCommand, type Command } from "../process.ts";
 import { sandboxProvider } from "../sandbox.ts";
 import { blankedSandboxEnv } from "../sandbox/index.ts";
-import { siteProxyEnv, startSiteProxy, type SiteProxy } from "../proxy.ts";
+import {
+  confineSandboxes,
+  siteProxyEnv,
+  startSiteProxy,
+  type SiteProxy,
+} from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
@@ -107,14 +112,17 @@ export async function run(mode: string, root: string, config: Config) {
       throw new Error("--for needs a number of minutes above 0");
     deadline = clock.now() + minutes * 60_000;
   }
-  // Site rules run through a host proxy, stopped when the run ends. It reads the rules live, so the re-read from the run's base branch applies.
+  // Every run has a host proxy, since the rules are only known for sure once the run's base branch is read; with no rules it lets everything through. Rules are read live, and sandboxes are confined to the proxy only while rules are set. Stopped when the run ends.
   const proxy =
-    mode === "run" && config.parentControl
+    mode === "run"
       ? await startSiteProxy(
           () => config.parentControl,
           () => config.providers,
         )
       : undefined;
+  const unconfine = proxy
+    ? confineSandboxes(proxy, () => config.parentControl !== undefined)
+    : undefined;
   try {
     const runner = new Runner({
       root,
@@ -195,6 +203,7 @@ export async function run(mode: string, root: string, config: Config) {
     if (server || deadline !== undefined)
       console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
   } finally {
+    unconfine?.();
     await proxy?.stop();
   }
 }
