@@ -98,8 +98,14 @@ export async function deliver(
     await deps.disk?.();
     if (signal.aborted) return;
     // Recorded before the push: on resume the next round or delivery builds on it either way.
+    // A rebuilt push is polled by its rebuilt sha whatever the forge is; empty when the rebuild is the branch as it is.
     if (forge.request) deps.store.persist(job, { deliveredSha: sha });
-    else if (landing !== sha) deps.store.persist(job, { rebuiltSha: landing });
+    if (mergeMethod && deps.config.landing === "push" && !job.pr)
+      deps.store.persist(job, {
+        rebuiltSha: landing === sha ? undefined : landing,
+      });
+    else if (!forge.request && landing !== sha)
+      deps.store.persist(job, { rebuiltSha: landing });
     const delivered = await forge.deliver({
       signal: deps.deliverySignal ?? signal,
       branch: job.branch,

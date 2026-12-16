@@ -1194,6 +1194,25 @@ test("landing push with rebase: the issue's commits land linearly and the tree i
   });
 });
 
+test("landing push with squash: the rebuilt sha is saved before the push, so polls look for it", async () => {
+  await withRepo(async (repo) => {
+    repo.commit("toddler/local-1", "work2");
+    const h = pushLanding(repo, "squash");
+    h.job.reviewedSha = repo.git("rev-parse", "toddler/local-1");
+    repo.commit("main", "other");
+    repo.git("push", "-q", "origin", "main");
+    const deliver = h.forge.deliver.bind(h.forge);
+    let saved: string | undefined;
+    h.forge.deliver = async (args) => {
+      saved = h.job.rebuiltSha;
+      return deliver(args);
+    };
+    assert.equal(await h.land(), "landed");
+    assert.equal(saved, h.remoteMain());
+    assert.notEqual(saved, h.job.reviewedSha);
+  });
+});
+
 test("landing push with merge: the base gets a merge commit of the branch", async () => {
   await withRepo(async (repo) => {
     const h = pushLanding(repo, "merge");
