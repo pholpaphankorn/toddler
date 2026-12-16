@@ -1,4 +1,4 @@
-// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves the disk checks, the prompts, the login renewal and the forge outage handling to disk.ts, prompts.ts, logins.ts and outage.ts.
+// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
 import { providerAdapters } from "../providers/index.ts";
 import {
   diskFailure,
@@ -21,6 +21,13 @@ import {
   waitPolling,
   type OutageDeps,
 } from "./outage.ts";
+import {
+  bestEffort,
+  cleanLanded,
+  sweep,
+  worktreeOf,
+  type SweepDeps,
+} from "./sweep.ts";
 import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { createHash } from "node:crypto";
@@ -28,9 +35,7 @@ import { Timing, toddlerVersion } from "../timing.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
 import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
-import { lstatSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";
@@ -416,6 +421,58 @@ export class Runner {
   }
   waitOnline(): Promise<void> {
     return waitOnline(this.outageDeps);
+  }
+  sweepPending = false;
+  private sweeping?: Promise<void>;
+  // Live views for the sweep, so a test double set on the Runner is the one used.
+  private get sweepDeps(): SweepDeps {
+    const runner = this;
+    return {
+      get root() {
+        return runner.root;
+      },
+      get config() {
+        return runner.config;
+      },
+      get gitCommand() {
+        return runner.gitCommand;
+      },
+      get tracker() {
+        return runner.tracker;
+      },
+      get state() {
+        return runner.state;
+      },
+      get working() {
+        return runner.working;
+      },
+      get landingJobs() {
+        return runner.landingJobs;
+      },
+      get sweepPending() {
+        return runner.sweepPending;
+      },
+      set sweepPending(value: boolean) {
+        runner.sweepPending = value;
+      },
+      get sweeping() {
+        return runner.sweeping;
+      },
+      set sweeping(value: Promise<void> | undefined) {
+        runner.sweeping = value;
+      },
+      guarded: (key, call) => runner.guarded(key, call),
+      persist: (job, changes) => runner.persist(job, changes),
+    };
+  }
+  sweep(issues?: Issue[]): Promise<void> {
+    return sweep(this.sweepDeps, issues);
+  }
+  cleanLanded(): Promise<void> {
+    return cleanLanded(this.sweepDeps);
+  }
+  private worktreeOf(branch: string): Promise<string | undefined> {
+    return worktreeOf(this.sweepDeps, branch);
   }
   private forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
     return forgeRead(this.outageDeps, key, call);
@@ -1109,187 +1166,10 @@ export class Runner {
       // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
       const worktree = await this.worktreeOf(job.branch);
       if (worktree)
-        await this.bestEffort(`clean ignored files of #${issue.number}`, () =>
+        await bestEffort(`clean ignored files of #${issue.number}`, () =>
           this.gitCommand("git", ["clean", "-fdX"], { cwd: worktree }),
         );
     }
-  }
-  // A cleanup step never stops an issue or the run: a failure is logged.
-  private async bestEffort(what: string, step: () => Promise<unknown>) {
-    try {
-      await step();
-    } catch (error) {
-      console.error(`[cleanup] could not ${what}: ${(error as Error).message}`);
-    }
-  }
-  private parseWorktrees(listing: string): string[][] {
-    return listing.split("\0\0").map((block) => block.split("\0"));
-  }
-  private async worktreesOf(branch: string): Promise<string[]> {
-    try {
-      const listing = await this.gitCommand(
-        "git",
-        ["worktree", "list", "--porcelain", "-z"],
-        { cwd: this.root },
-      );
-      const canonical = (path: string) => {
-        try {
-          return realpathSync(path);
-        } catch {
-          return resolve(path);
-        }
-      };
-      const managed = canonical(join(this.root, ".sandcastle", "worktrees"));
-      const expected = resolve(
-        join(
-          this.root,
-          ".sandcastle",
-          "worktrees",
-          branch.replaceAll("/", "-"),
-        ),
-      );
-      const temp = canonical(tmpdir());
-      return this.parseWorktrees(listing)
-        .filter((lines) => {
-          const raw = resolve(lines[0]?.slice("worktree ".length) ?? "");
-          const path = canonical(raw);
-          try {
-            if (lstatSync(raw).isSymbolicLink()) return false;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-              return false;
-          }
-          const attached = lines.find((line) => line.startsWith("branch "));
-          return (
-            path !== temp &&
-            !path.startsWith(temp + "/") &&
-            path.startsWith(managed + "/") &&
-            (attached
-              ? attached === `branch refs/heads/${branch}`
-              : lines.includes("detached") &&
-                raw === expected &&
-                path === expected)
-          );
-        })
-        .map((lines) => lines[0].slice("worktree ".length));
-    } catch {
-      return [];
-    }
-  }
-  private async worktreeOf(branch: string): Promise<string | undefined> {
-    return (await this.worktreesOf(branch))[0];
-  }
-  // Only toddler's named branches are eligible; unknown worktrees and the checkout are left alone.
-  private sweepPending = false;
-  private sweeping?: Promise<void>;
-  async sweep(issues?: Issue[]): Promise<void> {
-    if (this.sweeping) return this.sweeping;
-    this.sweeping = this.sweepOnce(issues);
-    try {
-      await this.sweeping;
-    } finally {
-      this.sweeping = undefined;
-    }
-  }
-  private async sweepOnce(issues?: Issue[]): Promise<void> {
-    const git = (args: string[]) =>
-      this.gitCommand("git", args, { cwd: this.root });
-    let heads: string;
-    try {
-      heads = await git([
-        "for-each-ref",
-        "--format=%(refname)",
-        "refs/heads/toddler/",
-      ]);
-    } catch (error) {
-      console.error(
-        `[cleanup] could not list branches: ${(error as Error).message}`,
-      );
-      return;
-    }
-    const names = heads
-      .split("\n")
-      .filter((name) => name.startsWith("refs/heads/"))
-      .map((name) => name.slice("refs/heads/".length));
-    const listing = await git(["worktree", "list", "--porcelain", "-z"]).catch(
-      () => "",
-    );
-    for (const lines of this.parseWorktrees(listing)) {
-      if (!lines.includes("detached")) continue;
-      const name = lines[0].match(
-        /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
-      )?.[1];
-      if (
-        name &&
-        resolve(lines[0].slice("worktree ".length)) ===
-          resolve(this.root, ".sandcastle/worktrees", name)
-      )
-        names.push(name.replace("toddler-", "toddler/"));
-    }
-    let backlog: Set<number> | undefined;
-    for (const phase of [0, 1]) {
-      if (
-        phase === 1 &&
-        names.some((name) => /^toddler\/(?:issue|local)-\d+$/.test(name))
-      ) {
-        try {
-          const read =
-            issues ??
-            (await this.guarded("sweep backlog", () => this.tracker.issues()));
-          if (!read) throw new Error("backlog read is backing off");
-          backlog = new Set(read.map((issue) => issue.number));
-          this.sweepPending = false;
-        } catch (error) {
-          this.sweepPending = true;
-          console.error(
-            `[cleanup] could not read backlog: ${(error as Error).message}`,
-          );
-        }
-      }
-      for (const branch of new Set(names)) {
-        const verify = /^toddler\/verify-(\d+)-/.exec(branch);
-        const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
-        const number = Number((verify ?? issue)?.[1]);
-        const job = this.state.jobs[number];
-        if (verify || job?.status === "landed" ? phase !== 0 : phase !== 1)
-          continue;
-        if (
-          (!verify && !issue) ||
-          this.working.has(number) ||
-          this.landingJobs.has(number)
-        )
-          continue;
-        if (
-          issue &&
-          job?.status !== "landed" &&
-          (!backlog || job?.attention || backlog.has(number))
-        )
-          continue;
-        const worktrees = await this.worktreesOf(branch);
-        const checkedOut = this.parseWorktrees(listing).some((lines) =>
-          lines.includes(`branch refs/heads/${branch}`),
-        );
-        if (
-          checkedOut &&
-          !worktrees.some((path) =>
-            this.parseWorktrees(listing).some(
-              (lines) =>
-                lines[0] === `worktree ${path}` &&
-                lines.includes(`branch refs/heads/${branch}`),
-            ),
-          )
-        )
-          continue;
-        for (const worktree of worktrees)
-          await this.bestEffort(`remove worktree ${worktree}`, () =>
-            git(["worktree", "remove", "--force", worktree]),
-          );
-        await this.bestEffort(`delete branch ${branch}`, () =>
-          git(["branch", "-D", branch]),
-        );
-      }
-    }
-    await this.bestEffort("prune worktrees", () => git(["worktree", "prune"]));
   }
   private diskFailure(error: unknown): Promise<boolean> {
     return diskFailure(this.diskDeps, error);
@@ -1323,60 +1203,6 @@ export class Runner {
       if (!(await this.waitForDisk(signal, poll))) return false;
     } while (this.offlineSince !== undefined);
     return true;
-  }
-  // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
-  async cleanLanded(): Promise<void> {
-    for (const job of Object.values(this.state.jobs)) {
-      if (job.status !== "landed" || job.cleaned) continue;
-      const git = (args: string[]) =>
-        this.gitCommand("git", args, { cwd: this.root });
-      const verifyPrefix = `toddler/verify-${job.number}-`;
-      const heads = await git([
-        "for-each-ref",
-        "--format=%(refname)",
-        "refs/heads/toddler/",
-      ]).catch(() => "");
-      const branches = [
-        job.branch,
-        ...heads
-          .split("\n")
-          .filter((name) => name.startsWith(`refs/heads/${verifyPrefix}`))
-          .map((name) => name.slice("refs/heads/".length)),
-      ];
-      for (const branch of branches) {
-        const worktrees = await this.worktreesOf(branch);
-        for (const worktree of worktrees)
-          await this.bestEffort(`remove worktree ${worktree}`, () =>
-            git(["worktree", "remove", "--force", worktree]),
-          );
-        await this.bestEffort(`delete branch ${branch}`, () =>
-          git(["branch", "-D", branch]),
-        );
-      }
-      const { remote } = this.config;
-      await this.bestEffort(`delete tracking ref ${remote}/${job.branch}`, () =>
-        git(["update-ref", "-d", `refs/remotes/${remote}/${job.branch}`]),
-      );
-      if (this.config.forge !== "none")
-        await this.bestEffort(`delete remote branch ${job.branch}`, () =>
-          git(["push", remote, "--delete", job.branch]).catch((error) => {
-            // Already gone is success.
-            if (
-              !/remote ref does not exist|unable to delete .*does not exist/i.test(
-                String((error as Error).message),
-              )
-            )
-              throw error;
-          }),
-        );
-      this.persist(job, {
-        cleaned: true,
-        verification: undefined,
-        ...(job.mergeFix && {
-          mergeFix: { ...job.mergeFix, output: undefined },
-        }),
-      });
-    }
   }
   mergeFixNote(job: Job): string {
     return mergeFixNote({ config: this.config }, job);
