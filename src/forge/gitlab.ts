@@ -427,6 +427,21 @@ export class GitLabForge implements Forge {
             ) < 30
           )
             throw new Error("Developer access needed to push issue branches");
+          if (config.landing === "request" && config.mergeMethod === "rebase")
+            throw new Error(
+              "The rebase merge method is not supported on GitLab yet for requests",
+            );
+          if (config.landing === "request") {
+            const option = project.squash_option;
+            if (config.mergeMethod === "squash" && option === "never")
+              throw new Error(
+                "The squash merge method is not allowed: the project's squash option is never",
+              );
+            if (config.mergeMethod === "merge" && option === "always")
+              throw new Error(
+                "The merge merge method is not allowed: the project always squashes",
+              );
+          }
           return `${project.path_with_namespace}, base ${project.default_branch}, landing ${config.landing}`;
         },
       ],
@@ -492,11 +507,18 @@ export class GitLabForge implements Forge {
   async enableAutoMerge(url: string, sha: string) {
     const iid = /\/merge_requests\/(\d+)/.exec(url)?.[1];
     if (!iid) throw new Error("Invalid GitLab merge request URL");
+    const method = this.config.mergeMethod;
+    // shortcut: GitLab rebase is its own call (PUT .../rebase) not yet checked on a real project; refused until it is.
+    if (method === "rebase")
+      throw new Error(
+        "Merge request cannot be merged: the rebase merge method is not supported on GitLab yet",
+      );
     await this.api(`${this.project}/merge_requests/${iid}/merge`, [
       "--method",
       "PUT",
       "--field",
       "auto_merge=true",
+      ...(method ? ["--field", `squash=${method === "squash"}`] : []),
       "--raw-field",
       `sha=${sha}`,
     ]);

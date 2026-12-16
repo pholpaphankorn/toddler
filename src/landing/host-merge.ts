@@ -162,3 +162,84 @@ export async function verify(
       output: result.output,
     });
 }
+// Landing by push with a merge method: the approved sha rebuilt on the base in a throwaway host worktree.
+// The worktree is dropped, so no half-done rebase is left. Deliver merges the base in first, so a base conflict surfaces there, not here.
+export async function rebuild(
+  deps: HostMergeDeps,
+  job: Job,
+  method: "merge" | "squash" | "rebase",
+  sha: string,
+  base: string,
+  title: string,
+): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "toddler-rebuild-"));
+  const git = (args: string[]) =>
+    deps.gitCommand("git", args, { cwd: directory });
+  try {
+    await deps.git([
+      "worktree",
+      "add",
+      "--detach",
+      directory,
+      method === "rebase" ? sha : base,
+    ]);
+    try {
+      if (method === "rebase") await git(["rebase", "--no-verify", base]);
+      else if (method === "merge")
+        await git(["merge", "--no-ff", "--no-verify", "-m", title, sha]);
+      else await git(["merge", "--squash", sha]);
+    } catch (error) {
+      // A merge fix round settles a conflict in a merge commit, which a plain rebase skips, so it conflicts again.
+      // A branch that already holds the base has nothing left to replay: its proven tree goes on the base as one commit, never as merge history.
+      if (
+        method === "rebase" &&
+        (error as { code?: unknown }).code === 1 &&
+        (await deps.git(["merge-base", "--is-ancestor", base, sha]).then(
+          () => true,
+          (e) => {
+            if (e.code === 1) return false;
+            throw e;
+          },
+        ))
+      )
+        return deps.git([
+          "commit-tree",
+          `${sha}^{tree}`,
+          "-p",
+          base,
+          "-m",
+          title,
+        ]);
+      throw new Error(
+        `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) failed: ${(error as Error).message}`,
+      );
+    }
+    // Squashing nothing means the base already holds the issue (a push that landed before a restart or a retry).
+    if (method === "squash") {
+      const empty = await git(["diff", "--cached", "--quiet"]).then(
+        () => true,
+        (error) => {
+          if (error.code === 1) return false;
+          throw error;
+        },
+      );
+      if (empty) return base;
+      await git(["commit", "--no-verify", "-m", title]);
+    }
+    const head = await deps.git(["rev-parse", "HEAD"], directory);
+    if (head === base) return head;
+    const [tree, reviewed] = await Promise.all([
+      deps.git(["rev-parse", `${head}^{tree}`], directory),
+      deps.git(["rev-parse", `${sha}^{tree}`]),
+    ]);
+    if (tree !== reviewed)
+      throw new AttentionError(
+        "refused",
+        `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) built a tree that differs from the reviewed one; refusing to publish`,
+      );
+    return head;
+  } finally {
+    await deps.git(["worktree", "remove", "--force", directory]);
+    await rm(directory, { recursive: true, force: true });
+  }
+}

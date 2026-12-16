@@ -51,6 +51,8 @@ export interface Job {
   reviewedSha?: string;
   // Last SHA handed to a forge's deliver (reviewedSha or proven host commits on it).
   deliveredSha?: string;
+  // The rebuilt commit a push with a merge method last pushed; it is not on reviewedSha, so landing is polled with it.
+  rebuiltSha?: string;
   reviewer?: Provider;
   reviewerModel?: string;
   report?: ReviewReport;
