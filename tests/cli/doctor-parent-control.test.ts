@@ -14,7 +14,12 @@ import { join } from "node:path";
 
 const configModule = new URL("../../src/config/index.ts", import.meta.url).href;
 const doctorModule = new URL("../../src/cli/doctor.ts", import.meta.url).href;
-function report(project?: object, machine?: object, fetched = false) {
+function report(
+  project?: object,
+  machine?: object,
+  fetched = false,
+  dirty = false,
+) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "doctor-rules-")));
   const root = join(top, "repo"),
     home = join(top, "home");
@@ -54,6 +59,16 @@ function report(project?: object, machine?: object, fetched = false) {
   }
   const bin = join(top, "bin");
   mkdirSync(bin);
+  if (dirty)
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({
+        forge: "none",
+        issues: "files",
+        landing: "hold",
+        parentControl: { internet: "on" },
+      }),
+    );
   if (fetched) {
     const git = (args: string[]) => {
       const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -136,6 +151,23 @@ test("doctor reads the fetched forge base instead of the stale tracking ref", ()
     .find((line) => line.includes("Parent control internet:"));
   assert.ok(
     row?.includes("internet: off") && row.includes(projectFile),
+    output,
+  );
+});
+
+test("doctor reports committed rules instead of uncommitted project changes", () => {
+  const { output, projectFile } = report(
+    { internet: "off" },
+    undefined,
+    false,
+    true,
+  );
+  const rows = output
+    .split("\n")
+    .filter((line) => line.includes("Parent control internet:"));
+  assert.equal(rows.length, 1);
+  assert.ok(
+    rows[0].includes("internet: off") && rows[0].includes(projectFile),
     output,
   );
 });
