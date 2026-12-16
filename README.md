@@ -492,10 +492,14 @@ outside the worktree. Tests cover scheduling, review gates, quota cancellation,
 fallback, and PR delivery using fake agents. Actual issue implementation still
 requires model calls and the project's own verification.
 
-The agent-stop tests and the Claude token test start real sandboxes (Seatbelt on macOS, Bubblewrap on Linux),
+The agent-stop tests and the Claude token tests start real sandboxes (Seatbelt on macOS, Bubblewrap on Linux),
 which cannot nest, so they skip inside toddler's own `verify` and run only
 when `npm test` runs on the host. Run it by hand after changing how agents are
-stopped or swept, or how the Claude token reaches the agent.
+stopped or swept, or how the Claude token reaches the agent. One Claude token
+test runs the installed `claude` against a fake model server on loopback with a
+fake token, so it needs no sign-in and spends no allowance. It fails if a
+command Claude runs sees `CLAUDE_CODE_OAUTH_TOKEN`, and skips where `claude` is
+not installed.
 
 `toddler smoke` explicitly makes four small subscription model calls
 in a disposable Seatbelt sandbox to check actual authentication and model access.
