@@ -3,7 +3,7 @@ title: Write each estimate into the timing history when an issue is picked
 labels: [toddler]
 blocked_by: [254]
 parent: 18
-status: open
+status: closed
 ---
 
 ## Parent
