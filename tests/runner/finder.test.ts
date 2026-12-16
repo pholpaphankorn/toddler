@@ -192,3 +192,25 @@ test("a finder session that edits and commits leaves the base branch unchanged",
     ["Broken thing"],
   );
 });
+
+test("a run holding only the testing loop starts one finder and no issues", async () => {
+  const { runner } = fixture({ loops: ["testing"] });
+  let finders = 0;
+  let impls = 0;
+  stub(runner).impl = async () => {
+    impls++;
+    return { sha: "x", stdout: "", verification: "" };
+  };
+  stub(runner).run = async () => {
+    finders++;
+    return { log: "", sha: "base", stdout: block(), verification: "" };
+  };
+  runner.tracker.issues = async () => [issue(1)];
+  await runner.run("main");
+  assert.equal(finders, 1);
+  assert.equal(impls, 0);
+  assert.deepEqual(
+    runner.found.map((f) => f.title),
+    ["Broken thing"],
+  );
+});

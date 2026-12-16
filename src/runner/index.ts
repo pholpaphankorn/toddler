@@ -935,6 +935,22 @@ export class Runner {
     )
       this.startFinder(base.branch, baseSha, track);
   }
+  // A run holding only the testing loop: one finder stage on the landed base, no issues started.
+  async fillFinder(
+    baseBranch: string,
+    track: (promise: Promise<void>) => void,
+  ): Promise<void> {
+    if (this.finderRan || this.finding) return;
+    if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
+    const base = await this.forgeRead("fill base", () =>
+      this.forge.base(baseBranch),
+    );
+    const baseSha = await this.git(["rev-parse", base.ref]);
+    await this.scheduler.refresh();
+    this.finderRan = true;
+    this.startFinder(base.branch, baseSha, track);
+  }
+  finderRan = false;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;
   // What the last finder stage ended in, once the shape check kept it.
@@ -1173,10 +1189,12 @@ export class Runner {
             !failure &&
             !fillWaits &&
             !this.pastDeadline &&
-            this.loops.includes("implement-review")
+            this.loops.length
           ) {
             try {
-              await this.fill(baseBranch, track);
+              if (this.loops.includes("implement-review"))
+                await this.fill(baseBranch, track);
+              else await this.fillFinder(baseBranch, track);
             } catch (error) {
               if (!(error instanceof FillReadFailed)) throw error;
               if (await this.offlineAfter(error.cause)) continue;
