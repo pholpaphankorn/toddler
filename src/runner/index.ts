@@ -51,6 +51,7 @@ import { type Ranker, RankingError } from "../rankers/index.ts";
 import { command, type Command } from "../process.ts";
 import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
+import { budgetedForge, budgetedTracker } from "./budget.ts";
 import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
@@ -215,6 +216,8 @@ export class Runner {
   readRules = (ref: string) => resolveParentControl(this.root, { ref });
   tracker: Tracker;
   forge: Forge;
+  private rawTracker: Tracker;
+  private rawForge: Forge;
   // Agent work holds a slot; landing is host work and takes none.
   working = new Map<number, { issue: Issue; provider: Provider }>();
   landing: Landing;
@@ -343,8 +346,12 @@ export class Runner {
       (file, args, options) => this.gitCommand(file, args, options),
       (file, args, options) => this.ghCommand(file, args, options),
     );
-    this.tracker = tracker ?? connected.tracker;
-    this.forge = forge ?? connected.forge;
+    this.rawTracker = tracker ?? connected.tracker;
+    this.rawForge = forge ?? connected.forge;
+    // The implement-review loop's own calls go through the shared budget like every other loop's.
+    const shared = this.budgeted();
+    this.tracker = shared.tracker;
+    this.forge = shared.forge;
     // Live views, so a collaborator replaced on the Runner (a test double) is the one Landing uses.
     const runner = this;
     this.landing = new Landing({
@@ -420,6 +427,17 @@ export class Runner {
   }
   guarded<T>(key: string, call: () => Promise<T>, wait = false) {
     return guarded(this.outageDeps, key, call, wait);
+  }
+  // A view of the forge and tracker for one loop: its calls share this run's cooldown and rate-limit sleep with every other loop's.
+  budgeted(): { forge: Forge; tracker: Tracker } {
+    const forge = budgetedForge(this.outageDeps, this.rawForge);
+    return {
+      forge,
+      tracker:
+        this.rawTracker === this.rawForge.tracker
+          ? forge.tracker!
+          : budgetedTracker(this.outageDeps, this.rawTracker),
+    };
   }
   private waitPolling(
     ms: number,
