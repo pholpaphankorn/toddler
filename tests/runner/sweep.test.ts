@@ -276,6 +276,30 @@ test("startup removes detached managed verify worktrees and landed branches offl
   }
 });
 
+test("startup finds detached verify worktrees when the checkout sits under a managed verify worktree", async () => {
+  const verifyRoot = join(
+    fixture().runner.root,
+    ".sandcastle/worktrees/toddler-verify-260-abc",
+  );
+  const { runner, events } = fixture({}, verifyRoot);
+  const detached = join(
+    verifyRoot,
+    ".sandcastle/worktrees/toddler-verify-2-abc",
+  );
+  runner.tracker.issues = async () => {
+    throw new Error("offline");
+  };
+  const base = runner.gitCommand;
+  runner.gitCommand = async (file, args = [], options) => {
+    if (args.join(" ") === "worktree list --porcelain -z")
+      return `worktree ${detached}\0HEAD abc\0detached\0\0`;
+    return base(file, args, options);
+  };
+  await runner.sweep();
+  const calls = events.map((e) => e.slice(1).join(" "));
+  assert.ok(calls.includes(`worktree remove --force ${detached}`));
+});
+
 test("startup sweeps stale issue and verify branches but keeps resumable and attention work", async () => {
   const { runner, events, state } = fixture();
   state.jobs[1] = {

@@ -124,7 +124,8 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
   for (const lines of parseWorktrees(listing)) {
     if (!lines.includes("detached")) continue;
     const name = lines[0].match(
-      /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-.+|(?:issue|local)-\d+))$/,
+      // One path segment only: a checkout under .sandcastle/worktrees/toddler-verify-N-… would otherwise match from its own path.
+      /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-[^/]+|(?:issue|local)-\d+))$/,
     )?.[1];
     if (
       name &&
