@@ -20,6 +20,7 @@ import {
 import { AttentionError, JobStore, type Job } from "../../src/jobs.ts";
 import { Landing, type LandingDeps } from "../../src/landing/index.ts";
 import { command } from "../../src/process.ts";
+import { rebuild } from "../../src/landing/host-merge.ts";
 import { HostError } from "../../src/stage/errors.ts";
 import type { Verified } from "../../src/stage/index.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
@@ -1201,7 +1202,7 @@ test("landing push with merge: the base gets a merge commit of the branch", asyn
   });
 });
 
-test("landing push with squash or rebase: a rebuild that conflicts is a merge fix round on the same count", async () => {
+test("landing push with squash or rebase: a conflict with the base is a merge fix round on the same count", async () => {
   for (const method of ["squash", "rebase"] as const) {
     await withRepo(async (repo) => {
       const h = pushLanding(repo, method);
@@ -1215,6 +1216,42 @@ test("landing push with squash or rebase: a rebuild that conflicts is a merge fi
       assert.equal(h.remoteMain(), theirs);
     });
   }
+});
+
+const rebuildDeps = (repo: LandingRepo) =>
+  ({
+    git: (args: string[], cwd = repo.root) => command("git", args, { cwd }),
+    gitCommand: command,
+  }) as unknown as Parameters<typeof rebuild>[0];
+
+test("rebuild with rebase: a conflict the branch settled in a merge commit goes to a person, not a merge fix round", async () => {
+  await withRepo(async (repo) => {
+    repo.git("checkout", "-qb", "other", "main");
+    const theirs = repo.commit("other", "work", "theirs");
+    repo.git("checkout", "-q", "toddler/local-1");
+    repo.git("merge", "--no-ff", "-X", "ours", "-m", "settle", theirs);
+    const sha = repo.git("rev-parse", "HEAD");
+    const job = { branch: "toddler/local-1", baseBranch: "main" } as Job;
+    await assert.rejects(
+      rebuild(rebuildDeps(repo), job, "rebase", sha, theirs, "t"),
+      attention("refused", /conflicts/),
+    );
+  });
+});
+
+test("rebuild with squash: a base that already holds the issue is returned as it is, with no second commit", async () => {
+  await withRepo(async (repo) => {
+    const deps = rebuildDeps(repo);
+    const job = { branch: "toddler/local-1", baseBranch: "main" } as Job;
+    const base = repo.git("rev-parse", "main");
+    const first = await rebuild(deps, job, "squash", repo.reviewed, base, "t");
+    assert.notEqual(first, base);
+    repo.git("update-ref", "refs/heads/main", first);
+    assert.equal(
+      await rebuild(deps, job, "squash", repo.reviewed, first, "t"),
+      first,
+    );
+  });
 });
 
 test("landing push: a base that refuses the push is needs attention with the forge's words, never forced", async () => {

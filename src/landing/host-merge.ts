@@ -189,15 +189,40 @@ export async function rebuild(
         await git(["merge", "--no-ff", "--no-verify", "-m", title, sha]);
       else await git(["merge", "--squash", sha]);
     } catch (error) {
+      // sha already holds the base, so a conflict here is not one a merge fix round can settle: a person decides.
       if ((error as { code?: unknown }).code === 1)
-        throw new MergeFixNeeded({ trigger: "conflict", base });
+        throw new AttentionError(
+          "refused",
+          `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) conflicts; a merge fix round cannot settle it`,
+        );
       throw new Error(
         `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) failed: ${(error as Error).message}`,
       );
     }
-    if (method === "squash")
-      await git(["commit", "--no-verify", "--allow-empty", "-m", title]);
-    return await deps.git(["rev-parse", "HEAD"], directory);
+    // Squashing nothing means the base already holds the issue (a push that landed before a restart or a retry).
+    if (method === "squash") {
+      const empty = await git(["diff", "--cached", "--quiet"]).then(
+        () => true,
+        (error) => {
+          if (error.code === 1) return false;
+          throw error;
+        },
+      );
+      if (empty) return base;
+      await git(["commit", "--no-verify", "-m", title]);
+    }
+    const head = await deps.git(["rev-parse", "HEAD"], directory);
+    if (head === base) return head;
+    const [tree, reviewed] = await Promise.all([
+      deps.git(["rev-parse", `${head}^{tree}`], directory),
+      deps.git(["rev-parse", `${sha}^{tree}`]),
+    ]);
+    if (tree !== reviewed)
+      throw new AttentionError(
+        "refused",
+        `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) built a tree that differs from the reviewed one; refusing to publish`,
+      );
+    return head;
   } finally {
     await deps.git(["worktree", "remove", "--force", directory]);
     await rm(directory, { recursive: true, force: true });

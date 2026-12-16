@@ -431,6 +431,17 @@ export class GitLabForge implements Forge {
             throw new Error(
               "The rebase merge method is not supported on GitLab yet for requests",
             );
+          if (config.landing === "request") {
+            const option = project.squash_option;
+            if (config.mergeMethod === "squash" && option === "never")
+              throw new Error(
+                "The squash merge method is not allowed: the project's squash option is never",
+              );
+            if (config.mergeMethod === "merge" && option === "always")
+              throw new Error(
+                "The merge merge method is not allowed: the project always squashes",
+              );
+          }
           return `${project.path_with_namespace}, base ${project.default_branch}, landing ${config.landing}`;
         },
       ],
