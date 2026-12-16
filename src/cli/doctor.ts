@@ -15,7 +15,9 @@ import { connect } from "../forge/index.ts";
 import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
+import { serverGit } from "./run.ts";
 import {
   configPath,
   machineRulesFile,
@@ -58,16 +60,24 @@ export async function doctor(config: Config, root: string) {
     loginMode() === "server" && config.forge !== "none"
       ? withForgeCli(runCommand, config.forge)
       : undefined;
-  const forge = connect(root, config, undefined, doctorGh).forge;
+  const forge = connect(root, config, serverGit(config), doctorGh).forge;
   let rules: Config["parentControl"];
   let rulesResolved = false;
   try {
-    rules = (
-      await rulesForBase(
-        () => forge.base(),
-        (ref) => resolveParentControl(root, { ref }),
-      )
-    ).rules;
+    const unborn =
+      config.forge === "none" &&
+      spawnSync("git", ["rev-parse", "--verify", "-q", "HEAD"], { cwd: root })
+        .status === 1 &&
+      spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd: root }).status ===
+        0;
+    rules = unborn
+      ? resolveParentControl(root, { local: true })
+      : (
+          await rulesForBase(
+            () => forge.base(),
+            (ref) => resolveParentControl(root, { ref }),
+          )
+        ).rules;
     rulesResolved = true;
   } catch (error) {
     await check("Parent control", async () => {
@@ -107,7 +117,7 @@ export async function doctor(config: Config, root: string) {
     );
   }
   await check("Env file", async () => {
-    const proxy = rules ? { port: 1, stop: async () => {} } : undefined;
+    const proxy = { port: 1, stop: async () => {} };
     const blanked = Object.entries(stageEnvironment(root, proxy))
       .filter(([, value]) => value === "")
       .map(([key]) => key);

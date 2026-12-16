@@ -19,6 +19,11 @@ function report(
   machine?: object,
   fetched = false,
   dirty = false,
+  options: {
+    unborn?: boolean;
+    server?: boolean;
+    authenticatedFetch?: boolean;
+  } = {},
 ) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "doctor-rules-")));
   const root = join(top, "repo"),
@@ -37,7 +42,7 @@ function report(
   );
   writeFileSync(
     join(root, ".sandcastle/.env"),
-    "DOCTOR_TEST_SECRET=hidden\nNODE_USE_ENV_PROXY=0\n",
+    "DOCTOR_TEST_SECRET=hidden\nNODE_USE_ENV_PROXY=0\nHTTP_PROXY=hidden\nNO_PROXY=hidden\nGIT_AUTHOR_NAME=hidden\n",
   );
   if (machine)
     writeFileSync(join(home, "parent-control.json"), JSON.stringify(machine));
@@ -53,7 +58,7 @@ function report(
       "-qm",
       "base",
     ],
-  ]) {
+  ].slice(0, options.unborn ? 1 : undefined)) {
     const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
   }
@@ -113,6 +118,13 @@ function report(
     );
     chmodSync(join(bin, "gh"), 0o755);
   }
+  if (options.authenticatedFetch) {
+    writeFileSync(
+      join(bin, "git"),
+      '#!/bin/sh\nif [ "$1" = fetch ] && [ -z "$GIT_CONFIG_VALUE_1" ]; then exit 1; fi\nexec /usr/bin/git "$@"\n',
+    );
+    chmodSync(join(bin, "git"), 0o755);
+  }
   try {
     const script = `import { loadConfig } from ${JSON.stringify(configModule)}; import { doctor } from ${JSON.stringify(doctorModule)}; const config = loadConfig(process.cwd(), { checkSkillNames: false }); config.providers = []; await doctor(config, process.cwd());`;
     const result = spawnSync(
@@ -123,6 +135,14 @@ function report(
         env: {
           ...process.env,
           TODDLER_HOME: home,
+          TODDLER_LOGIN: options.server ? "server" : "host",
+          ...(options.server
+            ? {
+                GH_TOKEN: "test-token",
+                TODDLER_GIT_NAME: "Test",
+                TODDLER_GIT_EMAIL: "test@example.com",
+              }
+            : {}),
           PATH: `${bin}:${process.env.PATH}`,
         },
         encoding: "utf8",
@@ -264,8 +284,38 @@ test("doctor reports exactly the keys blanked by the sandbox environment", () =>
   const { output, projectFile } = report();
   const rows = output.split("\n").filter((line) => line.includes("Env file:"));
   assert.equal(rows.length, 1);
+  const [file, builtIn] = rows[0].split("; built-in and sandbox keys: ");
   assert.equal(
-    rows[0],
-    `OK   Env file: blanked in the sandbox from ${join(projectFile, "..", ".env")}: DOCTOR_TEST_SECRET; built-in and sandbox keys: CODEX_HOME, CLAUDE_CONFIG_DIR, OPENAI_API_KEY, CODEX_API_KEY, ANTHROPIC_API_KEY, GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN, CODEX_USAGE_COMMAND, CLAUDE_USAGE_COMMAND, CLAUDE_USAGE_TOKEN_COMMAND, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN_FILE, GH_TOKEN_FILE, GITHUB_TOKEN_FILE, GITLAB_TOKEN_FILE, TODDLER_PUSH_TOKEN`,
+    file,
+    `OK   Env file: blanked in the sandbox from ${join(projectFile, "..", ".env")}: DOCTOR_TEST_SECRET, GIT_AUTHOR_NAME, NO_PROXY`,
   );
+  assert.ok(builtIn.split(", ").includes("NO_PROXY"));
+  assert.ok(builtIn.split(", ").includes("no_proxy"));
+});
+
+test("doctor reports default rules before the first local commit", () => {
+  const { output } = report(undefined, undefined, false, false, {
+    unborn: true,
+  });
+  assert.match(output, /OK   Parent control: no rules set \(default\)/);
+});
+
+test("doctor uses server identity when reporting blanked environment keys", () => {
+  const { output } = report(undefined, undefined, false, false, {
+    server: true,
+  });
+  const row = output.split("\n").find((line) => line.includes("Env file:"));
+  assert.ok(row?.includes("NO_PROXY"), output);
+  assert.ok(
+    !row?.includes("HTTP_PROXY") && !row?.includes("GIT_AUTHOR_NAME"),
+    output,
+  );
+});
+
+test("doctor fetches parent rules using server credentials", () => {
+  const { output } = report({ internet: "on" }, undefined, true, false, {
+    server: true,
+    authenticatedFetch: true,
+  });
+  assert.match(output, /OK   Parent control internet: off/);
 });

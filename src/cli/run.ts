@@ -49,11 +49,7 @@ export async function sandboxedStage(
         readonly: true,
       },
     ],
-    env: stageEnvironment(
-      root,
-      proxy,
-      loginMode() === "server" ? gitIdentity() : undefined,
-    ),
+    env: stageEnvironment(root, proxy),
   });
   return new Stage({
     sandcastle: await import("@ai-hero/sandcastle"),
@@ -71,7 +67,7 @@ export async function sandboxedStage(
 }
 
 // In server mode git gets the forge token through a credential helper; host mode is untouched.
-const serverGit = (config: Config): Command =>
+export const serverGit = (config: Config): Command =>
   loginMode() === "server" && config.forge !== "none"
     ? withCredentialHelper(runCommand, config.forge)
     : runCommand;
