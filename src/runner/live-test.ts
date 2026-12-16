@@ -7,7 +7,12 @@ import { logTail } from "../logtail.ts";
 const execFile = promisify(execFileCallback);
 
 // A detached worktree pins the command to the landed commit, independent of the host checkout.
-export async function liveTest(root: string, sha: string, signal: AbortSignal) {
+export async function liveTest(
+  root: string,
+  sha: string,
+  signal: AbortSignal,
+  timeoutMs = 30 * 60_000,
+) {
   const directory = await mkdtemp(join(root, ".sandcastle-live-"));
   let added = false;
   try {
@@ -54,13 +59,29 @@ export async function liveTest(root: string, sha: string, signal: AbortSignal) {
             }
           }
         };
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          stop();
+        }, timeoutMs);
         signal.addEventListener("abort", stop, { once: true });
         if (signal.aborted) stop();
-        child.on("error", reject);
+        child.on("error", (error) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", stop);
+          reject(error);
+        });
         child.on("close", (code) => {
+          clearTimeout(timer);
           signal.removeEventListener("abort", stop);
           if (signal.aborted) reject(signal.reason);
-          else resolve({ passed: code === 0, tail: logTail(output) });
+          else
+            resolve({
+              passed: code === 0 && !timedOut,
+              tail: logTail(
+                output + (timedOut ? "\nLive test timed out." : ""),
+              ),
+            });
         });
       },
     );

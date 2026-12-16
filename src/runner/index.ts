@@ -46,6 +46,7 @@ import {
   type Finding,
 } from "../findings/index.ts";
 import { liveTest } from "./live-test.ts";
+import { landFinding } from "../landing/index.ts";
 import { fence } from "../logtail.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
@@ -1033,13 +1034,34 @@ export class Runner {
         deadlineHit.signal,
       ]);
       try {
+        let liveBase = baseSha;
+        let liveBranch = baseBranch;
+        if (/^toddler\/(?:issue|local)-\d+$/.test(baseBranch)) {
+          const recorded = Object.values(this.state.jobs).find(
+            (job) => job.branch === baseBranch,
+          )?.baseBranch;
+          liveBase = "";
+          if (recorded && !/^toddler\/(?:issue|local)-\d+$/.test(recorded)) {
+            try {
+              liveBase = await this.git([
+                "rev-parse",
+                (await this.forge.base(recorded)).ref,
+              ]);
+              liveBranch = recorded;
+            } catch {
+              // A missing recorded base cannot establish landed code.
+            }
+          }
+        }
         let configText: string;
         try {
-          configText = await this.gitCommand(
-            "git",
-            ["show", `${baseSha}:.sandcastle/config.json`],
-            { cwd: this.root },
-          );
+          configText = liveBase
+            ? await this.gitCommand(
+                "git",
+                ["show", `${liveBase}:.sandcastle/config.json`],
+                { cwd: this.root },
+              )
+            : "";
         } catch (error) {
           if (
             /does not exist in|exists on disk, but not in/.test(
@@ -1050,9 +1072,21 @@ export class Runner {
           else throw error;
         }
         const landedConfig = configText ? JSON.parse(configText) : {};
-        const live = landedConfig.liveTest?.trim()
-          ? await liveTest(this.root, baseSha, signal)
-          : undefined;
+        const liveBudget =
+          this.deadline === undefined
+            ? 30 * 60_000
+            : Math.min(
+                30 * 60_000,
+                Math.max(
+                  0,
+                  (this.deadline - this.clock.now() - FINDER_MINUTES * 60_000) /
+                    2,
+                ),
+              );
+        const live =
+          landedConfig.liveTest?.trim() && liveBudget > 0
+            ? await liveTest(this.root, liveBase, signal, liveBudget)
+            : undefined;
         const liveFindings =
           live && !live.passed
             ? checkFindings(
@@ -1077,7 +1111,7 @@ export class Runner {
                       },
                       actual: "The configured live test exited unsuccessfully.",
                       environment: {
-                        commit: baseSha,
+                        commit: liveBase,
                         node: process.version,
                         git: "host",
                         macos: process.platform,
@@ -1147,26 +1181,22 @@ export class Runner {
                 candidate.labels[0]!,
               );
             else if (this.tracker.writeFinding) {
-              const written = await this.tracker.writeFinding(
+              const { delivered } = await landFinding(
+                {
+                  tracker: this.tracker,
+                  forge: this.forge,
+                  config: this.config,
+                },
                 item,
                 "testing",
                 candidate.labels[0]!,
-                baseSha,
-              );
-              const delivered = await this.forge.deliver({
-                branch: written.branch,
-                sha: written.sha,
-                base: baseBranch,
-                issue: written.number,
-                title: item.title,
-                body: "",
+                liveBranch,
                 signal,
-              });
-              if (delivered.state !== "landed")
+              );
+              if (delivered.state !== "landed" && delivered.state !== "waiting")
                 throw new Error(
                   `Could not land live test finding: ${delivered.state}`,
                 );
-              this.tracker.readFrom?.(written.sha);
             }
           }
           this.store.save();

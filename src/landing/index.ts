@@ -10,6 +10,7 @@ import type { Verified } from "../stage/index.ts";
 import type { Clock } from "../scheduler.ts";
 import type { Timing } from "../timing.ts";
 export { changesParentControl, holdReason } from "./parent-control.ts";
+export { landFinding } from "./finding.ts";
 
 // What a job left landing as; undefined when the run was interrupted (state is left to resume).
 export type LandingEvent =

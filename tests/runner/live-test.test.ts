@@ -34,7 +34,14 @@ test("live test runs on the pinned landed commit and returns its output and fail
       JSON.stringify({ liveTest: "echo unreviewed; exit 1" }),
     );
     git("commit", "-qam", "issue");
-    assert.equal((await new NoneForge(root).base()).branch, "main");
+    assert.equal(
+      (await new NoneForge(root).base()).branch,
+      "toddler/local-271",
+    );
+    assert.equal(
+      (await new NoneForge(root).base("toddler/release")).branch,
+      "toddler/release",
+    );
     const result = await liveTest(root, sha, new AbortController().signal);
     assert.ok(result);
     assert.equal(result.passed, false);
@@ -75,6 +82,171 @@ test("interrupt stops the live command and its descendants before cleanup", asyn
         .filter((line) => line.startsWith("worktree ")).length,
       1,
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a hung live test times out and returns its tail", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "echo before-timeout; sleep 30" }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const result = await liveTest(
+      root,
+      git("rev-parse", "HEAD"),
+      new AbortController().signal,
+      300,
+    );
+    assert.equal(result?.passed, false);
+    assert.match(result!.tail, /before-timeout/);
+    assert.match(result!.tail, /timed out/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an issue branch without a recorded base does not run its live command", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "echo unreviewed-output; exit 1" }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const sha = git("rev-parse", "HEAD");
+    const { runner } = fixture({ loops: ["testing"] }, root);
+    runner.gitCommand = command;
+    let prompt = "";
+    stub(runner).run = async (request) => {
+      prompt = request.prompt;
+      return {
+        log: "",
+        sha,
+        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+        verification: "",
+      };
+    };
+    const tracked: Promise<void>[] = [];
+    runner.startFinder("toddler/local-271", sha, (p) => tracked.push(p));
+    await Promise.all(tracked);
+    assert.ok(prompt);
+    assert.doesNotMatch(prompt, /unreviewed-output/);
+    assert.equal(runner.found.length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a hosted finding request is submitted and the testing session starts", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "echo hosted-tail; exit 1" }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    git("branch", "-M", "main");
+    const sha = git("rev-parse", "HEAD");
+    const { runner } = fixture({ loops: ["testing"] }, root);
+    runner.gitCommand = command;
+    runner.tracker = new FilesTracker(root);
+    const forge = new NoneForge(root);
+    let submitted = "";
+    forge.deliver = async (delivery) => {
+      submitted = delivery.sha;
+      return { state: "waiting", url: "https://example.test/request" };
+    };
+    runner.forge = forge;
+    let prompt = "";
+    stub(runner).run = async (request) => {
+      prompt = request.prompt;
+      return {
+        log: "",
+        sha,
+        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+        verification: "",
+      };
+    };
+    const tracked: Promise<void>[] = [];
+    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await Promise.all(tracked);
+    assert.match(prompt, /hosted-tail/);
+    assert.ok(submitted);
+    runner.tracker.readFrom?.(submitted);
+    const filed = await runner.tracker.issues();
+    assert.equal(filed.length, 1);
+    assert.match(filed[0]!.body ?? "", /hosted-tail/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a limited run reserves time for the testing session after a live timeout", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "echo budget-tail; sleep 30" }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    git("branch", "-M", "main");
+    const sha = git("rev-parse", "HEAD");
+    const { runner } = fixture({ loops: ["testing"] }, root);
+    runner.gitCommand = command;
+    runner.deadline = Date.now() + 90 * 60_000 + 2000;
+    runner.scheduler.clock.wait = async (_ms, signal) => {
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    };
+    runner.tracker.createFinding = async () => ({ number: 1 });
+    let prompt = "";
+    stub(runner).run = async (request) => {
+      prompt = request.prompt;
+      return {
+        log: "",
+        sha,
+        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+        verification: "",
+      };
+    };
+    const tracked: Promise<void>[] = [];
+    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await Promise.all(tracked);
+    assert.match(prompt, /budget-tail/);
+    assert.match(prompt, /timed out/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

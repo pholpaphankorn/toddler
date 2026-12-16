@@ -28,16 +28,6 @@ export class NoneForge implements Forge {
   }
   async base(branch?: string) {
     branch ??= await this.git(["branch", "--show-current"]);
-    if (branch.startsWith("toddler/")) {
-      branch = "";
-      for (const candidate of ["main", "master"]) {
-        try {
-          await this.git(["rev-parse", "--verify", `refs/heads/${candidate}`]);
-          branch = candidate;
-          break;
-        } catch {}
-      }
-    }
     if (!branch)
       throw new Error("Check out a branch for local issues to start from");
     return { branch, ref: `refs/heads/${branch}` };
