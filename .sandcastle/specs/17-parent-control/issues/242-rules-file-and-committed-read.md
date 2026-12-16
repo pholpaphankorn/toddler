@@ -3,7 +3,7 @@ title: Read the parent control rules from the committed config and a machine-wid
 labels: [toddler]
 blocked_by: [240]
 parent: 17
-status: open
+status: closed
 ---
 
 ## Parent
