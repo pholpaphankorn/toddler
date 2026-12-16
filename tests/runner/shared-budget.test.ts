@@ -126,6 +126,33 @@ test("the budget wraps only the async forge calls and leaves the synchronous one
   }
 });
 
+test("lineage and the close function closeIssue returns wait out a cooldown", async () => {
+  const { runner, t, lift, reset, restore } = setup(0);
+  try {
+    const seen: string[] = [];
+    const forge = budgetedForge(runner, {
+      closeIssue: () => async () => void seen.push("close"),
+      tracker: { lineage: async () => void seen.push("lineage") },
+    } as never) as {
+      closeIssue(n: number): () => Promise<void>;
+      tracker: { lineage(n: number): Promise<void> };
+    };
+    const first = runner.forge.hasRequest("x");
+    await tick();
+    assert.ok(runner.limited);
+    lift();
+    const pending = [forge.tracker.lineage(1), forge.closeIssue(1)()];
+    await tick();
+    assert.deepEqual(seen, [], "held back during the cooldown");
+    reset();
+    await Promise.all([first, ...pending]);
+    assert.deepEqual(seen.sort(), ["close", "lineage"]);
+    assert.equal(t.attempts.length, 2);
+  } finally {
+    restore();
+  }
+});
+
 test("a write that fails ambiguously is not asked again", async () => {
   const { runner, restore } = setup(1);
   try {

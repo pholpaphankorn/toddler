@@ -19,6 +19,7 @@ const trackerCalls = new Set([
   "adultHistory",
   "knownIssues",
   "spec",
+  "lineage",
   "writeFinding",
   "createFinding",
   "discardFinding",
@@ -34,6 +35,7 @@ const writes = new Set([
   "createFinding",
   "discardFinding",
   "close",
+  "closeIssue",
 ]);
 
 // Runs one call after the cooldown. A read refused for a rate limit sleeps to the reset, shared by every loop, and asks again.
@@ -67,6 +69,14 @@ function view<T extends object>(
     get(object, key) {
       const value = Reflect.get(object, key, object);
       if (typeof key !== "string") return value;
+      if (key === "closeIssue" && typeof value === "function")
+        return (...args: unknown[]) => {
+          const close = value.apply(object, args) as
+            (() => Promise<unknown>) | undefined;
+          return (
+            close && (() => budgetedCall(deps, key, async () => await close()))
+          );
+        };
       if (typeof value === "function" && calls.has(key))
         return (...args: unknown[]) =>
           budgetedCall(deps, key, async () => await value.apply(object, args));
