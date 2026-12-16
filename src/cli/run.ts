@@ -174,10 +174,15 @@ export async function run(mode: string, root: string, config: Config) {
       );
       const open = await runner.tracker.issues();
       const blockedBy = new Map<number, number[]>();
-      for (const issue of open)
-        blockedBy.set(
-          issue.number,
-          (await runner.lineage(issue)).blockers ?? [],
+      // Lineage costs API calls per issue; only needed to show what adult issues block.
+      if (open.some((issue) => issue.labels.includes(config.adultLabel)))
+        await Promise.all(
+          open.map(async (issue) =>
+            blockedBy.set(
+              issue.number,
+              (await runner.lineage(issue)).blockers ?? [],
+            ),
+          ),
         );
       const adults = estimateAdults(
         open
