@@ -776,6 +776,7 @@ const deliverRows: {
     requests: [{ iid: 1, web_url: "old", state: "closed" }],
     expected: { state: "waiting", url: "mr/-/merge_requests/42" },
     calls: [
+      `glab ${listCall}`,
       "git push origin abc:refs/heads/branch",
       `glab ${listCall}`,
       `glab api ${project}/merge_requests --method POST`,

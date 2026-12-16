@@ -11,11 +11,21 @@ export async function deliverRequest(
     ): Promise<{ url: string; open: boolean } | undefined>;
     openRequest(input: Delivery): Promise<string>;
     enableAutoMerge(url: string, sha: string): Promise<void>;
+    disableAutoMerge(url: string): Promise<void>;
   },
   push: () => Promise<unknown>,
   autoMerge: boolean,
   input: Delivery,
 ): Promise<Delivered> {
+  if (input.hold) {
+    try {
+      const existing = await forge.findRequest(input.branch);
+      if (existing?.open) await forge.disableAutoMerge(existing.url);
+      input.signal?.throwIfAborted();
+    } catch (error) {
+      throw new PushFailed(error);
+    }
+  }
   // Plain push, no lease or force: a rejection (someone else pushed, protected branch) is never worked around.
   try {
     await push();

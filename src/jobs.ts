@@ -58,6 +58,7 @@ export interface Job {
   report?: ReviewReport;
   pr?: string;
   holdReason?: string;
+  holdReviewedSha?: string;
   // Landed by a push to the base: the issue branch was never published, so cleanup leaves a remote one of that name alone.
   landedByPush?: boolean;
   // Landed by push, but closing the forge issue has not gone through yet.

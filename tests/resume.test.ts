@@ -93,6 +93,28 @@ test("with existing state nothing is resumed", async () => {
   assert.equal(state.jobs[9], undefined);
 });
 
+test("fresh checkout recovers held parent control requests in request and push mode", async () => {
+  for (const mode of ["request", "push"] as const) {
+    const { runner, state } = fresh(
+      [{ branch: "toddler/issue-7", head: "head7" }],
+      [],
+      [],
+      mode,
+    );
+    const original = runner.git.bind(runner);
+    runner.git = async (args, cwd) => {
+      if (args[0] === "diff") return ".sandcastle/config.json";
+      if (args[0] === "ls-tree") return ".sandcastle/config.json";
+      if (args[0] === "show")
+        return args[1].startsWith("head7:") ? '{"parentControl":{}}' : "{}";
+      return original(args, cwd);
+    };
+    await runner.resume("main");
+    assert.match(state.jobs[7].holdReason!, /waiting for phol to merge/);
+    assert.equal(state.jobs[7].holdReviewedSha, "head7");
+  }
+});
+
 test("an adopted request records where its head forked from a moved base", async () => {
   const { runner, state } = fresh(
     [{ branch: "toddler/issue-8", head: "head8" }],

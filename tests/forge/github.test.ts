@@ -778,6 +778,7 @@ const deliverRows: {
     requests: [{ url: "old", state: "CLOSED" }],
     expected: { state: "waiting", url: "created" },
     calls: [
+      "gh pr list --repo owner/repo --head branch --state all --json url,state",
       "git push origin abc:refs/heads/branch",
       "gh pr list --repo owner/repo --head branch --state all --json url,state",
       "gh pr create",

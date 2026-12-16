@@ -593,6 +593,28 @@ export class GitHubForge implements Forge {
         : []),
     ];
   }
+  async disableAutoMerge(url: string) {
+    const pr = JSON.parse(
+      await this.gh([
+        "pr",
+        "view",
+        url,
+        "--repo",
+        this.config.repository,
+        "--json",
+        "autoMergeRequest",
+      ]),
+    );
+    if (pr.autoMergeRequest)
+      await this.gh([
+        "pr",
+        "merge",
+        url,
+        "--repo",
+        this.config.repository,
+        "--disable-auto",
+      ]);
+  }
   // Tied to the pushed SHA: a foreign push in between is never merged or armed.
   async enableAutoMerge(url: string, sha: string) {
     const repo = JSON.parse(

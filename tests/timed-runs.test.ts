@@ -197,7 +197,13 @@ test("the summary goes to GITHUB_STEP_SUMMARY when set, else to a named file, wi
     ...base,
     stop: { kind: "waiting-on-quota" },
     landed: [1],
-    waiting: [{ number: 2, ref: "https://example.test/pr/2" }],
+    waiting: [
+      {
+        number: 2,
+        ref: "https://example.test/pr/2",
+        reason: "parent control rules are waiting for phol to merge",
+      },
+    ],
     quotaHeld: [3],
     attention: [
       {
@@ -220,6 +226,7 @@ test("the summary goes to GITHUB_STEP_SUMMARY when set, else to a named file, wi
     const text = readFileSync(path, "utf8");
     assert.match(text, /#1: landed/);
     assert.match(text, /#2: waiting on you \(https:\/\/example.test\/pr\/2\)/);
+    assert.match(text, /parent control rules are waiting for phol to merge/);
     assert.match(text, /#3: waiting on quota/);
     assert.match(text, /#4: verify failed: first line/);
   }

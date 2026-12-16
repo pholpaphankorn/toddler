@@ -16,7 +16,7 @@ import { HostError } from "../stage/index.ts";
 import { modelList } from "../config/index.ts";
 import type { HostMergeDeps } from "./host-merge.ts";
 import type { LandingDeps } from "./index.ts";
-import { isDeepStrictEqual } from "node:util";
+import { changesParentControl, holdReason } from "./parent-control.ts";
 
 // The Tracker's SHA to deliver for reviewedSha; a refused close needs attention.
 export async function close(
@@ -53,33 +53,22 @@ export async function deliver(
   while (!signal.aborted) {
     const { ref } = await forgeBase(deps, job, signal, true);
     const base = await deps.git(["rev-parse", ref]);
-    const path = ".sandcastle/config.json";
-    const rules = async (revision: string) => {
-      if (!(await deps.git(["ls-tree", "--name-only", revision, "--", path])))
-        return undefined;
-      return JSON.parse(await deps.git(["show", `${revision}:${path}`]))
-        .parentControl;
-    };
-    const changed = await deps.git([
-      "diff",
-      "--name-only",
-      `${base}...${job.reviewedSha!}`,
-      "--",
-      path,
-    ]);
-    const hold =
-      !!changed &&
-      !isDeepStrictEqual(
-        await rules(await deps.git(["merge-base", base, job.reviewedSha!])),
-        await rules(job.reviewedSha!),
-      );
-    deps.store.persist(job, {
-      holdReason: hold
-        ? "parent control rules are waiting for phol to merge"
-        : undefined,
-    });
-    if (hold && !forge.request)
+    const hold = await changesParentControl(deps.git, base, job.reviewedSha!);
+    if (hold && !forge.request) {
+      if (sha !== job.reviewedSha)
+        await deps.git([
+          "update-ref",
+          `refs/heads/${job.branch}`,
+          sha,
+          job.reviewedSha!,
+        ]);
+      deps.store.persist(job, {
+        deliveredSha: sha,
+        holdReviewedSha: job.reviewedSha,
+        holdReason,
+      });
       return { sha, delivered: { state: "waiting", url: job.branch } };
+    }
     if (!(await ancestor(deps, base, sha))) {
       await deps.disk?.();
       if (signal.aborted) return;
@@ -144,7 +133,14 @@ export async function deliver(
       hold,
       ...request(deps, issue, job),
     });
-    if (delivered.state !== "moved") return { sha, delivered };
+    if (delivered.state !== "moved") {
+      if (delivered.state === "waiting")
+        deps.store.persist(job, {
+          holdReviewedSha: hold ? job.reviewedSha : undefined,
+          holdReason: hold ? holdReason : undefined,
+        });
+      return { sha, delivered };
+    }
     // A "moved" that left the base where it was is a refusal in disguise: retrying would loop on the lock.
     const after = await forgeBase(deps, job, signal, true);
     if ((await deps.git(["rev-parse", after.ref])) === base)

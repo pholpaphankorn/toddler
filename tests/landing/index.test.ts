@@ -243,6 +243,50 @@ test("landing holds parent control edits for phol but lands other config edits n
   }
 });
 
+test("an empty committed config followed by unrelated settings lands normally", async () => {
+  await withRepo(async (repo) => {
+    mkdirSync(join(repo.root, ".sandcastle"));
+    writeFileSync(join(repo.root, ".sandcastle/config.json"), "");
+    repo.git("add", ".sandcastle/config.json");
+    repo.git("commit", "-qm", "empty config");
+    repo.git("push", "-q", "origin", "main");
+    repo.git("checkout", "-q", "toddler/local-1");
+    repo.git("merge", "-q", "main");
+    const sha = repo.commit(
+      "toddler/local-1",
+      ".sandcastle/config.json",
+      '{"verify":"test"}',
+    );
+    const s = scripted(repo, ["none", "landed"]);
+    const h = build(repo, { forge: s.forge, job: { reviewedSha: sha } });
+    assert.equal(await h.land(), "landed");
+    assert.equal(h.job.holdReason, undefined);
+  });
+});
+
+test("interrupted delivery does not mark an older request as a completed hold", async () => {
+  await withRepo(async (repo) => {
+    mkdirSync(join(repo.root, ".sandcastle"));
+    const sha = repo.commit(
+      "toddler/local-1",
+      ".sandcastle/config.json",
+      '{"parentControl":{}}',
+    );
+    const s = scripted(repo, ["none"]);
+    const abort = new AbortController();
+    s.forge.deliver = async () => {
+      abort.abort();
+      throw new Error("interrupted");
+    };
+    const h = build(repo, {
+      forge: s.forge,
+      job: { reviewedSha: sha, pr: PR },
+    });
+    assert.equal(await h.landing.land(issue(1), abort.signal), undefined);
+    assert.equal(h.job.holdReason, undefined);
+  });
+});
+
 test("a local parent control edit waits until phol merges the branch", async () => {
   await withRepo(async (repo) => {
     mkdirSync(join(repo.root, ".sandcastle"));
@@ -257,6 +301,27 @@ test("a local parent control edit waits until phol merges the branch", async () 
     assert.notEqual(repo.git("rev-parse", "main"), sha);
     assert.match(h.job.holdReason!, /waiting for phol to merge/);
     repo.git("merge", "--ff-only", sha);
+    await h.landing.recheck();
+    assert.equal(h.job.status, "landed");
+  });
+});
+
+test("a local held branch includes the files tracker close commit", async () => {
+  await withRepo(async (repo) => {
+    withIssue(repo, "open");
+    const sha = repo.commit(
+      "toddler/local-1",
+      ".sandcastle/config.json",
+      '{"parentControl":{}}',
+    );
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, {
+      tracker: new FilesTracker(repo.root, command),
+      job: { reviewedSha: sha },
+    });
+    assert.equal(await h.land(), "approved");
+    repo.git("merge", "--ff-only", "toddler/local-1");
+    assert.match(repo.git("show", `main:${issueFile}`), /status: closed/);
     await h.landing.recheck();
     assert.equal(h.job.status, "landed");
   });

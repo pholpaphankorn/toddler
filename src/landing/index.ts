@@ -9,6 +9,7 @@ import type { Command } from "../process.ts";
 import type { Verified } from "../stage/index.ts";
 import type { Clock } from "../scheduler.ts";
 import type { Timing } from "../timing.ts";
+export { changesParentControl, holdReason } from "./parent-control.ts";
 
 // What a job left landing as; undefined when the run was interrupted (state is left to resume).
 export type LandingEvent =
@@ -109,7 +110,8 @@ export class Landing {
     for (const job of Object.values(store.state.jobs)) {
       if (
         job.status !== "approved" ||
-        (config.landing !== "hold" && !job.holdReason) ||
+        (config.landing !== "hold" &&
+          (!job.holdReason || job.holdReviewedSha !== job.reviewedSha)) ||
         (!job.pr && (!job.holdReason || !!forge.request)) ||
         this.rechecked.has(job.number)
       )

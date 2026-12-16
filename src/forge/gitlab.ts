@@ -508,6 +508,16 @@ export class GitLabForge implements Forge {
         : []),
     ];
   }
+  async disableAutoMerge(url: string) {
+    const iid = /\/merge_requests\/(\d+)/.exec(url)?.[1];
+    if (!iid) throw new Error("Invalid GitLab merge request URL");
+    const mr = await this.api(`${this.project}/merge_requests/${iid}`);
+    if (mr.merge_when_pipeline_succeeds)
+      await this.api(
+        `${this.project}/merge_requests/${iid}/cancel_merge_when_pipeline_succeeds`,
+        ["--method", "POST"],
+      );
+  }
   // Any source push aborts auto-merge, so deliver re-enables it each time, tied to the pushed SHA (409 if the head moved).
   async enableAutoMerge(url: string, sha: string) {
     const iid = /\/merge_requests\/(\d+)/.exec(url)?.[1];

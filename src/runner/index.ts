@@ -1,5 +1,6 @@
 // Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to issue.ts, disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
 import { resolveParentControl } from "../config/index.ts";
+import { changesParentControl, holdReason } from "../landing/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { psPids, type Pids } from "../machine.ts";
 import {
@@ -957,8 +958,6 @@ export class Runner {
   async resume(baseBranch: string): Promise<void> {
     if (
       Object.keys(this.state.jobs).length ||
-      // Push landing has no requests: an open one was never reviewed or verified here.
-      this.config.landing === "push" ||
       !this.forge.request ||
       !this.forge.openRequests
     )
@@ -1004,6 +1003,12 @@ export class Runner {
           const forkPoint = await this.git(["merge-base", baseRef, item.head])
             .then((sha) => sha.trim())
             .catch(() => "");
+          const hold = await changesParentControl(
+            (args) => this.git(args),
+            baseRef,
+            item.head,
+          );
+          if (this.config.landing === "push" && !hold) continue;
           this.state.jobs[number] = {
             number,
             branch: item.branch,
@@ -1016,6 +1021,7 @@ export class Runner {
             reviewedSha: item.head,
             deliveredSha: item.head,
             pr: item.url,
+            ...(hold && { holdReason, holdReviewedSha: item.head }),
           };
           resumed.adopted.push(number);
         } catch (error) {
@@ -1023,6 +1029,7 @@ export class Runner {
         }
       }
       if (resumed.adopted.length) this.store.save();
+      if (this.config.landing === "push") return;
       const listed = await this.gitCommand(
         "git",
         ["ls-remote", "--heads", remote, "refs/heads/toddler/*"],
