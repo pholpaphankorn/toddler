@@ -3,7 +3,7 @@ title: Run every enabled loop in one run, and let a flag pick some
 labels: [toddler]
 blocked_by: [229]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
