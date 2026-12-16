@@ -28,7 +28,7 @@ Terminal, on a Mac in full screen, with toddler at `d58441c` (`node scripts/chec
 
 - Bell: rang in the captain's run. Accepted as enough for the Terminal check.
 - Window and tab forced to the front: not done in full screen. The captain accepted the bell as the result, so this is a known gap, not a fix.
-- iTerm: not run (not installed on this Mac).
-- Refused Automation permission: not run.
+- iTerm: skipped by the captain's choice (iTerm is not installed on this Mac). Not run.
+- Refused Automation permission: prepared, not yet run. The crew's part is done: `scripts/check-terminal-notify.ts` at `a1f131b` runs, and the tests for a refused Automation permission (`not authorized (-1743)`) show the run logs the refusal and still rings. The captain runs the real case in Terminal with its permission refused.
 
-The issue stays open for the iTerm run and the refused-permission case.
+The issue stays open for the refused-permission case.
