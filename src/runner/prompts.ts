@@ -30,11 +30,44 @@ export async function prompt(
     (await readFile(own(`${role}/rules.md`), "utf8"))
   );
 }
-// The charter of one finder session: read-only work on the landed base, ending in one findings block.
-export function finderPrompt(baseBranch: string, baseSha: string): string {
+// The testing role's charters, in the order a session picks one: the first that applies wins.
+export const charters = [
+  "a spec whose last issue landed since the last session",
+  "failing or flaky tests on the base",
+  "the least-covered module",
+  "a risk from the product factors of the heuristic test strategy model",
+  "a docs walkthrough",
+] as const;
+export type Charter = (typeof charters)[number];
+
+// The first charter that applies, given which ones have something to test.
+export function pickCharter(applies: readonly Charter[]): Charter | undefined {
+  return charters.find((charter) => applies.includes(charter));
+}
+
+export const REPRODUCE_THEN_PASS =
+  "a test reproduces this and fails on the base branch, then passes";
+
+// The testing role's prompt for one finder session: read-only work on the landed base, ending in one findings block.
+// lastSession is the ISO time the previous session ran, if the host knows it.
+export function finderPrompt(
+  baseBranch: string,
+  baseSha: string,
+  lastSession?: string,
+): string {
   return (
-    `You are a finder. Explore this repository at \`${baseSha}\` (\`${baseBranch}\`) for real defects, within one session of at most 90 minutes.\n` +
-    `Do not commit, push or open anything: whatever you change in this worktree is thrown away. You have no forge token.\n` +
+    `You are the testing role. Explore this repository at \`${baseSha}\` (\`${baseBranch}\`) for real defects, within one session of at most 90 minutes.\n` +
+    `Write no code, create no branch and commit nothing: whatever you change in this worktree is thrown away. You have no forge token.\n` +
+    `Start by running the test suite on the base branch, before you pick a charter. If the base is red, report exactly one finding about the red base and stop: no other finding, no charter.\n` +
+    `Otherwise pick one charter, the first that applies, in this order:\n` +
+    charters.map((charter, i) => `${i + 1}. ${charter}\n`).join("") +
+    (lastSession
+      ? `The last session ran at ${lastSession}.\n`
+      : `No earlier session is known, so every spec whose issues have all landed counts as landed since the last session.\n`) +
+    `Name the charter you chose in the first line of your report.\n` +
+    `Every bug finding's first acceptance criterion reads exactly: "${REPRODUCE_THEN_PASS}".\n` +
+    `Each finding quotes the exact base line its expected behaviour rests on (expected.path, expected.quote), or says none exists.\n` +
+    `Mark a finding adult when a person must do it. For a decision you cannot settle from a quoted line, give the question, the options and your recommendation in askBefore.\n` +
     `End with exactly one block: <sandcastle-findings>{"findings":[...]}</sandcastle-findings>, each finding with title, kind, severity, fingerprint {role, rule, file, symbol}, steps, expected {path, quote}, actual, environment {commit, node, git, macos}, evidence, acceptance, handsOn, adult, askBefore, and a repro command that fails on this base. An empty list is a fine answer.\n`
   );
 }
