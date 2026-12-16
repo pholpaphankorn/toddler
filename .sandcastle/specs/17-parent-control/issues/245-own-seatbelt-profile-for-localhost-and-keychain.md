@@ -1,6 +1,6 @@
 ---
 title: Build toddler's own sandbox profile that denies localhost and Keychain when phol sets them off
-labels: [toddler]
+labels: [toddler, on-hold]
 blocked_by: [240, 244]
 parent: 17
 status: open
