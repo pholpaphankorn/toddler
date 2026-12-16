@@ -128,6 +128,33 @@ test("a branch that edits the rules does not change what a run reads", () => {
   }
 });
 
+test("the base is found through the configured remote's HEAD, not only origin", () => {
+  const s = setup(undefined, undefined);
+  const dir = mkdtempSync(join(tmpdir(), "pc-home-"));
+  try {
+    s.git("branch", "-m", "develop");
+    s.git("update-ref", "refs/remotes/upstream/develop", "HEAD");
+    s.git(
+      "symbolic-ref",
+      "refs/remotes/upstream/HEAD",
+      "refs/remotes/upstream/develop",
+    );
+    s.git("branch", "-m", "trunk");
+    writeFileSync(join(dir, "parent-control.json"), '{"internet":"off"}');
+    assert.equal(
+      resolveParentControl(s.root, { dir, remote: "upstream" })?.internet,
+      "off",
+    );
+    assert.throws(
+      () => resolveParentControl(s.root, { dir }),
+      /Cannot find the base branch/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    s.cleanup();
+  }
+});
+
 test("a base that cannot be read is refused, naming the ref", () => {
   const s = setup({ internet: "off" });
   try {

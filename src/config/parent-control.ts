@@ -78,7 +78,11 @@ const tries = (root: string, args: string[]) => {
 };
 
 // The branch a run is based on when no ref is given: the remote's default branch, else main or master. Undefined when there is no repository, no commit yet, or no base can be found (the caller refuses only if rules could apply).
-function baseRef(root: string, local = false): string | undefined {
+function baseRef(
+  root: string,
+  local = false,
+  remoteName = "origin",
+): string | undefined {
   if (tries(root, ["rev-parse", "--git-dir"]) === undefined) return undefined;
   if (tries(root, ["rev-parse", "--verify", "-q", "HEAD"]) === undefined)
     return undefined;
@@ -87,7 +91,7 @@ function baseRef(root: string, local = false): string | undefined {
   const remote = tries(root, [
     "symbolic-ref",
     "--short",
-    "refs/remotes/origin/HEAD",
+    `refs/remotes/${remoteName}/HEAD`,
   ]);
   if (remote) return remote;
   for (const name of ["main", "master"])
@@ -97,7 +101,7 @@ function baseRef(root: string, local = false): string | undefined {
 }
 
 const noBase =
-  "Cannot find the base branch to read parentControl from; fetch it so origin/HEAD is set, or name it main or master";
+  "Cannot find the base branch to read parentControl from; run 'git remote set-head <remote> -a' to set the remote's HEAD, or name it main or master";
 
 // The project's key as committed at `ref`; undefined when there is no config or key at that commit. Any other git failure is refused.
 function committedProject(root: string, ref: string): unknown {
@@ -121,11 +125,16 @@ function committedProject(root: string, ref: string): unknown {
 // Reads the project's rules from the commit `ref` (the base branch by default, never the worktree's files) and the machine-wide file, and merges them; undefined when neither sets a key.
 export function resolveParentControl(
   root: string,
-  options: { ref?: string; dir?: string; local?: boolean } = {},
+  options: {
+    ref?: string;
+    dir?: string;
+    local?: boolean;
+    remote?: string;
+  } = {},
 ): ParentControl | undefined {
   const found: [Source, Rules][] = [];
   const machineFile = machineRulesFile(options.dir);
-  const ref = options.ref ?? baseRef(root, options.local);
+  const ref = options.ref ?? baseRef(root, options.local, options.remote);
   // With no base to read, rules apply only if the machine file exists or HEAD's config has a key.
   if (
     !ref &&

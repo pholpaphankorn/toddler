@@ -90,6 +90,7 @@ export function loadConfig(
   delete (config as { parentControl?: unknown }).parentControl;
   config.parentControl = resolveParentControl(root, {
     local: config.forge === "none",
+    remote: config.remote,
   });
   return config;
 }
