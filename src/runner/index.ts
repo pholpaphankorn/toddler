@@ -38,7 +38,13 @@ import {
   prompt,
   skillInstructions,
 } from "./prompts.ts";
-import { checkFindings, type Finding } from "../findings/index.ts";
+import {
+  applyCaps,
+  checkFindings,
+  dedupeFinding,
+  labelFinding,
+  type Finding,
+} from "../findings/index.ts";
 import { liveTest } from "./live-test.ts";
 import { fence } from "../logtail.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
@@ -978,6 +984,7 @@ export class Runner {
     this.startFinder(base.branch, baseSha, track);
   }
   finderRan = false;
+  private readonly findingRunId = `${Date.now()}-${Math.random()}`;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;
   // What the last finder stage ended in, once the shape check kept it.
@@ -1010,14 +1017,41 @@ export class Runner {
       mergeFixRounds: 0,
     } satisfies Job;
     this.finding = (async () => {
+      const ended = new AbortController();
+      const deadlineHit = new AbortController();
+      if (this.deadline !== undefined)
+        this.clock
+          .wait(Math.max(0, this.deadline - this.clock.now()), ended.signal)
+          .then(
+            () => {
+              if (!ended.signal.aborted) deadlineHit.abort();
+            },
+            () => {},
+          );
+      const signal = AbortSignal.any([
+        this.stopping.signal,
+        deadlineHit.signal,
+      ]);
       try {
-        const live = this.config.liveTest?.trim()
-          ? await liveTest(
-              this.root,
-              baseSha,
-              this.config.liveTest,
-              this.stopping.signal,
+        let configText: string;
+        try {
+          configText = await this.gitCommand(
+            "git",
+            ["show", `${baseSha}:.sandcastle/config.json`],
+            { cwd: this.root },
+          );
+        } catch (error) {
+          if (
+            /does not exist in|exists on disk, but not in/.test(
+              String((error as { stderr?: unknown }).stderr ?? error),
             )
+          )
+            configText = "";
+          else throw error;
+        }
+        const landedConfig = configText ? JSON.parse(configText) : {};
+        const live = landedConfig.liveTest?.trim()
+          ? await liveTest(this.root, baseSha, signal)
           : undefined;
         const liveFindings =
           live && !live.passed
@@ -1049,7 +1083,7 @@ export class Runner {
                         macos: process.platform,
                       },
                       evidence:
-                        live.tail.split("\n").slice(-40).join("\n") ||
+                        live.tail.split("\n").slice(-40).join("\n").trim() ||
                         "The command produced no output.",
                       acceptance: [
                         "The live test succeeds on the landed base.",
@@ -1064,6 +1098,79 @@ export class Runner {
               )
             : [];
         this.found = liveFindings;
+        if (liveFindings.length) {
+          const known = (await this.tracker.knownIssues?.()) ?? [];
+          const finding = liveFindings[0]!;
+          const duplicate = dedupeFinding(
+            finding,
+            known,
+            this.state,
+            this.clock.now(),
+          );
+          const label = labelFinding(
+            finding,
+            () => undefined,
+            this.config.askPaths,
+          );
+          const fresh =
+            duplicate.action === "skip"
+              ? []
+              : [
+                  {
+                    finding,
+                    labels: [
+                      label.label === "ask" ? ("adult" as const) : label.label,
+                    ],
+                  },
+                ];
+          const admitted = applyCaps(
+            this.state,
+            fresh,
+            known,
+            this.config,
+            this.clock.now(),
+            this.findingRunId,
+          );
+          for (const candidate of admitted) {
+            const item = {
+              ...candidate.finding,
+              expected: candidate.finding.expected.quote,
+              actual: `${candidate.finding.actual}\n\n${candidate.finding.evidence}`,
+              ...(duplicate.action === "regression"
+                ? { regressionOf: duplicate.of }
+                : {}),
+            };
+            if (this.tracker.createFinding)
+              await this.tracker.createFinding(
+                item,
+                "testing",
+                candidate.labels[0]!,
+              );
+            else if (this.tracker.writeFinding) {
+              const written = await this.tracker.writeFinding(
+                item,
+                "testing",
+                candidate.labels[0]!,
+                baseSha,
+              );
+              const delivered = await this.forge.deliver({
+                branch: written.branch,
+                sha: written.sha,
+                base: baseBranch,
+                issue: written.number,
+                title: item.title,
+                body: "",
+                signal,
+              });
+              if (delivered.state !== "landed")
+                throw new Error(
+                  `Could not land live test finding: ${delivered.state}`,
+                );
+              this.tracker.readFrom?.(written.sha);
+            }
+          }
+          this.store.save();
+        }
         const result = await this.stage(
           job,
           reservation.provider,
@@ -1084,10 +1191,12 @@ export class Runner {
         this.store.save();
       } catch (error) {
         this.endStage(job, "failed");
+        if (signal.aborted) return;
         if (!(error instanceof StageCancelled || error instanceof StageFailure))
           throw error;
         console.error(`[finder] stopped: ${(error as Error).message}`);
       } finally {
+        ended.abort();
         reservation.release();
         this.finding = undefined;
       }

@@ -1,5 +1,5 @@
 import { spawn, execFile as execFileCallback } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { logTail } from "../logtail.ts";
@@ -7,12 +7,7 @@ import { logTail } from "../logtail.ts";
 const execFile = promisify(execFileCallback);
 
 // A detached worktree pins the command to the landed commit, independent of the host checkout.
-export async function liveTest(
-  root: string,
-  sha: string,
-  command: string,
-  signal: AbortSignal,
-) {
+export async function liveTest(root: string, sha: string, signal: AbortSignal) {
   const directory = await mkdtemp(join(root, ".sandcastle-live-"));
   let added = false;
   try {
@@ -20,11 +15,27 @@ export async function liveTest(
       cwd: root,
     });
     added = true;
+    let config: { liveTest?: unknown };
+    try {
+      config = JSON.parse(
+        await readFile(join(directory, ".sandcastle/config.json"), "utf8"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    if (config.liveTest === undefined || config.liveTest === "")
+      return undefined;
+    if (typeof config.liveTest !== "string")
+      throw new Error("Invalid landed liveTest command");
+    const command = config.liveTest;
+    if (!command.trim()) return undefined;
+    signal.throwIfAborted();
     const result = await new Promise<{ passed: boolean; tail: string }>(
       (resolve, reject) => {
         const child = spawn("/bin/sh", ["-c", command], {
           cwd: directory,
-          signal,
+          detached: true,
           stdio: ["ignore", "pipe", "pipe"],
         });
         let output = "";
@@ -33,10 +44,24 @@ export async function liveTest(
         };
         child.stdout.on("data", append);
         child.stderr.on("data", append);
+        const stop = () => {
+          if (child.pid) {
+            try {
+              process.kill(-child.pid, "SIGKILL");
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+                throw error;
+            }
+          }
+        };
+        signal.addEventListener("abort", stop, { once: true });
+        if (signal.aborted) stop();
         child.on("error", reject);
-        child.on("close", (code) =>
-          resolve({ passed: code === 0, tail: logTail(output) }),
-        );
+        child.on("close", (code) => {
+          signal.removeEventListener("abort", stop);
+          if (signal.aborted) reject(signal.reason);
+          else resolve({ passed: code === 0, tail: logTail(output) });
+        });
       },
     );
     return result;
