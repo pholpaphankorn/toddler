@@ -78,3 +78,4 @@ export class LocalInputError extends Error {
   }
 }
 export * from "./files.ts";
+export * from "./forge-finding.ts";

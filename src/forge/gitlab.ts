@@ -4,7 +4,7 @@ import { type Issue } from "../issues/index.ts";
 import { command, type Command } from "../process.ts";
 import { type Config } from "../config/index.ts";
 import { logTails } from "../logtail.ts";
-import { createFindingIssue } from "../tracker/forge-finding.ts";
+import { createFindingIssue } from "../tracker/index.ts";
 import {
   type AdultHistory,
   type Spec,

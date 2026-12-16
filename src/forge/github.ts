@@ -15,7 +15,7 @@ import { validatePushRemote } from "./push-remote.ts";
 import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
 import { deliverPush, pollPush } from "./push.ts";
-import { createFindingIssue } from "../tracker/forge-finding.ts";
+import { createFindingIssue } from "../tracker/index.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
 const githubMethods = {
   merge: { allow: "allow_merge_commit", flag: "--merge" },
