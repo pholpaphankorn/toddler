@@ -11,6 +11,12 @@ import { toddlerVersion } from "../timing.ts";
 import { scoreSimilar } from "../timing-score.ts";
 import { estimate, pooledHistory } from "../timing-model.ts";
 import { finishedIssues } from "../timing-similar.ts";
+import {
+  cachedBacktest,
+  backtestText,
+  chooseEstimate,
+  modelScorer,
+} from "../timing-backtest.ts";
 import type { Runner } from "./index.ts";
 
 export class StageCancelled extends Error {}
@@ -103,7 +109,9 @@ export async function workOnce(
         let corrected: ReturnType<typeof estimate>;
         try {
           const text = `${issue.title}\n${issue.body ?? ""}`;
-          corrected = estimate(
+          const history = finishedIssues(runner.timing.path);
+          const pooled = pooledHistory(runner.timing.path);
+          const model = estimate(
             {
               text,
               taskType: result.score?.taskType ?? "",
@@ -113,8 +121,8 @@ export async function workOnce(
               labels: issue.labels,
               provider: runner.config.providers[0] ?? "",
             },
-            finishedIssues(runner.timing.path),
-            pooledHistory(runner.timing.path),
+            history,
+            pooled,
             runner.config.parallelLabel,
             issue.number,
             result.score?.similar
@@ -122,6 +130,13 @@ export async function workOnce(
               .sort((a, b) => b.score - a.score)
               .map((s) => s.issue),
           );
+          const check = await cachedBacktest(
+            history,
+            pooled,
+            runner.config.parallelLabel,
+          );
+          console.log(`[issue #${issue.number}] ${backtestText(check)}`);
+          corrected = chooseEstimate(model, history, check);
         } catch {
           /* The model is optional; the similar estimate still stands. */
         }
