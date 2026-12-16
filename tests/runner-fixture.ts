@@ -18,6 +18,7 @@ import type { Polled } from "../src/forge/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";
+import { prompt } from "../src/runner/prompts.ts";
 
 // Test doubles implement only what each test exercises.
 export const fake = <T>(value: unknown) => value as T;
@@ -53,6 +54,13 @@ export const config: Config = {
   verify: "make check",
   install: "",
   format: "",
+};
+// The shipped role prompts, read once so a scenario's stage path reads no file. While a file read is in flight, the
+// run loop's poll wait moves the fake clock two minutes every event-loop turn: on a busy machine an hour passed before
+// the stage started, and a --for deadline cancelled it.
+const shipped: Record<Role, string> = {
+  implementation: await prompt({ root: "", config }, "implementation"),
+  review: await prompt({ root: "", config }, "review"),
 };
 
 export const usage = (remainingPercent: number): Reading => ({
@@ -280,6 +288,9 @@ export function fixture(
       doctorChecks: () => [],
     },
   });
+  const read = runner.prompt.bind(runner);
+  runner.prompt = async (role) =>
+    runner.config.roles[role].prompt ? read(role) : shipped[role];
   stub(runner).impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
