@@ -69,27 +69,8 @@ export async function sandboxedStage(
 // In server mode git gets the forge token through a credential helper; host mode is untouched.
 export const serverGit = (config: Config): Command =>
   loginMode() === "server" && config.forge !== "none"
-    ? withCredentialHelper(
-        runCommand,
-        config.forge,
-        process.env,
-        config.forge === "github" ? "https://github.com" : gitlabOrigin(),
-      )
+    ? withCredentialHelper(runCommand, config.forge)
     : runCommand;
-
-function gitlabOrigin(): string {
-  const host =
-    spawnSync("glab", ["config", "get", "host"], {
-      encoding: "utf8",
-    }).stdout?.trim() || "gitlab.com";
-  try {
-    const url = new URL(`https://${host}`);
-    if (url.host !== host || url.username || url.password) throw new Error();
-    return url.origin;
-  } catch {
-    throw new Error("Invalid GitLab forge host");
-  }
-}
 
 // Starts the host proxy and confines sandboxes to it while rules are set; shared by `run` and `init`. `stop` undoes both.
 export async function startSiteControl(config: Config) {

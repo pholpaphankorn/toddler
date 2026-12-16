@@ -145,7 +145,7 @@ function report(
   if (options.authenticatedFetch) {
     writeFileSync(
       join(bin, "git"),
-      `#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ] && [ "$3" != --push ]; then echo ${options.fetchUrl ?? "https://github.com/test/repo"}; exit 0; fi\nif [ "$1" = fetch ]; then\n  [ "$GIT_CONFIG_KEY_1" = credential.https://github.com.helper ] || exit 1\n  ${options.fetchUrl ? `exec /usr/bin/git fetch '${join(top, "remote.git")}' refs/heads/main:refs/remotes/origin/main` : ":"}\nfi\nexec /usr/bin/git "$@"\n`,
+      `#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ] && [ "$3" != --push ]; then echo ${options.fetchUrl ?? "https://github.com/test/repo"}; exit 0; fi\nif [ "$1" = fetch ]; then\n  [ "$GIT_CONFIG_KEY_1" = credential.helper ] || exit 1\n  ${options.fetchUrl ? `exec /usr/bin/git fetch '${join(top, "remote.git")}' refs/heads/main:refs/remotes/origin/main` : ":"}\nfi\nexec /usr/bin/git "$@"\n`,
     );
     chmodSync(join(bin, "git"), 0o755);
   }
@@ -368,19 +368,19 @@ test("doctor reports exactly the keys blanked by the sandbox environment", () =>
   assert.ok(builtIn.split(", ").includes("no_proxy"));
 });
 
-test("doctor reports default rules before the first local commit", () => {
+test("doctor reports failure before the first local commit", () => {
   const { output } = report(undefined, undefined, false, false, {
     unborn: true,
   });
-  assert.match(output, /OK   Parent control: no rules set \(default\)/);
+  assert.match(output, /FAIL Parent control:/);
 });
 
-test("doctor reports defaults and branch readiness in a detached checkout", () => {
+test("doctor reports failure in a detached checkout", () => {
   const { output } = report(undefined, undefined, false, false, {
     detached: true,
   });
-  assert.match(output, /OK   Parent control: no rules set \(default\)/);
-  assert.match(output, /FAIL .*branch/i);
+  assert.match(output, /FAIL Parent control:.*branch/i);
+  assert.doesNotMatch(output, /OK   Parent control/);
 });
 
 test("doctor uses server identity when reporting blanked environment keys", () => {
@@ -403,7 +403,7 @@ test("doctor fetches parent rules using server credentials", () => {
   assert.match(output, /OK   Parent control internet: off/);
 });
 
-test("doctor accepts a different fetch path and scopes credentials to the forge", () => {
+test("doctor accepts a different fetch path with server credentials", () => {
   for (const fetchUrl of [
     "https://github.com/mirror/repo",
     "https://unrelated.example/test/repo",

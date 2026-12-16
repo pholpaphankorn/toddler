@@ -15,7 +15,6 @@ import { connect } from "../forge/index.ts";
 import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
 import { serverGit } from "./run.ts";
 import {
@@ -79,31 +78,12 @@ export async function doctor(config: Config, root: string) {
   let rulesResolved = false;
   try {
     if (!gitSafe) throw new Error("Git checks failed; base fetch skipped");
-    const unborn =
-      config.forge === "none" &&
-      spawnSync("git", ["rev-parse", "--verify", "-q", "HEAD"], { cwd: root })
-        .status === 1 &&
-      spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd: root }).status ===
-        0;
-    const detached =
-      config.forge === "none" &&
-      !unborn &&
-      spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd: root }).status !==
-        0;
-    if (detached)
-      await check("Branch", async () => {
-        throw new Error("Check out a branch for local issues to start from");
-      });
-    rules = unborn
-      ? resolveParentControl(root, { local: true })
-      : detached
-        ? resolveParentControl(root, { ref: "HEAD" })
-        : (
-            await rulesForBase(
-              () => forge.base(),
-              (ref) => resolveParentControl(root, { ref }),
-            )
-          ).rules;
+    rules = (
+      await rulesForBase(
+        () => forge.base(),
+        (ref) => resolveParentControl(root, { ref }),
+      )
+    ).rules;
     rulesResolved = true;
   } catch (error) {
     await check("Parent control", async () => {

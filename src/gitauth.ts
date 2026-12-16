@@ -41,7 +41,6 @@ export function withCredentialHelper(
   run: Command,
   forge: ForgeName,
   env: NodeJS.ProcessEnv = process.env,
-  host?: string,
 ): Command {
   return (file, args = [], options = {}) => {
     const token = file === "git" ? readForgeToken(forge, env) : undefined;
@@ -58,9 +57,7 @@ export function withCredentialHelper(
         GIT_CONFIG_COUNT: "2",
         GIT_CONFIG_KEY_0: "credential.helper",
         GIT_CONFIG_VALUE_0: "",
-        GIT_CONFIG_KEY_1: host
-          ? `credential.${host}.helper`
-          : "credential.helper",
+        GIT_CONFIG_KEY_1: "credential.helper",
         GIT_CONFIG_VALUE_1: helper,
       },
     });
