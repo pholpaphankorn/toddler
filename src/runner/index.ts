@@ -44,6 +44,7 @@ import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
 import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
+import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill.ts";
 import {
@@ -217,7 +218,7 @@ export class Runner {
   // Issues open when a resumed run began; only these count as started again.
   resumeKnown?: Set<number>;
   // hasRequest answers, asked once per issue per run.
-  private requested = new Map<number, boolean | undefined>();
+  requested = new Map<number, boolean | undefined>();
   // Live views for the disk checks, so a test double set on the Runner is the one used.
   private get diskDeps(): DiskDeps {
     const runner = this;
@@ -398,10 +399,10 @@ export class Runner {
   forgeFailed(key: string, error: unknown): Promise<number> {
     return forgeFailed(this.outageDeps, key, error);
   }
-  private backingOff(key: string): boolean {
+  backingOff(key: string): boolean {
     return backingOff(this.outageDeps, key);
   }
-  private guarded<T>(key: string, call: () => Promise<T>, wait = false) {
+  guarded<T>(key: string, call: () => Promise<T>, wait = false) {
     return guarded(this.outageDeps, key, call, wait);
   }
   private waitPolling(
@@ -471,7 +472,7 @@ export class Runner {
   private worktreeOf(branch: string): Promise<string | undefined> {
     return worktreeOf(this.sweepDeps, branch);
   }
-  private forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
+  forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
     return forgeRead(this.outageDeps, key, call);
   }
   // Landing only throws; the attention handling is ours. Undefined when the run was interrupted.
@@ -527,20 +528,15 @@ export class Runner {
   branch(number: number): string {
     return this.tracker.branch(number);
   }
-  // Landed, or approved and waiting on phol: a PR without auto-merge, or a local run without autoMerge.
   finished(number: number): boolean {
-    const job = this.state.jobs[number];
-    return (
-      job?.status === "landed" ||
-      // With auto-merge on, an approved job with a PR is back from a merge fix and lands again.
-      (job?.status === "approved" &&
-        !this.config.autoMerge &&
-        (!!job.pr || !this.forge.request))
-    );
+    return finished(this.candidateDeps, number);
+  }
+  private get candidateDeps(): CandidateDeps {
+    return this;
   }
   // An adult issue is a person's work: opened, claimed and closed are noted once each.
   // Limit: on a forge "closed" means it left the open adult list, so removing the adult label also logs it.
-  private async noteAdults(issues: Issue[]) {
+  async noteAdults(issues: Issue[]) {
     const timing = this.timing;
     if (!timing) return;
     this.adults ??= new AdultLog({
@@ -584,45 +580,8 @@ export class Runner {
       return {};
     }
   }
-  async candidates(): Promise<Issue[]> {
-    const issues = await this.forgeRead("fill issues", () =>
-      this.tracker.issues(),
-    );
-    if (this.sweepPending) await this.sweep(issues);
-    await this.noteAdults(issues);
-    const result: Issue[] = [];
-    for (const issue of issues) {
-      const attention = this.state.jobs[issue.number]?.attention;
-      if (
-        this.working.has(issue.number) ||
-        this.landingJobs.has(issue.number) ||
-        // Needs attention since this run started: skipped until the next run.
-        (attention && attention.at >= this.started) ||
-        this.finished(issue.number) ||
-        // Its comments read is backing off: it takes no slot until the retry is due.
-        this.backingOff(`comments #${issue.number}`)
-      )
-        continue;
-      // No job yet: skip an issue that already has a request, a closed one included.
-      if (!this.state.jobs[issue.number]) {
-        if (!this.requested.has(issue.number)) {
-          // Only an answer is remembered; a failed ask backs off and is asked again.
-          const asked = await this.guarded(`hasRequest #${issue.number}`, () =>
-            this.forge.hasRequest(this.branch(issue.number)),
-          );
-          if (asked !== undefined) this.requested.set(issue.number, asked);
-        }
-        if (this.requested.get(issue.number) !== false) continue;
-      }
-      const blocked = await this.guarded(`blocked #${issue.number}`, () =>
-        this.tracker.blocked(
-          issue,
-          (number) => this.state.jobs[number]?.status === "landed",
-        ),
-      );
-      if (blocked === false) result.push(issue);
-    }
-    return result;
+  candidates(): Promise<Issue[]> {
+    return candidates(this.candidateDeps);
   }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(
