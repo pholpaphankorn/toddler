@@ -38,15 +38,9 @@ import {
   prompt,
   skillInstructions,
 } from "./prompts.ts";
-import {
-  applyCaps,
-  checkFindings,
-  dedupeFinding,
-  labelFinding,
-  type Finding,
-} from "../findings/index.ts";
+import { checkFindings, type Finding } from "../findings/index.ts";
 import { liveTest } from "./live-test.ts";
-import { landFinding } from "../landing/index.ts";
+import { deliverLiveFinding } from "../landing/index.ts";
 import { fence } from "../logtail.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
@@ -1050,25 +1044,6 @@ export class Runner {
           job.baseSha = liveBase;
           job.baseBranch = liveBranch;
         }
-        let configText: string;
-        try {
-          configText = liveBase
-            ? await this.gitCommand(
-                "git",
-                ["show", `${liveBase}:.sandcastle/config.json`],
-                { cwd: this.root },
-              )
-            : "";
-        } catch (error) {
-          if (
-            /does not exist in|exists on disk, but not in/.test(
-              String((error as { stderr?: unknown }).stderr ?? error),
-            )
-          )
-            configText = "";
-          else throw error;
-        }
-        const landedConfig = configText ? JSON.parse(configText) : {};
         const liveBudget =
           this.deadline === undefined
             ? 30 * 60_000
@@ -1081,158 +1056,31 @@ export class Runner {
                 ),
               );
         const live =
-          landedConfig.liveTest?.trim() && liveBudget > 0
-            ? await liveTest(this.root, liveBase, signal, liveBudget)
+          liveBase && liveBudget > 0
+            ? await liveTest(
+                this.root,
+                liveBase,
+                signal,
+                liveBudget,
+                this.gitCommand,
+              )
             : undefined;
-        const liveFindings =
-          live && !live.passed
-            ? checkFindings(
-                `<sandcastle-findings>${JSON.stringify({
-                  findings: [
-                    {
-                      title: "Live test failed",
-                      kind: "bug",
-                      severity: "unknown",
-                      fingerprint: {
-                        role: "testing",
-                        rule: "live-test",
-                        file: ".sandcastle/config.json",
-                        symbol: "liveTest",
-                      },
-                      steps: [
-                        "Run the configured live test on the landed base.",
-                      ],
-                      expected: {
-                        path: ".sandcastle/config.json",
-                        quote: "The live test succeeds.",
-                      },
-                      actual: "The configured live test exited unsuccessfully.",
-                      environment: {
-                        commit: liveBase,
-                        node: process.version,
-                        git: "host",
-                        macos: process.platform,
-                      },
-                      evidence:
-                        live.tail.split("\n").slice(-40).join("\n").trim() ||
-                        "The command produced no output.",
-                      acceptance: [
-                        "The live test succeeds on the landed base.",
-                      ],
-                      handsOn: false,
-                      adult: false,
-                      askBefore: "none",
-                    },
-                  ],
-                })}</sandcastle-findings>`,
-                this.state,
-              )
-            : [];
+        const liveFindings = await deliverLiveFinding(
+          {
+            state: this.state,
+            tracker: this.tracker,
+            config: this.config,
+            forge: this.forge,
+            now: () => this.clock.now(),
+            runId: this.findingRunId,
+            save: () => this.store.save(),
+          },
+          live,
+          liveBase,
+          liveBranch,
+          signal,
+        );
         this.found = liveFindings;
-        if (liveFindings.length || this.state.heldFindings?.length)
-          try {
-            const known = (await this.tracker.knownIssues?.()) ?? [];
-            const finding =
-              liveFindings[0] ?? this.state.heldFindings![0]!.finding;
-            const duplicate = dedupeFinding(
-              finding,
-              known,
-              this.state,
-              this.clock.now(),
-            );
-            const label = labelFinding(
-              finding,
-              () => undefined,
-              this.config.askPaths,
-            );
-            const fresh =
-              duplicate.action === "skip" || !liveFindings.length
-                ? []
-                : [
-                    {
-                      finding,
-                      labels: [
-                        label.label === "ask"
-                          ? ("adult" as const)
-                          : label.label,
-                      ],
-                    },
-                  ];
-            const admitted = applyCaps(
-              this.state,
-              fresh,
-              known,
-              this.config,
-              this.clock.now(),
-              this.findingRunId,
-            );
-            for (const candidate of admitted) {
-              const item = {
-                ...candidate.finding,
-                expected: candidate.finding.expected.quote,
-                actual: `${candidate.finding.actual}\n\n${fence(candidate.finding.evidence)}`,
-                ...(duplicate.action === "regression"
-                  ? { regressionOf: duplicate.of }
-                  : {}),
-              };
-              try {
-                if (this.tracker.createFinding)
-                  await this.tracker.createFinding(
-                    item,
-                    "testing",
-                    candidate.labels[0]!,
-                  );
-                else if (this.tracker.writeFinding) {
-                  const { delivered } = await landFinding(
-                    {
-                      tracker: this.tracker,
-                      forge: this.forge,
-                      config: this.config,
-                    },
-                    item,
-                    "testing",
-                    candidate.labels[0]!,
-                    liveBranch,
-                    signal,
-                  );
-                  if (
-                    delivered.state !== "landed" &&
-                    delivered.state !== "waiting"
-                  )
-                    throw new Error(
-                      `Could not land live test finding: ${delivered.state}`,
-                    );
-                }
-              } catch (error) {
-                (this.state.heldFindings ??= []).push(candidate);
-                this.state.filedFindings?.splice(-candidate.labels.length);
-                throw error;
-              }
-            }
-            this.store.save();
-          } catch (error) {
-            console.error(
-              `[finder] live test finding delivery failed: ${(error as Error).message}`,
-            );
-            if (
-              liveFindings.length &&
-              !(this.state.heldFindings ?? []).some(
-                (candidate) =>
-                  candidate.finding.fingerprint.rule === "live-test",
-              )
-            ) {
-              const label = labelFinding(
-                liveFindings[0]!,
-                () => undefined,
-                this.config.askPaths,
-              ).label;
-              (this.state.heldFindings ??= []).push({
-                finding: liveFindings[0]!,
-                labels: [label === "ask" ? "adult" : label],
-              });
-            }
-            this.store.save();
-          }
         const result = await this.stage(
           job,
           reservation.provider,

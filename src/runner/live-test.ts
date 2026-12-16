@@ -1,8 +1,10 @@
 import { spawn, execFile as execFileCallback } from "node:child_process";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { logTail } from "../logtail.ts";
+import { command as runCommand, type Command } from "../process.ts";
 
 const execFile = promisify(execFileCallback);
 
@@ -12,21 +14,26 @@ export async function liveTest(
   sha: string,
   signal: AbortSignal,
   timeoutMs = 30 * 60_000,
+  git: Command = runCommand,
 ) {
-  const directory = await mkdtemp(join(root, ".sandcastle-live-"));
+  let directory = "";
   let added = false;
   try {
-    await execFile("git", ["worktree", "add", "--detach", directory, sha], {
-      cwd: root,
-    });
-    added = true;
     let config: { liveTest?: unknown };
     try {
-      config = JSON.parse(
-        await readFile(join(directory, ".sandcastle/config.json"), "utf8"),
+      const text = await git(
+        "git",
+        ["show", `${sha}:.sandcastle/config.json`],
+        { cwd: root },
       );
+      config = text ? JSON.parse(text) : {};
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      if (
+        /does not exist in|exists on disk, but not in/.test(
+          String((error as { stderr?: unknown }).stderr ?? error),
+        )
+      )
+        return undefined;
       throw error;
     }
     if (config.liveTest === undefined || config.liveTest === "")
@@ -36,6 +43,11 @@ export async function liveTest(
     const command = config.liveTest;
     if (!command.trim()) return undefined;
     signal.throwIfAborted();
+    directory = await mkdtemp(join(tmpdir(), "toddler-merge-"));
+    await execFile("git", ["worktree", "add", "--detach", directory, sha], {
+      cwd: root,
+    });
+    added = true;
     const result = await new Promise<{ passed: boolean; tail: string }>(
       (resolve, reject) => {
         const child = spawn("/bin/sh", ["-c", command], {
@@ -86,13 +98,16 @@ export async function liveTest(
       },
     );
     return result;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { passed: false, tail: logTail(String(error)) };
   } finally {
     try {
-      if (added)
+      if (added && directory)
         await execFile("git", ["worktree", "remove", "--force", directory], {
           cwd: root,
         });
-      await rm(directory, { recursive: true, force: true });
+      if (directory) await rm(directory, { recursive: true, force: true });
     } catch (error) {
       console.error(
         `[live test] cleanup failed for ${directory}: ${(error as Error).message}`,

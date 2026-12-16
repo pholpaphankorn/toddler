@@ -8,6 +8,71 @@ import { fixture, stub } from "../runner-fixture.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
+import { findLeftovers } from "../../src/leftovers.ts";
+
+test("invalid landed live test config is reported as a failure", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: 42 }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const result = await liveTest(
+      root,
+      git("rev-parse", "HEAD"),
+      new AbortController().signal,
+    );
+    assert.equal(result?.passed, false);
+    assert.match(result!.tail, /Invalid landed liveTest command/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("live test worktrees are discoverable by the leftovers sweep", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "sleep 30" }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const controller = new AbortController();
+    const running = liveTest(root, git("rev-parse", "HEAD"), controller.signal);
+    try {
+      let found = false;
+      for (let i = 0; i < 100 && !found; i++) {
+        const listing = git("worktree", "list", "--porcelain");
+        found = (await findLeftovers(root)).some(
+          (item) =>
+            item.kind === "host-temp-worktree" && listing.includes(item.path),
+        );
+        if (!found) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(found, true);
+    } finally {
+      controller.abort();
+      await running.catch(() => {});
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("live test runs on the pinned landed commit and returns its output and failure", async () => {
   const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
@@ -429,6 +494,46 @@ test("a failed live test reaches the testing session and yields one finding", as
     const filed = await runner.tracker.issues();
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.body ?? "", /failure-tail/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("invalid landed config files a finding and still starts testing", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(join(root, ".sandcastle/config.json"), "{invalid");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    git("branch", "-M", "main");
+    const sha = git("rev-parse", "HEAD");
+    const { runner } = fixture({ loops: ["testing"] }, root);
+    runner.gitCommand = command;
+    runner.tracker = new FilesTracker(root);
+    runner.forge = new NoneForge(root);
+    let prompt = "";
+    stub(runner).run = async (request) => {
+      prompt = request.prompt;
+      return {
+        log: "",
+        sha,
+        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+        verification: "",
+      };
+    };
+    const tracked: Promise<void>[] = [];
+    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await Promise.all(tracked);
+    assert.match(prompt, /SyntaxError/);
+    const filed = await runner.tracker.issues();
+    assert.equal(filed.length, 1);
+    assert.match(filed[0]!.body ?? "", /SyntaxError/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
