@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, stub } from "./runner-fixture.ts";
-import { defaults } from "../src/config/index.ts";
-import { Quotas } from "../src/quota/index.ts";
-import type { Reading } from "../src/quota/reading.ts";
-import { rateLimited } from "../src/providers/shared.ts";
+import { fixture, issue, stub } from "../runner-fixture.ts";
+import { defaults } from "../../src/config/index.ts";
+import { Quotas } from "../../src/quota/index.ts";
+import type { Reading } from "../../src/quota/reading.ts";
+import { rateLimited } from "../../src/providers/shared.ts";
 
 const quiet = () => {
   const original = console.log;

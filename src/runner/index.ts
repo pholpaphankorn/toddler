@@ -1,4 +1,4 @@
-// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves the disk checks, the prompts and the login renewal to disk.ts, prompts.ts and logins.ts.
+// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves the disk checks, the prompts, the login renewal and the forge outage handling to disk.ts, prompts.ts, logins.ts and outage.ts.
 import { providerAdapters } from "../providers/index.ts";
 import {
   diskFailure,
@@ -8,6 +8,19 @@ import {
   waitForLockDisk,
   type DiskDeps,
 } from "./disk.ts";
+import {
+  FillReadFailed,
+  ForgeAuthError,
+  backingOff,
+  forgeFailed,
+  forgeRead,
+  gate,
+  guarded,
+  offlineAfter,
+  waitOnline,
+  waitPolling,
+  type OutageDeps,
+} from "./outage.ts";
 import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { createHash } from "node:crypto";
@@ -85,8 +98,6 @@ export const httpsProbe = (host: string) => async (): Promise<boolean> => {
   }
 };
 
-const HOUR_MS = 60 * 60_000;
-
 export interface RunnerOptions {
   // Whether the forge's host answers; none for forge `none`, which has nothing to probe.
   probe?: () => Promise<boolean>;
@@ -116,16 +127,6 @@ export interface RunnerOptions {
   server?: boolean;
 }
 
-// A forge or tracker read failed while filling; `key` names the read, `cause` is the original error.
-class FillReadFailed extends Error {
-  key: string;
-  constructor(key: string, cause: unknown) {
-    super(String((cause as Error)?.message ?? cause), { cause });
-    this.key = key;
-  }
-}
-// An expired forge login: it ends the run, and active stages are cancelled rather than left to finish.
-class ForgeAuthError extends HostError {}
 class StageCancelled extends Error {}
 export class Runner {
   notifyAttention?: () => void;
@@ -135,7 +136,7 @@ export class Runner {
   // Where the agent CLIs keep sessions, when the project lets toddler read their timestamps.
   sessionRoots?: SessionRoots;
   private baseBranch = "HEAD";
-  private offlineSpan?: (more?: Record<string, unknown>) => void;
+  offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
   private heldIssues: number[] = [];
   // Per job, what ends the stage span last run once its outcome is known.
@@ -183,16 +184,16 @@ export class Runner {
   offlineMs = 0;
   rateLimitedMs = 0;
   // Online forge calls failing now, by call: when it started failing and when to try it again.
-  private failing = new Map<
+  failing = new Map<
     string,
     { since: number; failures: number; until: number }
   >();
-  private limited?: Promise<void>;
+  limited?: Promise<void>;
   // Set once the run (or its startup lookup) is online: only then do forge failures sleep or back off; planning lets them throw.
-  private retrying = false;
+  retrying = false;
   // Start of the current fill pass: a backoff that ends after it is still owed a retry.
   private passStart = 0;
-  private waiting?: Promise<void>;
+  waiting?: Promise<void>;
   gitCommand: Command;
   ghCommand: Command;
   tracker: Tracker;
@@ -381,113 +382,6 @@ export class Runner {
       recovered: (key) => runner.failing.delete(key),
     });
   }
-  // An online forge call failed. A rate limit sleeps to the reset and returns 0, an expired login ends the run,
-  // anything else is noted for backoff (1, 2, 4… up to 15 min) and returns the delay; an hour of it ends the run.
-  async forgeFailed(key: string, error: unknown): Promise<number> {
-    const message = String((error as Error)?.message ?? error).slice(0, 500);
-    const kind = classifyForgeError(error);
-    if (kind === "auth")
-      throw new ForgeAuthError(`forge login expired (${key}): ${message}`);
-    if (kind === "rate-limit") {
-      await this.rateLimitSleep(message);
-      return 0;
-    }
-    const now = this.clock.now();
-    let entry = this.failing.get(key);
-    // A call that was not asked again near its deadline (the issue left the list, a pause) is not failing nonstop.
-    if (!entry || now - entry.until > 15 * 60_000)
-      entry = { since: now, failures: 0, until: now };
-    if (now - entry.since >= HOUR_MS)
-      throw new HostError(`${key} has failed nonstop for 1 h: ${message}`);
-    entry.failures++;
-    const delay = Math.min(60_000 * 2 ** (entry.failures - 1), 15 * 60_000);
-    entry.until = now + delay;
-    this.failing.set(key, entry);
-    console.log(
-      `[run] ${key} failed (${message}); trying again in ${delay / 60_000} min`,
-    );
-    return delay;
-  }
-  private backingOff(key: string): boolean {
-    const entry = this.failing.get(key);
-    return !!entry && this.clock.now() < entry.until;
-  }
-  // Runs one call for one issue; a failure skips just that issue until its backoff ends.
-  // With `wait`, a transient failure waits out its backoff here and asks again instead of skipping.
-  private async guarded<T>(key: string, call: () => Promise<T>, wait = false) {
-    if (!this.retrying) return await call();
-    const entry = this.failing.get(key);
-    if (!wait && entry && this.clock.now() < entry.until) return undefined;
-    for (;;) {
-      await this.gate();
-      try {
-        const value = await call();
-        this.failing.delete(key);
-        return value;
-      } catch (error) {
-        if (error instanceof HostError || error instanceof RankingError)
-          throw error;
-        // Going offline mid-read: a skipped read is not a verdict, so fill waits for the network and asks again.
-        if (await this.offlineAfter(error))
-          throw wait ? error : new FillReadFailed(key, error);
-        // A rate limit sleeps to the reset; then the same call is asked again.
-        const delay = await this.forgeFailed(key, error);
-        if (wait) {
-          if (delay) await this.waitPolling(delay);
-          if (this.stopping.signal.aborted) throw error;
-        } else if (delay || this.stopping.signal.aborted) return undefined;
-      }
-    }
-  }
-  // Sleeps `ms` inside a forge cooldown while quota polling carries on at its fixed interval.
-  private async waitPolling(
-    ms: number,
-    signal: AbortSignal = this.stopping.signal,
-  ): Promise<void> {
-    const deadline = this.clock.now() + ms;
-    for (;;) {
-      const due = this.interrupted ? undefined : this.scheduler.nextPollAt();
-      const until = due === undefined ? deadline : Math.min(deadline, due);
-      await this.clock.wait(
-        Math.max(0, until - this.clock.now()),
-        AbortSignal.any([this.stopping.signal, signal]),
-      );
-      if (this.stopping.signal.aborted || signal.aborted) return;
-      if (due !== undefined && this.clock.now() >= due)
-        await this.scheduler.poll();
-      if (this.clock.now() >= deadline) return;
-    }
-  }
-  // Resolves once no rate-limit sleep is running: no new forge call starts while the forge is limited.
-  async gate(): Promise<void> {
-    while (this.limited) await this.limited;
-  }
-  // Sleeps until the forge's rate limit resets (from `gh api rate_limit`), or 15 min when that can't be read.
-  private rateLimitSleep(message: string): Promise<void> {
-    return (this.limited ??= (async () => {
-      let reset = this.clock.now() + 15 * 60_000;
-      if (this.config.forge === "github")
-        try {
-          const { resources } = JSON.parse(
-            await this.ghCommand("gh", ["api", "rate_limit"], {
-              cwd: this.root,
-            }),
-          ) as {
-            resources: Record<string, { remaining: number; reset: number }>;
-          };
-          const ends = Object.values(resources)
-            .filter((limit) => limit.remaining === 0)
-            .map((limit) => limit.reset * 1000);
-          if (ends.length) reset = Math.max(...ends);
-        } catch {}
-      const from = this.clock.now();
-      console.log(
-        `[run] forge rate limited (${message}); sleeping until ${new Date(reset).toISOString()}`,
-      );
-      await this.waitPolling(Math.max(1000, reset - from));
-      this.rateLimitedMs += this.clock.now() - from;
-    })().finally(() => (this.limited = undefined)));
-  }
   // When the soonest backed-off call may run again (possibly already), if one is owed a retry.
   private retryAt(): number | undefined {
     const times = [...this.failing.values()]
@@ -495,45 +389,36 @@ export class Runner {
       .filter((until) => until > this.passStart);
     return times.length ? Math.min(...times) : undefined;
   }
-  // After a failed network call or stage: true when the forge is unreachable, and the run goes offline.
-  async offlineAfter(error: unknown): Promise<boolean> {
-    if (this.offlineSince !== undefined) return true;
-    if (!this.probe || (await this.probe())) return false;
-    if (this.offlineSince === undefined) {
-      this.offlineSince = this.clock.now();
-      this.offlineSpan = this.timing?.span("offline");
-      console.log(
-        `[run] offline: ${String((error as Error)?.message ?? error).slice(0, 500)}`,
-      );
-    }
-    return true;
+  // Live views for the outage handling, so a test double set on the Runner is the one used.
+  private get outageDeps(): OutageDeps {
+    return this;
   }
-  // Resolves at once while online; offline, probes every 5 minutes until the forge answers (or the run is interrupted).
+  forgeFailed(key: string, error: unknown): Promise<number> {
+    return forgeFailed(this.outageDeps, key, error);
+  }
+  private backingOff(key: string): boolean {
+    return backingOff(this.outageDeps, key);
+  }
+  private guarded<T>(key: string, call: () => Promise<T>, wait = false) {
+    return guarded(this.outageDeps, key, call, wait);
+  }
+  private waitPolling(
+    ms: number,
+    signal: AbortSignal = this.stopping.signal,
+  ): Promise<void> {
+    return waitPolling(this.outageDeps, ms, signal);
+  }
+  gate(): Promise<void> {
+    return gate(this.outageDeps);
+  }
+  offlineAfter(error: unknown): Promise<boolean> {
+    return offlineAfter(this.outageDeps, error);
+  }
   waitOnline(): Promise<void> {
-    if (this.offlineSince === undefined) return Promise.resolve();
-    return (this.waiting ??= (async () => {
-      const since = this.offlineSince!;
-      let hours = 1;
-      while (!this.interrupted) {
-        await this.clock.wait(PROBE_EVERY_MS, this.stopping.signal);
-        if (this.interrupted) return;
-        if (await this.probe!()) {
-          const away = this.clock.now() - since;
-          this.offlineMs += away;
-          this.offlineSince = undefined;
-          this.offlineSpan?.({ result: "online" });
-          this.offlineSpan = undefined;
-          console.log(
-            `[run] back online after ${Math.round(away / 60_000)} min`,
-          );
-          return;
-        }
-        while (this.clock.now() - since >= hours * HOUR_MS) {
-          console.log(`[run] still offline after ${hours} h`);
-          hours++;
-        }
-      }
-    })().finally(() => (this.waiting = undefined)));
+    return waitOnline(this.outageDeps);
+  }
+  private forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
+    return forgeRead(this.outageDeps, key, call);
   }
   // Landing only throws; the attention handling is ours. Undefined when the run was interrupted.
   async land(issue: Issue): Promise<LandingEvent> {
@@ -1495,24 +1380,6 @@ export class Runner {
   }
   mergeFixNote(job: Job): string {
     return mergeFixNote({ config: this.config }, job);
-  }
-  // Marks a failure of a forge or tracker read under its own `key`, so only those back off (a local input error or anything else ends the run).
-  private async forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
-    if (!this.retrying) return await call();
-    await this.gate();
-    try {
-      const value = await call();
-      this.failing.delete(key);
-      return value;
-    } catch (error) {
-      if (
-        error instanceof RankingError ||
-        error instanceof HostError ||
-        error instanceof LocalInputError
-      )
-        throw error;
-      throw new FillReadFailed(key, error);
-    }
   }
   // Start what can start: approved and resumed landing jobs go to landing, others take free slots.
   async fill(
