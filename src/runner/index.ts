@@ -1037,28 +1037,10 @@ export class Runner {
         let liveBase = "";
         let liveBranch = baseBranch;
         try {
-          const base = this.forge.request
-            ? await this.forge.base()
-            : await this.forge.base(
-                await this.git([
-                  "symbolic-ref",
-                  "--short",
-                  "refs/remotes/origin/HEAD",
-                ])
-                  .then((ref) => ref.replace(/^origin\//, ""))
-                  .catch(() =>
-                    ["main", "master"].includes(baseBranch) ? baseBranch : "",
-                  ),
-              );
+          const base = await this.forge.base(baseBranch);
           if (base.branch) {
-            liveBase =
-              base.branch === baseBranch
-                ? baseSha
-                : await this.git([
-                    "rev-parse",
-                    "--verify",
-                    `${base.ref}^{commit}`,
-                  ]);
+            await this.git(["rev-parse", "--verify", `${base.ref}^{commit}`]);
+            liveBase = base.branch === baseBranch ? baseSha : "";
             liveBranch = base.branch;
           }
         } catch {

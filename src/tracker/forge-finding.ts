@@ -13,6 +13,7 @@ export const fingerprint = (finding: Finding) =>
         finding.steps.map(norm),
         norm(finding.expected),
         norm(finding.actual),
+        ...(finding.regressionOf === undefined ? [] : [finding.regressionOf]),
       ]),
     )
     .digest("hex")

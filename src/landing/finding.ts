@@ -35,17 +35,20 @@ export async function landFinding(
         body: `## Summary\n\nThe ${role} role found a problem. toddler's host wrote it as ${written.file}.\n`,
       });
     } catch (error) {
-      await tracker.discardFinding?.(written.branch);
+      await tracker.markFindingPending?.(written.branch, true);
       throw error;
     }
+    if (delivered.state === "landed" || delivered.state === "waiting")
+      await tracker.markFindingPending?.(written.branch, false);
     if (
       delivered.state !== "landed" &&
       delivered.state !== "waiting" &&
       delivered.state !== "moved"
     )
       await tracker.discardFinding?.(written.branch);
+    if (delivered.state === "moved")
+      await tracker.discardFinding?.(written.branch);
     if (delivered.state !== "moved" || attempt >= 4)
       return { number: written.number, branch: written.branch, delivered };
-    await tracker.discardFinding?.(written.branch);
   }
 }

@@ -54,6 +54,81 @@ test("live test runs on the pinned landed commit and returns its output and fail
   }
 });
 
+test("a locked worktree reports cleanup failure without losing the command result", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({
+        liveTest: 'git worktree lock "$PWD"; echo locked-tail; exit 1',
+      }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const result = await liveTest(
+      root,
+      git("rev-parse", "HEAD"),
+      new AbortController().signal,
+    );
+    assert.equal(result?.passed, false);
+    assert.match(result!.tail, /locked-tail/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an offline custom base runs even while an issue branch is checked out", async () => {
+  const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "echo trunk-tail" }),
+    );
+    git("add", ".");
+    git("commit", "-qm", "base");
+    git("branch", "-M", "trunk");
+    const sha = git("rev-parse", "HEAD");
+    git("checkout", "-qb", "toddler/local-123");
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: "echo issue-tail" }),
+    );
+    git("commit", "-qam", "issue");
+    const { runner } = fixture({ loops: ["testing"] }, root);
+    runner.gitCommand = command;
+    runner.forge = new NoneForge(root);
+    let prompt = "";
+    stub(runner).run = async (request) => {
+      prompt = request.prompt;
+      return {
+        log: "",
+        sha,
+        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+        verification: "",
+      };
+    };
+    const tracked: Promise<void>[] = [];
+    runner.startFinder("trunk", sha, (p) => tracked.push(p));
+    await Promise.all(tracked);
+    assert.match(prompt, /trunk-tail/);
+    assert.doesNotMatch(prompt, /issue-tail/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("interrupt stops the live command and its descendants before cleanup", async () => {
   const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
   const git = (...args: string[]) =>

@@ -87,10 +87,16 @@ export async function liveTest(
     );
     return result;
   } finally {
-    if (added)
-      await execFile("git", ["worktree", "remove", "--force", directory], {
-        cwd: root,
-      });
-    await rm(directory, { recursive: true, force: true });
+    try {
+      if (added)
+        await execFile("git", ["worktree", "remove", "--force", directory], {
+          cwd: root,
+        });
+      await rm(directory, { recursive: true, force: true });
+    } catch (error) {
+      console.error(
+        `[live test] cleanup failed for ${directory}: ${(error as Error).message}`,
+      );
+    }
   }
 }

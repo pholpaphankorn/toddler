@@ -11,7 +11,12 @@ import {
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readKey, findingNotes, type KnownIssue } from "../findings/index.ts";
+import {
+  readKey,
+  findingKey,
+  findingNotes,
+  type KnownIssue,
+} from "../findings/index.ts";
 import { type Issue } from "../issues/index.ts";
 import { command, type Command } from "../process.ts";
 import {
@@ -43,9 +48,17 @@ export class FilesTracker implements Tracker {
   }
   // Drops a finding's holding branch after its commit was written on a base that moved, so the number is free again.
   async discardFinding(branch: string): Promise<void> {
+    await this.markFindingPending(branch, false);
     await this.git("git", ["update-ref", "-d", `refs/heads/${branch}`], {
       cwd: this.root,
     });
+  }
+  async markFindingPending(branch: string, pending: boolean): Promise<void> {
+    const ref = `refs/toddler/pending/${branch.replace(/^toddler\//, "")}`;
+    const args = pending
+      ? ["update-ref", ref, `refs/heads/${branch}`]
+      : ["update-ref", "-d", ref];
+    await this.git("git", args, { cwd: this.root });
   }
   // The host's commit on `base` that adds `finding` as an issue file in the role's findings spec (created on the role's
   // first finding), numbered one above the highest issue number in use on `base` or in a pending finding branch.
@@ -58,6 +71,41 @@ export class FilesTracker implements Tracker {
     label: "toddler" | "adult",
     base: string,
   ): Promise<WrittenFinding> {
+    if (finding.fingerprint) {
+      const refs = (
+        await this.git(
+          "git",
+          ["for-each-ref", "--format=%(refname:short)", "refs/toddler/pending"],
+          { cwd: this.root },
+        )
+      )
+        .split("\n")
+        .filter(Boolean);
+      for (const ref of refs) {
+        const number = Number(/finding-(\d+)$/.exec(ref)?.[1]);
+        const tree = await this.git(
+          "git",
+          ["ls-tree", "-r", "--name-only", ref, "--", ".sandcastle/specs"],
+          { cwd: this.root },
+        );
+        const file = tree
+          .split("\n")
+          .find((path) =>
+            new RegExp(`/issues/${number}-[^/]+\\.md$`).test(path),
+          );
+        if (!file) continue;
+        const body = await this.git("git", ["show", `${ref}:${file}`], {
+          cwd: this.root,
+        });
+        if (readKey(body) === findingKey(finding.fingerprint)) {
+          const branch = `toddler/finding-${number}`;
+          const sha = await this.git("git", ["rev-parse", ref], {
+            cwd: this.root,
+          });
+          return { number, file, branch, sha };
+        }
+      }
+    }
     for (let attempt = 0; attempt < 50; attempt++) {
       const pending = (
         await this.git(
@@ -266,6 +314,20 @@ export class FilesTracker implements Tracker {
     for (const branch of branches) {
       const number = /finding-(\d+)$/.exec(branch)?.[1];
       if (!number) continue;
+      const pending = await this.git(
+        "git",
+        [
+          "show-ref",
+          "--verify",
+          "--quiet",
+          `refs/toddler/pending/finding-${number}`,
+        ],
+        { cwd: this.root },
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (pending) continue;
       const landed = await this.git(
         "git",
         ["merge-base", "--is-ancestor", branch, head],
