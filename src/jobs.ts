@@ -67,6 +67,7 @@ export interface Job {
 export interface State {
   repository: string;
   jobs: Record<number, Job>;
+  droppedFindings?: number;
 }
 
 export function loadState(path: string, repository: string): State {
