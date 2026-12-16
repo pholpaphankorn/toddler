@@ -322,7 +322,20 @@ export class GitHubForge implements Forge {
         `${input.sha}:refs/heads/${target}`,
       ]);
     return this.config.landing === "push"
-      ? deliverPush(push, input)
+      ? deliverPush(
+          push,
+          input,
+          this.config.issues === "forge"
+            ? () =>
+                this.gh([
+                  "issue",
+                  "close",
+                  String(input.issue),
+                  "--repo",
+                  this.config.repository,
+                ])
+            : undefined,
+        )
       : deliverRequest(this, push, this.config.landing === "request", input);
   }
   // One read, mapped in the seam's precedence; failing Actions jobs then get their log tails.

@@ -266,7 +266,19 @@ export class GitLabForge implements Forge {
         { cwd: this.root },
       );
     return this.config.landing === "push"
-      ? deliverPush(push, input)
+      ? deliverPush(
+          push,
+          input,
+          this.config.issues === "forge"
+            ? () =>
+                this.api(`${this.project}/issues/${input.issue}`, [
+                  "-X",
+                  "PUT",
+                  "-f",
+                  "state_event=close",
+                ])
+            : undefined,
+        )
       : deliverRequest(this, push, this.config.landing === "request", input);
   }
   // The list finds the request; the open one is read again for its head pipeline, which the list leaves out.

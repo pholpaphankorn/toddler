@@ -119,6 +119,7 @@ export async function smokeForge(
     const delivery = {
       branch,
       base,
+      issue: 1,
       title: "toddler smoke forge (scratch, closed when done)",
       body: "Opened by `toddler smoke forge`; it closes this request and deletes the branch when it finishes.",
     };

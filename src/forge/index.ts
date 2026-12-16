@@ -23,6 +23,8 @@ export interface Delivery {
   branch: string;
   sha: string;
   base: string;
+  // The issue being landed.
+  issue: number;
   title: string;
   body: string;
 }

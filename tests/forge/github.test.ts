@@ -775,7 +775,10 @@ const deliverRows: {
     landing: "push",
     requests: [],
     expected: { state: "landed" },
-    calls: ["git push origin abc:refs/heads/main"],
+    calls: [
+      "git push origin abc:refs/heads/main",
+      "gh issue close 1 --repo owner/repo",
+    ],
   },
   {
     name: "landing push finding the base moved asks for another host merge",
@@ -943,6 +946,7 @@ for (const row of deliverRows)
       branch: "branch",
       sha: "abc",
       base: "main",
+      issue: 1,
       title: "t",
       body: "b",
     });
@@ -980,6 +984,7 @@ test("an interrupted push cannot open a request", async () => {
     branch: "branch",
     sha: "abc",
     base: "main",
+    issue: 1,
     title: "t",
     body: "b",
     signal: controller.signal,
@@ -1025,6 +1030,7 @@ test("request creation enables auto-merge when delivery is allowed to finish", a
     branch: "branch",
     sha: "abc",
     base: "main",
+    issue: 1,
     title: "t",
     body: "b",
     signal: controller.signal,
@@ -1068,6 +1074,7 @@ test("fatal cancellation during request creation prevents auto-merge", async () 
     branch: "branch",
     sha: "abc",
     base: "main",
+    issue: 1,
     title: "t",
     body: "b",
     signal: controller.signal,

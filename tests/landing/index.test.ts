@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { Timing } from "../../src/timing.ts";
 import { join } from "node:path";
@@ -282,6 +288,7 @@ test("NoneForge preserves ignored files that an incoming commit tracks", async (
       base: "main",
       sha: repo.reviewed,
       branch: "toddler/local-1",
+      issue: 1,
       title: "",
       body: "",
     });
@@ -305,6 +312,7 @@ test("NoneForge detects staged paths with leading spaces", async () => {
       base: "main",
       sha,
       branch: "toddler/local-1",
+      issue: 1,
       title: "",
       body: "",
     });
@@ -1051,4 +1059,108 @@ test("landing writes spans for the host merge and verify with their results, and
       assert.equal(landed.v, 1);
     }
   }
+});
+
+// Landing push on a real repo and bare remote: the real GitHubForge with a recording gh.
+function pushLanding(repo: LandingRepo) {
+  const gh: string[][] = [];
+  const forge = new GitHubForge(
+    repo.root,
+    { ...config, forge: "github", issues: "forge", landing: "push" },
+    command,
+    async (_file, args = []) => {
+      gh.push(args);
+      return "";
+    },
+  );
+  const h = build(repo, {
+    forge,
+    config: { forge: "github", issues: "forge", landing: "push" },
+    job: { baseSha: repo.git("rev-parse", "main") },
+  });
+  const remoteMain = () => {
+    repo.git("fetch", "-q", "origin");
+    return repo.git("rev-parse", "origin/main");
+  };
+  return { ...h, gh, forge, remoteMain };
+}
+
+test("landing push: the commit is on the base, no request is opened, the issue is closed and the branch stays", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    assert.equal(await h.land(), "landed");
+    assert.equal(h.job.status, "landed");
+    assert.equal(h.remoteMain(), repo.reviewed);
+    assert.deepEqual(h.gh, [["issue", "close", "1", "--repo", "example/repo"]]);
+    assert.equal(h.job.pr, undefined);
+    assert.equal(repo.git("rev-parse", "toddler/local-1"), repo.reviewed);
+    assert.deepEqual(h.verified, [], "nothing to merge, nothing to verify");
+  });
+});
+
+test("landing push: a moved base is merged in by the host with no agent, then pushed", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    repo.commit("main", "other");
+    repo.git("push", "-q", "origin", "main");
+    assert.equal(await h.land(), "landed");
+    const landed = h.remoteMain();
+    assert.notEqual(landed, repo.reviewed);
+    assert.equal(repo.git("rev-parse", `${landed}^1`), repo.reviewed);
+    assert.deepEqual(h.verified, [landed]);
+    assert.equal(h.job.mergeFixRounds, 0);
+    assert.equal(h.job.status, "landed");
+  });
+});
+
+test("landing push: a conflict with the base is a merge fix round and nothing is pushed", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    repo.git("checkout", "-qb", "other", "main");
+    const theirs = repo.commit("other", "work", "theirs");
+    repo.git("push", "-q", "origin", "other:main");
+    repo.git("checkout", "-q", "main");
+    assert.equal(await h.land(), "merge-fix");
+    assert.equal(h.job.status, "implementation");
+    assert.equal(h.job.mergeFixRounds, 1);
+    assert.deepEqual(h.job.mergeFix, { trigger: "conflict", base: theirs });
+    assert.equal(h.remoteMain(), theirs);
+    assert.deepEqual(h.gh, []);
+  });
+});
+
+test("landing push: a base that refuses the push is needs attention with the forge's words, never forced", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    const hook = join(repo.top, "remote/hooks/pre-receive");
+    writeFileSync(
+      hook,
+      "#!/bin/sh\necho 'protected branch hook declined' >&2\nexit 1\n",
+    );
+    chmodSync(hook, 0o755);
+    const before = h.remoteMain();
+    await assert.rejects(
+      h.land(),
+      attention("refused", /protected branch hook declined/),
+    );
+    assert.equal(h.job.status, "approved");
+    assert.equal(h.remoteMain(), before);
+    assert.equal(repo.git("rev-parse", "toddler/local-1"), repo.reviewed);
+    assert.deepEqual(h.gh, []);
+  });
+});
+
+test("landing push: pollPush is landed once the sha is on the remote base, else none", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo);
+    const poll = () =>
+      h.forge.poll({
+        branch: "toddler/local-1",
+        sha: repo.reviewed,
+        base: "main",
+      });
+    assert.deepEqual(await poll(), { state: "none" });
+    repo.git("push", "-q", "origin", `${repo.reviewed}:refs/heads/main`);
+    assert.deepEqual(await poll(), { state: "landed" });
+  });
 });

@@ -8,6 +8,8 @@ import type { Delivered, Delivery, Polled } from "./index.ts";
 export async function deliverPush(
   push: () => Promise<unknown>,
   input: Delivery,
+  // Run once the push is on the base: with no request to say "Closes #N", the forge issue is closed here.
+  close?: () => Promise<unknown>,
 ): Promise<Delivered> {
   try {
     await push();
@@ -22,6 +24,7 @@ export async function deliverPush(
       reason: `Push of ${input.sha} to ${input.base} was rejected: ${message}`,
     };
   }
+  await close?.();
   return { state: "landed" };
 }
 // With no request to read, the job is landed once its SHA is on the remote base.

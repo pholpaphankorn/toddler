@@ -83,6 +83,7 @@ export async function deliver(
       branch: job.branch,
       sha,
       base: job.baseBranch,
+      issue: job.number,
       ...request(deps, issue, job),
     });
     if (delivered.state !== "moved") return { sha, delivered };

@@ -743,7 +743,10 @@ const deliverRows: {
     landing: "push",
     requests: [],
     expected: { state: "landed" },
-    calls: ["git push origin abc:refs/heads/main"],
+    calls: [
+      "git push origin abc:refs/heads/main",
+      "glab api projects/group%2Fsub%2Fproject/issues/1 -X PUT -f state_event=close",
+    ],
   },
   {
     name: "landing push finding the base moved asks for another host merge",
@@ -871,6 +874,7 @@ for (const row of deliverRows)
       branch: "branch",
       sha: "abc",
       base: "main",
+      issue: 1,
       title: "t",
       body: "b",
     });
@@ -903,6 +907,7 @@ test("GitLab deliver re-enables auto-merge after every push, each time on the SH
       branch: "branch",
       sha,
       base: "main",
+      issue: 1,
       title: "t",
       body: "b",
     });
