@@ -1225,7 +1225,7 @@ const rebuildDeps = (repo: LandingRepo) =>
     gitCommand: command,
   }) as unknown as Parameters<typeof rebuild>[0];
 
-test("rebuild with rebase: a branch that settled a conflict in a merge commit is landed as it is, not sent to another merge fix round", async () => {
+test("rebuild with rebase: a branch that settled a conflict in a merge commit lands as one linear commit of the proven tree, not merge history", async () => {
   await withRepo(async (repo) => {
     repo.git("checkout", "-qb", "other", "main");
     const theirs = repo.commit("other", "work", "theirs");
@@ -1233,9 +1233,22 @@ test("rebuild with rebase: a branch that settled a conflict in a merge commit is
     repo.git("merge", "--no-ff", "-X", "ours", "-m", "settle", theirs);
     const sha = repo.git("rev-parse", "HEAD");
     const job = { branch: "toddler/local-1", baseBranch: "main" } as Job;
-    assert.equal(
-      await rebuild(rebuildDeps(repo), job, "rebase", sha, theirs, "t"),
+    const landed = await rebuild(
+      rebuildDeps(repo),
+      job,
+      "rebase",
       sha,
+      theirs,
+      "t",
+    );
+    assert.equal(repo.git("rev-parse", `${landed}^`), theirs);
+    assert.equal(
+      repo.git("rev-list", "--merges", "--count", `${theirs}..${landed}`),
+      "0",
+    );
+    assert.equal(
+      repo.git("rev-parse", `${landed}^{tree}`),
+      repo.git("rev-parse", `${sha}^{tree}`),
     );
   });
 });

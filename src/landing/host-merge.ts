@@ -163,7 +163,7 @@ export async function verify(
     });
 }
 // Landing by push with a merge method: the approved sha rebuilt on the base in a throwaway host worktree.
-// A conflict (git exits 1) is a merge fix round; the worktree is dropped, so no half-done rebase is left.
+// The worktree is dropped, so no half-done rebase is left. Deliver merges the base in first, so a base conflict surfaces there, not here.
 export async function rebuild(
   deps: HostMergeDeps,
   job: Job,
@@ -189,23 +189,27 @@ export async function rebuild(
         await git(["merge", "--no-ff", "--no-verify", "-m", title, sha]);
       else await git(["merge", "--squash", sha]);
     } catch (error) {
-      if ((error as { code?: unknown }).code === 1) {
-        // A merge fix round settles a conflict in a merge commit, which a plain rebase skips, so it conflicts again.
-        // A branch that already holds the base has nothing left to replay: land it as it is.
-        if (method === "rebase") {
-          const holdsBase = await deps
-            .git(["merge-base", "--is-ancestor", base, sha])
-            .then(
-              () => true,
-              (e) => {
-                if (e.code === 1) return false;
-                throw e;
-              },
-            );
-          if (holdsBase) return sha;
-        }
-        throw new MergeFixNeeded({ trigger: "conflict", base });
-      }
+      // A merge fix round settles a conflict in a merge commit, which a plain rebase skips, so it conflicts again.
+      // A branch that already holds the base has nothing left to replay: its proven tree goes on the base as one commit, never as merge history.
+      if (
+        method === "rebase" &&
+        (error as { code?: unknown }).code === 1 &&
+        (await deps.git(["merge-base", "--is-ancestor", base, sha]).then(
+          () => true,
+          (e) => {
+            if (e.code === 1) return false;
+            throw e;
+          },
+        ))
+      )
+        return deps.git([
+          "commit-tree",
+          `${sha}^{tree}`,
+          "-p",
+          base,
+          "-m",
+          title,
+        ]);
       throw new Error(
         `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) failed: ${(error as Error).message}`,
       );
