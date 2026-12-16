@@ -1,31 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "../runner-fixture.ts";
-import { forgeTokenVariables, sandboxEnv } from "../../src/gitauth.ts";
+import { forgeTokenVariables } from "../../src/gitauth.ts";
+import { stageEnvironment } from "../../src/cli/sandbox-env.ts";
+import { budgetedForge, budgetedTracker } from "../../src/runner/budget.ts";
 
 const WINDOW = 15 * 60_000;
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-// A forge that serves `limit` calls per window and answers HTTP 429 beyond it; it counts what it served and every attempt.
+// A counting fake forge serving `limit` calls per window and answering HTTP 429 beyond it.
+// `served` is what it answered, `attempts` every call that reached it. The cooldown ends only when `reset()` runs.
 function setup(initial: number) {
   let limit = initial;
   const { runner } = fixture({ landing: "request" });
   const quiet = console.log;
   console.log = () => {};
-  const t = {
-    served: [] as { at: number; who: string }[],
-    attempts: [] as number[],
+  const t = { served: [] as number[], attempts: [] as string[] };
+  let skew = 0;
+  runner.clock.now = () => Date.now() + skew;
+  let reset!: () => void;
+  const held = new Promise<void>((resolve) => (reset = resolve));
+  runner.clock.wait = async (ms) => {
+    await held;
+    skew += ms;
   };
-  const windowOf = () => Math.floor(runner.clock.now() / WINDOW);
-  const call = async (who: string) => {
-    t.attempts.push(runner.clock.now());
-    const served = t.served.filter(
-      (s) => Math.floor(s.at / WINDOW) === windowOf(),
-    );
-    if (served.length >= limit) throw new Error("HTTP 429");
-    t.served.push({ at: runner.clock.now(), who });
+  runner.forge.hasRequest = async (branch) => {
+    t.attempts.push(branch);
+    const now = runner.clock.now();
+    const window = Math.floor(now / WINDOW);
+    if (
+      t.served.filter((s) => Math.floor(s / WINDOW) === window).length >= limit
+    )
+      throw new Error("HTTP 429");
+    t.served.push(now);
     return false;
   };
-  runner.forge.hasRequest = (branch) => call(branch);
   runner.ghCommand = async () => {
     throw new Error("gh: down");
   };
@@ -34,70 +43,117 @@ function setup(initial: number) {
   return {
     runner,
     t,
+    reset: () => reset(),
     lift: () => (limit = Infinity),
     restore: () => (console.log = quiet),
   };
 }
 
-test("two loops share one forge budget and never serve more than one loop's limit", async () => {
-  const { runner, t, restore } = setup(3);
+// The implement-review loop uses the runner's own forge; a finder loop gets its own view of the same runner.
+const loops = (runner: ReturnType<typeof setup>["runner"]) => ({
+  implement: runner.forge,
+  finder: runner.budgeted().forge,
+});
+
+test("a finder loop stops calling once the implement loop's 429 starts the cooldown", async () => {
+  const { runner, t, reset, restore } = setup(3);
   try {
-    const implement = runner.budgeted("implement-review").forge;
-    const finder = runner.budgeted("testing-finder").forge;
-    await Promise.all(
-      [1, 2, 3, 4, 5, 6].map((n) =>
-        (n % 2 ? implement : finder).hasRequest(`b${n}`),
-      ),
+    const { implement, finder } = loops(runner);
+    for (const n of [1, 2, 3]) await implement.hasRequest(`a${n}`);
+    const rejected = implement.hasRequest("a4");
+    await tick();
+    assert.equal(
+      t.attempts.length,
+      4,
+      "the fourth call reached the forge: 429",
     );
+    const others = [finder.hasRequest("f1"), finder.hasRequest("f2")];
+    await tick();
+    assert.deepEqual(
+      t.attempts,
+      ["a1", "a2", "a3", "a4"],
+      "the finder's calls never reached the forge during the cooldown",
+    );
+    reset();
+    await Promise.all([rejected, ...others]);
     assert.equal(t.served.length, 6);
     const perWindow = new Map<number, number>();
-    for (const s of t.served) {
-      const w = Math.floor(s.at / WINDOW);
+    for (const at of t.served) {
+      const w = Math.floor(at / WINDOW);
       perWindow.set(w, (perWindow.get(w) ?? 0) + 1);
     }
     for (const count of perWindow.values()) assert.ok(count <= 3);
-    assert.ok(t.served.some((s) => s.who === "b2"));
   } finally {
     restore();
   }
 });
 
-test("a cooldown one loop starts holds back the other loop's calls", async () => {
-  const { runner, t, lift, restore } = setup(0);
+test("a cooldown the finder starts holds back the implement loop's calls", async () => {
+  const { runner, t, lift, reset, restore } = setup(0);
   try {
-    const implement = runner.budgeted("implement-review").forge;
-    const finder = runner.budgeted("testing-finder").forge;
-    // The cooldown ends only when the test says so.
-    let reset!: () => void;
-    const held = new Promise<void>((resolve) => (reset = resolve));
-    let skew = 0;
-    runner.clock.now = () => Date.now() + skew;
-    runner.clock.wait = async (ms) => {
-      await held;
-      skew += ms;
-    };
-    const first = implement.hasRequest("a");
-    await new Promise((resolve) => setImmediate(resolve));
+    const { implement, finder } = loops(runner);
+    const first = finder.hasRequest("f");
+    await tick();
     assert.equal(t.attempts.length, 1);
-    assert.ok(runner.limited, "the first loop's 429 started a cooldown");
-    // The limit lifts after the first attempt; the other loop asks during the cooldown.
+    assert.ok(runner.limited, "the finder's 429 started a cooldown");
     lift();
-    const second = finder.hasRequest("b");
-    await new Promise((resolve) => setImmediate(resolve));
+    const second = implement.hasRequest("a");
+    await tick();
     assert.equal(t.attempts.length, 1, "no call while the cooldown runs");
     reset();
     await Promise.all([first, second]);
-    assert.equal(
-      t.attempts.length,
-      3,
-      "each loop asked once more after the reset",
-    );
+    assert.deepEqual(t.attempts, ["f", "f", "a"]);
   } finally {
     restore();
   }
 });
 
-test("no sandbox session, finder included, receives a forge token", () => {
-  const env: Record<string, string | undefined> = sandboxEnv();
-  for (const name of forgeTokenVariables) assert.equal(env[name], "");
+test("the budget wraps only the async forge calls and leaves the synchronous ones alone", () => {
+  const { runner, restore } = setup(1);
+  try {
+    const tracker = runner.tracker;
+    assert.equal(typeof tracker.branch(7), "string");
+    assert.ok(!String(tracker.branch(7)).includes("[object Promise]"));
+    const forge = budgetedForge(runner, {
+      closeIssue: () => () => Promise.resolve(1),
+      doctorChecks: () => [],
+      tracker: {},
+    } as never) as { closeIssue(n: number): () => Promise<number> };
+    assert.equal(typeof forge.closeIssue(1), "function");
+    assert.ok(budgetedTracker(runner, {}));
+  } finally {
+    restore();
+  }
+});
+
+test("a write that fails ambiguously is not asked again", async () => {
+  const { runner, restore } = setup(1);
+  try {
+    let calls = 0;
+    const forge = budgetedForge(runner, {
+      deliver: async () => {
+        calls++;
+        throw new Error("socket hang up");
+      },
+    } as never) as { deliver(job: object): Promise<unknown> };
+    await assert.rejects(forge.deliver({}), /socket hang up/);
+    assert.equal(calls, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("no stage environment, a finder's included, carries a forge token", () => {
+  const saved = Object.fromEntries(
+    forgeTokenVariables.map((name) => [name, process.env[name]]),
+  );
+  for (const name of forgeTokenVariables) process.env[name] = "secret";
+  try {
+    const env: Record<string, string | undefined> = stageEnvironment(undefined);
+    for (const name of forgeTokenVariables) assert.equal(env[name], "");
+  } finally {
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
 });

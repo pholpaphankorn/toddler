@@ -1,29 +1,94 @@
-// Owns the one forge request budget every loop shares: a forge or tracker wrapped so each call waits out the run's cooldown and rate-limit sleep. Leaves the sleep and backoff themselves to outage.ts.
-import { guarded, type OutageDeps } from "./outage.ts";
+// Owns the one forge request budget every loop shares: a forge or tracker wrapped so each call waits out the run's cooldown and rate-limit sleep. Leaves the sleep itself to outage.ts.
+import { classifyForgeError } from "../forge/index.ts";
+import { gate, rateLimitSleep, type OutageDeps } from "./outage.ts";
 
-// Every method of `target` (and of its `nested` objects) runs through the run's guarded call, keyed by loop and method;
-// a rate limit started by any loop holds back every loop's next call, and the call is asked again after the reset.
-export function budgeted<T extends object>(
+// The methods that reach the forge (or the tracker) and always return a promise. The synchronous ones stay as they are.
+const forgeCalls = new Set([
+  "base",
+  "deliver",
+  "poll",
+  "hasRequest",
+  "openRequests",
+  "setupLabels",
+  "validatePushRemote",
+]);
+const trackerCalls = new Set([
+  "issues",
+  "blocked",
+  "comments",
+  "adultHistory",
+  "knownIssues",
+  "spec",
+  "writeFinding",
+  "createFinding",
+  "discardFinding",
+  "close",
+]);
+
+// Calls that change the forge or hand over work: they wait out a cooldown but are never asked again here, so an
+// ambiguous failure cannot apply one twice. Their callers already decide what a failure means.
+const writes = new Set([
+  "deliver",
+  "poll",
+  "writeFinding",
+  "createFinding",
+  "discardFinding",
+  "close",
+]);
+
+// Runs one call after the cooldown. A read refused for a rate limit sleeps to the reset, shared by every loop, and asks again.
+// Any other failure, and every failure of a write, is passed on untouched.
+async function budgetedCall<T>(
   deps: OutageDeps,
-  loop: string,
+  key: string,
+  call: () => Promise<T>,
+): Promise<T> {
+  if (!deps.retrying) return await call();
+  for (;;) {
+    await gate(deps);
+    try {
+      return await call();
+    } catch (error) {
+      if (writes.has(key) || classifyForgeError(error) !== "rate-limit")
+        throw error;
+      await rateLimitSleep(deps, String((error as Error)?.message ?? error));
+      if (deps.stopping.signal.aborted) throw error;
+    }
+  }
+}
+
+function view<T extends object>(
+  deps: OutageDeps,
   target: T,
-  nested: string[] = [],
+  calls: Set<string>,
+  tracker?: object,
 ): T {
   return new Proxy(target, {
     get(object, key) {
       const value = Reflect.get(object, key, object);
       if (typeof key !== "string") return value;
-      if (typeof value === "function")
+      if (typeof value === "function" && calls.has(key))
         return (...args: unknown[]) =>
-          guarded(
-            deps,
-            `${loop} ${key}`,
-            async () => await value.apply(object, args),
-            true,
-          );
-      if (nested.includes(key) && value && typeof value === "object")
-        return budgeted(deps, loop, value as object);
+          budgetedCall(deps, key, async () => await value.apply(object, args));
+      if (key === "tracker" && tracker) return tracker;
       return value;
     },
   });
 }
+
+export const budgetedTracker = <T extends object>(
+  deps: OutageDeps,
+  tracker: T,
+): T => view(deps, tracker, trackerCalls);
+
+// A forge (its own tracker included) whose forge-calling methods share the run's budget.
+export const budgetedForge = <T extends object & { tracker?: object }>(
+  deps: OutageDeps,
+  forge: T,
+): T =>
+  view(
+    deps,
+    forge,
+    forgeCalls,
+    forge.tracker && budgetedTracker(deps, forge.tracker),
+  );
