@@ -11,11 +11,12 @@ import { init } from "./init.ts";
 import { doctor } from "./doctor.ts";
 import { setup } from "./setup.ts";
 import { run } from "./run.ts";
+import { backfillTiming } from "../timing-backfill.ts";
 import { skill } from "./skill.ts";
 import { smokeForge } from "./smoke-forge.ts";
 
 const usage =
-  "Usage: toddler [init|setup|doctor|plan|run|login codex|logout codex|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
+  "Usage: toddler [init|setup|doctor|plan|run|backfill|login codex|logout codex|skill <name>|smoke [codex|claude]|smoke forge <github|gitlab> <scratch-repository>]";
 
 // Run a script bundled with toddler from the current directory, passing its exit code through.
 function script(file: string, args: string[] = []) {
@@ -39,7 +40,7 @@ export async function main() {
   if (mode === "smoke" && process.argv[3] === "forge")
     return smokeForge(process.argv.slice(4));
   if (mode === "smoke") return script("smoke-agents.ts", process.argv.slice(3));
-  if (!["init", "setup", "doctor", "plan", "run"].includes(mode))
+  if (!["init", "setup", "doctor", "plan", "run", "backfill"].includes(mode))
     throw new Error(usage);
   let root: string;
   try {
@@ -51,6 +52,13 @@ export async function main() {
   if (existsSync(join(root, ".sandcastle/.env")))
     process.loadEnvFile(join(root, ".sandcastle/.env"));
   loginMode(); // an unknown TODDLER_LOGIN stops here
+  if (mode === "backfill") {
+    const { issues, stages } = await backfillTiming(
+      root,
+      join(root, ".sandcastle/logs/timing.jsonl"),
+    );
+    return console.log(`Backfilled ${issues} issues and ${stages} stages`);
+  }
   if (mode === "init") return init(root);
   if (mode === "setup") {
     if (!existsSync(configPath(root)))
