@@ -3,7 +3,7 @@ title: Move the startup sweep into runner/sweep.ts
 labels: [toddler]
 blocked_by: [224]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
