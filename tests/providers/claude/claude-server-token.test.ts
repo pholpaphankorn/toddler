@@ -52,7 +52,10 @@ test("server mode reads the setup token from the environment or a private file, 
   }
 });
 
-test("server mode sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, host mode does not, and the token never enters a command", async () => {
+// The defect this guards: with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB set, Claude Code
+// forces its default permission mode, and a server-mode stage's every command
+// and file edit was refused as needing approval.
+test("neither login mode sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, and the server token never enters a command", async () => {
   const token = "sk-ant-oat01-distinct-fake-token";
   const build = async () => {
     let env: any;
@@ -71,7 +74,7 @@ test("server mode sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, host mode does not, and
   try {
     process.env.TODDLER_LOGIN = "server";
     const server = await build();
-    assert.equal(server.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+    assert.ok(!("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in server.env));
     assert.equal(server.built.setupStdin, token);
     assert.ok(!server.built.setupCommand.includes(token));
     assert.ok(!JSON.stringify(server.env).includes(token));
@@ -85,10 +88,7 @@ test("server mode sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, host mode does not, and
         run.indexOf('export CLAUDE_CODE_OAUTH_TOKEN="$(cat'),
     );
     process.env.TODDLER_LOGIN = "host";
-    assert.equal(
-      (await build()).env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB,
-      undefined,
-    );
+    assert.ok(!("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in (await build()).env));
   } finally {
     if (saved === undefined) delete process.env.TODDLER_LOGIN;
     else process.env.TODDLER_LOGIN = saved;
