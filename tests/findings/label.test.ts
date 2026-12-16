@@ -65,10 +65,13 @@ test("a quote still decides on an askPaths path", () => {
 test("adult and person-only findings are adult whatever the quote says", () => {
   assert.equal(labelFinding(f({ adult: true }), read, []).label, "adult");
   assert.equal(labelFinding(f({ handsOn: true }), read, []).label, "adult");
-  assert.equal(
-    labelFinding(f({ steps: ["Sign in to the console"] }), read, []).label,
-    "adult",
-  );
+});
+test("steps that name a login file or test stay toddler", () => {
+  const steps = [
+    "Run node --test tests/claude-login.test.ts",
+    "no device attached",
+  ];
+  assert.equal(labelFinding(f({ steps }), read, []).label, "toddler");
 });
 test("a quote from a file that is not a quotable source does not decide", () => {
   const code = { expected: { path: "src/a.ts", quote: "Run it with care." } };

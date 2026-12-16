@@ -19,9 +19,7 @@ const SOURCES = [
   "CLAUDE.md",
   ".sandcastle/specs/**/*.md",
 ];
-// Steps that only a person can do: a device, a sign-in, consent, money, a forge setting.
-const PERSON =
-  /\b(sign[- ]?in|log[- ]?in|physical|device|phone|consent|payment|billing|credit card|purchase|pay for|branch protection|repository setting|forge setting)\b/i;
+// Whether a step only a person can do is needed is the finding's own handsOn/adult flag; the host does not guess from free text.
 
 const clean = (path: string) => path.replace(/^\.\//, "");
 
@@ -46,12 +44,7 @@ export function labelFinding(
   read: ReadBase,
   askPaths: string[],
 ): Labelled {
-  if (
-    finding.adult ||
-    finding.handsOn ||
-    finding.steps.some((s) => PERSON.test(s))
-  )
-    return { label: "adult", hands: true };
+  if (finding.adult || finding.handsOn) return { label: "adult", hands: true };
   if (quoteFound(finding, read)) return { label: "toddler", by: "quote" };
   const file = clean(finding.fingerprint.file);
   if (
