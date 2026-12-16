@@ -48,6 +48,31 @@ const open = (role: string, n: number, label = "toddler"): KnownIssue[] =>
     key: findingKey({ role, rule: "r", file: "f", symbol: `o${i}` }),
   }));
 
+test("a finding found again while held, or opened meanwhile, is written once", () => {
+  const one = { ...limits, issueCap: { count: 1, per: "day" as const } };
+  const [a, b] = many(2);
+  const s = state();
+  applyCaps(s, [a, b], [], one, day1, "r1");
+  assert.equal(s.heldFindings!.length, 1);
+  // Re-found on a later run: not queued twice.
+  const next = applyCaps(s, [cand(2)], [], one, day2, "r2");
+  assert.deepEqual(titles(next), [b.finding.title]);
+  assert.equal(s.heldFindings!.length, 0);
+  // Becomes an open issue while held: dropped.
+  const t = state();
+  applyCaps(t, [a, b], [], one, day1, "r1");
+  const known: KnownIssue[] = [
+    {
+      number: 9,
+      title: "b",
+      state: "open",
+      labels: ["toddler"],
+      key: findingKey(b.finding.fingerprint),
+    },
+  ];
+  assert.equal(applyCaps(t, [], known, one, day2, "r2").length, 0);
+});
+
 test("the eleventh finding in one local day is held, and written first the next day", async () => {
   const s = state();
   const all = many(12);

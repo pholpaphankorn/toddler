@@ -28,6 +28,9 @@ export function validateProject(
   }
   const isObject = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
+  for (const key of ["issueCap", "adultIssueCap"])
+    if (project[key] !== undefined && !isObject(project[key]))
+      throw new Error(`${path}: invalid ${key}`);
   if (project.roles !== undefined) {
     if (!isObject(project.roles)) throw new Error(`${path}: invalid roles`);
     for (const [role, settings] of Object.entries(project.roles)) {

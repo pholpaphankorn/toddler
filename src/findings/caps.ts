@@ -2,7 +2,7 @@
 import type { IssueCap } from "../config/index.ts";
 import type { State } from "../jobs.ts";
 import type { Finding } from "./index.ts";
-import { norm, type KnownIssue } from "./dedupe.ts";
+import { findingKey, norm, type KnownIssue } from "./dedupe.ts";
 
 export type Label = "toddler" | "adult";
 // A finding ready to write, with the label of each issue it becomes: a decision issue and its follow-up are ["adult", "toddler"] and are held together.
@@ -58,7 +58,14 @@ export function applyCaps(
   const write: Candidate[] = [];
   const held: Candidate[] = [];
   const blockedRoles = new Set<string>();
+  const seen = new Set(
+    known.filter((i) => i.state === "open" && i.key).map((i) => i.key),
+  );
   for (const c of [...(state.heldFindings ?? []), ...fresh]) {
+    // A finding already held, written in this call or open in the tracker is not queued twice.
+    const key = findingKey(c.finding.fingerprint);
+    if (seen.has(key)) continue;
+    seen.add(key);
     const role = norm(c.finding.fingerprint.role);
     const failed = (["toddler", "adult"] as Label[]).filter((label) => {
       const n = c.labels.filter((l) => l === label).length;
