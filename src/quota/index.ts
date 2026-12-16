@@ -15,6 +15,7 @@ import {
   type StopCondition,
 } from "./engine.ts";
 import { HOUR_MS, readUsage, type ReadUsage, type Reading } from "./reading.ts";
+export { weeklyLeft } from "./reading.ts";
 
 export interface QuotaStop {
   model?: string;

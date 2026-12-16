@@ -89,7 +89,11 @@ export interface StageRequest {
   resumed?: boolean;
   // Where the verify after the stage is timed.
   timing?: Timing;
+  // A finder session: a throwaway branch on the landed base, nothing kept but the findings block it ends with.
+  finder?: boolean;
 }
+// One finder charter session never runs longer than this.
+export const FINDER_MINUTES = 90;
 export type Verified = { passed: true } | { passed: false; output: string };
 // What Runner and Landing need from a stage; tests give a fake.
 export interface StageRunner {
@@ -251,8 +255,11 @@ export class Stage implements StageRunner {
     const seen: { log?: string; limit?: LimitSignal; login?: boolean } = {};
     const over = new AbortController();
     const done = new AbortController();
+    const minutes = request.finder
+      ? FINDER_MINUTES
+      : this.config.stageTimeoutMinutes;
     void this.clock
-      .wait(this.config.stageTimeoutMinutes * 60_000, done.signal)
+      .wait(minutes * 60_000, done.signal)
       .then(() => done.signal.aborted || over.abort());
     try {
       return await this.runIn(
@@ -270,7 +277,7 @@ export class Stage implements StageRunner {
         throw error;
       if (error instanceof HostError) throw error;
       if (over.signal.aborted && !request.signal.aborted) {
-        const limit = span(this.config.stageTimeoutMinutes);
+        const limit = span(minutes);
         error = new StageFailure(
           `Stage ran past ${limit}`,
           seen.log,
@@ -317,12 +324,18 @@ export class Stage implements StageRunner {
       signal,
       resumed,
       timing,
+      finder,
     }: StageRequest,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
     const adapter = this.providers[provider];
     signal.throwIfAborted();
+    if (finder)
+      return this.findIn(
+        { job, provider, model: reserved, prompt, signal },
+        seen,
+      );
     const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
     let broken = false;
     // What the provider reported once the agent finished, kept for a failure after it.
@@ -573,6 +586,95 @@ export class Stage implements StageRunner {
         console.log(
           `[issue #${job.number}] preserved ${closed.preservedWorktreePath}`,
         );
+    }
+  }
+  // A finder session: a fresh worktree on the landed base, the review role's models. The throwaway branch is deleted afterwards, so whatever the session committed never reaches the base.
+  private async findIn(
+    {
+      job,
+      provider,
+      model: reserved,
+      prompt,
+      signal,
+    }: Pick<StageRequest, "job" | "provider" | "model" | "prompt" | "signal">,
+    seen: { log?: string; limit?: LimitSignal; login?: boolean },
+  ): Promise<StageResult> {
+    const { config, sandcastle } = this;
+    const adapter = this.providers[provider];
+    const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
+    try {
+      const log = join(
+        this.root,
+        ".sandcastle/logs",
+        `finder-${provider}-${this.clock.now()}.log`,
+      );
+      seen.log = log;
+      if (
+        config.install.trim() &&
+        (await exec(this.host, sandbox, config.install, signal, { log }))
+          .exitCode
+      )
+        throw new StageFailure(
+          `Sandbox install failed: ${config.install}`,
+          undefined,
+          undefined,
+          true,
+        );
+      const model =
+        reserved ?? modelList(config.roles.review.models[provider])[0];
+      const effort = config.roles.review.efforts[provider];
+      const built = await adapter.buildAgent({ sandcastle, model, effort });
+      const setup = await exec(
+        this.host,
+        sandbox,
+        `umask 077; ${skillLinks(config.roles.testing.skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
+        signal,
+        { stdin: built.setupStdin, log },
+      );
+      if (setup.exitCode)
+        throw new StageFailure(
+          "Could not initialize isolated skills and login",
+          undefined,
+          undefined,
+          true,
+        );
+      console.log(
+        `[finder] ${provider} (${model}${effort ? `, ${effort}` : ""})`,
+      );
+      const { result, usage, completion } = await runAgent({
+        agent: built.agent,
+        adapter,
+        sandbox,
+        prompt,
+        role: "testing",
+        job,
+        provider,
+        log,
+        signal,
+        seen,
+        clock: this.clock,
+        completionGraceMs: this.completionGraceMs,
+        recordStream: this.recordStream,
+      });
+      await stopAgent(sandbox, adapter.stopSignal);
+      completion.abort();
+      signal.throwIfAborted();
+      return {
+        stdout: result.stdout,
+        sha: job.baseSha,
+        verification: "",
+        log,
+        usage,
+      };
+    } finally {
+      await stopAgent(sandbox, adapter.stopSignal);
+      await discardSandbox(
+        this.host,
+        sandbox,
+        job.number,
+        job.branch,
+        "finder",
+      );
     }
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.

@@ -31,7 +31,14 @@ import {
   worktreeOf,
   type SweepDeps,
 } from "./sweep.ts";
-import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
+import {
+  context,
+  finderPrompt,
+  mergeFixNote,
+  prompt,
+  skillInstructions,
+} from "./prompts.ts";
+import { checkFindings, type Finding } from "../findings/index.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
@@ -63,7 +70,15 @@ import {
   type CleanupReport,
 } from "../leftovers.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
-import { HostError, StageFailure } from "../stage/index.ts";
+import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
+
+// The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
+const FINDER_ISSUE: Issue = {
+  number: 0,
+  title: "finder",
+  body: "",
+  labels: [],
+};
 import { AttentionError, JobStore, type Job, type State } from "../jobs.ts";
 import { type StageResult, type StageRunner } from "../stage/index.ts";
 
@@ -159,10 +174,13 @@ export class Runner {
   server: boolean;
   // True once a stage would not fit before the deadline: nothing new starts.
   get pastDeadline(): boolean {
+    return this.pastDeadlineIn(this.config.stageTimeoutMinutes);
+  }
+  // True once a stage of this many minutes would not fit before the deadline.
+  pastDeadlineIn(minutes: number): boolean {
     return (
       this.deadline !== undefined &&
-      this.clock.now() + this.config.stageTimeoutMinutes * 60_000 >
-        this.deadline
+      this.clock.now() + minutes * 60_000 > this.deadline
     );
   }
   // The last moment a stage could still start before the deadline.
@@ -607,6 +625,7 @@ export class Runner {
     prompt: string,
     reservation: Reservation,
     resumed = false,
+    finder = false,
   ): Promise<StageResult> {
     let renewed = false;
     // A login with under 2 h left (Codex: under the stage timeout) is renewed first. A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
@@ -639,7 +658,12 @@ export class Runner {
       try {
         return await this.scheduler.run(reservation, async (signal) => {
           if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
-          if (this.stopping.signal.aborted || this.pastDeadline)
+          if (
+            this.stopping.signal.aborted ||
+            this.pastDeadlineIn(
+              finder ? FINDER_MINUTES : this.config.stageTimeoutMinutes,
+            )
+          )
             throw new StageCancelled();
           signal.throwIfAborted();
           const end = this.timing?.span("stage", job.number, {
@@ -663,6 +687,7 @@ export class Runner {
               signal,
               resumed,
               timing: this.timing,
+              ...(finder && { finder }),
             });
             // The outcome is known once the caller has read the result.
             if (end)
@@ -911,13 +936,23 @@ export class Runner {
       this.scheduler,
       await this.candidates(),
       this.state.jobs,
-      [...this.working.values()].map((slot) => slot.issue),
+      [
+        ...[...this.working.values()].map((slot) => slot.issue),
+        // A running finder holds a slot and, without the parallel-safe label, runs alone.
+        ...(this.finding ? [FINDER_ISSUE] : []),
+      ],
     );
     this.heldByQuota = pass.heldByQuota;
     this.heldIssues = pass.waits
       .filter((wait) => wait.reason.kind === "quota")
       .map((wait) => wait.issue.number);
     this.syncQuotaSpans();
+    // Between the finder's length and the stage timeout only a finder still fits: ready work waits for the next run.
+    if (this.pastDeadline) {
+      for (const { reservation } of pass.starts) reservation.release();
+      if (pass.starts.length || pass.waits.length || pass.landing.length)
+        return;
+    }
     for (const issue of pass.landing) land(issue);
     for (const { issue, reservation } of pass.starts) {
       this.working.set(issue.number, { issue, provider: reservation.provider });
@@ -935,6 +970,86 @@ export class Runner {
           .finally(() => this.working.delete(issue.number)),
       );
     }
+    if (
+      !pass.starts.length &&
+      !pass.waits.length &&
+      !pass.landing.length &&
+      !this.working.size &&
+      !this.landingJobs.size
+    )
+      this.startFinder(base.branch, baseSha, track);
+  }
+  // A run holding only the testing loop: one finder stage on the landed base, no issues started.
+  async fillFinder(
+    baseBranch: string,
+    track: (promise: Promise<void>) => void,
+  ): Promise<void> {
+    if (this.finderRan || this.finding) return;
+    if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
+    const base = await this.forgeRead("fill base", () =>
+      this.forge.base(baseBranch),
+    );
+    const baseSha = await this.git(["rev-parse", base.ref]);
+    await this.scheduler.refresh();
+    this.startFinder(base.branch, baseSha, track);
+  }
+  finderRan = false;
+  // The finder stage running now; only one runs at a time.
+  finding?: Promise<void>;
+  // What the last finder stage ended in, once the shape check kept it.
+  found: Finding[] = [];
+  // A finder stage takes a slot only when nothing else wants one: no issue ready to start, none waiting to land. It runs on the review role's models.
+  startFinder(
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): void {
+    // One finder stage per run, so an idle run still ends.
+    if (
+      this.finding ||
+      this.finderRan ||
+      !this.loops.includes("testing") ||
+      this.pastDeadlineIn(FINDER_MINUTES)
+    )
+      return;
+    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
+    if (!reservation) return;
+    this.finderRan = true;
+    // A throwaway branch on the landed base, never an issue branch.
+    const job = {
+      number: 0,
+      branch: `toddler/finder-${this.clock.now()}`,
+      baseBranch,
+      baseSha,
+      status: "implementation",
+      reviewRounds: 0,
+      mergeFixRounds: 0,
+    } satisfies Job;
+    this.finding = (async () => {
+      try {
+        const result = await this.stage(
+          job,
+          reservation.provider,
+          "review",
+          finderPrompt(baseBranch, baseSha),
+          reservation,
+          false,
+          true,
+        );
+        this.endStage(job, "completed");
+        this.found = checkFindings(result.stdout, this.state);
+        this.store.save();
+      } catch (error) {
+        this.endStage(job, "failed");
+        if (!(error instanceof StageCancelled || error instanceof StageFailure))
+          throw error;
+        console.error(`[finder] stopped: ${(error as Error).message}`);
+      } finally {
+        reservation.release();
+        this.finding = undefined;
+      }
+    })();
+    track(this.finding);
   }
   // Opens a quota wait for each newly held issue and closes it once the issue is no longer held.
   private syncQuotaSpans(): void {
@@ -945,7 +1060,8 @@ export class Runner {
         end();
         this.quotaSpans.delete(number);
       }
-    const busy = this.working.size + this.landingJobs.size;
+    const busy =
+      this.working.size + this.landingJobs.size + (this.finding ? 1 : 0);
     for (const number of held)
       if (!this.quotaSpans.has(number))
         this.quotaSpans.set(
@@ -1118,11 +1234,19 @@ export class Runner {
             !this.interrupted &&
             !failure &&
             !fillWaits &&
-            !this.pastDeadline &&
-            this.loops.includes("implement-review")
+            !this.pastDeadlineIn(
+              !this.loops.includes("implement-review")
+                ? FINDER_MINUTES
+                : this.loops.includes("testing")
+                  ? Math.min(this.config.stageTimeoutMinutes, FINDER_MINUTES)
+                  : this.config.stageTimeoutMinutes,
+            ) &&
+            this.loops.length
           ) {
             try {
-              await this.fill(baseBranch, track);
+              if (this.loops.includes("implement-review"))
+                await this.fill(baseBranch, track);
+              else await this.fillFinder(baseBranch, track);
             } catch (error) {
               if (!(error instanceof FillReadFailed)) throw error;
               if (await this.offlineAfter(error.cause)) continue;
@@ -1131,7 +1255,8 @@ export class Runner {
             }
           }
           if (failure) throw failure.error;
-          const busy = this.working.size + this.landingJobs.size;
+          const busy =
+            this.working.size + this.landingJobs.size + (this.finding ? 1 : 0);
           if (!busy) {
             if (this.interrupted) break;
             if (this.pastDeadline) {
