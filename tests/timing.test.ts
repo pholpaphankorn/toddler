@@ -23,7 +23,7 @@ test("a run writes picked, stages, a landing wait and landed in order", async ()
   await runner.run("main");
   const all = lines(path);
   assert.deepEqual([all[0].event, all.at(-1)!.event], ["run-start", "run-end"]);
-  const got = all.slice(1, -1);
+  const got = all.slice(1, -1).filter((line) => line.event !== "scored");
   assert.deepEqual(
     got.map((line) => line.event),
     [

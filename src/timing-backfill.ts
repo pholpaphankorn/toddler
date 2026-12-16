@@ -105,6 +105,7 @@ export async function backfillTiming(
     let text = "";
     let hashed = { title: "", body: "" };
     let labels: string[] = [];
+    let specText: string | undefined;
     try {
       const file = (await git("ls-tree", "-r", "--name-only", `${sha}^`))
         .split("\n")
@@ -117,6 +118,10 @@ export async function backfillTiming(
         const parsed = localIssue(file.replace(/^.*?specs\//, ""), text);
         hashed = { title: parsed.title, body: parsed.body ?? "" };
         labels = parsed.labels;
+        const specFile = file.replace(/\/issues\/[^/]+$/, "/spec.md");
+        specText = await git("show", `${sha}^:${specFile}`).catch(
+          () => undefined,
+        );
       }
     } catch {
       /* An issue whose text is gone is still landed. */
@@ -145,6 +150,7 @@ export async function backfillTiming(
         .digest("hex"),
       labels,
       issueText: text,
+      ...(specText && { specText }),
       baseSha,
       version: toddlerVersion(),
     });
@@ -159,6 +165,11 @@ export async function backfillTiming(
       at: Number(seconds) * 1000,
       baseSha,
       files: rows.length,
+      changedFiles: (
+        await git("diff", "--name-only", "--no-renames", "-z", `${sha}^`, sha)
+      )
+        .split("\0")
+        .filter(Boolean),
       added: sum(0),
       removed: sum(1),
     });

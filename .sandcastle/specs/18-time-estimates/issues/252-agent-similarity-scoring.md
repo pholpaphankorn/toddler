@@ -3,7 +3,7 @@ title: Score each new issue with one read-only agent call
 labels: [toddler]
 blocked_by: [251]
 parent: 18
-status: open
+status: closed
 ---
 
 ## Parent

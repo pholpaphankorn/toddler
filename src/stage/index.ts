@@ -87,6 +87,13 @@ export interface StageRequest {
 export type Verified = { passed: true } | { passed: false; output: string };
 // What Runner and Landing need from a stage; tests give a fake.
 export interface StageRunner {
+  score?(
+    sha: string,
+    provider: Provider,
+    model: string,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string>;
   run(request: StageRequest): Promise<StageResult>;
   verify(
     job: { number: number },
@@ -123,6 +130,69 @@ Each command must be ONE line and run from the repository root. Leave out a fiel
 End with exactly one block, for example:
 <toddler-commands>{"install": "npm ci", "format": "npm run format", "verify": "npm test"}</toddler-commands>`;
 export class Stage implements StageRunner {
+  async score(
+    sha: string,
+    provider: Provider,
+    model: string,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    // Claude can run project hooks before its tool restrictions take effect.
+    if (provider === "claude")
+      throw new Error("Read-only scoring is unavailable for Claude");
+    return this.inSandbox(sha, async (sandbox) => {
+      const adapter = this.providers[provider];
+      const built = await adapter.buildAgent({
+        sandcastle: this.sandcastle,
+        model,
+      });
+      if (built.setupCommand) {
+        const setup = await exec(
+          this.host,
+          sandbox,
+          `umask 077; ${built.setupCommand}`,
+          signal,
+          { stdin: built.setupStdin },
+        );
+        if (setup.exitCode)
+          throw new Error("Could not initialize scoring agent");
+      }
+      const agent = {
+        ...built.agent,
+        buildPrintCommand: (
+          options: Parameters<typeof built.agent.buildPrintCommand>[0],
+        ) => {
+          const command = built.agent.buildPrintCommand(options);
+          const bypass =
+            provider === "codex"
+              ? "--dangerously-bypass-approvals-and-sandbox"
+              : "--dangerously-skip-permissions";
+          if (!command.command.includes(bypass))
+            throw new Error("Cannot enforce read-only scoring");
+          return {
+            ...command,
+            command:
+              provider === "codex"
+                ? command.command.replace(bypass, "--sandbox read-only")
+                : command.command.replace(bypass, "--tools= "),
+          };
+        },
+      };
+      try {
+        const result = await sandbox.run({
+          agent,
+          prompt,
+          maxIterations: 1,
+          completionSignal: randomUUID(),
+          name: `score-${provider}`,
+          signal,
+        });
+        return result.stdout;
+      } finally {
+        await stopAgent(sandbox, adapter.stopSignal);
+      }
+    });
+  }
   sandcastle: SandcastleApi;
   sandboxProvider: SandboxProvider;
   config: Config;
