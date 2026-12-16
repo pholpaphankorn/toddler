@@ -25,7 +25,10 @@ import { loadRanker } from "../rankers/index.ts";
 import { bundledSkillsPath } from "../skills.ts";
 import { adultMinutes, estimateAdults } from "../adult-estimate.ts";
 import { planJson, planText, previewFill } from "../plan.ts";
-import { registerProject } from "../timing-model.ts";
+import { pooledHistory, registerProject } from "../timing-model.ts";
+import { planTiming } from "../plan-estimates.ts";
+import { cachedBacktest } from "../timing-backtest.ts";
+import { finishedIssues } from "../timing-similar.ts";
 import {
   gitIdentity,
   identityEnv,
@@ -174,16 +177,34 @@ export async function run(mode: string, root: string, config: Config) {
       );
       const open = await runner.tracker.issues();
       const blockedBy = new Map<number, number[]>();
-      // Lineage costs API calls per issue; only needed to show what adult issues block.
-      if (open.some((issue) => issue.labels.includes(config.adultLabel)))
-        await Promise.all(
-          open.map(async (issue) =>
-            blockedBy.set(
-              issue.number,
-              (await runner.lineage(issue)).blockers ?? [],
-            ),
+      await Promise.all(
+        open.map(async (issue) =>
+          blockedBy.set(
+            issue.number,
+            (await runner.lineage(issue)).blockers ?? [],
           ),
-        );
+        ),
+      );
+      const timingPath = join(root, ".sandcastle/logs/timing.jsonl");
+      let finished: ReturnType<typeof finishedIssues> = [];
+      try {
+        finished = finishedIssues(timingPath);
+      } catch {
+        /* History is optional. */
+      }
+      const pooled = pooledHistory(timingPath);
+      const timing = planTiming({
+        scheduler: runner.scheduler,
+        issues: open.filter(
+          (issue) => !issue.labels.includes(config.adultLabel),
+        ),
+        blockedBy,
+        finished,
+        pooled,
+        backtest: await cachedBacktest(finished, pooled, config.parallelLabel),
+        parallelLabel: config.parallelLabel,
+        provider: config.providers[0],
+      });
       const adults = estimateAdults(
         open
           .filter((issue) => issue.labels.includes(config.adultLabel))
@@ -193,8 +214,12 @@ export async function run(mode: string, root: string, config: Config) {
       );
       console.log(
         process.argv.includes("--json")
-          ? JSON.stringify(planJson(runner.scheduler, pass, adults), null, 2)
-          : planText(runner.scheduler, pass, adults),
+          ? JSON.stringify(
+              planJson(runner.scheduler, pass, adults, timing),
+              null,
+              2,
+            )
+          : planText(runner.scheduler, pass, adults, timing),
       );
       return;
     }

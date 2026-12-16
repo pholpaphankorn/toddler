@@ -6,6 +6,7 @@ import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
 import { type Reading, type Window } from "./quota/index.ts";
 import { adultLines, type AdultEstimate } from "./adult-estimate.ts";
+import { timingLines, type PlanTiming } from "./plan-estimates.ts";
 import { clock, localWhen, type Scheduler } from "./scheduler.ts";
 
 // What the first fill would start; every reservation is released before returning.
@@ -23,9 +24,11 @@ export function planJson(
   scheduler: Scheduler,
   fill: Fill,
   adults: AdultEstimate[] = [],
+  timing?: PlanTiming,
 ) {
   const { quotas } = scheduler;
   return {
+    ...(timing ? { estimates: timing.estimates, tonight: timing.tonight } : {}),
     ...(adults.length ? { adults } : {}),
     quotas: Object.fromEntries(
       quotas.providers("reading").map((p) => [p, quotas.reading(p)]),
@@ -61,6 +64,7 @@ export function planText(
   scheduler: Scheduler,
   fill: Fill,
   adults: AdultEstimate[] = [],
+  timing?: PlanTiming,
 ): string {
   const { config, quotas } = scheduler;
   const now = scheduler.clock.now();
@@ -179,6 +183,7 @@ export function planText(
   }
   if (adults.length)
     out.push("", "Adult issues (person time)", ...adultLines(adults));
+  if (timing) out.push("", ...timingLines(timing));
   out.push(
     "",
     wake
