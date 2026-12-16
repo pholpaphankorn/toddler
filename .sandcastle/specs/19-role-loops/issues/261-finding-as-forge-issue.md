@@ -3,7 +3,7 @@ title: Write a finding as a labelled GitHub or GitLab issue with a fingerprint m
 labels: [toddler]
 blocked_by: [260]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
