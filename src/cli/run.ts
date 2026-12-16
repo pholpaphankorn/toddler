@@ -199,6 +199,10 @@ export async function run(mode: string, root: string, config: Config) {
           (issue) => !issue.labels.includes(config.adultLabel),
         ),
         blockedBy,
+        open: open.map((issue) => issue.number),
+        startable: new Set(
+          (await runner.candidates(true)).map((issue) => issue.number),
+        ),
         finished,
         pooled,
         backtest: await cachedBacktest(finished, pooled, config.parallelLabel),

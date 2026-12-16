@@ -69,6 +69,8 @@ test("plan shows each estimate and the night forecast, in text and JSON", async 
     scheduler,
     issues: open,
     blockedBy: new Map(),
+    open: [20, 30],
+    startable: new Set([20]),
     finished,
     pooled: [],
     backtest: await backtest(finished, modelScorer()),
@@ -88,15 +90,11 @@ test("plan shows each estimate and the night forecast, in text and JSON", async 
       p85Minutes: 30,
       basis: "median",
       lowConfidence: false,
-      neighbours: json.estimates[0].neighbours,
+      neighbours: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
       scorer: "model",
       rubricVersion: "3",
     },
   ]);
-  assert.ok(json.estimates[0].neighbours.length > 0);
-  assert.ok(
-    json.estimates[0].neighbours.every((n: number) => n >= 1 && n <= 12),
-  );
   assert.deepEqual(json.tonight.queued, [20]);
   assert.equal(json.tonight.p50.ms, NOW + 30 * MIN);
   assert.equal(json.tonight.p85.ms, NOW + 30 * MIN);
@@ -122,6 +120,8 @@ test("with no history, plan says there is nothing to estimate or forecast", asyn
     scheduler,
     issues: [{ number: 1, labels: [], title: "New" }],
     blockedBy: new Map(),
+    open: [1],
+    startable: new Set([1]),
     finished: [],
     pooled: [],
     backtest: await backtest([], modelScorer()),
@@ -133,4 +133,74 @@ test("with no history, plan says there is nothing to estimate or forecast", asyn
       ?.p50,
     null,
   );
+});
+
+const parserIssue = (number: number) => ({
+  number,
+  labels: [] as string[],
+  title: "Parser fix",
+  body: "repair area1",
+});
+
+test("an issue blocked by an adult issue is estimated but left out of tonight", async () => {
+  const scheduler = await setup();
+  const finished = fixture();
+  const timing = planTiming({
+    scheduler,
+    issues: [parserIssue(20), parserIssue(21), parserIssue(22)],
+    // 20 waits on an open adult issue; 21 waits on 20; 22 is free.
+    blockedBy: new Map([
+      [20, [30]],
+      [21, [20]],
+    ]),
+    open: [20, 21, 22, 30],
+    startable: new Set([22]),
+    finished,
+    pooled: [],
+    backtest: await backtest(finished, modelScorer()),
+  });
+  assert.deepEqual(
+    timing.estimates.map((e) => e.issue),
+    [20, 21, 22],
+  );
+  assert.deepEqual(timing.tonight.queued, [22]);
+  assert.equal(timing.tonight.p50?.ms, NOW + 30 * MIN);
+});
+
+test("a blocker queued tonight keeps its dependant in the forecast, in sequence", async () => {
+  const scheduler = await setup();
+  const finished = fixture();
+  const timing = planTiming({
+    scheduler,
+    issues: [parserIssue(20), parserIssue(21)],
+    blockedBy: new Map([[21, [20]]]),
+    open: [20, 21],
+    startable: new Set([20]),
+    finished,
+    pooled: [],
+    backtest: await backtest(finished, modelScorer()),
+  });
+  assert.deepEqual(timing.tonight.queued, [20, 21]);
+  assert.equal(timing.tonight.p50?.ms, NOW + 60 * MIN);
+});
+
+test("a similar-basis estimate with little history is marked low confidence and rests on its neighbours", async () => {
+  const scheduler = await setup();
+  const finished = fixture().slice(0, 3);
+  const timing = planTiming({
+    scheduler,
+    issues: [parserIssue(20)],
+    blockedBy: new Map(),
+    open: [20],
+    startable: new Set([20]),
+    finished,
+    pooled: [],
+    backtest: await backtest([], modelScorer()),
+  });
+  const [e] = timing.estimates;
+  assert.equal(e.basis, "similar");
+  assert.equal(e.lowConfidence, true);
+  assert.deepEqual(e.neighbours, [1]);
+  const text = planText(scheduler, previewFill(scheduler, [], {}), [], timing);
+  assert.match(text, /\(similar, low confidence\); rests on #1\n/);
 });

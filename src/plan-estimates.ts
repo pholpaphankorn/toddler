@@ -44,6 +44,10 @@ export function planTiming(args: {
   // Open issues toddler runs, not adult ones.
   issues: Issue[];
   blockedBy: Map<number, number[]>;
+  // Every open issue number, adult ones included; a blocker in it that is not queued never finishes tonight.
+  open: number[];
+  // Issues the runner would start now, ignoring blockers; others stay out of the queue.
+  startable: Set<number>;
   finished: Finished[];
   pooled: Finished[][];
   backtest: Backtest;
@@ -82,13 +86,18 @@ export function planTiming(args: {
       p85Minutes: Math.round(chosen.band[1]),
       basis: chosen.basis,
       lowConfidence: chosen.lowConfidence,
-      neighbours: [
-        ...new Set(
-          similarIssues(text, finished, issue.number).estimate?.basedOn.map(
-            (n) => n.issue,
-          ),
-        ),
-      ],
+      neighbours:
+        chosen.basis === "median"
+          ? finished.map((f) => f.issue)
+          : [
+              ...new Set(
+                similarIssues(
+                  text,
+                  finished,
+                  issue.number,
+                ).estimate?.basedOn.map((n) => n.issue),
+              ),
+            ],
       scorer: args.backtest.scorer,
       rubricVersion: RUBRIC_VERSION,
     });
@@ -97,6 +106,23 @@ export function planTiming(args: {
       blockedBy: args.blockedBy.get(issue.number),
       estimate: chosen,
     });
+  }
+  // Drop what the runner would not start: not startable and not blocked, or waiting on an open issue that is not queued (an adult or unestimated one).
+  const open = new Set(args.open);
+  for (let changed = true; changed;) {
+    changed = false;
+    const queued = new Set(queue.map((q) => q.issue.number));
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const { issue, blockedBy } = queue[i];
+      const waiting = (blockedBy ?? []).filter((b) => open.has(b));
+      if (
+        (!waiting.length && !args.startable.has(issue.number)) ||
+        waiting.some((b) => !queued.has(b))
+      ) {
+        queue.splice(i, 1);
+        changed = true;
+      }
+    }
   }
   let finish: QueueFinish | undefined;
   if (queue.length)
