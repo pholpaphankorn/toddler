@@ -9,7 +9,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { psPids, type Pids } from "./runner.ts";
+import { psPids, type Pids } from "./runner/index.ts";
 
 // Limits shared by every run on this machine. They live in the machine settings file, never in a project's config.
 export const machineDefaults = {

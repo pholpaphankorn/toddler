@@ -1,4 +1,4 @@
-// Owns the sandboxed stage and the Runner wiring behind `toddler run` and `toddler plan`. Leaves the run loop to runner.ts and one run to run-session.ts.
+// Owns the sandboxed stage and the Runner wiring behind `toddler run` and `toddler plan`. Leaves the run loop to runner/index.ts and one run to run-session.ts.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ import { loadStopConditions } from "../quota/engine.ts";
 import { sharedUsage } from "../quota/reading.ts";
 import { RunLog } from "./run-log.ts";
 import { runSession } from "./run-session.ts";
-import { Runner, httpsProbe } from "../runner.ts";
+import { Runner, httpsProbe } from "../runner/index.ts";
 import { writeSummary } from "../summary.ts";
 import { loadState, saveState } from "../jobs.ts";
 import { Stage } from "../stage/index.ts";

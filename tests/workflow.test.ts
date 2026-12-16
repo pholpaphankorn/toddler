@@ -35,7 +35,7 @@ import {
   Runner,
   type Job,
   type RunnerOptions,
-} from "../src/runner.ts";
+} from "../src/runner/index.ts";
 import { StageFailure } from "../src/stage/errors.ts";
 import { command } from "../src/process.ts";
 import {
@@ -80,7 +80,7 @@ import {
 } from "./landing-repo.ts";
 
 test("current state round-trips on load", async () => {
-  const { loadState } = await import("../src/runner.ts");
+  const { loadState } = await import("../src/runner/index.ts");
   const current = fileURLToPath(
     new URL("fixtures/state/current.json", import.meta.url),
   );

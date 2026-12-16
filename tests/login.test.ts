@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, usage, stub } from "./runner-fixture.ts";
 import { Quotas } from "../src/quota/index.ts";
-import { StageFailure } from "../src/runner.ts";
+import { StageFailure } from "../src/runner/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import type { Provider } from "../src/config/index.ts";
 
