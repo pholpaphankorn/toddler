@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 
-export const holdReason = "parent control rules are waiting for phol to merge";
+export const holdReason = "parent controls rules are waiting for phol to merge";
 
 export async function changesParentControl(
   git: (args: string[]) => Promise<string>,

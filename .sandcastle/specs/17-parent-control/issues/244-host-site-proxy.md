@@ -8,7 +8,7 @@ status: closed
 
 ## Parent
 
-[Parent control](../spec.md)
+[Parent controls](../spec.md)
 
 ## What to build
 

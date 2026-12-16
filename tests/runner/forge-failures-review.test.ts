@@ -156,7 +156,7 @@ test("forge none surfaces a local startup error at once, without backing off", a
   assert.ok(runner.clock.now() - started < 1000);
 });
 
-test("defaultBranch reads the parent control rules from the run's real base ref", async () => {
+test("defaultBranch reads the parent controls rules from the run's real base ref", async () => {
   const { runner } = fixture({});
   const refs: string[] = [];
   runner.readRules = (ref) => {
