@@ -68,7 +68,7 @@ test("runner scores a picked issue once and stores the rubric", async () => {
   stage.run = stageRun;
   await runner.run("main");
   assert.equal(calls, 1);
-  assert.equal(lookups, 1);
+  assert.equal(lookups, 0); // no history to fit analogs on, so no lookup
   assert.equal(
     read(path).find((line) => line.event === "scored")?.score.complexity,
     1,
