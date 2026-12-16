@@ -61,7 +61,7 @@ const wild: Scorer = {
 };
 
 test("the backtest reports within-2x, coverage and standardised accuracy", async () => {
-  const b = await backtest(fixture(40), modelScorer);
+  const b = await backtest(fixture(40), modelScorer());
   assert.equal(b.scorer, "model");
   assert.ok(b.scored > 25 && b.scored <= 37);
   for (const x of [b.within2x, b.coverage]) assert.ok(x >= 0 && x <= 1);
@@ -92,13 +92,27 @@ test("the median is the estimate, and the output says so, when the model is wors
 
 test("a model that beats the median keeps its estimate", async () => {
   const finished = fixture(40);
-  const b = await backtest(finished, modelScorer);
+  const b = await backtest(finished, modelScorer());
   assert.equal(b.beatsMedian, true);
   const model = {
     median: 5,
     band: [1, 9] as [number, number],
     basis: "ridge" as const,
     lowConfidence: false,
+  };
+  assert.equal(chooseEstimate(model, finished, b), model);
+});
+
+test("with nothing tested or no model estimate, the model's own answer stands", async () => {
+  const finished = fixture(4);
+  const b = await backtest(finished, modelScorer());
+  assert.equal(b.scored, 0);
+  assert.equal(chooseEstimate(undefined, finished, b), undefined);
+  const model = {
+    median: 5,
+    band: [1, 9] as [number, number],
+    basis: "similar" as const,
+    lowConfidence: true,
   };
   assert.equal(chooseEstimate(model, finished, b), model);
 });

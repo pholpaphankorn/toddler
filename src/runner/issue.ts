@@ -12,7 +12,7 @@ import { scoreSimilar } from "../timing-score.ts";
 import { estimate, pooledHistory } from "../timing-model.ts";
 import { finishedIssues } from "../timing-similar.ts";
 import {
-  backtest,
+  cachedBacktest,
   backtestText,
   chooseEstimate,
   modelScorer,
@@ -110,6 +110,7 @@ export async function workOnce(
         try {
           const text = `${issue.title}\n${issue.body ?? ""}`;
           const history = finishedIssues(runner.timing.path);
+          const pooled = pooledHistory(runner.timing.path);
           const model = estimate(
             {
               text,
@@ -121,7 +122,7 @@ export async function workOnce(
               provider: runner.config.providers[0] ?? "",
             },
             history,
-            pooledHistory(runner.timing.path),
+            pooled,
             runner.config.parallelLabel,
             issue.number,
             result.score?.similar
@@ -129,7 +130,11 @@ export async function workOnce(
               .sort((a, b) => b.score - a.score)
               .map((s) => s.issue),
           );
-          const check = await backtest(history, modelScorer);
+          const check = await cachedBacktest(
+            history,
+            pooled,
+            runner.config.parallelLabel,
+          );
           console.log(`[issue #${issue.number}] ${backtestText(check)}`);
           corrected = chooseEstimate(model, history, check);
         } catch {

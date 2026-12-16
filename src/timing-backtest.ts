@@ -33,8 +33,11 @@ export interface Backtest {
 const median = (v: number[]) => percentile(v, 0.5);
 const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
 
-// The model as a scorer, reading the inputs from each issue's saved rubric.
-export const modelScorer: Scorer = {
+// The model as a scorer, reading the inputs from each issue's saved rubric. Takes the same pooled history and parallel label as the live estimate, so the backtest checks the estimator that is shown.
+export const modelScorer = (
+  pooled: Finished[][] = [],
+  parallelLabel?: string,
+): Scorer => ({
   name: "model",
   estimate(f, earlier) {
     const r = f.rubric;
@@ -49,13 +52,33 @@ export const modelScorer: Scorer = {
         provider: f.provider ?? "",
       },
       earlier,
-      [],
-      undefined,
+      pooled,
+      parallelLabel,
       undefined,
       r?.picks,
     );
   },
-};
+});
+
+// The backtest only changes when an issue finishes (or the pooled history or label does), so keep the last result.
+let last: { key: string; result: Promise<Backtest> } | undefined;
+export function cachedBacktest(
+  finished: Finished[],
+  pooled: Finished[][],
+  parallelLabel?: string,
+): Promise<Backtest> {
+  const key = JSON.stringify([
+    finished.length,
+    pooled.map((p) => p.length),
+    parallelLabel,
+  ]);
+  if (last?.key !== key)
+    last = {
+      key,
+      result: backtest(finished, modelScorer(pooled, parallelLabel)),
+    };
+  return last.result;
+}
 
 // Walks the finished issues in order; each is estimated from only the ones before it.
 export async function backtest(
@@ -101,7 +124,8 @@ export function chooseEstimate(
   finished: Finished[],
   result: Backtest,
 ): Estimate | undefined {
-  if (model && result.beatsMedian) return model;
+  // No model estimate, or nothing tested: the caller's own estimate stands.
+  if (!model || result.scored === 0 || result.beatsMedian) return model;
   if (finished.length === 0) return model;
   const past = finished.map((f) => f.minutes);
   return {
