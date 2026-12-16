@@ -69,11 +69,15 @@ async function reconcile(deps: CandidateDeps, issues: Issue[]) {
     }
   }
 }
-export async function candidates(deps: CandidateDeps): Promise<Issue[]> {
+// `preview` (toddler plan) holds no run lock, so it reads only and never closes issues or writes state.
+export async function candidates(
+  deps: CandidateDeps,
+  preview = false,
+): Promise<Issue[]> {
   const issues = await deps.forgeRead("fill issues", () =>
     deps.tracker.issues(),
   );
-  await reconcile(deps, issues);
+  if (!preview) await reconcile(deps, issues);
   if (deps.sweepPending) await deps.sweep(issues);
   await deps.noteAdults(issues);
   const result: Issue[] = [];

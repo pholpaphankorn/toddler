@@ -568,8 +568,8 @@ export class Runner {
       return {};
     }
   }
-  candidates(): Promise<Issue[]> {
-    return candidates(this.candidateDeps);
+  candidates(preview = false): Promise<Issue[]> {
+    return candidates(this.candidateDeps, preview);
   }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(

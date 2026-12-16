@@ -20,7 +20,13 @@ export async function deliverPush(
       (classifyForgeError(error) === "rate-limit" || !isRejection(message))
     )
       throw new PushFailed(error);
+    const escaped = input.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // The server lost a race with a push to the base: git's old-SHA mismatch for the target ref, reported as a failed ref update.
+    const lostRace = new RegExp(
+      `cannot lock ref '(refs/heads/)?${escaped}': is at [0-9a-f]+ but expected [0-9a-f]+`,
+    ).test(message);
     if (
+      lostRace ||
       /^\s*! \[rejected\]\s.*\((non-fast-forward|fetch first)\)\s*$/m.test(
         message,
       )
