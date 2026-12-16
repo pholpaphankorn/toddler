@@ -108,11 +108,19 @@ describe("host site proxy", () => {
       () => [],
     );
     try {
-      for (const host of ["127.0.0.1", "localhost", "[::1]"])
+      for (const host of [
+        "127.0.0.1",
+        "localhost",
+        "[::1]",
+        "[0:0:0:0:0:0:0:1]",
+        "[::ffff:7f00:1]",
+        "[::ffff:127.0.0.1]",
+      ])
         assert.equal((await connectThrough(proxy, host, port)).status, 403);
     } finally {
       await proxy.stop();
     }
+    assert.ok(isLoopback("0:0:0:0:0:0:0:1") && isLoopback("::ffff:7f00:1"));
     assert.ok(isLoopback("::ffff:127.0.0.1") && !isLoopback("example.com"));
   });
 
@@ -187,6 +195,10 @@ describe("host site proxy", () => {
     assert.match(seen[0]![1]!, /\(deny network\*\)[\s\S]*localhost:4321/);
     assert.equal(seen[1]![1], "P");
     assert.equal(seen[2]![1], "P");
+    assert.doesNotMatch(seen[0]![1]!, /network-bind/);
+    const open = confineProfile("P", 4321, true);
+    assert.match(open, /network-bind \(local ip "localhost:\*"\)/);
+    assert.match(open, /network-inbound/);
   });
 
   it(

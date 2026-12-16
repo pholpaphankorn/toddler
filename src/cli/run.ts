@@ -121,7 +121,11 @@ export async function run(mode: string, root: string, config: Config) {
         )
       : undefined;
   const unconfine = proxy
-    ? confineSandboxes(proxy, () => config.parentControl !== undefined)
+    ? confineSandboxes(
+        proxy,
+        () => config.parentControl !== undefined,
+        () => config.parentControl?.localhost === true,
+      )
     : undefined;
   try {
     const runner = new Runner({

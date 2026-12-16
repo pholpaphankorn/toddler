@@ -3,7 +3,7 @@ import childProcess from "node:child_process";
 import { lookup, type LookupAddress } from "node:dns";
 import { createServer, request, type Server } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
-import { connect, isIP, type Socket } from "node:net";
+import { BlockList, connect, isIP, type Socket } from "node:net";
 import type { ParentControl } from "./config/index.ts";
 
 // Hosts a provider's model calls need; always reachable, whatever the rules say.
@@ -34,17 +34,24 @@ export function allowed(
   return !rules.blockSites.some((p) => matches(p, host));
 }
 
-// Whether `host` names this machine, by name or address.
+const loopbackList = new BlockList();
+loopbackList.addSubnet("127.0.0.0", 8, "ipv4");
+loopbackList.addAddress("0.0.0.0", "ipv4");
+loopbackList.addAddress("::1", "ipv6");
+loopbackList.addAddress("::", "ipv6");
+loopbackList.addSubnet("::ffff:127.0.0.0", 104, "ipv6");
+
+// Whether `host` names this machine, by name or by address in any spelling.
 export const isLoopback = (host: string): boolean => {
   host = host
     .toLowerCase()
     .replace(/\.$/, "")
     .replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host === "0.0.0.0" || host === "::" || host === "::1") return true;
-  if (isIP(host) === 4) return host.startsWith("127.");
-  const mapped = /^::ffff:(.+)$/.exec(host)?.[1];
-  return mapped !== undefined && isLoopback(mapped);
+  const family = isIP(host);
+  return (
+    family !== 0 && loopbackList.check(host, family === 4 ? "ipv4" : "ipv6")
+  );
 };
 
 export interface SiteProxy {
@@ -145,6 +152,12 @@ export async function startSiteProxy(
     const upstream = connect(
       { port: to.port, host: to.host, lookup: guardedLookup },
       () => {
+        // The address actually reached, whatever way the target was spelled.
+        if (loopbackBarred() && isLoopback(upstream.remoteAddress ?? "")) {
+          client.end(blocked);
+          upstream.destroy();
+          return;
+        }
         client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head.length) upstream.write(head);
         upstream.pipe(client);
@@ -197,11 +210,23 @@ export const siteProxyEnv = (proxy?: SiteProxy): Record<string, string> => {
 };
 
 // Seatbelt rules, last match wins: no network but the proxy's loopback port, and no DNS service.
-export const confineProfile = (profile: string, port: number) =>
+// With `loopback` (the rules allow localhost) the sandbox may also bind, accept and dial on its own loopback.
+export const confineProfile = (
+  profile: string,
+  port: number,
+  loopback = false,
+) =>
   `${profile}
 ; toddler parent control: only the host proxy is reachable, and no DNS.
 (deny network*)
-(allow network-outbound (remote ip "localhost:${port}"))
+(allow network-outbound (remote ip "localhost:${port}"))${
+    loopback
+      ? `
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))`
+      : ""
+  }
 (deny mach-lookup
   (global-name "com.apple.dnssd.service")
   (global-name "com.apple.mDNSResponder")
@@ -216,6 +241,7 @@ const sandboxExec = "/usr/bin/sandbox-exec";
 export function confineSandboxes(
   proxy: SiteProxy,
   active: () => boolean,
+  loopback: () => boolean = () => false,
 ): () => void {
   const original = childProcess.spawn;
   const patched = ((command: string, args?: unknown, ...rest: unknown[]) => {
@@ -227,7 +253,7 @@ export function confineSandboxes(
     )
       args = [
         "-p",
-        confineProfile(String(args[1]), proxy.port),
+        confineProfile(String(args[1]), proxy.port, loopback()),
         ...args.slice(2),
       ];
     return (original as (...a: unknown[]) => unknown)(command, args, ...rest);
