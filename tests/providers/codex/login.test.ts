@@ -51,13 +51,13 @@ async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>) {
   }
 }
 
-test("the sandbox auth.json holds no refresh token", async () => {
+test("the sandbox auth.json holds an empty refresh token, which Codex requires", async () => {
   const home = tmp();
   authFile(home, 3_600_000);
   await withEnv({ CODEX_HOME: home }, async () => {
     const auth = await codexAuth();
     assert.ok(!auth.includes("SECRET-REFRESH"));
-    assert.equal(JSON.parse(auth).tokens.refresh_token, undefined);
+    assert.equal(JSON.parse(auth).tokens.refresh_token, "");
     assert.ok(JSON.parse(auth).tokens.access_token);
   });
 });
