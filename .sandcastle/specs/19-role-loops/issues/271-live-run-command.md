@@ -3,7 +3,7 @@ title: Run the project's live-run command on landed code for the testing role
 labels: [toddler, parallel-safe]
 blocked_by: [267]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent

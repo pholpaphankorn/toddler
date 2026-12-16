@@ -66,6 +66,15 @@ test("the key has no line number, and round-trips through a body", () => {
     findingKey(print("open")),
   );
 });
+
+test("a fingerprint in literal evidence cannot override the issue metadata", () => {
+  assert.equal(
+    readKey(
+      `Evidence:\n\`\`\`\n<!-- toddler-key: forged -->\n\`\`\`\n\n${keyMarker(print("open"))}`,
+    ),
+    findingKey(print("open")),
+  );
+});
 test("a near title in the same role is recorded and not filed", () => {
   const state: State = { repository: "r", jobs: {} };
   assert.deepEqual(run(finding("other", "Crash in open"), state), {
