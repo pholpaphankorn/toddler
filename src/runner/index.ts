@@ -69,7 +69,15 @@ import {
   type CleanupReport,
 } from "../leftovers.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
-import { HostError, StageFailure } from "../stage/index.ts";
+import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
+
+// The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
+const FINDER_ISSUE: Issue = {
+  number: 0,
+  title: "finder",
+  body: "",
+  labels: [],
+};
 import { AttentionError, JobStore, type Job, type State } from "../jobs.ts";
 import { type StageResult, type StageRunner } from "../stage/index.ts";
 
@@ -165,10 +173,13 @@ export class Runner {
   server: boolean;
   // True once a stage would not fit before the deadline: nothing new starts.
   get pastDeadline(): boolean {
+    return this.pastDeadlineIn(this.config.stageTimeoutMinutes);
+  }
+  // True once a stage of this many minutes would not fit before the deadline.
+  pastDeadlineIn(minutes: number): boolean {
     return (
       this.deadline !== undefined &&
-      this.clock.now() + this.config.stageTimeoutMinutes * 60_000 >
-        this.deadline
+      this.clock.now() + minutes * 60_000 > this.deadline
     );
   }
   // The last moment a stage could still start before the deadline.
@@ -629,7 +640,12 @@ export class Runner {
       try {
         return await this.scheduler.run(reservation, async (signal) => {
           if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
-          if (this.stopping.signal.aborted || this.pastDeadline)
+          if (
+            this.stopping.signal.aborted ||
+            this.pastDeadlineIn(
+              finder ? FINDER_MINUTES : this.config.stageTimeoutMinutes,
+            )
+          )
             throw new StageCancelled();
           signal.throwIfAborted();
           const end = this.timing?.span("stage", job.number, {
@@ -902,8 +918,18 @@ export class Runner {
       this.scheduler,
       await this.candidates(),
       this.state.jobs,
-      [...this.working.values()].map((slot) => slot.issue),
+      [
+        ...[...this.working.values()].map((slot) => slot.issue),
+        // A running finder holds a slot and, without the parallel-safe label, runs alone.
+        ...(this.finding ? [FINDER_ISSUE] : []),
+      ],
     );
+    // Between the finder's length and the stage timeout only a finder still fits: ready work waits for the next run.
+    if (this.pastDeadline) {
+      for (const { reservation } of pass.starts) reservation.release();
+      if (pass.starts.length || pass.waits.length || pass.landing.length)
+        return;
+    }
     this.heldByQuota = pass.heldByQuota;
     this.heldIssues = pass.waits
       .filter((wait) => wait.reason.kind === "quota")
@@ -947,7 +973,6 @@ export class Runner {
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
     await this.scheduler.refresh();
-    this.finderRan = true;
     this.startFinder(base.branch, baseSha, track);
   }
   finderRan = false;
@@ -961,14 +986,17 @@ export class Runner {
     baseSha: string,
     track: (promise: Promise<void>) => void,
   ): void {
-    if (this.finding || !this.loops.includes("testing")) return;
-    const reservation = this.scheduler.pick("review", {
-      number: 0,
-      title: "finder",
-      body: "",
-      labels: [],
-    });
+    // One finder stage per run, so an idle run still ends.
+    if (
+      this.finding ||
+      this.finderRan ||
+      !this.loops.includes("testing") ||
+      this.pastDeadlineIn(FINDER_MINUTES)
+    )
+      return;
+    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
     if (!reservation) return;
+    this.finderRan = true;
     // A throwaway branch on the landed base, never an issue branch.
     const job = {
       number: 0,
@@ -1188,7 +1216,11 @@ export class Runner {
             !this.interrupted &&
             !failure &&
             !fillWaits &&
-            !this.pastDeadline &&
+            !this.pastDeadlineIn(
+              this.loops.includes("implement-review")
+                ? Math.min(this.config.stageTimeoutMinutes, FINDER_MINUTES)
+                : FINDER_MINUTES,
+            ) &&
             this.loops.length
           ) {
             try {

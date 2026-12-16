@@ -134,9 +134,66 @@ test("a second finder stage waits while one is running", async () => {
   assert.equal(finders, 1);
   release.abort();
   await Promise.all(tracked);
+  // One finder per run: an idle run with both loops on still ends.
   await runner.fill("main", track);
   await Promise.all(tracked);
-  assert.equal(finders, 2);
+  assert.equal(finders, 1);
+});
+
+test("a running finder holds a slot, so a ready issue waits for it", async () => {
+  const { runner, tracked, track } = finderRunner();
+  const release = new AbortController();
+  let impls = 0;
+  stub(runner).impl = async () => {
+    impls++;
+    return { sha: "x", stdout: "", verification: "" };
+  };
+  stub(runner).run = async () => {
+    await parked(release.signal);
+    return { log: "", sha: "base", stdout: block(), verification: "" };
+  };
+  await runner.fill("main", track);
+  assert.ok(runner.finding);
+  runner.tracker.issues = async () => [issue(1)];
+  await runner.fill("main", track);
+  assert.equal(impls, 0);
+  release.abort();
+  await Promise.all(tracked);
+});
+
+test("a finder does not start when its provider has no spare quota", async () => {
+  const { runner, tracked, track } = finderRunner();
+  let finders = 0;
+  stub(runner).run = async () => {
+    finders++;
+    return { log: "", sha: "base", stdout: block(), verification: "" };
+  };
+  const quotas = runner.scheduler.quotas as unknown as {
+    reading: (p: string) => unknown;
+  };
+  const real = quotas.reading.bind(quotas);
+  quotas.reading = (p) => ({
+    ...(real(p) as object),
+    fiveHour: { remainingPercent: 12 },
+  });
+  await runner.fill("main", track);
+  await Promise.all(tracked);
+  assert.equal(finders, 0);
+  assert.equal(runner.finderRan, false);
+});
+
+test("a finder stops at a deadline it cannot fit, whatever the stage timeout", async () => {
+  const { runner, tracked, track } = finderRunner();
+  runner.config.stageTimeoutMinutes = 30;
+  runner.deadline = runner.clock.now() + 60 * 60_000;
+  let finders = 0;
+  stub(runner).run = async () => {
+    finders++;
+    return { log: "", sha: "base", stdout: block(), verification: "" };
+  };
+  await runner.fill("main", track);
+  await Promise.all(tracked);
+  assert.equal(finders, 0);
 });
 
 test("a finder session that edits and commits leaves the base branch unchanged", async () => {
@@ -213,4 +270,16 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
     runner.found.map((f) => f.title),
     ["Broken thing"],
   );
+});
+
+test("an idle run with both loops on runs one finder and ends", async () => {
+  const { runner } = fixture({ loops: ["implement-review", "testing"] });
+  let finders = 0;
+  stub(runner).run = async () => {
+    finders++;
+    return { log: "", sha: "base", stdout: block(), verification: "" };
+  };
+  runner.tracker.issues = async () => [];
+  await runner.run("main");
+  assert.equal(finders, 1);
 });
