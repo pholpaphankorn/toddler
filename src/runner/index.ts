@@ -1068,10 +1068,7 @@ export class Runner {
     this.timing?.record("run-start", undefined, { base: baseBranch });
     let stop: StopReason = { kind: "interrupted" };
     let slept = 0;
-    this.started = new Date().toISOString();
-    for (const name of this.loops)
-      this.timing?.record("loop-start", undefined, { loop: name });
-    this.retried.clear();
+    this.started = new Date().toISOString();    this.retried.clear();
     this.retrying = this.config.forge !== "none";
     let failure: { error: unknown } | undefined;
     const inflight = new Set<Promise<void>>();
