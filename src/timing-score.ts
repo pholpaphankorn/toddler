@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { Timing } from "./timing.ts";
 import { finishedIssues, similarIssues } from "./timing-similar.ts";
 
-export const RUBRIC_VERSION = "1";
+export const RUBRIC_VERSION = "2";
 export interface Score {
   similar: { issue: number; score: number }[];
   taskType: string;
@@ -111,9 +111,30 @@ export async function scoreSimilar({
   if (!score) {
     const history = shortlist.map((n) => {
       const f = finished.find((f) => f.issue === n.issue)!;
-      return { issue: f.issue, text: f.text };
+      return {
+        issue: f.issue,
+        text: f.text,
+        spec: f.specText,
+        changedFiles: f.changedFiles,
+      };
     });
-    const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues. Never estimate time. Return JSON only: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history })}`;
+    const anchors = [1, 2, 3, 4, 5].flatMap((level) => {
+      const example = finished.find(
+        (f) => f.issue !== issue && f.complexity === level,
+      );
+      return example
+        ? [
+            {
+              level,
+              issue: example.issue,
+              text: example.text,
+              spec: example.specText,
+              changedFiles: example.changedFiles,
+            },
+          ]
+        : [];
+    });
+    const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues and complexity examples. Never estimate time. Return JSON only: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history, anchors })}`;
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 30_000);
@@ -127,7 +148,10 @@ export async function scoreSimilar({
         );
         score = parseScore(
           JSON.parse(
-            await Promise.race([run(prompt, controller.signal), aborted]),
+            await Promise.race([
+              Promise.resolve().then(() => run(prompt, controller.signal)),
+              aborted,
+            ]),
           ),
           candidates,
         );
@@ -151,9 +175,17 @@ export async function scoreSimilar({
       .slice()
       .sort((a, b) => b.score - a.score)
       .map((s) => s.issue) ?? [];
+  const result = similarIssues(text, finished, issue, picks);
+  const agentContributed = picks
+    .slice(0, 3)
+    .some((id) => finished.some((f) => f.issue === id && id !== issue));
   return {
-    ...similarIssues(text, finished, issue, picks),
+    ...result,
     score,
-    basis: score ? "agent and word overlap" : "word overlap only",
+    basis: agentContributed
+      ? result.shortlist.some((n) => n.overlap > 0)
+        ? "agent and word overlap"
+        : "agent only"
+      : "word overlap only",
   };
 }

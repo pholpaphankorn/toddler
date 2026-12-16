@@ -106,6 +106,9 @@ export const parked = (signal?: AbortSignal) =>
 
 // A Stage whose agent work a test scripts: `impl` answers run, `verified` answers verify.
 export class FakeStage implements StageRunner {
+  score: NonNullable<StageRunner["score"]> = async () => {
+    throw new Error("no scorer scripted");
+  };
   impl: (
     job: StageRequest["job"],
     provider: Provider,

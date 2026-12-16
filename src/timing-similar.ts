@@ -10,6 +10,9 @@ export interface Finished {
   issue: number;
   text: string;
   minutes: number;
+  specText?: string;
+  changedFiles?: string[];
+  complexity?: number;
 }
 
 export interface Neighbour {
@@ -69,6 +72,9 @@ export function finishedIssues(timingPath: string): Finished[] {
   const landed = new Set<number>();
   const open = new Map<number, number[]>();
   const minutes = new Map<number, number>();
+  const specs = new Map<number, string>();
+  const files = new Map<number, string[]>();
+  const complexities = new Map<number, number>();
   for (const raw of readFileSync(timingPath, "utf8").split("\n")) {
     let line: TimingLine;
     try {
@@ -78,9 +84,26 @@ export function finishedIssues(timingPath: string): Finished[] {
     }
     const issue = line.issue;
     if (issue === undefined) continue;
-    if (line.event === "picked" && typeof line.issueText === "string")
+    if (line.event === "picked" && typeof line.issueText === "string") {
       text.set(issue, line.issueText);
-    else if (line.event === "landed") landed.add(issue);
+      if (typeof line.specText === "string") specs.set(issue, line.specText);
+    } else if (line.event === "landed") {
+      landed.add(issue);
+      if (Array.isArray(line.changedFiles))
+        files.set(
+          issue,
+          line.changedFiles.filter((f): f is string => typeof f === "string"),
+        );
+    } else if (
+      line.event === "scored" &&
+      typeof line.score === "object" &&
+      line.score !== null &&
+      "complexity" in line.score &&
+      typeof line.score.complexity === "number" &&
+      line.score.complexity >= 1 &&
+      line.score.complexity <= 5
+    )
+      complexities.set(issue, line.score.complexity);
     else if (line.event === "stage-start")
       open.set(issue, [...(open.get(issue) ?? []), line.at]);
     else if (line.event === "stage-end") {
@@ -99,6 +122,9 @@ export function finishedIssues(timingPath: string): Finished[] {
       issue,
       text: text.get(issue)!,
       minutes: minutes.get(issue)!,
+      specText: specs.get(issue),
+      changedFiles: files.get(issue),
+      complexity: complexities.get(issue),
     }));
 }
 
@@ -119,17 +145,17 @@ export function similarIssues(
   const idf = new Map<string, number>();
   for (const [w, n] of df) idf.set(w, Math.log((tfs.length + 1) / n));
   const mine = weigh(mineTf, idf);
-  const shortlist = candidates
+  const ranked = candidates
     .map((f, i) => ({
       issue: f.issue,
       overlap: cosine(mine, weigh(tfs[i], idf)),
       minutes: f.minutes,
     }))
-    .sort((a, b) => b.overlap - a.overlap || a.issue - b.issue)
-    .slice(0, SHORTLIST_SIZE);
+    .sort((a, b) => b.overlap - a.overlap || a.issue - b.issue);
+  const shortlist = ranked.slice(0, SHORTLIST_SIZE);
   const basedOn = shortlist.slice(0, NEIGHBOURS).filter((n) => n.overlap > 0);
   const agent = agentPicks.slice(0, 3).flatMap((issue) => {
-    const found = shortlist.find((n) => n.issue === issue);
+    const found = ranked.find((n) => n.issue === issue);
     return found ? [found] : [];
   });
   const combined = [...basedOn, ...agent];

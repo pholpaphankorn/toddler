@@ -10,7 +10,7 @@ import { Timing } from "../src/timing.ts";
 import { FilesTracker } from "../src/tracker/files.ts";
 import { command } from "../src/process.ts";
 import { StageFailure } from "../src/stage/errors.ts";
-import { fixture, issue, report, stub } from "./runner-fixture.ts";
+import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
 
 const read = (path: string) =>
   readFileSync(path, "utf8")
@@ -18,6 +18,65 @@ const read = (path: string) =>
     .split("\n")
     .map((line) => JSON.parse(line) as Record<string, any>);
 const temp = () => mkdtempSync(join(tmpdir(), "toddler-history-"));
+
+test("runner scores a picked issue once and stores the rubric", async () => {
+  const path = join(temp(), "scores.jsonl");
+  const { runner } = fixture({ forge: "none", landing: "request" });
+  runner.timing = new Timing(path);
+  runner.tracker.issues = async () => [issue(1, ["toddler"])];
+  let calls = 0;
+  const response = JSON.stringify({
+    similar: [],
+    taskType: "fix",
+    complexity: 1,
+    expectedFiles: 1,
+    expectedLines: 2,
+    openQuestions: 0,
+    riskyAreas: [],
+  });
+  const stageRun = runner.stages.run.bind(runner.stages);
+  const stage = realStage(runner, {
+    codex: () => ({
+      buildPrintCommand: () => ({
+        command: "codex --dangerously-bypass-approvals-and-sandbox",
+      }),
+    }),
+    claudeCode: () => ({
+      buildPrintCommand: () => ({
+        command: "claude --dangerously-skip-permissions",
+      }),
+    }),
+    createSandbox: async () => ({
+      worktreePath: "/fixture/score",
+      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      close: async () => ({}),
+      run: async ({ agent, prompt }: any) => {
+        calls++;
+        assert.match(
+          agent.buildPrintCommand({ prompt }).command,
+          /--sandbox read-only|--tools=/,
+        );
+        return { stdout: response };
+      },
+    }),
+  });
+  stage.run = stageRun;
+  await runner.run("main");
+  assert.equal(calls, 1);
+  assert.equal(
+    read(path).find((line) => line.event === "scored")?.score.complexity,
+    1,
+  );
+  const again = fixture({ forge: "none", landing: "request" });
+  again.runner.timing = new Timing(path);
+  again.runner.tracker.issues = async () => [issue(1, ["toddler"])];
+  stub(again.runner).score = async () => {
+    calls++;
+    return response;
+  };
+  await again.runner.run("main");
+  assert.equal(calls, 1);
+});
 
 test("a fake run records outcomes, rounds, tokens, the issue as picked, and run lines, all versioned", async () => {
   const path = join(temp(), "t.jsonl");

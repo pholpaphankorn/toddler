@@ -45,7 +45,7 @@ export interface TimingLine {
 // Appends one JSON line per event to a file kept out of git and out of cleanup.
 // A failure to write is logged and never reaches the run.
 export class Timing {
-  private path: string;
+  readonly path: string;
   private now: () => number;
   private picked = new Set<number>();
   constructor(path: string, now: () => number = Date.now) {

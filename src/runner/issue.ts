@@ -8,6 +8,7 @@ import { reviewReport, type ReviewReport } from "../review/index.ts";
 import type { Reservation } from "../scheduler.ts";
 import { StageFailure } from "../stage/index.ts";
 import { toddlerVersion } from "../timing.ts";
+import { scoreSimilar } from "../timing-score.ts";
 import type { Runner } from "./index.ts";
 
 export class StageCancelled extends Error {}
@@ -52,16 +53,39 @@ export async function workOnce(
       throw error;
     }
   }
+  const lineage = await runner.lineage(issue);
+  const spec =
+    lineage.spec === undefined
+      ? undefined
+      : await runner.tracker.spec(lineage.spec).catch(() => undefined);
   runner.timing?.pick(issue.number, {
     issueHash: createHash("sha256")
       .update(`${issue.title}\0${issue.body ?? ""}`)
       .digest("hex"),
     issueText: `${issue.title}\n${issue.body ?? ""}`,
     labels: issue.labels,
-    ...(await runner.lineage(issue)),
+    ...lineage,
+    ...(spec && { specText: `${spec.title}\n${spec.body}` }),
     baseSha: job.baseSha,
     version: toddlerVersion(),
   });
+  if (runner.timing) {
+    const provider = first?.provider ?? "codex";
+    const model = provider === "codex" ? "gpt-6.1-terra" : "claude-haiku-4-5";
+    const result = await scoreSimilar({
+      issue: issue.number,
+      text: `${issue.title}\n${issue.body ?? ""}`,
+      timingPath: runner.timing.path,
+      model,
+      run: (prompt, signal) =>
+        runner.stages.score
+          ? runner.stages.score(job.baseSha, provider, model, prompt, signal)
+          : Promise.reject(new Error("Scoring unavailable")),
+    });
+    console.log(
+      `[issue #${issue.number}] estimate: ${result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
+    );
+  }
   let held = first;
   const takeResumed = () => {
     const taken = resumed;

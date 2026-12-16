@@ -266,3 +266,68 @@ test("a stalled scorer is cancelled and falls back to word overlap", async (t) =
   assert.equal(got.basis, "word overlap only");
   assert.ok(got.estimate);
 });
+
+test("agent picks remain contributors after leaving the shortlist", () => {
+  const got = similarIssues(
+    "cache invalidation widget",
+    finishedIssues(history(40)),
+    undefined,
+    [38, 39, 40],
+  );
+  assert.deepEqual(
+    got.estimate!.basedOn.slice(-3).map((n) => n.issue),
+    [38, 39, 40],
+  );
+});
+
+test("a synchronously throwing scorer falls back without an unhandled rejection", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const result = await scoreSimilar({
+    issue: 100,
+    text: "cache widget",
+    timingPath: history(6),
+    model: "cheap",
+    run: () => {
+      throw new Error("failed");
+    },
+  });
+  assert.equal(result.basis, "word overlap only");
+});
+
+test("the scoring prompt includes historical specs, changed files and complexity examples without durations", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = history(1);
+  appendFileSync(
+    path,
+    "\n" +
+      [
+        {
+          event: "picked",
+          issue: 1,
+          at: 0,
+          issueText: "cache widget",
+          specText: "Parent spec text",
+        },
+        { event: "landed", issue: 1, at: 0, changedFiles: ["src/cache.ts"] },
+        { event: "scored", issue: 1, at: 0, score: { complexity: 3 } },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n") +
+      "\n",
+  );
+  let prompt = "";
+  await scoreSimilar({
+    issue: 100,
+    text: "cache widget",
+    timingPath: path,
+    model: "cheap",
+    run: async (input) => {
+      prompt = input;
+      return "invalid";
+    },
+  });
+  assert.match(prompt, /Parent spec text/);
+  assert.match(prompt, /src\/cache.ts/);
+  assert.match(prompt, /"level":3/);
+  assert.doesNotMatch(prompt, /"minutes"/);
+});
