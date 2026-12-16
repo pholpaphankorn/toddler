@@ -140,5 +140,5 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 // One line for the run output.
 export function backtestText(b: Backtest): string {
-  return `backtest (${b.scorer}, ${b.scored} issues): within 2x ${pct(b.within2x)}, band covers ${pct(b.coverage)}, standardised accuracy ${b.standardisedAccuracy.toFixed(2)} (median ${b.medianAccuracy.toFixed(2)})${b.beatsMedian ? "" : "; no model beats the median of past issues"}`;
+  return `backtest (${b.scorer}, ${b.scored} issues): within 2x ${pct(b.within2x)}, band covers ${pct(b.coverage)}, standardised accuracy ${b.standardisedAccuracy.toFixed(2)} (median ${b.medianAccuracy.toFixed(2)})${b.scored === 0 || b.beatsMedian ? "" : "; no model beats the median of past issues"}`;
 }

@@ -107,6 +107,7 @@ test("with nothing tested or no model estimate, the model's own answer stands", 
   const finished = fixture(4);
   const b = await backtest(finished, modelScorer());
   assert.equal(b.scored, 0);
+  assert.doesNotMatch(backtestText(b), /no model beats the median/);
   assert.equal(chooseEstimate(undefined, finished, b), undefined);
   const model = {
     median: 5,
