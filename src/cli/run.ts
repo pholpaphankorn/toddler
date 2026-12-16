@@ -82,6 +82,26 @@ const serverGit = (config: Config): Command =>
     ? withCredentialHelper(runCommand, config.forge)
     : runCommand;
 
+// Starts the host proxy and confines sandboxes to it while rules are set; shared by `run` and `init`. `stop` undoes both.
+export async function startSiteControl(config: Config) {
+  const proxy = await startSiteProxy(
+    () => config.parentControl,
+    () => config.providers,
+  );
+  const unconfine = confineSandboxes(
+    proxy,
+    () => config.parentControl !== undefined,
+    () => config.parentControl?.localhost === true,
+  );
+  return {
+    proxy,
+    stop: async () => {
+      unconfine();
+      await proxy.stop();
+    },
+  };
+}
+
 export async function run(mode: string, root: string, config: Config) {
   let forgeCli: Command | undefined;
   if (mode === "run" && loginMode() === "server") {
@@ -113,20 +133,8 @@ export async function run(mode: string, root: string, config: Config) {
     deadline = clock.now() + minutes * 60_000;
   }
   // Every run has a host proxy, since the rules are only known for sure once the run's base branch is read; with no rules it lets everything through. Rules are read live, and sandboxes are confined to the proxy only while rules are set. Stopped when the run ends.
-  const proxy =
-    mode === "run"
-      ? await startSiteProxy(
-          () => config.parentControl,
-          () => config.providers,
-        )
-      : undefined;
-  const unconfine = proxy
-    ? confineSandboxes(
-        proxy,
-        () => config.parentControl !== undefined,
-        () => config.parentControl?.localhost === true,
-      )
-    : undefined;
+  const control = mode === "run" ? await startSiteControl(config) : undefined;
+  const proxy = control?.proxy;
   try {
     const runner = new Runner({
       root,
@@ -207,7 +215,6 @@ export async function run(mode: string, root: string, config: Config) {
     if (server || deadline !== undefined)
       console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
   } finally {
-    unconfine?.();
-    await proxy?.stop();
+    await control?.stop();
   }
 }

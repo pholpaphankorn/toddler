@@ -201,6 +201,27 @@ describe("host site proxy", () => {
     assert.match(open, /network-inbound/);
   });
 
+  it("refuses to start Bubblewrap while rules are active (fail closed)", () => {
+    const original = childProcess.spawn;
+    let started = 0;
+    childProcess.spawn = (() => {
+      started++;
+      return {} as never;
+    }) as never;
+    let on = true;
+    const undo = confineSandboxes({ port: 1, stop: async () => {} }, () => on);
+    try {
+      assert.throws(() => childProcess.spawn("bwrap", ["--x"]), /Bubblewrap/);
+      assert.equal(started, 0);
+      on = false;
+      childProcess.spawn("bwrap", ["--x"]);
+      assert.equal(started, 1);
+    } finally {
+      undo();
+      childProcess.spawn = original;
+    }
+  });
+
   it(
     "a real sandbox reaches only the proxy: direct connections and DNS fail",
     {

@@ -6,7 +6,7 @@ import { configPath, defaults, loadConfig } from "../config/index.ts";
 import { command } from "../process.ts";
 import { realClock } from "../scheduler.ts";
 import { commitOnly } from "../kit/index.ts";
-import { sandboxedStage } from "./run.ts";
+import { sandboxedStage, startSiteControl } from "./run.ts";
 
 // Has an agent propose the empty install, format and verify commands and writes those that pass. Returns lines to print.
 async function proposeCommands(
@@ -16,12 +16,25 @@ async function proposeCommands(
 ): Promise<string> {
   try {
     const config = loadConfig(root, { checkSkillNames: false });
-    const stage = await sandboxedStage(config, root, { ...realClock });
-    const { commands, notes } = await stage.proposeCommands({
-      install: project.install,
-      format: project.format ?? "",
-      verify: project.verify,
-    });
+    const control = await startSiteControl(config);
+    let proposal;
+    try {
+      const stage = await sandboxedStage(
+        config,
+        root,
+        { ...realClock },
+        undefined,
+        control.proxy,
+      );
+      proposal = await stage.proposeCommands({
+        install: project.install,
+        format: project.format ?? "",
+        verify: project.verify,
+      });
+    } finally {
+      await control.stop();
+    }
+    const { commands, notes } = proposal;
     Object.assign(project, commands);
     await writeFile(path, `${JSON.stringify(project, null, 2)}\n`);
     const written = Object.entries(commands).map(

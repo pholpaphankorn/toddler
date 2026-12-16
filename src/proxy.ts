@@ -237,7 +237,7 @@ export const confineProfile = (
 
 const sandboxExec = "/usr/bin/sandbox-exec";
 
-// Sandcastle builds its Seatbelt profile with open egress and takes no option to narrow it, so every sandbox-exec this process starts (while `active()` says so) gets the confining rules appended. Bubblewrap has no such hook yet. Returns the undo.
+// Sandcastle builds its Seatbelt profile with open egress and takes no option to narrow it, so every sandbox-exec this process starts (while `active()` says so) gets the confining rules appended. Bubblewrap cannot be confined to the proxy, so while `active()` says so a bwrap start throws: the stage fails closed instead of running with open network and DNS. Returns the undo.
 export function confineSandboxes(
   proxy: SiteProxy,
   active: () => boolean,
@@ -245,6 +245,10 @@ export function confineSandboxes(
 ): () => void {
   const original = childProcess.spawn;
   const patched = ((command: string, args?: unknown, ...rest: unknown[]) => {
+    if (command === "bwrap" && active())
+      throw new Error(
+        "parent control site rules cannot be enforced in a Bubblewrap sandbox (Linux/WSL2); refusing to start a stage with open network",
+      );
     if (
       command === sandboxExec &&
       Array.isArray(args) &&
