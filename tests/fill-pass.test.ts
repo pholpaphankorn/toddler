@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { defaults, type Provider } from "../src/config/index.ts";
-import { fillPass } from "../src/fill.ts";
+import { fillPass } from "../src/fill-pass.ts";
 import { Quotas } from "../src/quota/index.ts";
 import type { ReadUsage, Reading } from "../src/quota/reading.ts";
 import { Scheduler } from "../src/scheduler.ts";

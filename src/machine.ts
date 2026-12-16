@@ -1,3 +1,4 @@
+// Owns the machine-wide shared settings file and directory. Leaves per-repository config to other files.
 import {
   linkSync,
   mkdirSync,

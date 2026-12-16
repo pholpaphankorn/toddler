@@ -1,6 +1,7 @@
+// Owns the preview of a fill as text or JSON. Leaves deciding the fill itself to fill-pass.ts.
 import { providerAdapters } from "./providers/index.ts";
 import type { Provider, Role } from "./config/index.ts";
-import { fillPass, type Fill, type Wait } from "./fill.ts";
+import { fillPass, type Fill, type Wait } from "./fill-pass.ts";
 import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
 import { type Reading, type Window } from "./quota/reading.ts";

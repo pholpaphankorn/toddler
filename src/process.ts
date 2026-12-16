@@ -1,3 +1,4 @@
+// Owns running commands, the command type and the subscription environment. Leaves what the commands are for to other files.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 const exec = promisify(execFile);

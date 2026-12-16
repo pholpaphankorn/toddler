@@ -1,3 +1,4 @@
+// Owns finding bundled skills and linking them into a sandbox. Leaves deciding which skills a role gets to other files.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

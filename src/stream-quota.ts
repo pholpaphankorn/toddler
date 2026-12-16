@@ -1,3 +1,4 @@
+// Owns quota read from rate-limit events in a provider's stage streams, shared by every run on the machine. Leaves reading provider usage to quota/reading.ts.
 // Initialize the registry first to avoid the quota/provider import cycle.
 import "./providers/index.ts";
 import type { MachineStore } from "./machine.ts";

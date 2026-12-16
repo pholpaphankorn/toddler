@@ -1,3 +1,4 @@
+// Owns the record of when issues were picked, stages ran, waits happened and landing happened. Leaves deciding when to do any of it to other files.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";

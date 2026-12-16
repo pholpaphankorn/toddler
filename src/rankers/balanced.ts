@@ -1,3 +1,4 @@
+// Owns the balanced ranking of candidate issues. Leaves loading and choosing a ranker to rankers/index.ts.
 import { weeklyLeft } from "../quota/reading.ts";
 import type { Ranker } from "./index.ts";
 

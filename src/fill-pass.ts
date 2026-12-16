@@ -1,3 +1,4 @@
+// Owns one fill pass: which issues start now and why others wait. Leaves ranking order and running the issues to other files.
 import type { Role } from "./config/index.ts";
 import { labels, ready, type Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";

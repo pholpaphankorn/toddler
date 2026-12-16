@@ -1,3 +1,4 @@
+// Owns the clock, reservations, when to wake and what fits in the time left. Leaves what a stage does to other files.
 import { providerAdapters } from "./providers/index.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {

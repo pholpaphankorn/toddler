@@ -1,3 +1,4 @@
+// Owns the types and helpers shared by providers: agent requests and skill paths. Leaves provider-specific calls to other files.
 import { join } from "node:path";
 import { indexSkills } from "../skills.ts";
 export function skillPaths(names: string[], index = indexSkills()): string[] {

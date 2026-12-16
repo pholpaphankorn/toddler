@@ -1,3 +1,4 @@
+// Owns the forge token's way to git: the credential helper, git identity and the token checks. Leaves running git and the forge calls to other files.
 import { readFileSync } from "node:fs";
 import { machineDir, settingsFile } from "./machine.ts";
 import { command, type Command } from "./process.ts";
