@@ -33,6 +33,7 @@ test("role overrides merge by role, field and provider", () => {
     assert.deepEqual(modelsForProvider(config, "claude"), [
       "claude-sonnet-5-5",
       "x",
+      defaults.roles.testing.models.claude as string,
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -138,7 +139,7 @@ test("role settings validate paths", () => {
         },
         "codex",
       ),
-      ["same"],
+      ["same", defaults.roles.testing.models.codex as string],
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

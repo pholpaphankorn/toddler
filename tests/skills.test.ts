@@ -106,6 +106,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
       {
         implementation: defaults.roles.implementation.skills,
         review: ["tdd"],
+        testing: defaults.roles.testing.skills,
       },
     );
     write({ implementation: [] });
@@ -119,6 +120,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
       {
         implementation: [],
         review: defaults.roles.review.skills,
+        testing: defaults.roles.testing.skills,
       },
     );
     write({ review: ["missing"] });
@@ -129,4 +131,62 @@ test("skill overrides replace individual role defaults and reject unknown names"
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("testing role names its four skills and rejects an unknown one by name", () => {
+  assert.deepEqual(defaults.roles.testing.skills, [
+    "exploratory-testing",
+    "bug-report",
+    "diagnosing-bugs",
+    "tdd",
+  ]);
+  assert.deepEqual(defaults.roles.implementation.skills, [
+    "tdd",
+    "diagnosing-bugs",
+    "codebase-design",
+    "ponytail",
+  ]);
+  assert.deepEqual(defaults.roles.review.skills, [
+    "code-review",
+    "ponytail-review",
+    "codebase-design",
+  ]);
+  const root = mkdtempSync(join(tmpdir(), "testing-skills-"));
+  try {
+    mkdirSync(join(root, ".sandcastle"));
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({
+        repository: "owner/repo",
+        roles: { testing: { skills: ["bug-reprt"] } },
+      }),
+    );
+    assert.throws(
+      () => loadConfig(root),
+      /roles\.testing\.skills: "bug-reprt"/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("bug-report lists the finding fields and exploratory-testing gives the three-part charter", () => {
+  const index = indexSkills();
+  const bug = readFileSync(join(index.get("bug-report")!, "SKILL.md"), "utf8");
+  const fields = [...bug.matchAll(/^- \*\*(\w+)\*\*:/gm)].map((m) => m[1]);
+  assert.deepEqual(fields, [
+    "title",
+    "steps",
+    "expected",
+    "actual",
+    "environment",
+    "evidence",
+    "fingerprint",
+  ]);
+  const charter = readFileSync(
+    join(index.get("exploratory-testing")!, "SKILL.md"),
+    "utf8",
+  );
+  for (const part of ["Explore", "With", "To discover"])
+    assert.match(charter, new RegExp(`^- \\*\\*${part}\\*\\*:`, "m"));
 });
