@@ -143,6 +143,20 @@ test("closing tags inside JSON strings do not end the findings block", () => {
   assert.equal(state.droppedFindings, 1);
 });
 
+test("prose mentioning the tag around a valid block does not drop it", () => {
+  const state: import("../../src/jobs.ts").State = {
+    repository: "repo",
+    jobs: {},
+  };
+  const valid = finding();
+  const text =
+    "I will end with a <sandcastle-findings> block.\n" +
+    block(valid) +
+    "\nThat was the <sandcastle-findings> block.";
+  assert.deepEqual(checkFindings(text, state), [valid]);
+  assert.equal(state.droppedFindings, undefined);
+});
+
 test("newline-terminated evidence counts actual lines including internal blanks", () => {
   const state: import("../../src/jobs.ts").State = {
     repository: "repo",

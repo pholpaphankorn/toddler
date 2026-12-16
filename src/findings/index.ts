@@ -77,9 +77,11 @@ export function checkFindings(text: string, state: State): Finding[] {
   try {
     const open = "<sandcastle-findings>";
     const close = "</sandcastle-findings>";
-    const start = text.indexOf(open);
-    if (start < 0) throw new Error("Invalid findings block");
-    const payload = text.slice(start + open.length).trimStart();
+    // Only a tag whose body starts with "{" is a block; prose mentions are ignored.
+    const real = /<sandcastle-findings>\s*\{/;
+    const found = real.exec(text);
+    if (!found) throw new Error("Invalid findings block");
+    const payload = text.slice(found.index + open.length).trimStart();
     let inString = false;
     let escaped = false;
     let depth = 0;
@@ -103,7 +105,7 @@ export function checkFindings(text: string, state: State): Finding[] {
     if (end < 0) throw new Error("Invalid findings block");
     const value: unknown = JSON.parse(payload.slice(0, end));
     const tail = payload.slice(end).trimStart();
-    if (!tail.startsWith(close) || tail.slice(close.length).includes(open))
+    if (!tail.startsWith(close) || real.test(tail.slice(close.length)))
       throw new Error("Invalid findings block");
     if (
       !record(value) ||
