@@ -112,16 +112,18 @@ export const claudeAdapter = (
     // `export NAME='value'`, which any process listing shows while the agent
     // runs. The token instead goes through the setup command's stdin into a
     // file in the private home, which the agent's shell reads and removes.
+    // No CLAUDE_CODE_SUBPROCESS_ENV_SCRUB in either login mode: Claude Code
+    // then ignores --dangerously-skip-permissions and forces its default mode,
+    // where --print approves nothing, so every command and file edit is
+    // refused. Allow rules cannot stand in: they never cover writes under
+    // .claude/, and on Linux the scrub also runs each command in Claude Code's
+    // own sandbox, which needs socat. Claude Code keeps CLAUDE_CODE_OAUTH_TOKEN
+    // out of the commands it runs without the scrub (seen on 2.1.233, 2.1.306,
+    // 2.1.336 and 2.1.347).
     const agent = sandcastle.claudeCode(model, {
       captureSessions: false,
       effort: effort as Efforts["claude"],
-      env: {
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        // Commands the agent runs do not inherit the token.
-        ...(loginMode() === "server"
-          ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }
-          : {}),
-      },
+      env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
     });
     return {
       setupCommand: `cat > ${tokenFile}`,
