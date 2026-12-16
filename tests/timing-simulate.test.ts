@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { defaults } from "../src/config/index.ts";
 import { Quotas } from "../src/quota/index.ts";
 import type { Reading } from "../src/quota/reading.ts";
-import { Scheduler, clock } from "../src/scheduler.ts";
+import { Scheduler, clock, localWhen } from "../src/scheduler.ts";
 import { simulateQueue, type Queued } from "../src/timing-simulate.ts";
 
 const reading = (): Reading => ({
@@ -76,4 +76,23 @@ test("a blocked issue does not run, so the queue ends sooner", async () => {
     seed: 5,
   });
   assert.ok(held.p50.ms < open.p50.ms);
+});
+
+test("a blocker in tonight's queue makes the queue finish later", async () => {
+  const s = await setup(2);
+  const q = [item(1, safe), item(2, safe)];
+  const free = simulateQueue(s, q, { seed: 5 });
+  const chained = simulateQueue(s, [q[0], { ...q[1], blockedBy: [1] }], {
+    seed: 5,
+  });
+  assert.ok(chained.p50.ms > free.p50.ms);
+});
+
+test("a far finish shows the local month and day", () => {
+  const now = Date.UTC(2026, 11, 17, 12);
+  const ms = now + 3 * 86_400_000;
+  const d = new Date(ms);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  assert.equal(localWhen(ms, now), `${mm}-${dd} ${clock(ms)}`);
 });

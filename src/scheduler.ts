@@ -18,6 +18,14 @@ const SLACK_MS = 60_000;
 const RECHECK_MS = 30 * 60_000;
 export const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 
+// Local time of day, with the local month and day when `ms` is a day or more after `now`.
+export function localWhen(ms: number, now: number): string {
+  if (ms - now < 86_400_000) return clock(ms);
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${clock(ms)}`;
+}
+
 // Time as the run loop sees it; tests swap it for one that moves only when waited on.
 export interface Clock {
   now(): number;

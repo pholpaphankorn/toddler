@@ -1,7 +1,7 @@
 // Owns simulating tonight's queue many times to give finish times at the median and the 85th percentile. Leaves the fill rules to fill-pass.ts and the per-issue estimates to timing-model.ts.
 import { fillPass } from "./fill-pass.ts";
 import type { Issue } from "./issues/index.ts";
-import { clock, type Scheduler } from "./scheduler.ts";
+import { localWhen, type Scheduler } from "./scheduler.ts";
 import { percentile, type Estimate } from "./timing-model.ts";
 
 export const NIGHTS = 1000;
@@ -10,6 +10,8 @@ const Z85 = 1.0364333894937898;
 
 export interface Queued {
   issue: Issue;
+  // Numbers of issues that must finish before this one starts.
+  blockedBy?: number[];
   estimate: Pick<Estimate, "median" | "band">;
 }
 
@@ -42,12 +44,6 @@ function normal(random: () => number): number {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random());
 }
 
-function localTime(ms: number, now: number): string {
-  return ms - now < 86_400_000
-    ? clock(ms)
-    : `${new Date(ms).toISOString().slice(5, 10)} ${clock(ms)}`;
-}
-
 // Plays one night: starts what the fill pass admits, advances to the next finish, repeats. Returns minutes until the last finish.
 function night(
   scheduler: Scheduler,
@@ -55,12 +51,20 @@ function night(
   minutes: Map<number, number>,
 ): number {
   let pending = queue.map((q) => q.issue);
+  const blockers = new Map(
+    queue.map((q) => [q.issue.number, q.blockedBy ?? []]),
+  );
+  const finished = new Set<number>();
   let running: { issue: Issue; end: number }[] = [];
   let at = 0;
   for (;;) {
     const fill = fillPass(
       scheduler,
-      pending,
+      pending.filter((i) =>
+        blockers
+          .get(i.number)!
+          .every((b) => finished.has(b) || !blockers.has(b)),
+      ),
       {},
       running.map((r) => r.issue),
     );
@@ -71,6 +75,7 @@ function night(
     pending = pending.filter((i) => !started.has(i.number));
     if (!running.length) return at;
     at = Math.min(...running.map((r) => r.end));
+    for (const r of running) if (r.end <= at) finished.add(r.issue.number);
     running = running.filter((r) => r.end > at);
   }
 }
@@ -99,7 +104,7 @@ export function simulateQueue(
   const now = scheduler.clock.now();
   const at = (q: number): Finish => {
     const ms = now + percentile(totals, q) * 60_000;
-    return { ms, local: localTime(ms, now) };
+    return { ms, local: localWhen(ms, now) };
   };
   return { p50: at(0.5), p85: at(0.85) };
 }

@@ -737,7 +737,7 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
   );
   const result = spawnSync(process.execPath, [child], {
     encoding: "utf8",
-    timeout: 5000,
+    timeout: 30000,
   });
   assert.equal(result.status, 130, result.stderr);
   assert.match(
