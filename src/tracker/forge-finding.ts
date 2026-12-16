@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { Finding } from "./index.ts";
 
-const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+import { findingNotes, norm } from "../findings/index.ts";
 
 // A stable fingerprint of what the finding says, so a later dedupe can match it.
 export const fingerprint = (finding: Finding) =>
@@ -27,6 +27,7 @@ export const findingBody = (finding: Finding) =>
     `## Expected\n\n${finding.expected}`,
     `## Actual\n\n${finding.actual}`,
     `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`,
+    ...findingNotes(finding),
     `<!-- toddler-finding: ${fingerprint(finding)} -->`,
   ].join("\n\n");
 

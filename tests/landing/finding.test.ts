@@ -6,6 +6,7 @@ import { landingRepo } from "../landing-repo.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
+import { readKey, findingKey } from "../../src/findings/dedupe.ts";
 import { landFinding } from "../../src/landing/finding.ts";
 import type { Delivery } from "../../src/forge/index.ts";
 import type { Forge } from "../../src/forge/index.ts";
@@ -239,4 +240,29 @@ test("a finding is numbered from the fetched ref and written again when the push
     repo.git("branch", "--list", "toddler/finding-*").trim(),
     "toddler/finding-51",
   );
+});
+
+test("a written finding keeps its key and regression link, and the tracker reads them back", async () => {
+  const { tracker } = fixture();
+  const print = { role: "testing", rule: "r", file: "a.ts", symbol: "s" };
+  const a = await tracker.writeFinding!(
+    { ...finding(), fingerprint: print, regressionOf: 9 },
+    "testing",
+    "toddler",
+    "main",
+  );
+  const text = (await import("node:child_process"))
+    .execFileSync("git", ["show", `${a.sha}:${a.file}`], {
+      cwd: (tracker as any).root,
+    })
+    .toString();
+  assert.match(text, /Regression of #9\./);
+  assert.equal(readKey(text), findingKey(print));
+  tracker.readFrom(a.sha);
+  const known = await tracker.knownIssues!();
+  assert.equal(
+    known.find((k) => k.number === a.number)?.key,
+    findingKey(print),
+  );
+  assert.equal(known.find((k) => k.number === 41)?.state, "open");
 });
