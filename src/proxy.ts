@@ -209,15 +209,24 @@ export const siteProxyEnv = (proxy?: SiteProxy): Record<string, string> => {
   return env;
 };
 
-// Seatbelt rules, last match wins: no network but the proxy's loopback port, and no DNS service.
-// With `loopback` (the rules allow localhost) the sandbox may also bind, accept and dial on its own loopback.
+// Sandcastle release whose Seatbelt profile this one is kept in step with by hand; tests fail when the installed release differs, as the cue to re-read its profile.
+export const sandcastleProfileVersion = "0.19.0";
+
+export interface ProfileRules {
+  // Whether the sandbox may bind, accept and dial on its own loopback, beyond the proxy's port.
+  loopback?: boolean;
+  // Whether the sandbox may look up the login keychain's Mach service.
+  keychain?: boolean;
+}
+
+// Seatbelt rules appended to Sandcastle's profile, last match wins: no network but the proxy's loopback port, no DNS service, and the SecurityServer service only with `keychain`.
 export const confineProfile = (
   profile: string,
   port: number,
-  loopback = false,
+  { loopback = false, keychain = false }: ProfileRules = {},
 ) =>
   `${profile}
-; toddler parent control: only the host proxy is reachable, and no DNS.
+; toddler parent control, built on Sandcastle ${sandcastleProfileVersion}: only the host proxy is reachable, and no DNS.
 (deny network*)
 (allow network-outbound (remote ip "localhost:${port}"))${
     loopback
@@ -233,6 +242,11 @@ export const confineProfile = (
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.networkd"))
+${
+  keychain
+    ? '(allow mach-lookup (global-name "com.apple.SecurityServer"))'
+    : '(deny mach-lookup (global-name "com.apple.SecurityServer"))'
+}
 `;
 
 const sandboxExec = "/usr/bin/sandbox-exec";
@@ -241,7 +255,7 @@ const sandboxExec = "/usr/bin/sandbox-exec";
 export function confineSandboxes(
   proxy: SiteProxy,
   active: () => boolean,
-  loopback: () => boolean = () => false,
+  rules: () => ProfileRules = () => ({}),
 ): () => void {
   const original = childProcess.spawn;
   const patched = ((command: string, args?: unknown, ...rest: unknown[]) => {
@@ -257,7 +271,7 @@ export function confineSandboxes(
     )
       args = [
         "-p",
-        confineProfile(String(args[1]), proxy.port, loopback()),
+        confineProfile(String(args[1]), proxy.port, rules()),
         ...args.slice(2),
       ];
     return (original as (...a: unknown[]) => unknown)(command, args, ...rest);
