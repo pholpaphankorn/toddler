@@ -1,5 +1,5 @@
 // Owns the default settings and the effort table; leaves the config types, loading and refusals to other config files.
-import type { Efforts, Provider, Role } from "./index.ts";
+import type { Efforts, IssueCap, Provider, Role } from "./index.ts";
 
 export const providers: Provider[] = ["codex", "claude"];
 // Reasoning effort each provider CLI accepts.
@@ -39,6 +39,12 @@ export const defaults = {
   stageTimeoutMinutes: 180,
   landingPollSeconds: 120,
   landingTimeoutMinutes: 180,
+  // Per role: new toddler issues allowed in a window, and open toddler issues after which it files nothing new.
+  issueCap: { count: 10, per: "day" } as IssueCap,
+  openIssueLimit: 10,
+  // The same for the role's adult issues, which use only these two limits.
+  adultIssueCap: { count: 2, per: "day" } as IssueCap,
+  adultOpenLimit: 3,
   roles: {
     implementation: {
       skills: ["tdd", "diagnosing-bugs", "codebase-design", "ponytail"],

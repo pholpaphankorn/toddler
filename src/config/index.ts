@@ -17,6 +17,8 @@ export async function rulesForBase(
   return { ...resolved, rules: readRules(resolved.ref) };
 }
 export type Provider = "codex" | "claude";
+// A count of new issues allowed in a window: a local `day`, a rolling `hour`, or one toddler `run`.
+export type IssueCap = { count: number; per: "day" | "hour" | "run" };
 export type Role = "implementation" | "review" | "testing";
 export type Efforts = {
   codex?: (typeof efforts.codex)[number];
@@ -81,6 +83,8 @@ export function loadConfig(
         },
       ]),
     ) as Config["roles"],
+    issueCap: { ...defaults.issueCap, ...project.issueCap },
+    adultIssueCap: { ...defaults.adultIssueCap, ...project.adultIssueCap },
     stopAt: Object.fromEntries(
       providers.map((provider) => [
         provider,
