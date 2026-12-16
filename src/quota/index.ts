@@ -132,7 +132,7 @@ export class Quotas {
     }));
   }
   // Stops the provider until a host login check passes; `why` says what was seen ("login expired", "no login").
-  loginStop(provider: Provider, why: string): void {
+  loginStop(provider: Provider, why: string, askSignIn = true): void {
     if (this.loginStopped.has(provider)) return;
     const entry = providerAdapters[provider].signIn;
     // Server-mode Claude has no sign-in command: the fix is the operator's setup token.
@@ -141,7 +141,11 @@ export class Quotas {
       entry.stopCommand?.() ?? [entry.command, ...entry.login].join(" ");
     this.loginStopped.set(provider, command);
     this.loginCheckedAt.set(provider, this.now());
-    const reason = server ? `${why}; ${command}` : `${why}; run ${command}`;
+    const reason = !askSignIn
+      ? why
+      : server
+        ? `${why}; ${command}`
+        : `${why}; run ${command}`;
     console.log(`[login] ${provider} stopped: ${reason}`);
     // Replaces any earlier stop (a quota hold, a failed read): the login is what matters now.
     this.disabled.delete(provider);
@@ -248,7 +252,11 @@ export class Quotas {
         } catch (error) {
           // An expired login would fail every read; a login stop runs the host login check, which renews it.
           if (error instanceof LoginError)
-            this.loginStop(provider, "login expired");
+            this.loginStop(
+              provider,
+              error.stop?.why ?? "login expired",
+              error.stop?.signIn ?? true,
+            );
           else this.failRead(provider, error);
           return;
         }

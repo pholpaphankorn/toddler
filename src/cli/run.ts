@@ -200,6 +200,12 @@ export async function run(mode: string, root: string, config: Config) {
       baseBranch: () => runner.defaultBranch(),
       // A provider with no login is stopped until a host login check passes; the other carries on.
       prepare: async () => {
+        if (config.providers.includes("claude")) {
+          const warning = await providerAdapters.claude
+            .loginWarning()
+            .catch(() => undefined);
+          if (warning) console.log(`[login] WARN ${warning}`);
+        }
         for (const provider of config.providers) {
           try {
             await providerAdapters[provider].login();

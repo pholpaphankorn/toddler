@@ -676,7 +676,15 @@ export class Runner {
             renewed = true;
             continue;
           }
-          this.scheduler.quotas.loginStop(provider, "login expired");
+          const why =
+            provider === "claude"
+              ? await providerAdapters.claude.stopCase().catch(() => undefined)
+              : undefined;
+          this.scheduler.quotas.loginStop(
+            provider,
+            why?.why ?? "login expired",
+            why?.signIn ?? true,
+          );
         }
         throw await this.failed(error, provider, reservation, started);
       }
