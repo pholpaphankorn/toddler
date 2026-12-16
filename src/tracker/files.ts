@@ -6,6 +6,7 @@ import {
   writeFile,
   rm,
   lstat,
+  mkdir,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,8 @@ import {
   CloseRefused,
   LocalInputError,
   type AdultHistory,
+  type Finding,
+  type WrittenFinding,
   type Spec,
   type Tracker,
 } from "./index.ts";
@@ -33,6 +36,103 @@ export class FilesTracker implements Tracker {
     this.root = root;
     this.git = git;
     this.issueLabel = issueLabel;
+  }
+  // Findings are written one at a time, so two never take the same number.
+  private lock: Promise<unknown> = Promise.resolve();
+  private claimed = 0;
+  // The host's commit on `base` that adds `finding` as an issue file in the role's findings spec (created on the role's
+  // first finding), numbered one above the highest issue number in use. The commit sits on no branch: the caller lands it.
+  writeFinding(
+    finding: Finding,
+    role: string,
+    labels: string[],
+    base: string,
+  ): Promise<WrittenFinding> {
+    const run = this.lock.then(() =>
+      this.commitFinding(finding, role, labels, base),
+    );
+    this.lock = run.catch(() => {});
+    return run;
+  }
+  private async commitFinding(
+    finding: Finding,
+    role: string,
+    labels: string[],
+    base: string,
+  ): Promise<WrittenFinding> {
+    const directory = await mkdtemp(join(tmpdir(), "toddler-finding-"));
+    try {
+      await this.git("git", ["worktree", "add", "--detach", directory, base], {
+        cwd: this.root,
+      });
+      const specs = join(directory, ".sandcastle/specs");
+      const all = existsSync(specs)
+        ? await readdir(specs, { recursive: true })
+        : [];
+      const number =
+        Math.max(
+          this.claimed,
+          ...all.map((file) =>
+            Number(/^\d+-[^/]+\/issues\/(\d+)/.exec(file)?.[1] ?? 0),
+          ),
+        ) + 1;
+      this.claimed = number;
+      const title = role[0].toUpperCase() + role.slice(1);
+      const slug = `${role}-findings`;
+      const names = [...new Set(all.map((file) => file.split("/")[0]))];
+      let folder = names.find((name) => name.replace(/^\d+-/, "") === slug);
+      if (!folder) {
+        const next =
+          Math.max(
+            0,
+            ...names.map((name) => Number(/^(\d+)-/.exec(name)?.[1] ?? 0)),
+          ) + 1;
+        folder = `${next}-${slug}`;
+        await mkdir(join(specs, folder), { recursive: true });
+        await writeFile(
+          join(specs, folder, "spec.md"),
+          `# ${title} findings\n\nIssues the ${role} role found, written by toddler's host.\n`,
+        );
+      }
+      const file = `${folder}/issues/${number}-${finding.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 50)}.md`;
+      await mkdir(join(specs, folder, "issues"), { recursive: true });
+      await writeFile(
+        join(specs, file),
+        [
+          `---\ntitle: ${finding.title.replace(/\s+/g, " ")}\nlabels: [${labels.join(", ")}]\nblocked_by: []\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+          `## Parent\n\n[${title} findings](../spec.md)`,
+          `## What to build\n\n### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
+          `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}\n`,
+        ].join("\n\n"),
+      );
+      await this.git("git", ["add", "-A", ".sandcastle/specs"], {
+        cwd: directory,
+      });
+      await this.git(
+        "git",
+        [
+          "commit",
+          "--no-verify",
+          "-qm",
+          `Add ${role} finding ${number}: ${finding.title}`,
+        ],
+        { cwd: directory },
+      );
+      return {
+        number,
+        file: `.sandcastle/specs/${file}`,
+        sha: await this.git("git", ["rev-parse", "HEAD"], { cwd: directory }),
+      };
+    } finally {
+      await this.git("git", ["worktree", "remove", "--force", directory], {
+        cwd: this.root,
+      });
+      await rm(directory, { recursive: true, force: true });
+    }
   }
   readFrom(ref: string) {
     this.ref = ref;

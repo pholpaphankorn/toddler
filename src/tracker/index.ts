@@ -14,6 +14,20 @@ export interface Spec {
   body: string;
   issues: { number: number; title: string; state: "open" | "closed" }[];
 }
+// A finding that passed the gate, ready to become an issue.
+export interface Finding {
+  title: string;
+  steps: string[];
+  expected: string;
+  actual: string;
+  acceptance: string[];
+}
+// Where a written finding sits: its issue number and the host commit that holds the file.
+export interface WrittenFinding {
+  number: number;
+  file: string;
+  sha: string;
+}
 export interface Tracker {
   issues(): Promise<Issue[]>;
   // Read issues and specs from this git ref (the base ref new worktrees start from), never the working tree.
