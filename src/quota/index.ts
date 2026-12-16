@@ -6,7 +6,7 @@ import {
   LoginError,
   RateLimitedError,
   ScopeError,
-} from "../providers/shared.ts";
+} from "../providers/index.ts";
 import { loginMode } from "../machine.ts";
 import {
   allowedCondition,
@@ -305,3 +305,5 @@ export class Quotas {
       this.onStop?.(provider, undefined, "runner interrupted");
   }
 }
+export * from "./engine.ts";
+export * from "./reading.ts";

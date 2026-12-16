@@ -1,5 +1,5 @@
 // Owns the balanced ranking of candidate issues. Leaves loading and choosing a ranker to rankers/index.ts.
-import { weeklyLeft } from "../quota/reading.ts";
+import { weeklyLeft } from "../quota/index.ts";
 import type { Ranker } from "./index.ts";
 
 // Quota left (tighter of weekly-for-the-model and five-hour, rounded down) per session, plus one.

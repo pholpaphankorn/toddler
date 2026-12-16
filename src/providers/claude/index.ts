@@ -2,11 +2,11 @@
 export { claudeCredentials, claudeLoginSource } from "./login.ts";
 export { claudeStreamReading } from "./usage.ts";
 import { loginMode } from "../../machine.ts";
-import type { Reading } from "../../quota/reading.ts";
+import type { Reading } from "../../usage.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";
 import { command, adapter } from "../../process.ts";
 import { createHash } from "node:crypto";
-import { privateHomeAgent } from "../../sandbox/agent.ts";
+import { privateHomeAgent } from "../../sandbox/index.ts";
 import {
   LoginError,
   ScopeError,

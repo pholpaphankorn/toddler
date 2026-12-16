@@ -1,4 +1,6 @@
 // Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
+// Loaded first: later imports reach runner/outage.ts, which extends HostError at load.
+export * from "./errors.ts";
 import type { ProviderAdapters } from "../providers/index.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -10,10 +12,10 @@ import {
   type Provider,
   type Role,
 } from "../config/index.ts";
-import { stopAgent } from "../sandbox/agent.ts";
-import { sweepSandbox } from "../sandbox/sweep.ts";
-import type { LimitSignal } from "../providers/adapter.ts";
-import type { StreamLimit } from "../providers/shared.ts";
+import { stopAgent } from "../sandbox/index.ts";
+import { sweepSandbox } from "../sandbox/index.ts";
+import type { LimitSignal } from "../providers/index.ts";
+import type { StreamLimit } from "../providers/index.ts";
 import { runAgent, usageOf } from "./agent-run.ts";
 import { verifySha } from "./verify.ts";
 import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";

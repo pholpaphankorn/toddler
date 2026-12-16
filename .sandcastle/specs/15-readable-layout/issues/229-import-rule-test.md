@@ -3,7 +3,7 @@ title: Add a test that outside code imports only each folder's index
 labels: [toddler]
 blocked_by: [228]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 

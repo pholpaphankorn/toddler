@@ -1,5 +1,5 @@
 // Owns the errors a stage raises: host failures, stage failures, timeouts and a broken worktree; leaves raising and handling them to the Stage.
-import type { LimitSignal } from "../providers/adapter.ts";
+import type { LimitSignal } from "../providers/index.ts";
 
 // A host failure: ends the run.
 export class HostError extends Error {}

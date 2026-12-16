@@ -1,6 +1,6 @@
 // Owns the forge outage handling: failures and backoff, the rate-limit sleep, the polling waits and the offline waits. Leaves the run loop, the fill pass and what a failure ends to index.ts.
 import { classifyForgeError } from "../forge/index.ts";
-import { HostError } from "../stage/errors.ts";
+import { HostError } from "../stage/index.ts";
 import { RankingError } from "../rankers/index.ts";
 import { LocalInputError } from "../tracker/index.ts";
 import type { Command } from "../process.ts";

@@ -1,6 +1,6 @@
 # Architecture map
 
-One row per file under `src/` as it is today. Layers, top to bottom; a file may use its own layer or those below it:
+One row per file under `src/` as it is today. **Import rule:** code outside a folder imports only that folder's `index.ts`, never another file inside it (`tests/arch/imports.test.ts` fails otherwise); a folder's `index.ts` re-exports what outsiders need. Layers, top to bottom; a file may use its own layer or those below it:
 
 1. **Entry**: the command line.
 2. **Orchestration**: runs a session, schedules work, drives stages and landing.
@@ -48,9 +48,11 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/machine.ts`                | Domain         | Machine-wide shared settings file and directory                                                                         | Per-repository config                            |
 | `src/jobs.ts`                   | Domain         | Job and state records, `state.json` load/save, attention errors                                                         | Running jobs                                     |
 | `src/quota/index.ts`            | Domain         | The `Quotas` class: run-time stops per provider and model                                                               | Stop conditions, reading providers               |
-| `src/quota/engine.ts`           | Domain         | Stop conditions, thresholds, `allowedCondition`, `validateUsage`                                                        | Reading providers                                |
+| `src/quota/engine.ts`           | Domain         | Stop conditions, thresholds, `allowedCondition`                                                                         | Reading providers                                |
 | `src/quota/reading.ts`          | Domain         | Usage windows and readings, throttled and shared reads of a provider                                                    | Deciding stops                                   |
+| `src/usage.ts`                  | Domain         | The `Reading` and `Window` shapes and `validateUsage`; loads nothing, so providers and quota both use it                | Reading or deciding anything                     |
 | `src/issues/index.ts`           | Domain         | The issue shape, labels and readiness                                                                                   | Fetching issues, ordering them                   |
+| `src/review/index.ts`           | Domain         | The review folder's one door                                                                                            | The verdict itself                               |
 | `src/review/verdict.ts`         | Domain         | The review verdict shape and parsing it from review output                                                              | Running the review, acting on the verdict        |
 | `src/rankers/index.ts`          | Domain         | Ranker contract, loading built-in and project rankers                                                                   | The rankers' own ordering logic                  |
 | `src/outcome.ts`                | Domain         | What a run hands back: stop reason, job standing, end-of-run summary lines                                              | Printing or storing them                         |
@@ -88,6 +90,7 @@ One row per file under `src/` as it is today. Layers, top to bottom; a file may 
 | `src/kit/templates.ts`          | Adapters       | The spec and issue templates                                                                                            | The agent-file block, writing files              |
 | `src/skills.ts`                 | Infrastructure | Finding bundled skills and linking them into a sandbox                                                                  | Deciding which skills a role gets                |
 | `src/sandbox.ts`                | Infrastructure | Choosing Seatbelt or Bubblewrap, secret-free setup, doctor's sandbox row                                                | What runs inside the sandbox                     |
+| `src/sandbox/index.ts`          | Infrastructure | The sandbox folder's one door                                                                                           | Agent stop, sandbox sweep                        |
 | `src/sandbox/agent.ts`          | Infrastructure | Private agent home, stopping agents (host PID lookup), stop signals                                                     | The sandbox sweep, running an agent's work       |
 | `src/sandbox/sweep.ts`          | Infrastructure | Stripping sandcastle's signal listeners, killing leftover processes (`/proc` and lsof sweep)                            | The private agent home, stopping the agent       |
 | `src/leftovers.ts`              | Infrastructure | Finding and cleaning leftover worktrees, sandbox roots and temp directories                                             | When cleanup runs                                |
@@ -102,6 +105,7 @@ Tests sit beside the module they cover, under `tests/<folder>/` for a folder und
 | Folder             | Covers                                                                                                             |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | `tests/` (root)    | Single-file modules and cross-cutting behaviour: scheduler, plan, fill pass, stream quota, sandbox, logins, timing |
+| `tests/arch/`      | The import rule: outside code imports only each folder's `index.ts`                                                |
 | `tests/cli/`       | Command bodies: run session, skill, forge smoke check                                                              |
 | `tests/config/`    | Config roles                                                                                                       |
 | `tests/fixtures/`  | Sample data: limits, ranking, smoke, state                                                                         |

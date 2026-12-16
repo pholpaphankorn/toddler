@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BaseFailed } from "../forge/index.ts";
 import { AttentionError, type Job } from "../jobs.ts";
-import { HostError } from "../stage/errors.ts";
+import { HostError } from "../stage/index.ts";
 import type { LandingDeps } from "./index.ts";
 import { MergeFixNeeded } from "./merge-fix.ts";
 import { close } from "./deliver.ts";

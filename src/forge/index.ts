@@ -2,7 +2,7 @@
 import { command, type Command } from "../process.ts";
 import { type Config } from "../config/index.ts";
 import { type Tracker } from "../tracker/index.ts";
-import { FilesTracker } from "../tracker/files.ts";
+import { FilesTracker } from "../tracker/index.ts";
 import { GitHubForge } from "./github.ts";
 import { NoneForge } from "./none.ts";
 import { GitLabForge } from "./gitlab.ts";

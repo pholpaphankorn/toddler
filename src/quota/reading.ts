@@ -6,24 +6,13 @@ import {
   LoginError,
   RateLimitedError,
   ScopeError,
-} from "../providers/shared.ts";
+} from "../providers/index.ts";
 import type { MachineStore } from "../machine.ts";
-import { validateUsage } from "./engine.ts";
+import { validateUsage, type Reading, type Window } from "../usage.ts";
 
 export const HOUR_MS = 3_600_000;
 
-export interface Window {
-  remainingPercent: number;
-  resetsAt: number | null;
-}
-export interface Reading {
-  observedAt: number;
-  fiveHour: Window | null;
-  weekly: Window | null;
-  weeklyByModel: Record<string, Window>;
-  // The provider's own yes/no on ordinary usage; null when it gives none.
-  allowed: boolean | null;
-}
+export type { Window, Reading };
 // With `since` (ms epoch), only a read begun after that time will do: a kept reading begun earlier is read again.
 export type ReadUsage = (
   provider: Provider,

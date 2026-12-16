@@ -1,6 +1,6 @@
 // Owns loading rankers (built-in or project module) and the Ranker contract; the built-in rankers' logic lives in their own files.
 import { type Defaults, type Provider } from "../config/index.ts";
-import type { Reading } from "../quota/reading.ts";
+import type { Reading } from "../quota/index.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
