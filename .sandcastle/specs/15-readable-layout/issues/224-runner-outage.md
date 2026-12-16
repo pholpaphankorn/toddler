@@ -3,7 +3,7 @@ title: Move forge outage handling into runner/outage.ts
 labels: [toddler]
 blocked_by: [223]
 parent: 15
-status: open
+status: closed
 ---
 ## Parent
 
