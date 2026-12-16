@@ -5,6 +5,7 @@ import { fillPass, type Fill, type Wait } from "./fill-pass.ts";
 import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
 import { type Reading, type Window } from "./quota/index.ts";
+import { adultLines, type AdultEstimate } from "./adult-estimate.ts";
 import { clock, localWhen, type Scheduler } from "./scheduler.ts";
 
 // What the first fill would start; every reservation is released before returning.
@@ -18,9 +19,14 @@ export function previewFill(
   return fill;
 }
 
-export function planJson(scheduler: Scheduler, fill: Fill) {
+export function planJson(
+  scheduler: Scheduler,
+  fill: Fill,
+  adults: AdultEstimate[] = [],
+) {
   const { quotas } = scheduler;
   return {
+    ...(adults.length ? { adults } : {}),
     quotas: Object.fromEntries(
       quotas.providers("reading").map((p) => [p, quotas.reading(p)]),
     ),
@@ -54,6 +60,7 @@ export function planJson(scheduler: Scheduler, fill: Fill) {
 export function planText(
   scheduler: Scheduler,
   fill: Fill,
+  adults: AdultEstimate[] = [],
   calibrationLine?: string,
 ): string {
   const { config, quotas } = scheduler;
@@ -171,6 +178,8 @@ export function planText(
           : `— ${why(line)}`),
     );
   }
+  if (adults.length)
+    out.push("", "Adult issues (person time)", ...adultLines(adults));
   out.push(
     "",
     wake
