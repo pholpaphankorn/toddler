@@ -3,7 +3,7 @@ title: Label each finding toddler or adult by the host's rule, and check its quo
 labels: [toddler]
 blocked_by: [262, 263]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
