@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,7 +213,12 @@ test(
       t.signal,
       async (sandbox, child, _seconds, _root, ended) => {
         await stopAgent(sandbox, "SIGINT", 2_000);
-        await ended;
+        // The race rejects at the test's timeout, so cleanup still runs when
+        // the agent never ends.
+        await Promise.race([
+          ended,
+          once(t.signal, "abort").then(() => t.signal.throwIfAborted()),
+        ]);
         assert.equal(alive(child), false, "detached sleep outlived the agent");
         assert.deepEqual(await sweepSandbox(sandbox, 1), []);
       },
