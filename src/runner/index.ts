@@ -1,4 +1,4 @@
-// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
+// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to issue.ts, disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
 import { providerAdapters } from "../providers/index.ts";
 import {
   diskFailure,
@@ -30,8 +30,7 @@ import {
 } from "./sweep.ts";
 import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
-import { createHash } from "node:crypto";
-import { Timing, toddlerVersion } from "../timing.ts";
+import { Timing } from "../timing.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
 import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
@@ -40,13 +39,12 @@ import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";
 import { type Ranker, RankingError } from "../rankers/index.ts";
-import { reviewReport, type ReviewReport } from "../review/verdict.ts";
-import { fence } from "../logtail.ts";
 import { command, type Command } from "../process.ts";
 import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
 import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
+import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill.ts";
 import {
   attentionSummary,
@@ -132,7 +130,6 @@ export interface RunnerOptions {
   server?: boolean;
 }
 
-class StageCancelled extends Error {}
 export class Runner {
   notifyAttention?: () => void;
   timing?: Timing;
@@ -149,7 +146,7 @@ export class Runner {
     number,
     (outcome: string, reason?: string) => void
   >();
-  private endStage(job: Job, outcome: string, reason?: string) {
+  endStage(job: Job, outcome: string, reason?: string) {
     this.stageEnds.get(job.number)?.(outcome, reason);
     this.stageEnds.delete(job.number);
   }
@@ -212,13 +209,13 @@ export class Runner {
   retried = new Set<number>();
   started = new Date().toISOString();
   // Set when a run rebuilt its state from the forge: what it adopted, deleted and started again.
-  private resumed?: {
+  resumed?: {
     adopted: number[];
     deleted: string[];
     restarted: number[];
   };
   // Issues open when a resumed run began; only these count as started again.
-  private resumeKnown?: Set<number>;
+  resumeKnown?: Set<number>;
   // hasRequest answers, asked once per issue per run.
   private requested = new Map<number, boolean | undefined>();
   // Live views for the disk checks, so a test double set on the Runner is the one used.
@@ -580,7 +577,7 @@ export class Runner {
   }
   private adultsAt?: number;
   // Spec and blockers as the tracker knows them; a failed read leaves them out.
-  private async lineage(issue: Issue) {
+  async lineage(issue: Issue) {
     try {
       return (await this.tracker.lineage?.(issue)) ?? {};
     } catch {
@@ -764,7 +761,7 @@ export class Runner {
     );
   }
   // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
-  private async base(key: string, branch?: string) {
+  async base(key: string, branch?: string) {
     return (await this.guarded(key, () => this.forge.base(branch), true))!;
   }
   // The default branch a run starts from, found under the same retry policy as the run itself.
@@ -782,7 +779,7 @@ export class Runner {
     first?: Reservation,
   ): Promise<void> {
     try {
-      await this.workOnce(issue, baseBranch, baseRef, first);
+      await workOnce(this, issue, baseBranch, baseRef, first);
     } catch (error) {
       if (!(await this.diskFailure(error))) throw error;
       first?.release();
@@ -790,305 +787,9 @@ export class Runner {
         await this.work(issue, baseBranch, baseRef);
     }
   }
-  private async workOnce(
-    issue: Issue,
-    baseBranch: string,
-    baseRef?: string,
-    first?: Reservation,
-  ): Promise<void> {
-    await this.waitForDisk();
-    if (this.interrupted) {
-      first?.release();
-      return;
-    }
-    let job = this.state.jobs[issue.number];
-    // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
-    let resumed = !!job && !job.attention && !this.retried.has(issue.number);
-    if (!job) {
-      job = {
-        number: issue.number,
-        branch: this.branch(issue.number),
-        baseBranch,
-        baseSha: await this.git([
-          "rev-parse",
-          baseRef ?? (await this.base(`base #${issue.number}`, baseBranch)).ref,
-        ]),
-        status: "implementation",
-        reviewRounds: 0,
-        failedStages: 0,
-        mergeFixRounds: 0,
-      };
-      this.state.jobs[issue.number] = job;
-      if (this.resumeKnown?.has(issue.number))
-        this.resumed?.restarted.push(issue.number);
-      try {
-        this.store.save();
-      } catch (error) {
-        delete this.state.jobs[issue.number];
-        if (this.resumeKnown?.has(issue.number)) this.resumed?.restarted.pop();
-        throw error;
-      }
-    }
-    this.timing?.pick(issue.number, {
-      issueHash: createHash("sha256")
-        .update(`${issue.title}\0${issue.body ?? ""}`)
-        .digest("hex"),
-      labels: issue.labels,
-      ...(await this.lineage(issue)),
-      baseSha: job.baseSha,
-      version: toddlerVersion(),
-    });
-    let held = first;
-    const takeResumed = () => {
-      const taken = resumed;
-      resumed = false;
-      return taken;
-    };
-    // The first stage uses fill's reservation; later ones pick their own.
-    const reserve = (role: Role) => {
-      const taken = held;
-      held = undefined;
-      return taken ?? this.scheduler.pick(role, issue, job);
-    };
-    // Ends at approved; the run loop then hands the job to landing, outside the slot.
-    try {
-      await this.attend(issue, job, async () => {
-        const context = await this.context(issue, job);
-        if (context === undefined) return; // The run loop wakes when the backoff ends.
-        // What the host tells the re-run of a stage that failed fixably; it lasts until a stage passes.
-        let note = "";
-        const noted = () => (note ? `\n${note}\n` : "");
-        const retry = (error: unknown) => {
-          const why = (error as Error).message;
-          try {
-            this.failStage(job, error);
-          } catch (capped) {
-            this.endStage(job, "needs attention", why);
-            throw capped;
-          }
-          this.endStage(job, "failed", why);
-          note = (error as StageFailure).note ?? "";
-        };
-        while (
-          !this.interrupted &&
-          (job.status === "implementation" || job.status === "review")
-        ) {
-          await this.waitOnline();
-          if (this.interrupted) return;
-          await this.waitForDisk();
-          if (this.interrupted) return;
-          await this.scheduler.refresh();
-          if (job.status === "implementation") {
-            const reservation = reserve("implementation");
-            if (!reservation) return;
-            const provider = reservation.provider;
-            const prompt = await this.prompt("implementation");
-            try {
-              const result = await this.stage(
-                job,
-                provider,
-                "implementation",
-                prompt +
-                  this.skillInstructions(provider, "implementation", job) +
-                  context +
-                  (job.feedback
-                    ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
-                    : "") +
-                  this.mergeFixNote(job) +
-                  (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
-                  "\nContinue any existing changes on this branch; do not discard prior progress.",
-                reservation,
-                takeResumed(),
-              );
-              note = "";
-              this.endStage(job, "passed");
-              this.persist(job, {
-                implementerNote: undefined,
-                status: "review",
-                implementer: provider,
-                implementationSha: result.sha,
-                verification: result.verification,
-                // The round has used the verify output.
-                ...(job.mergeFix && {
-                  mergeFix: { ...job.mergeFix, output: undefined },
-                }),
-              });
-            } catch (error) {
-              if (error instanceof StageCancelled || this.interrupted) {
-                this.endStage(job, "interrupted");
-                return;
-              }
-              if (await this.diskFailure(error)) {
-                this.endStage(job, "disk");
-                await this.recoverDisk(error);
-                continue;
-              }
-              const note = (error as StageFailure).note;
-              if (note) this.persist(job, { implementerNote: note });
-              if (
-                this.scheduler.modelFor("implementation", provider) !==
-                reservation.model
-              ) {
-                this.endStage(job, "handed over");
-                continue; // Resume with the remaining provider.
-              }
-              if (await this.offlineAfter(error)) {
-                this.endStage(job, "offline");
-                continue; // Not the stage's fault: re-run as it was.
-              }
-              retry(error);
-              continue; // Re-run the same stage.
-            } finally {
-              reservation.release();
-            }
-          }
-          if (job.status === "review") {
-            if (!(await this.waitForDisk())) return;
-            const reservation = reserve("review");
-            if (!reservation) return;
-            const provider = reservation.provider;
-            const prompt = await this.prompt("review");
-            let result;
-            try {
-              result = await this.stage(
-                job,
-                provider,
-                "review",
-                prompt +
-                  this.skillInstructions(provider, "review", job) +
-                  context +
-                  // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
-                  (job.mergeFix
-                    ? `\nMerge fix round ${job.mergeFixRounds} (trigger: ${job.mergeFix.trigger}): the complete diff was approved at ${job.reviewedSha}; review only this delta to ${job.branch}, merges shown as remerge diffs:\n${fence(await this.git(["log", "-p", "--remerge-diff", `${job.reviewedSha}..${job.branch}`, ...[job.mergeFix.base, job.mergeFix.from].filter(Boolean).map((sha) => `^${sha}`)]))}\n`
-                    : "") +
-                  noted(),
-                reservation,
-                takeResumed(),
-              );
-            } catch (error) {
-              if (error instanceof StageCancelled || this.interrupted) {
-                this.endStage(job, "interrupted");
-                return;
-              }
-              if (await this.diskFailure(error)) {
-                this.endStage(job, "disk");
-                await this.recoverDisk(error);
-                continue;
-              }
-              if (
-                this.scheduler.modelFor("review", provider) !==
-                reservation.model
-              ) {
-                this.endStage(job, "handed over");
-                continue;
-              }
-              if (await this.offlineAfter(error)) {
-                this.endStage(job, "offline");
-                continue;
-              }
-              const failure = error as StageFailure;
-              if (failure.reviewStdout !== undefined) {
-                // Verify failed after review: no verdict, so it counts a stage failure and goes back to the implementer.
-                try {
-                  this.failStage(job, error);
-                } catch (capped) {
-                  this.endStage(job, "needs attention", failure.message);
-                  throw capped;
-                }
-                this.endStage(job, "failed", failure.message);
-                let findings: string[] | undefined;
-                try {
-                  findings = reviewReport(failure.reviewStdout).findings;
-                } catch {}
-                this.persist(job, {
-                  status: "implementation",
-                  feedback: findings?.length ? findings : undefined,
-                  implementerNote: failure.note,
-                });
-                continue;
-              }
-              retry(error);
-              continue; // Re-run the same stage.
-            } finally {
-              reservation.release();
-            }
-            let report: ReviewReport;
-            try {
-              report = reviewReport(result.stdout);
-            } catch (error) {
-              const message = (error as Error).message;
-              retry(
-                new StageFailure(
-                  message,
-                  result.log,
-                  undefined,
-                  true,
-                  `Your last review report could not be parsed: ${message}. End your reply with exactly one <sandcastle-review>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</sandcastle-review> block; approved has no findings, changes_requested has at least one.`,
-                ),
-              );
-              continue;
-            }
-            // Only the implementation head that was reviewed may land.
-            if (
-              report.verdict === "approved" &&
-              job.implementationSha &&
-              result.sha !== job.implementationSha
-            ) {
-              retry(
-                new StageFailure(
-                  `Reviewed head ${result.sha} is not the implementation head ${job.implementationSha}`,
-                  result.log,
-                  undefined,
-                  true,
-                  "Do not commit; report findings only.",
-                ),
-              );
-              continue;
-            }
-            note = "";
-            if (report.verdict === "approved") {
-              this.endStage(job, "approved");
-              this.persist(job, {
-                status: "approved",
-                reviewedSha: result.sha,
-                mergeFix: undefined,
-                reviewer: provider,
-                reviewerModel: reservation.model,
-                report,
-                failedStages: 0,
-                verification: result.verification,
-              });
-            } else {
-              this.persist(job, {
-                status: "implementation",
-                reviewRounds: job.reviewRounds + 1,
-                feedback: report.findings,
-                failedStages: 0,
-              });
-              this.endStage(
-                job,
-                job.reviewRounds >= this.config.maxReviewRounds
-                  ? "needs attention"
-                  : "changes requested",
-              );
-              if (job.reviewRounds >= this.config.maxReviewRounds)
-                throw new AttentionError(
-                  "review-cap",
-                  "Review round limit reached; needs human attention",
-                );
-            }
-          }
-        }
-      });
-    } finally {
-      held?.release();
-    }
-  }
   // Counts a plain stage failure against the budget; at the cap, and for every other kind, it is rethrown and the issue needs attention.
   failStage(job: Job, error: unknown): void {
-    if (!(error instanceof StageFailure) || !error.plain) throw error;
-    this.persist(job, { failedStages: (job.failedStages ?? 0) + 1 });
-    if (job.failedStages! >= this.config.maxFailedStages) throw error;
+    failStage(this, job, error);
   }
   // Retrying clears an earlier attention; a failure sets it and the run goes on.
   async attend(
@@ -1171,7 +872,7 @@ export class Runner {
         );
     }
   }
-  private diskFailure(error: unknown): Promise<boolean> {
+  diskFailure(error: unknown): Promise<boolean> {
     return diskFailure(this.diskDeps, error);
   }
   async retryDisk<T>(action: () => Promise<T>): Promise<T> {
@@ -1190,7 +891,7 @@ export class Runner {
   waitForLockDisk(): Promise<boolean> {
     return waitForLockDisk(this.diskDeps);
   }
-  private waitForDisk(signal?: AbortSignal, poll?: boolean): Promise<boolean> {
+  waitForDisk(signal?: AbortSignal, poll?: boolean): Promise<boolean> {
     return waitForDisk(this.diskDeps, signal, poll);
   }
   async waitUntilReady(
