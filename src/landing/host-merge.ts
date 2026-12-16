@@ -189,8 +189,23 @@ export async function rebuild(
         await git(["merge", "--no-ff", "--no-verify", "-m", title, sha]);
       else await git(["merge", "--squash", sha]);
     } catch (error) {
-      if ((error as { code?: unknown }).code === 1)
+      if ((error as { code?: unknown }).code === 1) {
+        // A merge fix round settles a conflict in a merge commit, which a plain rebase skips, so it conflicts again.
+        // A branch that already holds the base has nothing left to replay: land it as it is.
+        if (method === "rebase") {
+          const holdsBase = await deps
+            .git(["merge-base", "--is-ancestor", base, sha])
+            .then(
+              () => true,
+              (e) => {
+                if (e.code === 1) return false;
+                throw e;
+              },
+            );
+          if (holdsBase) return sha;
+        }
         throw new MergeFixNeeded({ trigger: "conflict", base });
+      }
       throw new Error(
         `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) failed: ${(error as Error).message}`,
       );

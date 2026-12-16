@@ -1225,7 +1225,7 @@ const rebuildDeps = (repo: LandingRepo) =>
     gitCommand: command,
   }) as unknown as Parameters<typeof rebuild>[0];
 
-test("rebuild with rebase: a conflict the branch settled in a merge commit is a merge fix round", async () => {
+test("rebuild with rebase: a branch that settled a conflict in a merge commit is landed as it is, not sent to another merge fix round", async () => {
   await withRepo(async (repo) => {
     repo.git("checkout", "-qb", "other", "main");
     const theirs = repo.commit("other", "work", "theirs");
@@ -1233,10 +1233,9 @@ test("rebuild with rebase: a conflict the branch settled in a merge commit is a 
     repo.git("merge", "--no-ff", "-X", "ours", "-m", "settle", theirs);
     const sha = repo.git("rev-parse", "HEAD");
     const job = { branch: "toddler/local-1", baseBranch: "main" } as Job;
-    await assert.rejects(
-      rebuild(rebuildDeps(repo), job, "rebase", sha, theirs, "t"),
-      (error: unknown) =>
-        error instanceof MergeFixNeeded && error.fix.trigger === "conflict",
+    assert.equal(
+      await rebuild(rebuildDeps(repo), job, "rebase", sha, theirs, "t"),
+      sha,
     );
   });
 });
