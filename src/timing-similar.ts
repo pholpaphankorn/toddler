@@ -13,6 +13,20 @@ export interface Finished {
   specText?: string;
   changedFiles?: string[];
   complexity?: number;
+  // The agent's rubric answers, when the issue was scored.
+  rubric?: Rubric;
+  labels?: string[];
+  // The provider that ran its first stage.
+  provider?: string;
+}
+
+export interface Rubric {
+  taskType: string;
+  complexity: number;
+  expectedLines: number;
+  openQuestions: number;
+  // The agent's similar picks, best first.
+  picks: number[];
 }
 
 export interface Neighbour {
@@ -65,6 +79,32 @@ function cosine(a: Vector, b: Vector): number {
   return d === 0 ? 0 : dot / d;
 }
 
+// The rubric fields of a saved score, or undefined when any is missing or out of range.
+function rubricOf(score: unknown): Rubric | undefined {
+  if (typeof score !== "object" || score === null) return;
+  const s = score as Record<string, unknown>;
+  const { complexity, expectedLines, openQuestions, taskType, similar } = s;
+  if (
+    typeof complexity !== "number" ||
+    complexity < 1 ||
+    complexity > 5 ||
+    typeof expectedLines !== "number" ||
+    !(expectedLines >= 0) ||
+    typeof openQuestions !== "number" ||
+    !(openQuestions >= 0) ||
+    typeof taskType !== "string"
+  )
+    return;
+  const picks = (Array.isArray(similar) ? similar : [])
+    .filter(
+      (x): x is { issue: number; score: number } =>
+        typeof x?.issue === "number" && typeof x?.score === "number",
+    )
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.issue);
+  return { complexity, expectedLines, openQuestions, taskType, picks };
+}
+
 // Issues that landed, with the text they were picked with and the minutes of their stages.
 export function finishedIssues(timingPath: string): Finished[] {
   if (!existsSync(timingPath)) return [];
@@ -74,7 +114,9 @@ export function finishedIssues(timingPath: string): Finished[] {
   const minutes = new Map<number, number>();
   const specs = new Map<number, string>();
   const files = new Map<number, string[]>();
-  const complexities = new Map<number, number>();
+  const rubrics = new Map<number, Rubric>();
+  const labels = new Map<number, string[]>();
+  const providers = new Map<number, string>();
   for (const raw of readFileSync(timingPath, "utf8").split("\n")) {
     let line: TimingLine;
     try {
@@ -87,6 +129,11 @@ export function finishedIssues(timingPath: string): Finished[] {
     if (line.event === "picked" && typeof line.issueText === "string") {
       text.set(issue, line.issueText);
       if (typeof line.specText === "string") specs.set(issue, line.specText);
+      if (Array.isArray(line.labels))
+        labels.set(
+          issue,
+          line.labels.filter((l): l is string => typeof l === "string"),
+        );
     } else if (line.event === "landed") {
       landed.add(issue);
       if (Array.isArray(line.changedFiles))
@@ -94,19 +141,14 @@ export function finishedIssues(timingPath: string): Finished[] {
           issue,
           line.changedFiles.filter((f): f is string => typeof f === "string"),
         );
-    } else if (
-      line.event === "scored" &&
-      typeof line.score === "object" &&
-      line.score !== null &&
-      "complexity" in line.score &&
-      typeof line.score.complexity === "number" &&
-      line.score.complexity >= 1 &&
-      line.score.complexity <= 5
-    )
-      complexities.set(issue, line.score.complexity);
-    else if (line.event === "stage-start")
+    } else if (line.event === "scored") {
+      const r = rubricOf(line.score);
+      if (r) rubrics.set(issue, r);
+    } else if (line.event === "stage-start") {
       open.set(issue, [...(open.get(issue) ?? []), line.at]);
-    else if (line.event === "stage-end") {
+      if (typeof line.provider === "string" && !providers.has(issue))
+        providers.set(issue, line.provider);
+    } else if (line.event === "stage-end") {
       const start = open.get(issue)?.pop();
       if (start !== undefined)
         minutes.set(
@@ -124,7 +166,10 @@ export function finishedIssues(timingPath: string): Finished[] {
       minutes: minutes.get(issue)!,
       specText: specs.get(issue),
       changedFiles: files.get(issue),
-      complexity: complexities.get(issue),
+      complexity: rubrics.get(issue)?.complexity,
+      rubric: rubrics.get(issue),
+      labels: labels.get(issue),
+      provider: providers.get(issue),
     }));
 }
 
