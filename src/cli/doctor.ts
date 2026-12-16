@@ -108,6 +108,12 @@ export async function doctor(config: Config, root: string) {
         ...buckets,
       ].join("; ");
     });
+    if (provider === "claude") {
+      const lifetime = await providerAdapters.claude
+        .loginLifetime()
+        .catch(() => undefined);
+      if (lifetime) console.log(lifetime);
+    }
     await check(`${provider} CLI`, () => providerAdapters[provider].version());
   }
   for (const provider of providers) {

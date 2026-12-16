@@ -25,6 +25,7 @@ const fake = <T>(value: unknown) => value as T;
 const dir = fileURLToPath(new URL("../../fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>
   new Date(a[0], a[1] - 1, a[2], a[3], a[4]).getTime();
+import type { Reading } from "../../../src/usage.ts";
 import { claudeAdapter } from "../../../src/providers/claude/index.ts";
 import { claudeUsage } from "../../../src/providers/claude/usage.ts";
 const claude = claudeAdapter(async () => "fake-oauth");
@@ -407,4 +408,99 @@ test("the Keychain entry is named for the config folder Claude Code uses", async
     "Claude Code-credentials-6fa2ad2a",
   );
   assert.equal(claudeKeychainService(undefined), "Claude Code-credentials");
+});
+
+// TODD-68: a usage read that gets HTTP 401 with an expired access token renews at once
+// and reads again; it stops Claude only when the renewal fails.
+const usageBody = {
+  limits: [
+    { kind: "weekly_all", percent: 30, resets_at: null },
+    {
+      kind: "session",
+      percent: 20,
+      resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+  ],
+};
+async function with401(
+  credentials: { expiresAt?: number; refreshTokenExpiresAt?: number },
+  renews: boolean,
+) {
+  const saved = {
+    fetch: globalThis.fetch,
+    login: process.env.TODDLER_LOGIN,
+    command: process.env.CLAUDE_USAGE_TOKEN_COMMAND,
+  };
+  process.env.TODDLER_LOGIN = "host";
+  delete process.env.CLAUDE_USAGE_TOKEN_COMMAND;
+  let renewals = 0;
+  let reads = 0;
+  let renewed = false;
+  globalThis.fetch = async () => {
+    reads++;
+    return renewed
+      ? Response.json(usageBody)
+      : new Response("", { status: 401 });
+  };
+  const refused: { login?: string } = {};
+  const adapter = claudeAdapter(
+    async () => "fake-oauth",
+    async () => {},
+    async () => {
+      renewals++;
+      renewed = renews;
+      return renews;
+    },
+    async () => undefined,
+    refused,
+    async () => credentials,
+  );
+  const outcome: { reading?: Reading; error?: any } = await adapter
+    .readUsage({ quotaTimeoutMs: 5000 } as any)
+    .then(
+      (reading) => ({ reading }),
+      (error) => ({ error }),
+    );
+  globalThis.fetch = saved.fetch;
+  for (const [name, value] of [
+    ["TODDLER_LOGIN", saved.login],
+    ["CLAUDE_USAGE_TOKEN_COMMAND", saved.command],
+  ] as const)
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  return { ...outcome, renewals, reads, refused };
+}
+test("a 401 with an expired access token renews once and reads again", async () => {
+  const result = await with401({ expiresAt: Date.now() - 1000 }, true);
+  assert.equal(result.renewals, 1);
+  assert.equal(result.reads, 2);
+  assert.equal(result.reading?.fiveHour?.remainingPercent, 80);
+});
+test("a 401 with an expired access token that will not renew stops without asking for a sign-in", async () => {
+  const result = await with401({ expiresAt: Date.now() - 1000 }, false);
+  assert.equal(result.renewals, 1);
+  assert.equal(result.reads, 1);
+  assert.equal(result.error?.stop.signIn, false);
+  assert.match(result.error.message, /expired and would not renew/);
+  assert.doesNotMatch(result.error.message, /auth login/);
+  assert.equal(result.refused.login, undefined);
+});
+test("a 401 with a login past its end date asks for a sign-in and tries no renewal", async () => {
+  const result = await with401(
+    {
+      expiresAt: Date.now() - 1000,
+      refreshTokenExpiresAt: Date.now() - 1000,
+    },
+    true,
+  );
+  assert.equal(result.renewals, 0);
+  assert.equal(result.error?.stop.signIn, true);
+  assert.match(result.error.message, /login ended/);
+});
+test("a 401 with an unexpired access token is a refused login that asks for a sign-in", async () => {
+  const result = await with401({ expiresAt: Date.now() + 3_600_000 }, true);
+  assert.equal(result.renewals, 0);
+  assert.equal(result.error?.stop.why, "login refused (revoked)");
+  assert.equal(result.error?.stop.signIn, true);
+  assert.notEqual(result.refused.login, undefined);
 });

@@ -326,7 +326,12 @@ test("an expired login found by a usage read is renewed by the host login check,
   const home = mkdtempSync(join(tmpdir(), "claude-config-"));
   writeFileSync(
     join(home, ".credentials.json"),
-    JSON.stringify({ claudeAiOauth: { accessToken: "expired-token" } }),
+    JSON.stringify({
+      claudeAiOauth: {
+        accessToken: "expired-token",
+        expiresAt: Date.now() - 1000,
+      },
+    }),
   );
   const { runner, state, ran, quotas, waits } = loginRun({
     providers: ["claude"],
@@ -334,6 +339,9 @@ test("an expired login found by a usage read is renewed by the host login check,
   // A host login check that renews the expired access token, as a working renewal does.
   let renewedOnHost = false;
   quotas.checkLogin = async () => void (renewedOnHost = true);
+  // The read's own renewal fails here, so the stop and its recheck are what lift it.
+  const renewal = providerAdapters.claude.renewLogin;
+  providerAdapters.claude.renewLogin = async () => false;
   quotas.read = (provider, config) =>
     providerAdapters[provider].readUsage(config);
   const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
@@ -360,8 +368,10 @@ test("an expired login found by a usage read is renewed by the host login check,
   try {
     const { result, lines } = await logged(() => runner.run("main"));
     assert.ok(
-      lines.includes(
-        "[login] claude stopped: login expired; run claude auth login",
+      lines.some(
+        (line) =>
+          line.startsWith("[login] claude stopped: access token expired") &&
+          !line.includes("auth login"),
       ),
     );
     assert.ok(lines.includes("[login] claude stop lifted"));
@@ -369,6 +379,7 @@ test("an expired login found by a usage read is renewed by the host login check,
     assert.equal(state.jobs[1].status, "approved");
     assert.deepEqual(result.loginStopped, []);
   } finally {
+    providerAdapters.claude.renewLogin = renewal;
     globalThis.fetch = saved.fetch;
     if (saved.home === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = saved.home;

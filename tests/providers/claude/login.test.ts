@@ -200,3 +200,48 @@ fi
     else process.env.CLAUDE_CONFIG_DIR = saved.home;
   }
 });
+
+// TODD-68: host mode warns when under three days of the login are left, from its end date only.
+test("a login with two days left warns with its end date; one with a week does not", async () => {
+  const { claudeLoginEndWarning } =
+    await import("../../../src/providers/claude/login.ts");
+  const now = Date.UTC(2026, 11, 16, 12);
+  const warning = claudeLoginEndWarning(
+    { refreshTokenExpiresAt: now + 2 * 86_400_000 },
+    now,
+  );
+  assert.match(warning ?? "", /ends Dec 18 2026 \(2 day\(s\) left\)/);
+  assert.equal(
+    claudeLoginEndWarning({ refreshTokenExpiresAt: now + 7 * 86_400_000 }, now),
+    undefined,
+  );
+  assert.equal(claudeLoginEndWarning({}, now), undefined);
+});
+test("doctor's setup token note warns in the month before a year from the file's last change", async () => {
+  const { claudeSetupTokenNote } =
+    await import("../../../src/providers/claude/login.ts");
+  const { mkdtempSync, writeFileSync, utimesSync, rmSync } =
+    await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "setup-token-"));
+  try {
+    const file = join(dir, "token");
+    writeFileSync(file, "placeholder", { mode: 0o600 });
+    const now = Date.now();
+    const env = { CLAUDE_CODE_OAUTH_TOKEN_FILE: file };
+    for (const [days, level] of [
+      [100, "OK  "],
+      [340, "WARN"],
+    ] as const) {
+      const at = new Date(now - days * 86_400_000);
+      utimesSync(file, at, at);
+      const note = await claudeSetupTokenNote(env, now);
+      assert.ok(note?.startsWith(level), `${days} days: ${note}`);
+      assert.match(note ?? "", new RegExp(`${days} days ago`));
+    }
+    assert.equal(await claudeSetupTokenNote({}, now), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

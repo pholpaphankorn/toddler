@@ -35,9 +35,12 @@ export async function claudeToken(): Promise<string> {
   if (native) return native;
   throw new Error("Claude subscription login unavailable; run toddler setup");
 }
-interface ClaudeCredentials {
+export interface ClaudeCredentials {
   accessToken?: string;
+  // When the access token lapses (it renews itself while the login lasts).
   expiresAt?: number;
+  // When the login itself ends; renewing never extends it. Only its date is ever read.
+  refreshTokenExpiresAt?: number;
 }
 // Where the login is read from, for doctor; never the login itself.
 export const claudeLoginSource = () =>
@@ -141,4 +144,52 @@ export async function claudeRenew(
 export async function claudeLoginLeft(): Promise<number | undefined> {
   const at = (await claudeCredentials())?.expiresAt;
   return at === undefined ? undefined : at - Date.now();
+}
+
+const DAY_MS = 86_400_000;
+const day = (at: number) => new Date(at).toDateString().slice(4);
+// Why a Claude login has stopped working, from its dates alone. Only a login that is
+// past its end date or was refused needs a new sign-in: a lapsed access token is
+// renewed by toddler, so one that would not renew is retried, not signed in again.
+export function claudeStopCase(
+  credentials: ClaudeCredentials | undefined,
+  now = Date.now(),
+): { why: string; signIn: boolean; lapsed: boolean } {
+  const ends = credentials?.refreshTokenExpiresAt;
+  if (ends !== undefined && ends <= now)
+    return { why: `login ended ${day(ends)}`, signIn: true, lapsed: false };
+  const lapsed = credentials?.expiresAt;
+  if (lapsed !== undefined && lapsed <= now)
+    return {
+      why: "access token expired and would not renew; toddler retries on its next recheck",
+      signIn: false,
+      lapsed: true,
+    };
+  return { why: "login refused (revoked)", signIn: true, lapsed: false };
+}
+// Host mode: a warning when the login ends within three days, naming the date.
+export function claudeLoginEndWarning(
+  credentials: ClaudeCredentials | undefined,
+  now = Date.now(),
+): string | undefined {
+  const ends = credentials?.refreshTokenExpiresAt;
+  if (ends === undefined || ends - now >= 3 * DAY_MS) return undefined;
+  return ends <= now
+    ? `Claude login ended ${day(ends)}; run claude auth login`
+    : `Claude login ends ${day(ends)} (${Math.ceil((ends - now) / DAY_MS)} day(s) left); run claude auth login before then`;
+}
+// Server mode: a setup token lasts a year from when it was made, which the file's last change stands for.
+// Warns in the month before a year has passed; undefined when the token comes from the environment, which has no date.
+export async function claudeSetupTokenNote(
+  env: NodeJS.ProcessEnv = process.env,
+  now = Date.now(),
+): Promise<string | undefined> {
+  const file = env.CLAUDE_CODE_OAUTH_TOKEN_FILE;
+  if (!file) return undefined;
+  const changed = (await stat(file)).mtimeMs;
+  const age = Math.floor((now - changed) / DAY_MS);
+  const note = `Claude setup token file last changed ${day(changed)} (${age} days ago)`;
+  return age >= 335
+    ? `WARN ${note}; a setup token lasts one year, run claude setup-token for a new one`
+    : `OK   ${note}; a setup token lasts one year`;
 }

@@ -283,6 +283,21 @@ code. Existing logins are retained. No API keys are needed or used.
   on the host with one print-mode request, `Reply with OK.` on `claude-haiku-5-5` with
   no tools, in an empty temporary folder. That spends a few tokens about once every
   eight hours while Claude is in use; a login with time left gets only `claude auth status`.
+  A usage read that gets HTTP 401 while the stored access token has expired renews at
+  once the same way and reads again; Claude stops only if that renewal fails. A login
+  stop names its case: a token that would not renew (toddler retries, no sign-in
+  needed), a refused (revoked) login, or a login past its end date; only the last two
+  ask for `claude auth login`.
+- **How long a login lasts:**
+  - Host mode, Claude: about 29 days from `claude auth login`. The access token lapses
+    every 8 hours and toddler renews it, but renewing never extends the login's end.
+    `toddler doctor` and each run log warn when under three days remain, naming the
+    date (read from `refreshTokenExpiresAt`; no token value is read out).
+  - Server mode, Claude: a setup token lasts one year. `toddler doctor` shows when the
+    token file (`CLAUDE_CODE_OAUTH_TOKEN_FILE`) last changed and warns in the month
+    before a year has passed; a token in `CLAUDE_CODE_OAUTH_TOKEN` has no date to show.
+  - Codex, both modes: no fixed end; it lasts while toddler (or the Codex app in host
+    mode) keeps renewing its login.
 - **Codex:** `codex login` uses the ChatGPT subscription; `toddler doctor` checks the
   requested models are advertised. The runner copies
   only subscription credentials from `~/.codex/auth.json` into the sandbox's private

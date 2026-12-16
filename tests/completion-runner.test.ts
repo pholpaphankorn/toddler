@@ -61,7 +61,7 @@ test(
         runner.forge.base = async () => ({ branch: "main", ref: "main" });
 
         runner.tracker.issues = async () => [issue(1)];
-        const adapter = (original: ReturnType<typeof codexAdapter>) => ({
+        const adapter = <T extends object>(original: T) => ({
           ...original,
           stopSignal: "SIGTERM" as NodeJS.Signals,
           buildAgent: async () => ({
@@ -130,9 +130,7 @@ test(
           },
           providers: {
             codex: adapter(codexAdapter(async () => "")),
-            claude: adapter(
-              claudeAdapter(async () => "") as ReturnType<typeof codexAdapter>,
-            ),
+            claude: adapter(claudeAdapter(async () => "")),
           },
           clock: realClock,
           completionGraceMs: 200,

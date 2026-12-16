@@ -39,7 +39,10 @@ export class RateLimitedError extends Error {
   }
 }
 // A usage read refused the stored login itself (HTTP 401): only a host renewal or a new sign-in helps.
-export class LoginError extends Error {}
+export class LoginError extends Error {
+  // How the provider's login stop names its case, and whether it asks for a sign-in.
+  stop?: { why: string; signIn: boolean };
+}
 // One window of a provider's own stream quota event (Claude Code 2.1.336 `rate_limit_event`, undocumented).
 export interface StreamLimit {
   type: string;
