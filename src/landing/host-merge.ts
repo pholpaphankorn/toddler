@@ -162,3 +162,44 @@ export async function verify(
       output: result.output,
     });
 }
+// Landing by push with a merge method: the approved sha rebuilt on the base in a throwaway host worktree.
+// A conflict (git exits 1) is a merge fix round; the worktree is dropped, so no half-done rebase is left.
+export async function rebuild(
+  deps: HostMergeDeps,
+  job: Job,
+  method: "merge" | "squash" | "rebase",
+  sha: string,
+  base: string,
+  title: string,
+): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "toddler-rebuild-"));
+  const git = (args: string[]) =>
+    deps.gitCommand("git", args, { cwd: directory });
+  try {
+    await deps.git([
+      "worktree",
+      "add",
+      "--detach",
+      directory,
+      method === "rebase" ? sha : base,
+    ]);
+    try {
+      if (method === "rebase") await git(["rebase", "--no-verify", base]);
+      else if (method === "merge")
+        await git(["merge", "--no-ff", "--no-verify", "-m", title, sha]);
+      else await git(["merge", "--squash", sha]);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 1)
+        throw new MergeFixNeeded({ trigger: "conflict", base });
+      throw new Error(
+        `Host ${method} of ${job.branch} onto ${job.baseBranch} (${base}) failed: ${(error as Error).message}`,
+      );
+    }
+    if (method === "squash")
+      await git(["commit", "--no-verify", "--allow-empty", "-m", title]);
+    return await deps.git(["rev-parse", "HEAD"], directory);
+  } finally {
+    await deps.git(["worktree", "remove", "--force", directory]);
+    await rm(directory, { recursive: true, force: true });
+  }
+}

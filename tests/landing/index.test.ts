@@ -1062,11 +1062,17 @@ test("landing writes spans for the host merge and verify with their results, and
 });
 
 // Landing push on a real repo and bare remote: the real GitHubForge with a recording gh.
-function pushLanding(repo: LandingRepo) {
+function pushLanding(repo: LandingRepo, mergeMethod?: Config["mergeMethod"]) {
   const gh: string[][] = [];
   const forge = new GitHubForge(
     repo.root,
-    { ...config, forge: "github", issues: "forge", landing: "push" },
+    {
+      ...config,
+      forge: "github",
+      issues: "forge",
+      landing: "push",
+      mergeMethod,
+    },
     command,
     async (_file, args = []) => {
       gh.push(args);
@@ -1075,7 +1081,7 @@ function pushLanding(repo: LandingRepo) {
   );
   const h = build(repo, {
     forge,
-    config: { forge: "github", issues: "forge", landing: "push" },
+    config: { forge: "github", issues: "forge", landing: "push", mergeMethod },
     job: { baseSha: repo.git("rev-parse", "main") },
   });
   const remoteMain = () => {
@@ -1127,6 +1133,88 @@ test("landing push: a conflict with the base is a merge fix round and nothing is
     assert.equal(h.remoteMain(), theirs);
     assert.deepEqual(h.gh, []);
   });
+});
+
+test("landing push with squash: the base gets one commit for the issue, verified and pushed as that exact sha", async () => {
+  await withRepo(async (repo) => {
+    repo.commit("toddler/local-1", "work2");
+    const reviewed = repo.git("rev-parse", "toddler/local-1");
+    const h = pushLanding(repo, "squash");
+    h.job.reviewedSha = reviewed;
+    repo.commit("main", "other");
+    repo.git("push", "-q", "origin", "main");
+    const before = h.remoteMain();
+    assert.equal(await h.land(), "landed");
+    const landed = h.remoteMain();
+    assert.equal(repo.git("rev-list", "--count", `${before}..${landed}`), "1");
+    assert.equal(
+      repo.git("rev-list", "--parents", "-n1", landed).split(" ").length,
+      2,
+    );
+    assert.equal(repo.git("rev-parse", `${landed}^1`), before);
+    assert.match(
+      repo.git("log", "-1", "--format=%s", landed),
+      /^Fix .*Issue 1/,
+    );
+    assert.equal(
+      repo.git("rev-parse", `${landed}^{tree}`),
+      repo.git(
+        "rev-parse",
+        `${repo.git("merge-tree", "--write-tree", before, reviewed).split("\n")[0]}`,
+      ),
+    );
+    assert.ok(h.verified.includes(landed), "the rebuilt sha is verified");
+    assert.equal(h.job.status, "landed");
+  });
+});
+
+test("landing push with rebase: the issue's commits land linearly and the tree is the reviewed tree plus the base", async () => {
+  await withRepo(async (repo) => {
+    repo.commit("toddler/local-1", "work2");
+    const reviewed = repo.git("rev-parse", "toddler/local-1");
+    const h = pushLanding(repo, "rebase");
+    h.job.reviewedSha = reviewed;
+    repo.commit("main", "other");
+    repo.git("push", "-q", "origin", "main");
+    const before = h.remoteMain();
+    assert.equal(await h.land(), "landed");
+    const landed = h.remoteMain();
+    assert.equal(repo.git("rev-list", "--count", `${before}..${landed}`), "2");
+    assert.equal(
+      repo.git("rev-list", "--merges", "--count", `${before}..${landed}`),
+      "0",
+    );
+    assert.deepEqual(h.verified.slice(-1), [landed]);
+    assert.equal(
+      repo.git("rev-parse", `${landed}^{tree}`),
+      repo.git("merge-tree", "--write-tree", before, reviewed).split("\n")[0],
+    );
+  });
+});
+
+test("landing push with merge: the base gets a merge commit of the branch", async () => {
+  await withRepo(async (repo) => {
+    const h = pushLanding(repo, "merge");
+    assert.equal(await h.land(), "landed");
+    const landed = h.remoteMain();
+    assert.equal(repo.git("rev-parse", `${landed}^2`), repo.reviewed);
+  });
+});
+
+test("landing push with squash or rebase: a rebuild that conflicts is a merge fix round on the same count", async () => {
+  for (const method of ["squash", "rebase"] as const) {
+    await withRepo(async (repo) => {
+      const h = pushLanding(repo, method);
+      repo.git("checkout", "-qb", "other", "main");
+      const theirs = repo.commit("other", "work", "theirs");
+      repo.git("push", "-q", "origin", "other:main");
+      repo.git("checkout", "-q", "main");
+      assert.equal(await h.land(), "merge-fix");
+      assert.equal(h.job.mergeFixRounds, 1);
+      assert.deepEqual(h.job.mergeFix, { trigger: "conflict", base: theirs });
+      assert.equal(h.remoteMain(), theirs);
+    });
+  }
 });
 
 test("landing push: a base that refuses the push is needs attention with the forge's words, never forced", async () => {
