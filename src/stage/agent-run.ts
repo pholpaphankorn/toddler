@@ -93,9 +93,11 @@ export async function runAgent({
         const found =
           role === "review"
             ? text.includes("</sandcastle-review>")
-            : /(?:^|\n)SANDCASTLE_IMPLEMENTATION_COMPLETE(?:\r?\n|$)/.test(
-                text,
-              );
+            : role === "testing"
+              ? text.includes("</sandcastle-findings>")
+              : /(?:^|\n)SANDCASTLE_IMPLEMENTATION_COMPLETE(?:\r?\n|$)/.test(
+                  text,
+                );
         if (found && !timer) {
           timer = setTimeout(() => {
             finish({ stdout: finalOutput || output });

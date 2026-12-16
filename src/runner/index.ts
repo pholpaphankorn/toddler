@@ -31,7 +31,14 @@ import {
   worktreeOf,
   type SweepDeps,
 } from "./sweep.ts";
-import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
+import {
+  context,
+  finderPrompt,
+  mergeFixNote,
+  prompt,
+  skillInstructions,
+} from "./prompts.ts";
+import { checkFindings, type Finding } from "../findings/index.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
@@ -589,6 +596,7 @@ export class Runner {
     prompt: string,
     reservation: Reservation,
     resumed = false,
+    finder = false,
   ): Promise<StageResult> {
     let renewed = false;
     // A login with under 2 h left (Codex: under the stage timeout) is renewed first. A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
@@ -645,6 +653,7 @@ export class Runner {
               signal,
               resumed,
               timing: this.timing,
+              ...(finder && { finder }),
             });
             // The outcome is known once the caller has read the result.
             if (end)
@@ -917,6 +926,68 @@ export class Runner {
           .finally(() => this.working.delete(issue.number)),
       );
     }
+    if (
+      !pass.starts.length &&
+      !pass.waits.length &&
+      !pass.landing.length &&
+      !this.working.size &&
+      !this.landingJobs.size
+    )
+      this.startFinder(base.branch, baseSha, track);
+  }
+  // The finder stage running now; only one runs at a time.
+  finding?: Promise<void>;
+  // What the last finder stage ended in, once the shape check kept it.
+  found: Finding[] = [];
+  // A finder stage takes a slot only when nothing else wants one: no issue ready to start, none waiting to land. It runs on the review role's models.
+  startFinder(
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): void {
+    if (this.finding || !this.loops.includes("testing")) return;
+    const reservation = this.scheduler.pick("review", {
+      number: 0,
+      title: "finder",
+      body: "",
+      labels: [],
+    });
+    if (!reservation) return;
+    // A throwaway branch on the landed base, never an issue branch.
+    const job = {
+      number: 0,
+      branch: `toddler/finder-${this.clock.now()}`,
+      baseBranch,
+      baseSha,
+      status: "implementation",
+      reviewRounds: 0,
+      mergeFixRounds: 0,
+    } satisfies Job;
+    this.finding = (async () => {
+      try {
+        const result = await this.stage(
+          job,
+          reservation.provider,
+          "review",
+          finderPrompt(baseBranch, baseSha),
+          reservation,
+          false,
+          true,
+        );
+        this.endStage(job, "completed");
+        this.found = checkFindings(result.stdout, this.state);
+        this.store.save();
+      } catch (error) {
+        this.endStage(job, "failed");
+        if (!(error instanceof StageCancelled || error instanceof StageFailure))
+          throw error;
+        console.error(`[finder] stopped: ${(error as Error).message}`);
+      } finally {
+        reservation.release();
+        this.finding = undefined;
+      }
+    })();
+    track(this.finding);
   }
   // Opens a quota wait for each newly held issue and closes it once the issue is no longer held.
   private syncQuotaSpans(): void {
@@ -927,7 +998,8 @@ export class Runner {
         end();
         this.quotaSpans.delete(number);
       }
-    const busy = this.working.size + this.landingJobs.size;
+    const busy =
+      this.working.size + this.landingJobs.size + (this.finding ? 1 : 0);
     for (const number of held)
       if (!this.quotaSpans.has(number))
         this.quotaSpans.set(
@@ -1113,7 +1185,8 @@ export class Runner {
             }
           }
           if (failure) throw failure.error;
-          const busy = this.working.size + this.landingJobs.size;
+          const busy =
+            this.working.size + this.landingJobs.size + (this.finding ? 1 : 0);
           if (!busy) {
             if (this.interrupted) break;
             if (this.pastDeadline) {

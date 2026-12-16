@@ -30,6 +30,14 @@ export async function prompt(
     (await readFile(own(`${role}/rules.md`), "utf8"))
   );
 }
+// The charter of one finder session: read-only work on the landed base, ending in one findings block.
+export function finderPrompt(baseBranch: string, baseSha: string): string {
+  return (
+    `You are a finder. Explore this repository at \`${baseSha}\` (\`${baseBranch}\`) for real defects, within one session of at most 90 minutes.\n` +
+    `Do not commit, push or open anything: whatever you change in this worktree is thrown away. You have no forge token.\n` +
+    `End with exactly one block: <sandcastle-findings>{"findings":[...]}</sandcastle-findings>, each finding with title, kind, severity, fingerprint {role, rule, file, symbol}, steps, expected {path, quote}, actual, environment {commit, node, git, macos}, evidence, acceptance, handsOn, adult, askBefore, and a repro command that fails on this base. An empty list is a fine answer.\n`
+  );
+}
 export function skillInstructions(
   { config }: { config: Config },
   provider: Provider,
