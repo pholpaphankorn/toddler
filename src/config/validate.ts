@@ -34,7 +34,7 @@ export function validateProject(
   if (
     project.askPaths !== undefined &&
     (!Array.isArray(project.askPaths) ||
-      !project.askPaths.every((p) => typeof p === "string" && p.trim()))
+      !project.askPaths.every((p: unknown) => typeof p === "string" && p.trim()))
   )
     throw new Error(`${path}: askPaths must be a list of path patterns`);
   if (project.roles !== undefined) {
