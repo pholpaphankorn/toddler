@@ -16,6 +16,8 @@ export const defaults = {
   forge: "github" as "github" | "gitlab" | "none",
   issues: "forge" as "forge" | "files",
   landing: "request" as "request" | "hold" | "push",
+  // The loops a run holds when `--loop` names none.
+  loops: ["implement-review"] as string[],
   issueLabel: "toddler",
   parallelLabel: "parallel-safe",
   maxParallelIssues: 10,
