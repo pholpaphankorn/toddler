@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../src/config/index.ts";
+import { resolveParentControl } from "../../src/config/parent-control.ts";
 
 // A real repo whose main commits `project` as the parentControl key; `home` is the machine folder.
 function setup(project?: unknown, machine?: unknown) {
@@ -131,7 +132,7 @@ test("a base that cannot be read is refused, naming the ref", () => {
   const s = setup({ internet: "off" });
   try {
     assert.throws(
-      () => loadConfig(s.root, { checkSkillNames: false, base: "nope" }),
+      () => resolveParentControl(s.root, { ref: "nope" }),
       /Cannot read parentControl from nope/,
     );
   } finally {

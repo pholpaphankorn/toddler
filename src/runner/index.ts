@@ -719,12 +719,8 @@ export class Runner {
     this.retrying = !plan && this.config.forge !== "none";
     const base = await this.base("base");
     this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
-    // The rules were read at load from a guessed base; refuse if the run's base says otherwise.
-    const rules = this.readRules(base.ref);
-    if (JSON.stringify(rules) !== JSON.stringify(this.config.parentControl))
-      throw new Error(
-        `parentControl read at load differs from the base ${base.ref}; rerun toddler so it reads the rules from the base branch`,
-      );
+    // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
+    this.config.parentControl = this.readRules(base.ref);
     return base.branch;
   }
   async work(

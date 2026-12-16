@@ -51,7 +51,7 @@ export function configPath(root: string): string {
 // Project settings in <root>/.sandcastle/config.json override the defaults above.
 export function loadConfig(
   root: string,
-  options: { checkSkillNames?: boolean; base?: string } = {},
+  options: { checkSkillNames?: boolean } = {},
 ): Config {
   const path = configPath(root);
   if (!existsSync(path))
@@ -88,7 +88,7 @@ export function loadConfig(
   validateConfig(path, project, config, options);
   // Rules come from committed state, so the working copy's key is ignored.
   delete (config as { parentControl?: unknown }).parentControl;
-  config.parentControl = resolveParentControl(root, { ref: options.base });
+  config.parentControl = resolveParentControl(root);
   return config;
 }
 
