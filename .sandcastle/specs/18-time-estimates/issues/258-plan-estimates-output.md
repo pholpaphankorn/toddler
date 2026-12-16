@@ -3,7 +3,7 @@ title: Show estimates and the night forecast in toddler plan and in its JSON out
 labels: [toddler]
 blocked_by: [254, 255, 256, 257]
 parent: 18
-status: open
+status: closed
 ---
 
 ## Parent
