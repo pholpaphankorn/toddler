@@ -160,6 +160,21 @@ test("a repo with no findable base is refused when a machine file exists", () =>
   }
 });
 
+test("with forge none the checked-out branch is the base, whatever its name", () => {
+  const s = setup(undefined, { internet: "off" });
+  try {
+    writeFileSync(
+      join(s.root, ".sandcastle/config.json"),
+      JSON.stringify({ forge: "none", issues: "files", landing: "hold" }),
+    );
+    s.git("commit", "-qam", "no forge");
+    s.git("branch", "-m", "trunk");
+    assert.equal(s.load().parentControl?.internet, "off");
+  } finally {
+    s.cleanup();
+  }
+});
+
 test("unparsable JSON names its file", () => {
   const s = setup(undefined, "x");
   try {

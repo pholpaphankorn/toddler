@@ -88,7 +88,9 @@ export function loadConfig(
   validateConfig(path, project, config, options);
   // Rules come from committed state, so the working copy's key is ignored.
   delete (config as { parentControl?: unknown }).parentControl;
-  config.parentControl = resolveParentControl(root);
+  config.parentControl = resolveParentControl(root, {
+    local: config.forge === "none",
+  });
   return config;
 }
 

@@ -78,10 +78,12 @@ const tries = (root: string, args: string[]) => {
 };
 
 // The branch a run is based on when no ref is given: the remote's default branch, else main or master. Undefined when there is no repository, no commit yet, or no base can be found (the caller refuses only if rules could apply).
-function baseRef(root: string): string | undefined {
+function baseRef(root: string, local = false): string | undefined {
   if (tries(root, ["rev-parse", "--git-dir"]) === undefined) return undefined;
   if (tries(root, ["rev-parse", "--verify", "-q", "HEAD"]) === undefined)
     return undefined;
+  // With no forge the run's base is the checked-out branch.
+  if (local) return tries(root, ["branch", "--show-current"]) || undefined;
   const remote = tries(root, [
     "symbolic-ref",
     "--short",
@@ -119,11 +121,11 @@ function committedProject(root: string, ref: string): unknown {
 // Reads the project's rules from the commit `ref` (the base branch by default, never the worktree's files) and the machine-wide file, and merges them; undefined when neither sets a key.
 export function resolveParentControl(
   root: string,
-  options: { ref?: string; dir?: string } = {},
+  options: { ref?: string; dir?: string; local?: boolean } = {},
 ): ParentControl | undefined {
   const found: [Source, Rules][] = [];
   const machineFile = machineRulesFile(options.dir);
-  const ref = options.ref ?? baseRef(root);
+  const ref = options.ref ?? baseRef(root, options.local);
   // With no base to read, rules apply only if the machine file exists or HEAD's config has a key.
   if (
     !ref &&
