@@ -3,7 +3,7 @@ title: Reject a finding block that is missing required fields
 labels: [toddler, parallel-safe]
 blocked_by: [229]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
