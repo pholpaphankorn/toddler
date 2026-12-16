@@ -50,7 +50,7 @@ export const bwrapRootOf = (worktreePath: string) =>
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 // Bubblewrap sets these after the env, so the file must not override them.
-const ownedByBwrap = new Set(["PATH", "HOME", "TMPDIR"]);
+export const sandboxOwnedEnvironmentKeys = new Set(["PATH", "HOME", "TMPDIR"]);
 
 // Sandcastle gives bwrap every env value as `--setenv KEY VALUE`, which shows
 // in the process listing, and that env holds every key the project's
@@ -63,7 +63,7 @@ function keepEnvOffCommandLine(base: BindMountSandboxProviderConfig) {
     create: async (options) => {
       const handle = await base.create({ ...options, env: {} });
       const entries = Object.entries(options.env ?? {}).filter(
-        ([key]) => !ownedByBwrap.has(key),
+        ([key]) => !sandboxOwnedEnvironmentKeys.has(key),
       );
       const name = `.toddler-env-${randomBytes(8).toString("hex")}`;
       const staging = mkdtempSync(join(tmpdir(), "toddler-env-"));

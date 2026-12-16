@@ -1,7 +1,7 @@
 // Owns `toddler doctor`: running and printing the health checks. Leaves what each check does to the config, sandbox, forge and provider modules.
 import { modelsForProvider, providers, type Config } from "../config/index.ts";
 import { command as runCommand } from "../process.ts";
-import { checkSandbox } from "../sandbox.ts";
+import { checkSandbox, sandboxOwnedEnvironmentKeys } from "../sandbox.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { claudeLoginSource } from "../providers/claude/index.ts";
 import { codexLoginSource } from "../providers/codex/index.ts";
@@ -16,8 +16,11 @@ import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { serverGitCheck, withForgeCli } from "../gitauth.ts";
-import { serverGit } from "./run.ts";
+import {
+  serverGitCheck,
+  withCredentialHelper,
+  withForgeCli,
+} from "../gitauth.ts";
 import {
   configPath,
   machineRulesFile,
@@ -56,14 +59,67 @@ export async function doctor(config: Config, root: string) {
     return "installed";
   });
   await check("Sandbox", () => checkSandbox());
+  let gitSafe = true;
+  if (loginMode() === "server") {
+    const report = await serverGitCheck({ root, forge: config.forge });
+    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
+    for (const failure of report.failures) {
+      failures++;
+      console.log(`FAIL Git: ${failure}`);
+    }
+    gitSafe = report.failures.length === 0;
+    if (gitSafe)
+      console.log(
+        "OK   Git: no persisted credential; token via credential helper",
+      );
+  }
   const doctorGh =
     loginMode() === "server" && config.forge !== "none"
       ? withForgeCli(runCommand, config.forge)
       : undefined;
-  const forge = connect(root, config, serverGit(config), doctorGh).forge;
+  const git = async (file: string, args: string[] = [], options = {}) => {
+    if (
+      loginMode() !== "server" ||
+      config.forge === "none" ||
+      args[0] !== "fetch"
+    )
+      return runCommand(file, args, options);
+    const remote = (
+      await runCommand("git", ["remote", "get-url", config.remote], {
+        cwd: root,
+      })
+    ).trim();
+    let host: string;
+    try {
+      const url = new URL(remote);
+      if (url.protocol !== "https:" && url.protocol !== "http:")
+        return runCommand(file, args, options);
+      if (
+        url.pathname
+          .replace(/^\//, "")
+          .replace(/\.git\/?$/, "")
+          .replace(/\/$/, "") !== config.repository
+      )
+        throw new Error(
+          "Configured fetch remote does not match the forge repository",
+        );
+      host = url.origin;
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return runCommand(file, args, options);
+    }
+    return withCredentialHelper(
+      runCommand,
+      config.forge,
+      process.env,
+      host,
+    )(file, args, options);
+  };
+  const forge = connect(root, config, git, doctorGh).forge;
   let rules: Config["parentControl"];
   let rulesResolved = false;
   try {
+    if (!gitSafe) throw new Error("Git checks failed; base fetch skipped");
     const unborn =
       config.forge === "none" &&
       spawnSync("git", ["rev-parse", "--verify", "-q", "HEAD"], { cwd: root })
@@ -121,24 +177,14 @@ export async function doctor(config: Config, root: string) {
     const blanked = Object.entries(stageEnvironment(root, proxy))
       .filter(([, value]) => value === "")
       .map(([key]) => key);
-    const keys = envFileKeys(root).filter((key) => blanked.includes(key));
+    const keys = envFileKeys(root).filter(
+      (key) => blanked.includes(key) && !sandboxOwnedEnvironmentKeys.has(key),
+    );
     const builtIn = Object.entries(stageEnvironment(undefined, proxy))
       .filter(([key, value]) => value === "" && blanked.includes(key))
       .map(([key]) => key);
     return `blanked in the sandbox from ${join(root, ".sandcastle/.env")}: ${keys.length ? keys.join(", ") : "none"}; built-in and sandbox keys: ${builtIn.join(", ")}`;
   });
-  if (loginMode() === "server") {
-    const report = await serverGitCheck({ root, forge: config.forge });
-    for (const warning of report.warnings) console.log(`WARN Git: ${warning}`);
-    for (const failure of report.failures) {
-      failures++;
-      console.log(`FAIL Git: ${failure}`);
-    }
-    if (!report.failures.length)
-      console.log(
-        "OK   Git: no persisted credential; token via credential helper",
-      );
-  }
   for (const [name, action] of forge.doctorChecks(config))
     await check(name, action);
   for (const provider of config.providers) {

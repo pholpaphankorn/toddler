@@ -23,6 +23,7 @@ function report(
     unborn?: boolean;
     server?: boolean;
     authenticatedFetch?: boolean;
+    persistedHeader?: boolean;
   } = {},
 ) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "doctor-rules-")));
@@ -42,7 +43,7 @@ function report(
   );
   writeFileSync(
     join(root, ".sandcastle/.env"),
-    "DOCTOR_TEST_SECRET=hidden\nNODE_USE_ENV_PROXY=0\nHTTP_PROXY=hidden\nNO_PROXY=hidden\nGIT_AUTHOR_NAME=hidden\n",
+    "PATH=hidden\nHOME=hidden\nTMPDIR=hidden\nDOCTOR_TEST_SECRET=hidden\nNODE_USE_ENV_PROXY=0\nHTTP_PROXY=hidden\nNO_PROXY=hidden\nGIT_AUTHOR_NAME=hidden\n",
   );
   if (machine)
     writeFileSync(join(home, "parent-control.json"), JSON.stringify(machine));
@@ -121,12 +122,20 @@ function report(
   if (options.authenticatedFetch) {
     writeFileSync(
       join(bin, "git"),
-      '#!/bin/sh\nif [ "$1" = fetch ] && [ -z "$GIT_CONFIG_VALUE_1" ]; then exit 1; fi\nexec /usr/bin/git "$@"\n',
+      '#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ]; then echo https://github.com/test/repo; exit 0; fi\nif [ "$1" = fetch ] && [ "$GIT_CONFIG_KEY_1" != credential.https://github.com.helper ]; then exit 1; fi\nexec /usr/bin/git "$@"\n',
     );
     chmodSync(join(bin, "git"), 0o755);
   }
+  if (options.persistedHeader) {
+    const result = spawnSync(
+      "git",
+      ["config", "http.extraheader", "Authorization: test"],
+      { cwd: root },
+    );
+    assert.equal(result.status, 0);
+  }
   try {
-    const script = `import { loadConfig } from ${JSON.stringify(configModule)}; import { doctor } from ${JSON.stringify(doctorModule)}; const config = loadConfig(process.cwd(), { checkSkillNames: false }); config.providers = []; await doctor(config, process.cwd());`;
+    const script = `globalThis.fetch = async () => new Response(JSON.stringify({data:{viewer:{login:"test"}}})); import { loadConfig, resolveParentControl } from ${JSON.stringify(configModule)}; import { stageEnvironment } from ${JSON.stringify(new URL("../../src/cli/sandbox-env.ts", import.meta.url).href)}; import { doctor } from ${JSON.stringify(doctorModule)}; const config = loadConfig(process.cwd(), { checkSkillNames: false }); config.providers = []; console.log('RUN_SETTINGS ' + JSON.stringify({rules: resolveParentControl(process.cwd(), ${options.unborn ? "{local:true}" : "{ref:'HEAD'}"}), env: stageEnvironment(process.cwd(), {port:1, stop:async()=>{}})})); await doctor(config, process.cwd());`;
     const result = spawnSync(
       process.execPath,
       ["--input-type=module", "-e", script],
@@ -146,10 +155,18 @@ function report(
           PATH: `${bin}:${process.env.PATH}`,
         },
         encoding: "utf8",
+        timeout: 15000,
       },
     );
+    assert.ifError(result.error);
     return {
       output: result.stdout,
+      settings: JSON.parse(
+        result.stdout
+          .split("\n")
+          .find((line) => line.startsWith("RUN_SETTINGS "))!
+          .slice(13),
+      ),
       projectFile: join(root, ".sandcastle/config.json"),
       machineFile: join(home, "parent-control.json"),
     };
@@ -233,7 +250,7 @@ test("doctor names the file that supplies omitted boolean defaults", () => {
 });
 
 test("doctor reports each resolved rule and its source files", () => {
-  const { output, projectFile, machineFile } = report(
+  const { output, projectFile, machineFile, settings } = report(
     {
       internet: "on",
       blockSites: ["project.example"],
@@ -250,6 +267,7 @@ test("doctor reports each resolved rule and its source files", () => {
     },
   );
   const rows = output.split("\n");
+  const rules = settings.rules;
   const row = (name: string) => {
     const matches = rows.filter((line) =>
       line.includes(`Parent control ${name}:`),
@@ -278,6 +296,39 @@ test("doctor reports each resolved rule and its source files", () => {
   assert.ok(
     row("keychain").includes("false") && row("keychain").includes(machineFile),
   );
+  assert.ok(row("internet").includes(`internet: ${rules.internet}`));
+  for (const name of ["localhost", "keychain"])
+    assert.ok(row(name).includes(`${name}: ${rules[name]}`));
+  assert.ok(row("blockSites").includes(rules.blockSites.join(", ")));
+  assert.ok(
+    row("allowSites").includes(
+      rules.allowSites
+        .map((list: string[]) => `[${list.join(", ")}]`)
+        .join(" and "),
+    ),
+  );
+  const envRows = rows.filter((line) => line.includes("Env file:"));
+  assert.equal(envRows.length, 1);
+  const fileKeys = envRows[0]
+    .split("; built-in and sandbox keys: ")[0]
+    .split(": ")
+    .at(-1)!
+    .split(", ");
+  for (const key of [
+    "DOCTOR_TEST_SECRET",
+    "GIT_AUTHOR_NAME",
+    "NO_PROXY",
+    "HTTP_PROXY",
+    "NODE_USE_ENV_PROXY",
+    "PATH",
+    "HOME",
+    "TMPDIR",
+  ]) {
+    assert.equal(
+      fileKeys.includes(key),
+      settings.env[key] === "" && !["PATH", "HOME", "TMPDIR"].includes(key),
+    );
+  }
 });
 
 test("doctor reports exactly the keys blanked by the sandbox environment", () => {
@@ -318,4 +369,13 @@ test("doctor fetches parent rules using server credentials", () => {
     authenticatedFetch: true,
   });
   assert.match(output, /OK   Parent control internet: off/);
+});
+
+test("doctor refuses to fetch when git configuration contains a credential", () => {
+  const { output } = report({ internet: "on" }, undefined, true, false, {
+    server: true,
+    persistedHeader: true,
+  });
+  assert.match(output, /FAIL Git:.*configuration holds a credential/);
+  assert.doesNotMatch(output, /OK   Parent control internet: off/);
 });
