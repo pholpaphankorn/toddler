@@ -3,7 +3,7 @@ title: Send every loop's forge calls through the one shared request budget
 labels: [toddler, parallel-safe]
 blocked_by: [266]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
