@@ -3,6 +3,7 @@ import { loginMode } from "../../machine.ts";
 import { command } from "../../process.ts";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 const missingToken =
   "Claude server login needs a setup token in CLAUDE_CODE_OAUTH_TOKEN or in the file named by CLAUDE_CODE_OAUTH_TOKEN_FILE";
@@ -45,23 +46,42 @@ export const claudeLoginSource = () =>
     : process.platform === "darwin" && !process.env.CLAUDE_CONFIG_DIR
       ? "host Keychain"
       : "host credentials file";
+// Claude Code names a login's Keychain entry after its config folder: the default
+// folder has the plain name, a set CLAUDE_CONFIG_DIR adds the first 8 hex digits of
+// sha256 of that folder's path.
+export function claudeKeychainService(configDir: string | undefined): string {
+  if (!configDir) return "Claude Code-credentials";
+  const digest = createHash("sha256").update(configDir).digest("hex");
+  return `Claude Code-credentials-${digest.slice(0, 8)}`;
+}
 const readKeychain = () =>
   command(
     "/usr/bin/security",
-    ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+    [
+      "find-generic-password",
+      "-s",
+      claudeKeychainService(process.env.CLAUDE_CONFIG_DIR),
+      "-w",
+    ],
     { timeout: 5_000 },
   );
-// A set CLAUDE_CONFIG_DIR names its own login (a smoke run, a second account): the Keychain holds the default one, so it is not read.
+// A set CLAUDE_CONFIG_DIR names its own login (a smoke run, a second account). Its
+// Keychain entry is read only when the folder holds no login file of its own.
 export async function claudeCredentials(
   keychain: () => Promise<string> = readKeychain,
 ): Promise<ClaudeCredentials | undefined> {
   // Server logins come from other sources, not the host's Keychain or ~/.claude.
   if (loginMode() === "server") return undefined;
-  if (!process.env.CLAUDE_CONFIG_DIR) {
+  const fromKeychain = async (): Promise<ClaudeCredentials | undefined> => {
     try {
       const found = JSON.parse(await keychain()).claudeAiOauth;
       if (found?.accessToken) return found;
     } catch {}
+    return undefined;
+  };
+  if (!process.env.CLAUDE_CONFIG_DIR) {
+    const found = await fromKeychain();
+    if (found) return found;
   }
   try {
     const root = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
@@ -70,6 +90,7 @@ export async function claudeCredentials(
     ).claudeAiOauth;
     if (found?.accessToken) return found;
   } catch {}
+  if (process.env.CLAUDE_CONFIG_DIR) return fromKeychain();
   return undefined;
 }
 async function nativeClaudeToken(): Promise<string | undefined> {
