@@ -28,14 +28,23 @@ export class FilesTracker implements Tracker {
   private git: Command;
   private ref?: string;
   private issueLabel: string;
+  private adultLabel: string;
   constructor(
     root: string,
     git: Command = command,
     issueLabel: string = "toddler",
+    adultLabel: string = "adult",
   ) {
     this.root = root;
     this.git = git;
     this.issueLabel = issueLabel;
+    this.adultLabel = adultLabel;
+  }
+  // Drops a finding's holding branch after its commit was written on a base that moved, so the number is free again.
+  async discardFinding(branch: string): Promise<void> {
+    await this.git("git", ["update-ref", "-d", `refs/heads/${branch}`], {
+      cwd: this.root,
+    });
   }
   // The host's commit on `base` that adds `finding` as an issue file in the role's findings spec (created on the role's
   // first finding), numbered one above the highest issue number in use on `base` or in a pending finding branch.
@@ -65,7 +74,10 @@ export class FilesTracker implements Tracker {
       const written = await this.commitFinding(
         finding,
         role,
-        [label, `found-by-${role}`],
+        [
+          label === "adult" ? this.adultLabel : this.issueLabel,
+          `found-by-${role}`,
+        ],
         base,
         Math.max(0, ...pending),
       );

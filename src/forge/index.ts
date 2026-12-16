@@ -103,7 +103,7 @@ export function connect(
         : new GitHubForge(root, config, git, gh);
   const tracker =
     config.issues === "files"
-      ? new FilesTracker(root, git, config.issueLabel)
+      ? new FilesTracker(root, git, config.issueLabel, config.adultLabel)
       : forge.tracker!;
   return { forge, tracker };
 }

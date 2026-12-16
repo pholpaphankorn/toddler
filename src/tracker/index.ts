@@ -59,6 +59,8 @@ export interface Tracker {
     label: "toddler" | "adult",
     base: string,
   ): Promise<WrittenFinding>;
+  // Drops a written finding's branch so its number is free to take again.
+  discardFinding?(branch: string): Promise<void>;
   // The SHA to deliver for reviewedSha: a host commit that closes the issue, or undefined when the request's merge closes it.
   // Throws CloseRefused when the issue file is not a real file in the repository.
   close(number: number, reviewedSha: string): Promise<string | undefined>;
