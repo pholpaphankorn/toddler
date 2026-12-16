@@ -93,7 +93,7 @@ test("with existing state nothing is resumed", async () => {
   assert.equal(state.jobs[9], undefined);
 });
 
-test("fresh checkout recovers held parent controls requests in request and push mode", async () => {
+test("fresh checkout recovers held Parent Controls requests in request and push mode", async () => {
   for (const mode of ["request", "push"] as const) {
     const { runner, state } = fresh(
       [{ branch: "toddler/issue-7", head: "head7" }],

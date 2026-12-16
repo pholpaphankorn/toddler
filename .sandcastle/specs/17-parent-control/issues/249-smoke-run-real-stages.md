@@ -8,7 +8,7 @@ status: open
 
 ## Parent
 
-[Parent controls](../spec.md)
+[Parent Controls](../spec.md)
 
 ## What to build
 
