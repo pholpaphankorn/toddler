@@ -10,7 +10,19 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { psPids, type Pids } from "./runner/index.ts";
+import { execFile } from "node:child_process";
+
+// Process liveness: the start time of a pid, or undefined when no such process runs.
+export type Pids = { startTime(pid: number): Promise<string | undefined> };
+
+export const psPids: Pids = {
+  startTime: (pid) =>
+    new Promise((resolve) =>
+      execFile("ps", ["-o", "lstart=", "-p", String(pid)], (error, out) =>
+        resolve(error || !out.trim() ? undefined : out.trim()),
+      ),
+    ),
+};
 
 // Limits shared by every run on this machine. They live in the machine settings file, never in a project's config.
 export const machineDefaults = {

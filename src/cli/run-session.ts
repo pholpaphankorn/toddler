@@ -3,7 +3,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Pids } from "../runner/index.ts";
+import type { Pids } from "../machine.ts";
 import { onStopSignal } from "../sandbox/index.ts";
 import { endReason, summarize, type RunOutcome } from "../outcome.ts";
 import { notifyTerminal } from "../terminal-notify.ts";

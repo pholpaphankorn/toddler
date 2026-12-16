@@ -1,5 +1,5 @@
 // Owns the Codex ProviderAdapter that the providers table uses; leaves login, RPC and usage parsing to sibling files.
-import type { Reading } from "../../quota/index.ts";
+import type { Reading } from "../../usage.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";
 import { command } from "../../process.ts";
 import { MachineStore, loginMode } from "../../machine.ts";

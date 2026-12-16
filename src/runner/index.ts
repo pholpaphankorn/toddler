@@ -1,5 +1,6 @@
 // Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to issue.ts, disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
 import { providerAdapters } from "../providers/index.ts";
+import { psPids, type Pids } from "../machine.ts";
 import {
   diskFailure,
   PROBE_EVERY_MS,
@@ -32,7 +33,6 @@ import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
-import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,18 +75,6 @@ const unavailable: StageRunner = {
   verify: async () => {
     throw new Error("No stage runner configured");
   },
-};
-
-// Process liveness: the start time of a pid, or undefined when no such process runs.
-export type Pids = { startTime(pid: number): Promise<string | undefined> };
-
-export const psPids: Pids = {
-  startTime: (pid) =>
-    new Promise((resolve) =>
-      execFile("ps", ["-o", "lstart=", "-p", String(pid)], (error, out) =>
-        resolve(error || !out.trim() ? undefined : out.trim()),
-      ),
-    ),
 };
 
 // One no-auth HTTPS request: any HTTP response, an error status included, means the host is reachable.

@@ -6,7 +6,9 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 
@@ -42,6 +44,32 @@ function violations(root: string): string[] {
 
 test("outside code imports only each folder's index", () => {
   assert.deepEqual(violations(resolve(import.meta.dirname, "../../src")), []);
+});
+
+test("every source module loads on its own, without a circular-import crash", async () => {
+  const root = resolve(import.meta.dirname, "../../src");
+  // main.ts starts a sandbox as it loads.
+  const files = sources(root).filter((f) => f !== join(root, "main.ts"));
+  const failed: string[] = [];
+  await Promise.all(
+    files.map(
+      (f) =>
+        new Promise<void>((done) =>
+          execFile(
+            process.execPath,
+            ["-e", `import(${JSON.stringify(pathToFileURL(f).href)})`],
+            (error, _out, err) => {
+              if (error)
+                failed.push(
+                  `${relative(root, f)}: ${err.split("\n").find((l) => /Error/.test(l))}`,
+                );
+              done();
+            },
+          ),
+        ),
+    ),
+  );
+  assert.deepEqual(failed, []);
 });
 
 test("an import of a folder's internal file is caught", () => {
