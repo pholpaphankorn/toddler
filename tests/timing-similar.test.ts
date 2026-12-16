@@ -294,6 +294,39 @@ test("a synchronously throwing scorer falls back without an unhandled rejection"
   assert.equal(result.basis, "word overlap only");
 });
 
+test("failed scores are reused across models for unchanged issue text", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = history(6);
+  let calls = 0;
+  const args = {
+    issue: 100,
+    text: "cache widget",
+    timingPath: path,
+    model: "first",
+    run: async () => {
+      calls++;
+      return "invalid";
+    },
+  };
+  await scoreSimilar(args);
+  const result = await scoreSimilar({ ...args, model: "second" });
+  assert.equal(calls, 1);
+  assert.equal(result.basis, "word overlap only");
+});
+
+test("unreadable history leaves scoring optional", async () => {
+  const { scoreSimilar } = await import("../src/timing-score.ts");
+  const path = mkdtempSync(join(tmpdir(), "toddler-unreadable-"));
+  const result = await scoreSimilar({
+    issue: 1,
+    text: "test",
+    timingPath: path,
+    model: "cheap",
+    run: async () => "invalid",
+  });
+  assert.equal(result.basis, "word overlap only");
+});
+
 test("the scoring prompt includes historical specs, changed files and complexity examples without durations", async () => {
   const { scoreSimilar } = await import("../src/timing-score.ts");
   const path = history(1);

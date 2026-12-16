@@ -69,22 +69,43 @@ export async function workOnce(
     baseSha: job.baseSha,
     version: toddlerVersion(),
   });
-  if (runner.timing) {
-    const provider = first?.provider ?? "codex";
-    const model = provider === "codex" ? "gpt-6.1-terra" : "claude-haiku-4-5";
-    const result = await scoreSimilar({
-      issue: issue.number,
-      text: `${issue.title}\n${issue.body ?? ""}`,
-      timingPath: runner.timing.path,
-      model,
-      run: (prompt, signal) =>
-        runner.stages.score
-          ? runner.stages.score(job.baseSha, provider, model, prompt, signal)
-          : Promise.reject(new Error("Scoring unavailable")),
-    });
-    console.log(
-      `[issue #${issue.number}] estimate: ${result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
-    );
+  try {
+    if (runner.timing) {
+      const provider = first?.provider ?? "codex";
+      const model = provider === "codex" ? "gpt-6.1-terra" : "claude-haiku-4-5";
+      const scoring = runner.scheduler.quotas.available(provider, model)
+        ? runner.scheduler.reserve(provider, model)
+        : undefined;
+      try {
+        const result = await scoreSimilar({
+          issue: issue.number,
+          text: `${issue.title}\n${issue.body ?? ""}`,
+          timingPath: runner.timing.path,
+          model,
+          signal: scoring
+            ? AbortSignal.any([scoring.signal, runner.stopping.signal])
+            : AbortSignal.abort(),
+          run: (prompt, signal) =>
+            runner.stages.score
+              ? runner.stages.score(
+                  job.baseSha,
+                  provider,
+                  model,
+                  prompt,
+                  signal,
+                )
+              : Promise.reject(new Error("Scoring unavailable")),
+        });
+        console.log(
+          `[issue #${issue.number}] estimate: ${result.estimate ? `${Math.round(result.estimate.minutes)} minutes` : "unavailable"} (${result.basis})`,
+        );
+      } finally {
+        scoring?.release();
+      }
+    }
+  } catch (error) {
+    first?.release();
+    throw error;
   }
   let held = first;
   const takeResumed = () => {

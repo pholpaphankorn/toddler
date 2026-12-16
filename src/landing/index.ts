@@ -92,7 +92,18 @@ export class Landing {
         rows.reduce((n, row) => n + (Number(row[at]) || 0), 0);
       size = {
         files: rows.length,
-        changedFiles: rows.map((row) => row.slice(2).join("\t")),
+        changedFiles: (
+          await git([
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            job.sizeBase ?? job.baseSha,
+            job.reviewedSha ?? job.branch,
+          ])
+        )
+          .split("\0")
+          .filter(Boolean),
         added: sum(0),
         removed: sum(1),
       };

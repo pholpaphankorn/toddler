@@ -137,6 +137,9 @@ export class Stage implements StageRunner {
     prompt: string,
     signal: AbortSignal,
   ): Promise<string> {
+    // Claude can run project hooks before its tool restrictions take effect.
+    if (provider === "claude")
+      throw new Error("Read-only scoring is unavailable for Claude");
     return this.inSandbox(sha, async (sandbox) => {
       const adapter = this.providers[provider];
       const built = await adapter.buildAgent({
