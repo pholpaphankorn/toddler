@@ -27,6 +27,8 @@ export interface WrittenFinding {
   number: number;
   file: string;
   sha: string;
+  // The branch that holds the commit until it lands.
+  branch: string;
 }
 export interface Tracker {
   issues(): Promise<Issue[]>;
@@ -50,6 +52,13 @@ export interface Tracker {
   requestReference(issue: Issue): { ref: string; closes: string };
   // The branch toddler works this issue on.
   branch(number: number): string;
+  // Writes a finding that passed the gate as a new issue on a branch for the host to land; none on a forge tracker.
+  writeFinding?(
+    finding: Finding,
+    role: string,
+    label: "toddler" | "adult",
+    base: string,
+  ): Promise<WrittenFinding>;
   // The SHA to deliver for reviewedSha: a host commit that closes the issue, or undefined when the request's merge closes it.
   // Throws CloseRefused when the issue file is not a real file in the repository.
   close(number: number, reviewedSha: string): Promise<string | undefined>;
