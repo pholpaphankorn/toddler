@@ -171,6 +171,20 @@ test("a second role is not held by the first role's cap", () => {
   assert.deepEqual(titles(out), ["Finding security 1"]);
 });
 
+test("a decision held by the adult limit does not hold newer toddler findings", () => {
+  const s = state();
+  const out = applyCaps(
+    s,
+    [cand(1, "testing", ["adult", "toddler"]), cand(2)],
+    open("testing", 3, "adult"),
+    limits,
+    day1,
+    "r",
+  );
+  assert.deepEqual(titles(out), [cand(2).finding.title]);
+  assert.equal(s.heldFindings!.length, 1);
+});
+
 test("a changed count or window applies on the next call", () => {
   const s = state();
   applyCaps(

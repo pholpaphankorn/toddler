@@ -60,9 +60,9 @@ export function applyCaps(
   const blockedRoles = new Set<string>();
   for (const c of [...(state.heldFindings ?? []), ...fresh]) {
     const role = norm(c.finding.fingerprint.role);
-    const fits = (["toddler", "adult"] as Label[]).every((label) => {
+    const failed = (["toddler", "adult"] as Label[]).filter((label) => {
       const n = c.labels.filter((l) => l === label).length;
-      if (!n) return true;
+      if (!n) return false;
       const { cap, open } = spec(label);
       const used = filed.filter(
         (f) =>
@@ -76,8 +76,9 @@ export function applyCaps(
             (i.labels?.includes("adult") ?? false) === (label === "adult"),
         ).length +
         admitted.filter((f) => f.role === role && f.label === label).length;
-      return used + n <= cap.count && opened + n <= open;
+      return !(used + n <= cap.count && opened + n <= open);
     });
+    const fits = failed.length === 0;
     // A held finding keeps its place ahead of newer ones from the same role.
     // Only one that needs the same allowance waits: a held adult finding does not stop a toddler one.
     const behind = c.labels.some((l) => blockedRoles.has(`${role}/${l}`));
@@ -89,7 +90,7 @@ export function applyCaps(
         admitted.push(entry);
       }
     } else {
-      for (const label of c.labels) blockedRoles.add(`${role}/${label}`);
+      for (const label of failed) blockedRoles.add(`${role}/${label}`);
       held.push(c);
     }
   }
