@@ -761,6 +761,7 @@ const merge = (sha: string) =>
   `glab api ${project}/merge_requests/42/merge --method PUT --field auto_merge=true --raw-field sha=${sha}`;
 const deliverRows: {
   name: string;
+  hold?: boolean;
   landing: "request" | "hold" | "push";
   requests: object[];
   push?: Error;
@@ -768,6 +769,19 @@ const deliverRows: {
   expected: object | "PushFailed";
   calls: string[];
 }[] = [
+  {
+    name: "a per-job hold opens a request even when landing is push",
+    landing: "push",
+    hold: true,
+    requests: [{ iid: 1, web_url: "old", state: "closed" }],
+    expected: { state: "waiting", url: "mr/-/merge_requests/42" },
+    calls: [
+      `glab ${listCall}`,
+      "git push origin abc:refs/heads/branch",
+      `glab ${listCall}`,
+      `glab api ${project}/merge_requests --method POST`,
+    ],
+  },
   {
     name: "landing push pushes the sha to the base with no request",
     landing: "push",
@@ -902,6 +916,7 @@ for (const row of deliverRows)
       },
     );
     const deliver = forge.deliver({
+      hold: row.hold,
       branch: "branch",
       sha: "abc",
       base: "main",
