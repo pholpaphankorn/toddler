@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proves the toddler image: non-root, pinned tools, Bubblewrap with and without the
 # documented docker flags, no secret in the image, state surviving a restart.
+# Each check prints what it observed, so the job log shows that every check ran.
 # Usage: scripts/smoke-docker.sh [image]   (default: toddler:ci)
 set -euo pipefail
 IMAGE="${1:-toddler:ci}"
@@ -9,7 +10,9 @@ GITID=(-e GIT_AUTHOR_NAME=smoke -e GIT_AUTHOR_EMAIL=smoke@example.invalid -e GIT
 FLAGS=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)
 
 echo "== non-root"
-test "$(docker run --rm --entrypoint id "$IMAGE" -u)" != 0
+UID_IN=$(docker run --rm --entrypoint id "$IMAGE" -u)
+echo "uid: $UID_IN"
+test "$UID_IN" != 0
 
 echo "== pinned tools"
 docker run --rm --entrypoint sh "$IMAGE" -c '
@@ -58,10 +61,13 @@ docker history --no-trunc "$IMAGE" | tee /tmp/history.txt
 if grep -Eiq '(token|secret|password|api[_-]?key)=' /tmp/history.txt; then echo "secret-looking text in history"; exit 1; fi
 docker image inspect "$IMAGE" --format '{{json .Config.Env}}' | tee /tmp/image-env.txt
 if grep -Eiq 'token|secret|password|key' /tmp/image-env.txt; then echo "secret-looking image env"; exit 1; fi
+echo "no secret-looking text in the history or the image env"
 
 echo "== TODDLER_HOME survives a restart"
 docker volume create toddler-smoke >/dev/null
 docker run --rm -v toddler-smoke:/home/toddler/.toddler --entrypoint sh "$IMAGE" -c 'echo kept > "$TODDLER_HOME/marker"'
-docker run --rm -v toddler-smoke:/home/toddler/.toddler --entrypoint sh "$IMAGE" -c 'test "$(cat "$TODDLER_HOME/marker")" = kept'
+KEPT=$(docker run --rm -v toddler-smoke:/home/toddler/.toddler --entrypoint sh "$IMAGE" -c 'cat "$TODDLER_HOME/marker"')
+echo "marker after restart: $KEPT"
+test "$KEPT" = kept
 docker volume rm toddler-smoke >/dev/null
 echo "all docker checks passed"
