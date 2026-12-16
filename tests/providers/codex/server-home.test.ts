@@ -92,7 +92,7 @@ test("a seed fills an empty home once, privately, and never overwrites a login",
   server({ CODEX_AUTH_JSON_FILE: seedFile() }, async (home) => {
     const dir = join(home, "codex");
     const auth = JSON.parse(await codexAuth());
-    assert.equal(auth.tokens.refresh_token, undefined);
+    assert.equal(auth.tokens.refresh_token, "");
     assert.equal(mode(dir), 0o700);
     assert.equal(mode(join(dir, "auth.json")), 0o600);
     assert.match(readFileSync(join(dir, "config.toml"), "utf8"), /"file"/);

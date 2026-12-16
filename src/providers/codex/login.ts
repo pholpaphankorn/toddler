@@ -114,7 +114,7 @@ export function codexSignOut(): string {
     ? `Removed the Codex login from ${home}; codex logout ran, which revokes it provider-side on a best-effort basis (Codex does not report a failed revoke)`
     : `Removed the Codex login from ${home}; provider-side revocation did not happen (codex logout failed), so revoke it in your ChatGPT security settings`;
 }
-// A sandbox gets the access token only: a second holder of the refresh token would rotate it and break the host login.
+// A sandbox gets the access token only: a second holder of the refresh token would rotate it and break the host login. The key stays, empty: Codex 0.174 requires refresh_token in the file and without it ignores the ChatGPT login, falls back to the API and fails on its first request ("failed to connect to Responses WebSocket", then a 401).
 export async function codexAuth(): Promise<string> {
   if (loginMode() === "server") seedServerHome();
   const needs = `Codex needs a file-backed ChatGPT login; run ${loginMode() === "server" ? "toddler login codex" : "codex login"}`;
@@ -129,10 +129,9 @@ export async function codexAuth(): Promise<string> {
   if (!auth.tokens?.access_token || auth.auth_mode === "apikey") {
     throw new Error(needs);
   }
-  const { refresh_token: _refresh, ...tokens } = auth.tokens;
   return JSON.stringify({
     auth_mode: "chatgpt",
-    tokens,
+    tokens: { ...auth.tokens, refresh_token: "" },
     last_refresh: auth.last_refresh,
   });
 }
