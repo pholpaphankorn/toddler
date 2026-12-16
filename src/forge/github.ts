@@ -320,8 +320,8 @@ export class GitHubForge implements Forge {
   }
   // With no request to say "Closes #N", landing by push closes the forge issue itself; none when the tracker is not the forge.
   // A job that already has a request (adopted before the switch to push) stays on the request path.
-  private viaPush(job: { pr?: string }) {
-    return this.config.landing === "push" && !job.pr;
+  private viaPush(job: { pr?: string; hold?: boolean }) {
+    return this.config.landing === "push" && !job.pr && !job.hold;
   }
   closeIssue(issue: number) {
     return this.config.issues === "forge"
@@ -345,7 +345,12 @@ export class GitHubForge implements Forge {
       ]);
     return this.viaPush(input)
       ? deliverPush(push, input)
-      : deliverRequest(this, push, this.config.landing !== "hold", input);
+      : deliverRequest(
+          this,
+          push,
+          this.config.landing !== "hold" && !input.hold,
+          input,
+        );
   }
   // One read, mapped in the seam's precedence; failing Actions jobs then get their log tails.
   async poll(job: {

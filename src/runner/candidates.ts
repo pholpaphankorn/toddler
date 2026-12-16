@@ -33,7 +33,7 @@ export function finished(deps: CandidateDeps, number: number): boolean {
     job?.status === "landed" ||
     // With auto-merge on, an approved job with a PR is back from a merge fix and lands again.
     (job?.status === "approved" &&
-      deps.config.landing === "hold" &&
+      (deps.config.landing === "hold" || !!job.holdReason) &&
       (!!job.pr || !deps.forge.request))
   );
 }

@@ -1268,7 +1268,11 @@ export class Runner {
             !job.attention &&
             (job.pr || !this.forge.request),
         )
-        .map((job) => ({ number: job.number, ref: job.pr ?? job.branch })),
+        .map((job) => ({
+          number: job.number,
+          ref: job.pr ?? job.branch,
+          ...(job.holdReason && { reason: job.holdReason }),
+        })),
       cutOff: jobs
         .filter((job) => job.status === "landing" && !job.attention)
         .map((job) => job.number),

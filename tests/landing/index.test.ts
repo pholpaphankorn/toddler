@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   chmodSync,
   mkdtempSync,
+  mkdirSync,
   rmSync,
   readFileSync,
   writeFileSync,
@@ -201,6 +202,65 @@ async function withRepo(run: (repo: LandingRepo) => Promise<void>) {
     rmSync(repo.top, { recursive: true, force: true });
   }
 }
+
+test("landing holds parent control edits for phol but lands other config edits normally", async () => {
+  for (const changesRules of [true, false]) {
+    await withRepo(async (repo) => {
+      mkdirSync(join(repo.root, ".sandcastle"));
+      const sha = repo.commit(
+        "toddler/local-1",
+        ".sandcastle/config.json",
+        JSON.stringify(
+          changesRules
+            ? { parentControl: { internet: "off" } }
+            : { verify: "test" },
+        ),
+      );
+      const s = scripted(repo, ["none", "landed"]);
+      let hold: boolean | undefined;
+      const deliver = s.forge.deliver;
+      s.forge.deliver = async (input) => {
+        hold = input.hold;
+        return deliver(input);
+      };
+      const h = build(repo, {
+        forge: s.forge,
+        config: { landing: changesRules ? "push" : "request" },
+        job: { reviewedSha: sha },
+      });
+      assert.equal(await h.land(), changesRules ? "approved" : "landed");
+      assert.equal(!!hold, changesRules);
+      if (changesRules) {
+        assert.match(h.job.holdReason!, /rules.*waiting for phol to merge/i);
+        s.forge.poll = async (input) => {
+          assert.equal(input.pr, PR);
+          return { state: "landed" };
+        };
+        await h.landing.recheck();
+        assert.equal(h.job.status, "landed");
+      }
+    });
+  }
+});
+
+test("a local parent control edit waits until phol merges the branch", async () => {
+  await withRepo(async (repo) => {
+    mkdirSync(join(repo.root, ".sandcastle"));
+    const sha = repo.commit(
+      "toddler/local-1",
+      ".sandcastle/config.json",
+      '{"parentControl":{}}',
+    );
+    repo.git("checkout", "-q", "main");
+    const h = build(repo, { job: { reviewedSha: sha } });
+    assert.equal(await h.land(), "approved");
+    assert.notEqual(repo.git("rev-parse", "main"), sha);
+    assert.match(h.job.holdReason!, /waiting for phol to merge/);
+    repo.git("merge", "--ff-only", sha);
+    await h.landing.recheck();
+    assert.equal(h.job.status, "landed");
+  });
+});
 
 test("NoneForge: a clean compare-and-swap lands and fast-forwards a clean checked-out base; poll follows the base", async () => {
   for (const checkedOut of [true, false]) {

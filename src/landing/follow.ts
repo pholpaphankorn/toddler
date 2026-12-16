@@ -100,7 +100,7 @@ export async function follow(
     if (signal.aborted) return;
     // A delivery that got no answer (its push, request or enable failed) may have opened the request without auto-merge:
     // that is our doing, not a human's, so deliver again, which reuses the request and enables it.
-    if (enableFailed && polled.state === "auto-merge-off")
+    if ((enableFailed || job.holdReason) && polled.state === "auto-merge-off")
       polled = { state: "none" };
     switch (polled.state) {
       case "landed":
@@ -199,11 +199,14 @@ export async function follow(
         }
         if (delivered.state === "waiting") {
           landing.deps.store.persist(job, {
-            status: config.landing === "hold" ? "approved" : "landing",
-            pr: delivered.url,
+            status:
+              config.landing === "hold" || job.holdReason
+                ? "approved"
+                : "landing",
+            pr: landing.deps.forge.request ? delivered.url : undefined,
           });
           console.log(`[issue #${job.number}] ${delivered.url}`);
-          if (config.landing === "hold") return "approved";
+          if (config.landing === "hold" || job.holdReason) return "approved";
         }
         break;
       }
