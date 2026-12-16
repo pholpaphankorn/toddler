@@ -29,6 +29,7 @@ import { pooledHistory, registerProject } from "../timing-model.ts";
 import { planTiming } from "../plan-estimates.ts";
 import { cachedBacktest } from "../timing-backtest.ts";
 import { finishedIssues } from "../timing-similar.ts";
+import { calibration, calibrationText } from "../timing-calibration.ts";
 import {
   gitIdentity,
   identityEnv,
@@ -223,7 +224,15 @@ export async function run(mode: string, root: string, config: Config) {
               null,
               2,
             )
-          : planText(runner.scheduler, pass, adults, timing),
+          : planText(
+              runner.scheduler,
+              pass,
+              adults,
+              timing,
+              calibrationText(
+                calibration(join(root, ".sandcastle/logs/timing.jsonl")),
+              ),
+            ),
       );
       return;
     }

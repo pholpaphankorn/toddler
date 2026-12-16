@@ -65,6 +65,7 @@ export function planText(
   fill: Fill,
   adults: AdultEstimate[] = [],
   timing?: PlanTiming,
+  calibrationLine?: string,
 ): string {
   const { config, quotas } = scheduler;
   const now = scheduler.clock.now();
@@ -190,5 +191,6 @@ export function planText(
       ? `Would ${wake.detail.replace(/^sleeping/, "sleep")}`
       : "Would sleep: no",
   );
+  if (calibrationLine) out.push("", calibrationLine);
   return out.join("\n");
 }
