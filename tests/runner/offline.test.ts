@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, stub } from "./runner-fixture.ts";
-import { StageFailure } from "../src/runner/index.ts";
-import { summarize } from "../src/outcome.ts";
+import { fixture, issue, stub } from "../runner-fixture.ts";
+import { StageFailure } from "../../src/runner/index.ts";
+import { summarize } from "../../src/outcome.ts";
 
 // Captures the run log; `online` is flipped by the test, `probes` counts the checks.
 const setup = (overrides = {}) => {
