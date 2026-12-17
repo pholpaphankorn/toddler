@@ -291,14 +291,35 @@ test("a testing session that keeps failing is tried once per trigger in a run, n
   assert.equal(finders, 1);
 });
 
-test("an idle run with both loops on runs one finder and ends", async () => {
+const idleRun = (lastBaseline?: (now: number) => number) => {
   const { runner } = fixture({ loops: ["implement-review", "testing"] });
-  let finders = 0;
+  const counted = { finders: 0 };
   stub(runner).run = async () => {
-    finders++;
+    counted.finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
+  if (lastBaseline)
+    runner.state.lastBaselineSession = new Date(
+      lastBaseline(runner.clock.now()),
+    ).toISOString();
   runner.tracker.issues = async () => [];
+  return { runner, counted };
+};
+
+test("an idle run with both loops on runs one finder and ends", async () => {
+  const { runner, counted } = idleRun();
   await runner.run("main");
-  assert.equal(finders, 1);
+  assert.equal(counted.finders, 1);
+});
+
+test("an idle run starts no testing session when the cadence is not due, and does not wait for it", async () => {
+  const { runner, counted } = idleRun((now) => now);
+  await runner.run("main");
+  assert.equal(counted.finders, 0);
+});
+
+test("an idle run starts the testing session whose baseline is due", async () => {
+  const { runner, counted } = idleRun((now) => now - 2 * 86_400_000);
+  await runner.run("main");
+  assert.equal(counted.finders, 1);
 });
