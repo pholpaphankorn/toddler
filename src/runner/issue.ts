@@ -65,6 +65,10 @@ export async function workOnce(
     }
   }
   const lineage = await runner.lineage(issue);
+  if (lineage.spec !== undefined && job.spec !== lineage.spec) {
+    job.spec = lineage.spec;
+    runner.store.save();
+  }
   const spec =
     lineage.spec === undefined
       ? undefined

@@ -271,3 +271,20 @@ test("close: an unparsable issue file is refused, not a stray error", async () =
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("lineage still names the spec of an issue that is closed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tracker-lineage-"));
+  try {
+    const dir = join(root, ".sandcastle/specs/7-done/issues");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "3-a.md"), "---\nstatus: closed\n---\n");
+    const tracker = new FilesTracker(root);
+    await tracker.issues();
+    assert.equal(
+      (await tracker.lineage({ number: 3, title: "", labels: [] })).spec,
+      7,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -3,7 +3,7 @@ title: Wire the testing loop into the run with its cadence and models
 labels: [toddler]
 blocked_by: [265, 270, 271]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
@@ -16,9 +16,9 @@ The testing loop becomes a loop of the run. Its config entry takes the review ro
 
 ## Acceptance criteria
 
-- [ ] An undecided finding in an askBefore class is written as an adult decision issue with a blocked toddler follow-up.
-- [ ] With the testing loop enabled, a spec's last issue landing starts a testing session.
-- [ ] One baseline testing session runs each night when the loop is enabled.
-- [ ] Two testing sessions never run at once.
-- [ ] The testing role uses the review role's models and efforts.
-- [ ] Tests run a fake night with a fixed clock and read back the sessions started and the issues written.
+- [x] An undecided finding in an askBefore class is written as an adult decision issue with a blocked toddler follow-up.
+- [x] With the testing loop enabled, a spec's last issue landing starts a testing session.
+- [x] One baseline testing session runs each night when the loop is enabled.
+- [x] Two testing sessions never run at once.
+- [x] The testing role uses the review role's models and efforts.
+- [x] Tests run a fake night with a fixed clock and read back the sessions started and the issues written.

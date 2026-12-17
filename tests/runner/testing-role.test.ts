@@ -23,6 +23,7 @@ const finding = (title: string, acceptance = [REPRODUCE_THEN_PASS]) => ({
   handsOn: false,
   adult: false,
   askBefore: "none",
+  repro: "false",
 });
 const report = (charter: string, ...findings: object[]) =>
   `Charter: ${charter}\n<sandcastle-findings>${JSON.stringify({ findings })}</sandcastle-findings>`;
@@ -49,7 +50,11 @@ async function session(answer: string, setup?: (runner: never) => void) {
     createSandbox: async (options: { branch: string }) => ({
       worktreePath: `/fixture/${options.branch}`,
       close: async () => ({}),
-      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      exec: async (command: string) => ({
+        exitCode: command.includes("false") ? 1 : 0,
+        stdout: "",
+        stderr: "",
+      }),
       run: async (run: { prompt: string }) => {
         prompts.push(run.prompt);
         return { stdout: answer };
