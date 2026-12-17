@@ -3,7 +3,7 @@ title: Give the testing role its prompt, charter order and smoke-first start
 labels: [toddler]
 blocked_by: [267, 269]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
