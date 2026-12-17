@@ -2,6 +2,7 @@
 # Set up once: secret CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), a GitHub App
 # installed on this repository with its id in the variable TODDLER_APP_ID and its private key
 # in the secret TODDLER_APP_PRIVATE_KEY. Replace OWNER/REPOSITORY and pin a version tag.
+# Each run is capped at 55 minutes: the App token expires after an hour and cannot be renewed.
 name: toddler
 
 on:
@@ -40,17 +41,20 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TODDLER_LOGIN: server
+          TODDLER_GIT_NAME: toddler
+          TODDLER_GIT_EMAIL: toddler@users.noreply.github.com
           IMAGE: ghcr.io/OWNER/REPOSITORY:v0.1.0
         run: |
-          # Secrets are passed by name only.
+          # Secrets are passed by name only. The App token lasts one hour and toddler
+          # cannot renew it, so --for stays under that (55 minutes).
           docker run --rm \
             --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined \
             --security-opt systempaths=unconfined \
             --user "$(stat -c %u:%g .)" \
             -v "$PWD":/work \
-            -e CLAUDE_CODE_OAUTH_TOKEN -e GH_TOKEN -e TODDLER_LOGIN \
-            "$IMAGE" run --for 330
+            -e CLAUDE_CODE_OAUTH_TOKEN -e GH_TOKEN -e TODDLER_LOGIN -e TODDLER_GIT_NAME -e TODDLER_GIT_EMAIL \
+            "$IMAGE" run --for 55
       - name: Show the run summary
         if: always()
         run: cat .sandcastle/logs/summary-*.md >> "$GITHUB_STEP_SUMMARY"

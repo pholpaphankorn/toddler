@@ -60,9 +60,18 @@ test(
     const run = steps.find((s) => /run --for/.test(s.run ?? ""));
     assert.equal(run?.env.TODDLER_LOGIN, "server");
     const minutes = Number(/--for (\d+)/.exec(run?.run)?.[1]);
-    assert.ok(minutes > 0 && minutes < 360 && job["timeout-minutes"] <= 360);
+    assert.ok(minutes > 0 && minutes < 60 && job["timeout-minutes"] <= 360);
   },
 );
+
+test("both templates set a commit identity for server startup", () => {
+  assert.match(github, /TODDLER_GIT_NAME: \S+/);
+  assert.match(github, /TODDLER_GIT_EMAIL: \S+/);
+  assert.match(github, /-e TODDLER_GIT_NAME -e TODDLER_GIT_EMAIL/);
+  assert.match(gitlab, /TODDLER_GIT_NAME: \S+/);
+  assert.match(gitlab, /TODDLER_GIT_EMAIL: \S+/);
+  assert.match(gitlab, /safe\.directory "\$CI_PROJECT_DIR"/);
+});
 
 test("GitHub secrets come from secrets as environment variables", () => {
   const body = code(github);

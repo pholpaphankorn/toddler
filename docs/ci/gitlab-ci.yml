@@ -17,11 +17,15 @@ toddler:
   timeout: 6h
   variables:
     TODDLER_LOGIN: server
+    TODDLER_GIT_NAME: toddler
+    TODDLER_GIT_EMAIL: toddler@users.noreply.gitlab.com
     GIT_DEPTH: "0"
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
   script:
+    # The runner clones as root; the image runs as another user.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # The clone leaves the job token in origin's URL, which toddler refuses.
     - git remote set-url origin "${CI_SERVER_URL}/${CI_PROJECT_PATH}.git"
     - toddler run --for 330
