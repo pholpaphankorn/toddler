@@ -3,7 +3,7 @@ title: Require approval for substantive queue changes
 labels: [toddler]
 blocked_by: [280]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent
