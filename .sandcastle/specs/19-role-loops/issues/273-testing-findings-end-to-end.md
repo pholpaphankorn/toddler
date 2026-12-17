@@ -3,7 +3,7 @@ title: Test a testing session end to end, from charter to written issue
 labels: [toddler]
 blocked_by: [260, 261, 264, 265, 272]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
