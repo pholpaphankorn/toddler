@@ -155,6 +155,7 @@ exit 0
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
+    TODDLER_HOME: join(bin, "machine"),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@example.com",

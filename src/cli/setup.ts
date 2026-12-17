@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { configPath, loadConfig, providers } from "../config/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { codexLoginSource, holdsLogin } from "../providers/codex/index.ts";
-import { loginMode } from "../machine.ts";
+import { loginMode, settingsFile, writeMachineDefaults } from "../machine.ts";
 import { connect } from "../forge/index.ts";
 import { writeKit } from "../kit/index.ts";
 import { doctor } from "./doctor.ts";
@@ -49,6 +49,11 @@ export async function setup(root: string) {
     throw new Error("No .sandcastle/config.json: run `toddler init` first");
   const config = loadConfig(root, { checkSkillNames: false });
   for (const line of writeKit(root, config)) console.log(line);
+  console.log(
+    writeMachineDefaults()
+      ? `Machine settings: wrote ${settingsFile()} with the shared limits' defaults; edit it to change them for every project on this machine`
+      : `Machine settings: kept ${settingsFile()} (shared limits for every project on this machine)`,
+  );
   await askSessions(root);
   const forge = connect(root, config).forge;
   forge.signIn?.(signIn);
