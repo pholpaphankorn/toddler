@@ -70,6 +70,7 @@ export function sharedUsage(
   store: MachineStore,
   read: ReadUsage = fetchUsage,
   now: () => number = Date.now,
+  seen: { read?: (provider: Provider) => void; backoff?: () => void } = {},
 ): ReadUsage {
   // The lock is held only to check and mark the entry and to write the result, never during the network read.
   return async (provider, config, since) => {
@@ -81,7 +82,10 @@ export function sharedUsage(
       const decision = await store.withLock(() => {
         const entry = store.readLocked<SharedQuota>(name) ?? {};
         const wait = (entry.backoffUntil ?? 0) - at;
-        if (wait > 0) throw new RateLimitedError(wait, "shared back-off");
+        if (wait > 0) {
+          seen.backoff?.();
+          throw new RateLimitedError(wait, "shared back-off");
+        }
         if (
           entry.readAt !== undefined &&
           at - entry.readAt < config.quotaReadGapMs &&
@@ -106,6 +110,7 @@ export function sharedUsage(
         await new Promise((r) => setTimeout(r, 25));
         continue;
       }
+      seen.read?.(provider);
       let result: SharedQuota;
       let failure: unknown;
       let reading: Reading | undefined;

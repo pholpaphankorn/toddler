@@ -1,7 +1,8 @@
 // Owns the sandboxed stage and the Runner wiring behind `toddler run` and `toddler plan`. Leaves the run loop to runner/index.ts and one run to run-session.ts.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { NightLog } from "../night-summary.ts";
 import { fileURLToPath } from "node:url";
 import { type Config } from "../config/index.ts";
 import { command, command as runCommand, type Command } from "../process.ts";
@@ -167,16 +168,26 @@ export async function run(mode: string, root: string, config: Config) {
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const machine = new MachineStore();
+  const night = new NightLog(machine, basename(root));
   const sessions = new SessionCap({
     store: machine,
     cap: () => loadMachineSettings().sessionCap,
     memory: systemMemoryGate(),
+    onStart: (what) => night.note({ session: what }),
+    onWait: (what, wait, detail) => night.note({ wait, what, detail }),
   });
   // Other projects on this computer may borrow from this project's history.
   if (mode === "run")
     registerProject(join(root, ".sandcastle/logs/timing.jsonl"));
   const streams = new StreamQuota(machine);
-  const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
+  const quotas = new Quotas(
+    config,
+    sharedUsage(machine, undefined, undefined, {
+      read: (provider) => night.note({ quotaRead: provider }),
+      backoff: () => night.note({ wait: "quota back-off", what: "usage read" }),
+    }),
+    stopConditions,
+  );
   quotas.stream = streams;
   const clock = { ...realClock };
   const server = loginMode() === "server";
@@ -203,8 +214,12 @@ export async function run(mode: string, root: string, config: Config) {
               caps: loadMachineSettings().forgeBudget,
               gh: forgeCli ?? command,
               cwd: root,
+              onCharge: (forge) => night.note({ forge }),
+              onHold: () =>
+                night.note({ wait: "forge budget", what: "forge call" }),
             })
           : undefined,
+      night,
       config,
       quotas,
       stage:
