@@ -107,6 +107,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
         implementation: defaults.roles.implementation.skills,
         review: ["tdd"],
         testing: defaults.roles.testing.skills,
+        planning: defaults.roles.planning.skills,
       },
     );
     write({ implementation: [] });
@@ -121,6 +122,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
         implementation: [],
         review: defaults.roles.review.skills,
         testing: defaults.roles.testing.skills,
+        planning: defaults.roles.planning.skills,
       },
     );
     write({ review: ["missing"] });
@@ -164,6 +166,39 @@ test("testing role names its four skills and rejects an unknown one by name", ()
     assert.throws(
       () => loadConfig(root),
       /roles\.testing\.skills: "bug-reprt"/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("planning role has its three skills and rejects bad settings with the path", () => {
+  assert.deepEqual(defaults.roles.planning.skills, [
+    "issue-planning",
+    "dependency-assessment",
+    "issue-validation",
+  ]);
+  const root = mkdtempSync(join(tmpdir(), "planning-skills-"));
+  try {
+    mkdirSync(join(root, ".sandcastle"));
+    const load = (planning: unknown) => {
+      writeFileSync(
+        join(root, ".sandcastle/config.json"),
+        JSON.stringify({ repository: "owner/repo", roles: { planning } }),
+      );
+      return loadConfig(root);
+    };
+    assert.deepEqual(
+      load({ skills: ["issue-planning"] }).roles.planning.skills,
+      ["issue-planning"],
+    );
+    assert.throws(
+      () => load({ skills: ["nope"] }),
+      /roles\.planning\.skills: "nope"/,
+    );
+    assert.throws(
+      () => load({ efforts: { claude: "huge" } }),
+      /roles\.planning\.efforts/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
