@@ -14,6 +14,7 @@ import { fixture, realStage } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
+import { dedupeFinding, readKey } from "../../src/findings/dedupe.ts";
 import { charters, REPRODUCE_THEN_PASS } from "../../src/runner/prompts.ts";
 
 const REPRO = "sh check.sh";
@@ -24,7 +25,7 @@ const finding = (rule: string, extra: object = {}) => ({
   kind: "bug",
   severity: "low",
   fingerprint: { role: "testing", rule, file: "src/a.ts", symbol: rule },
-  steps: ["run sh check.sh"],
+  steps: ["run the widget check"],
   expected: { path: "README.md", quote: decided },
   actual: "check.sh exits 1",
   environment: { commit: "c", node: "n", git: "g", macos: "m" },
@@ -61,6 +62,7 @@ function scratch() {
 // A runner over the scratch repository with a fake agent; the repro runs for real in the scratch repository.
 function sessions(repo: ReturnType<typeof scratch>) {
   let answer: object[] = [];
+  let agentRuns = 0;
   const runner = fixture({ loops: ["testing"] }, repo.root).runner;
   runner.gitCommand = command;
   runner.tracker = new FilesTracker(repo.root);
@@ -89,18 +91,23 @@ function sessions(repo: ReturnType<typeof scratch>) {
           stderr: run.stderr,
         };
       },
-      run: async () => ({
-        stdout: `Charter: ${charters[0]}\n<sandcastle-findings>${JSON.stringify({ findings: answer })}</sandcastle-findings>`,
-      }),
+      run: async () => {
+        agentRuns++;
+        return {
+          stdout: `Charter: ${charters[0]}\n<sandcastle-findings>${JSON.stringify({ findings: answer })}</sandcastle-findings>`,
+        };
+      },
     }),
   });
-  return async (findings: object[]) => {
+  const run = async (findings: object[]) => {
     answer = findings;
     const tracked: Promise<void>[] = [];
     await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     return runner;
   };
+  run.runs = () => agentRuns;
+  return run;
 }
 
 const issueFiles = (repo: ReturnType<typeof scratch>) =>
@@ -117,18 +124,34 @@ const read = (repo: ReturnType<typeof scratch>) => new FilesTracker(repo.root);
 test("a testing session writes one issue, and the same session again writes nothing new", async () => {
   const repo = scratch();
   try {
-    const run = sessions(repo);
-    const runner = await run([finding("flaky")]);
+    const first = sessions(repo);
+    const runner = await first([finding("flaky")]);
     assert.equal(runner.charter, charters[0]);
     const issues = await read(repo).issues();
     assert.equal(issues.length, 1);
     const body = issues[0]!.body ?? "";
     assert.match(body, /flaky/);
-    assert.match(body, /sh check\.sh/);
+    assert.match(body, /Repro command: `sh check\.sh`/);
     assert.ok(body.includes(REPRODUCE_THEN_PASS));
 
-    await run([finding("flaky")]);
+    // A fresh runner has no spent baseline trigger, so the second session really runs.
+    const second = sessions(repo);
+    await second([finding("flaky")]);
+    assert.equal(first.runs() + second.runs(), 2, "the agent ran twice");
     assert.equal((await read(repo).issues()).length, 1);
+    assert.equal(issueFiles(repo).length, 1);
+    // The dedupe itself sees the open issue, before any cap is consulted.
+    const known = (await read(repo).issues()).map((i) => ({
+      number: i.number,
+      title: i.title,
+      state: "open" as const,
+      key: readKey(i.body),
+    }));
+    assert.equal(
+      dedupeFinding(finding("flaky") as never, known, {} as never, Date.now())
+        .action,
+      "skip",
+    );
   } finally {
     rmSync(repo.root, { recursive: true, force: true });
   }

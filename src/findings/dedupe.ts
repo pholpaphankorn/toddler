@@ -37,8 +37,10 @@ export const keyMarker = (print: Finding["fingerprint"]) =>
 export const findingNotes = (finding: {
   fingerprint?: Finding["fingerprint"];
   regressionOf?: number;
+  repro?: string;
 }) =>
   [
+    finding.repro ? `Repro command: \`${finding.repro.trim()}\`` : "",
     finding.regressionOf ? `Regression of #${finding.regressionOf}.` : "",
     finding.fingerprint ? keyMarker(finding.fingerprint) : "",
   ].filter(Boolean);
