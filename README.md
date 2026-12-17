@@ -204,6 +204,31 @@ fails the `Spec children` row when an open spec's open children lack it, naming 
 A spec child is an open issue whose GitHub parent (sub-issue, any nesting) or GitLab
 `Spec: #N` issue is open; children labelled `adultLabel` or a `blockedLabels` label are skipped.
 
+## Many projects and shared limits
+
+Put your projects side by side in one folder, run `toddler init` and `toddler setup`
+in each, then start all of them with one command from that folder:
+
+```sh
+cd ~/projects    # not itself a repository
+toddler run      # starts one independent run per project under it
+```
+
+Each project gets its own process, lock and log. Ctrl+C stops them all, and the
+command ends with one outcome line per project. Setup writes the machine settings file
+`~/.config/toddler/settings.json` (or `$XDG_CONFIG_HOME/toddler`, or `$TODDLER_HOME`) with
+the defaults below when it is missing, and never changes an existing one. Every run on
+the machine reads these limits, so you change each in that one file:
+
+| Setting               | Default                 | What it protects                                                                            |
+| --------------------- | ----------------------- | ------------------------------------------------------------------------------------------- |
+| `forgeBudget.rest`    | `4000` requests an hour | Your forge account's REST allowance (GitHub gives 5,000), so the night never locks you out. |
+| `forgeBudget.graphql` | `4000` requests an hour | Your forge account's GraphQL allowance, shared by all projects.                             |
+| `sessionCap`          | `10` sessions           | The Mac's memory: no more agent sessions start at once across all projects.                 |
+| `diskFloorGb`         | `10` GB free            | The disk: no new stage starts below this, so a full disk never corrupts work.               |
+
+`toddler doctor` and the night summary show the limits in force.
+
 ## Run logs and overnight runs
 
 Each `toddler run` appends to its own `.sandcastle/logs/run-<time>.log`, one
