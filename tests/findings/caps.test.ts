@@ -210,6 +210,20 @@ test("a decision held by the adult limit does not hold newer toddler findings", 
   assert.equal(s.heldFindings!.length, 1);
 });
 
+test("a dependent of a held blocker is held with it, not admitted", () => {
+  const blocker = cand(1, "refactoring", ["adult"]);
+  const dependent = cand(2, "refactoring");
+  (dependent.finding as { blockedBy?: string[] }).blockedBy = [
+    blocker.finding.title,
+  ];
+  const none = { ...limits, adultIssueCap: { count: 0, per: "day" as const } };
+  const s = state();
+  const out = applyCaps(s, [blocker, dependent], [], none, day1, "r");
+  assert.deepEqual(titles(out), []);
+  assert.deepEqual(titles(s.heldFindings!), titles([blocker, dependent]));
+  assert.equal(s.filedFindings!.length, 0);
+});
+
 test("a changed count or window applies on the next call", () => {
   const s = state();
   applyCaps(

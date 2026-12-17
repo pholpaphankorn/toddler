@@ -27,6 +27,8 @@ export interface Finding {
   fingerprint?: { role: string; rule: string; file: string; symbol: string };
   // The closed issue this finding is a regression of; the body links it.
   regressionOf?: number;
+  // Numbers of issues that must land first; the work issue waits on each.
+  blockedBy?: number[];
   // Set on an undecided askBefore finding: written as an adult decision issue plus a blocked toddler follow-up.
   decision?: { question: string; options: string[]; recommendation: string };
 }
