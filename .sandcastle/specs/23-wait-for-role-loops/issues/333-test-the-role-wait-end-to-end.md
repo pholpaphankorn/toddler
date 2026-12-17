@@ -3,7 +3,7 @@ title: Test the role wait from an empty backlog to a built issue
 labels: [toddler]
 blocked_by: [332]
 parent: 23
-status: open
+status: closed
 ---
 
 ## Parent
