@@ -76,6 +76,8 @@ import {
 import {
   parallelWork,
   planInput,
+  inputsKey,
+  orphanedWork,
   planOnce,
   type Plan,
   type Planner,
@@ -180,6 +182,8 @@ export class Runner {
   private planTiming?: () => Promise<PlanTiming>;
   // The validated plan from this run's planning stage; absent when none ran or its output was invalid.
   plan?: Plan;
+  // Unfinished jobs a resumed run found outside the queue; surfaced, never completed or dropped.
+  unresolved: number[] = [];
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -1390,7 +1394,10 @@ export class Runner {
     }
   }
   // A plan that changes priorities or dependencies is used only once a person accepts it; until then, or on rejection, the queue stays as it is.
-  private async approve(plan: Plan | undefined): Promise<Plan | undefined> {
+  private async approve(
+    plan: Plan | undefined,
+    inputs?: string,
+  ): Promise<Plan | undefined> {
     if (!plan) return undefined;
     const issues = (await this.candidates()).sort(
       (a, b) => a.number - b.number,
@@ -1419,12 +1426,23 @@ export class Runner {
     }
     const approved = this.state.approvedPlan;
     // Priority is not read back from the tracker, so a plan already approved and applied still differs from the queue; keep using it.
-    if (approved && JSON.stringify(approved.plan) === JSON.stringify(plan))
+    if (approved && JSON.stringify(approved.plan) === JSON.stringify(plan)) {
+      if (approved.inputs !== inputs) {
+        approved.inputs = inputs;
+        this.store.save();
+      }
       return approved.plan;
+    }
     const changes = substantiveChanges(current, plan);
     if (!changes.length) return plan;
     const { finding, key } = proposal(changes);
-    if (approved?.key === key) return approved.plan;
+    if (approved?.key === key) {
+      if (approved.inputs !== inputs) {
+        approved.inputs = inputs;
+        this.store.save();
+      }
+      return approved.plan;
+    }
     const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
     if (seen === "accepted") {
       // The host, not the planner, writes the approved changes; a rejected set changes nothing and the queue stays as it is.
@@ -1454,7 +1472,7 @@ export class Runner {
         console.error(`[planning] not applied: ${(error as Error).message}`);
         return undefined;
       }
-      this.state.approvedPlan = { key, plan };
+      this.state.approvedPlan = { key, plan, inputs };
       this.store.save();
       return plan;
     }
@@ -1498,13 +1516,32 @@ export class Runner {
         timing,
         blockers,
       );
-      const limit = Math.min(
-        this.config.stageTimeoutMinutes * 60_000,
-        (this.deadline ?? Infinity) - this.clock.now(),
-      );
-      this.plan = await this.approve(
-        await planOnce(this.planner, input, limit),
-      );
+      const fingerprint = inputsKey(input);
+      const orphans = orphanedWork(input, this.state.jobs);
+      if (orphans.length) {
+        // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.
+        this.unresolved = orphans;
+        console.error(
+          `[planning] unfinished work no longer queued: ${orphans.map((n) => `#${n}`).join(", ")}; needs a person's judgment, not replanning`,
+        );
+        this.plan = undefined;
+        this.scheduler.planParallel = new Set();
+        return;
+      }
+      this.unresolved = [];
+      const saved = this.state.approvedPlan;
+      if (saved?.inputs === fingerprint) {
+        this.plan = saved.plan;
+      } else {
+        const limit = Math.min(
+          this.config.stageTimeoutMinutes * 60_000,
+          (this.deadline ?? Infinity) - this.clock.now(),
+        );
+        this.plan = await this.approve(
+          await planOnce(this.planner, input, limit),
+          fingerprint,
+        );
+      }
       this.scheduler.planParallel = new Set(
         this.plan ? parallelWork(this.plan) : [],
       );

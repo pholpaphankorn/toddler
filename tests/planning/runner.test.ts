@@ -238,3 +238,47 @@ test("renumbering that keeps the order is not a substantive change", () => {
     [],
   );
 });
+
+test("a resumed run keeps its approved plan while inputs are unchanged, and replans when they change", async () => {
+  const accepted = () => [
+    { number: 9, title: "t", state: "closed", key: planKey() },
+  ];
+  const first = setup(accepted);
+  await first.runner.planFirst();
+  assert.ok((first.state as State).approvedPlan?.inputs);
+  let calls = 0;
+  const counting = async () => {
+    calls++;
+    return swap;
+  };
+  const again = setup(accepted);
+  (again.state as State).approvedPlan = (first.state as State).approvedPlan;
+  (again.runner as unknown as Hooks).planner = counting;
+  await again.runner.planFirst();
+  assert.equal(calls, 0);
+  assert.equal(again.runner.plan?.order.length, 2);
+  // A relevant input changed: the planner runs again.
+  const changed = setup(accepted);
+  (changed.state as State).approvedPlan = (first.state as State).approvedPlan;
+  (changed.runner.tracker as unknown as Record<string, unknown>).issues =
+    async () => [issue(1), issue(2, ["extra"])];
+  (changed.runner as unknown as Hooks).planner = counting;
+  await changed.runner.planFirst();
+  assert.equal(calls, 1);
+});
+
+test("unfinished work outside the queue is surfaced without planning or state changes", async () => {
+  const { runner, state } = setup(() => []);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return swap;
+  };
+  (state as State).jobs[7] = { number: 7, status: "review" } as never;
+  const before = JSON.stringify(state);
+  await runner.planFirst();
+  assert.equal(calls, 0);
+  assert.deepEqual(runner.unresolved, [7]);
+  assert.equal(runner.plan, undefined);
+  assert.equal(JSON.stringify(state), before);
+});
