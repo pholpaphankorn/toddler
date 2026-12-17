@@ -3,7 +3,7 @@ title: Hold new sessions under memory pressure
 labels: [toddler]
 blocked_by: [303]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
