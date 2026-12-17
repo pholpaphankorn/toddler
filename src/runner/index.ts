@@ -184,6 +184,8 @@ export class Runner {
   plan?: Plan;
   // Unfinished jobs a resumed run found outside the queue; surfaced, never completed or dropped.
   unresolved: number[] = [];
+  // What the last planning attempt looked at; a refresh with the same view does nothing, even after a failed plan.
+  private planned?: string;
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -1492,11 +1494,13 @@ export class Runner {
     }
     return undefined;
   }
-  // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.
+  // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
     if (!this.planner) return;
     try {
       const issues = await this.candidates();
+      // A refresh with nothing left to select has nothing to plan.
+      if (this.planned !== undefined && !issues.length) return;
       const open = new Set((await this.tracker.issues()).map((i) => i.number));
       const blockers: Record<number, number[]> = {};
       for (const issue of issues)
@@ -1518,6 +1522,9 @@ export class Runner {
       );
       const fingerprint = inputsKey(input);
       const orphans = orphanedWork(open, this.state.jobs);
+      const view = `${fingerprint}:${orphans.join(",")}`;
+      if (view === this.planned) return;
+      this.planned = view;
       if (orphans.length) {
         // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.
         this.unresolved = orphans;
@@ -1585,6 +1592,15 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
+          // A refresh happens only between batches: never while an issue is running, so work in flight is not reordered.
+          if (
+            !this.working.size &&
+            !this.landingJobs.size &&
+            !this.finding &&
+            !this.interrupted &&
+            !failure
+          )
+            await this.planFirst();
           if (
             !this.interrupted &&
             !failure &&

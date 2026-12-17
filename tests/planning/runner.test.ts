@@ -316,3 +316,27 @@ test("unfinished work outside the queue is surfaced without planning or state ch
   assert.equal(runner.plan, undefined);
   assert.equal(JSON.stringify(state), before);
 });
+
+test("a refresh replans only when the queue changed, and a new accepted finding is planned in", async () => {
+  const { runner } = setup(() => []);
+  let calls = 0;
+  let seen: number[] = [];
+  (runner as unknown as Hooks).planner = async (input: {
+    issues: { number: number }[];
+  }) => {
+    calls++;
+    seen = input.issues.map((i) => i.number);
+    return swap;
+  };
+  await runner.planFirst();
+  await runner.planFirst();
+  assert.equal(calls, 1);
+  (runner.tracker as unknown as Record<string, unknown>).issues = async () => [
+    issue(1),
+    issue(2),
+    issue(3),
+  ];
+  await runner.planFirst();
+  assert.equal(calls, 2);
+  assert.ok(seen.includes(3));
+});
