@@ -3,7 +3,7 @@ title: Use issue estimates and blockers in planning
 labels: [toddler]
 blocked_by: [258, 259, 280]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent

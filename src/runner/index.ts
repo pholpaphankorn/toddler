@@ -48,6 +48,7 @@ import { deliverLiveFinding } from "../landing/index.ts";
 import { fence } from "../logtail.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
+import type { PlanTiming } from "../plan-estimates.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
 import { readFile, statfs } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -165,6 +166,8 @@ export interface RunnerOptions {
   loops?: readonly string[];
   // The planning stage, called once before loops select work.
   planner?: Planner;
+  // Estimates and the night forecast handed to the planner as evidence; may fail or be absent.
+  planTiming?: () => Promise<PlanTiming>;
 }
 
 export class Runner {
@@ -177,6 +180,7 @@ export class Runner {
   // The loops this run holds; a loop not here never starts.
   readonly loops: readonly string[];
   private planner?: Planner;
+  private planTiming?: () => Promise<PlanTiming>;
   // The validated plan from this run's planning stage; absent when none ran or its output was invalid.
   plan?: Plan;
   private baseBranch = "HEAD";
@@ -350,6 +354,7 @@ export class Runner {
     server = false,
     loops = config.loops,
     planner,
+    planTiming,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
@@ -361,6 +366,7 @@ export class Runner {
     this.server = server;
     this.loops = loops;
     this.planner = planner;
+    this.planTiming = planTiming;
     if (timingPath)
       this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
@@ -1570,10 +1576,26 @@ export class Runner {
     let proposed: Plan | undefined;
     try {
       if (this.planner) {
-        const input = planInput(await this.candidates(), this.state.jobs, {
-          loops: this.loops,
-          stageTimeoutMinutes: this.config.stageTimeoutMinutes,
-        });
+        const issues = await this.candidates();
+        const open = new Set(
+          (await this.tracker.issues()).map((i) => i.number),
+        );
+        const blockers: Record<number, number[]> = {};
+        for (const issue of issues)
+          blockers[issue.number] = (
+            (await this.lineage(issue)).blockers ?? []
+          ).filter((b) => open.has(b));
+        const timing = await this.planTiming?.().catch(() => undefined);
+        const input = planInput(
+          issues,
+          this.state.jobs,
+          {
+            loops: this.loops,
+            stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+          },
+          timing,
+          blockers,
+        );
         const limit = Math.min(
           this.config.stageTimeoutMinutes * 60_000,
           (this.deadline ?? Infinity) - this.clock.now(),
