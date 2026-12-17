@@ -37,6 +37,21 @@ test("two runs together never exceed a bucket's cap in an hour", async () => {
   assert.equal(stamps[5], start + HOUR);
 });
 
+test("a burst across an hour boundary stays within the cap over any rolling hour", async () => {
+  const { clock, run } = setup();
+  const [a, b] = [run(), run()];
+  const stamps: number[] = [];
+  await a.charge({ rest: 1 });
+  stamps.push(clock.t);
+  clock.t += HOUR - 60_000;
+  for (let i = 0; i < 9; i++) {
+    await (i % 2 ? a : b).charge({ rest: 1 });
+    stamps.push(clock.t);
+  }
+  for (const t of stamps)
+    assert.ok(stamps.filter((u) => u >= t && u < t + HOUR).length <= 5);
+});
+
 test("a single run gets the same cap", async () => {
   const { clock, run } = setup();
   const only = run();

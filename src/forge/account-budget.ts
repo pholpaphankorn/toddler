@@ -9,8 +9,10 @@ export type Cost = Partial<Record<Bucket, number>>;
 export type Live = Record<Bucket, { remaining: number; reset: number }>;
 
 interface Saved {
-  windowStart: number;
-  used: Record<Bucket, number>;
+  // Each charge with its time, kept for one interval: the cap holds over any rolling hour, not per fixed window.
+  charges: ({ at: number } & Record<Bucket, number>)[];
+  // Everything ever charged, so a live reading can tell what was spent since it.
+  total: Record<Bucket, number>;
   cooldownUntil: number;
   // The last live reading, and what the local count was when it was taken.
   live?: { at: number; usedAt: Record<Bucket, number> } & Live;
@@ -95,12 +97,12 @@ export class AccountBudget {
   }
 
   private fresh(s: Saved | undefined): Saved {
-    const now = this.o.now();
-    if (s && now < s.windowStart + this.o.intervalMs) return s;
+    const since = this.o.now() - this.o.intervalMs;
     return {
-      windowStart: now,
-      used: { rest: 0, graphql: 0 },
+      charges: (s?.charges ?? []).filter((c) => c.at > since),
+      total: s?.total ?? { rest: 0, graphql: 0 },
       cooldownUntil: s?.cooldownUntil ?? 0,
+      live: s?.live,
     };
   }
 
@@ -115,7 +117,7 @@ export class AccountBudget {
   private async fetchLive(): Promise<NonNullable<Saved["live"]>> {
     const now = this.o.now();
     const before = await this.o.store.read<Saved>(this.file);
-    const usedAt = { ...this.fresh(before).used };
+    const usedAt = { ...this.fresh(before).total };
     try {
       return { at: now, usedAt, ...(await this.o.live!()) };
     } catch {
@@ -142,19 +144,31 @@ export class AccountBudget {
     for (const b of buckets) {
       const need = cost[b] ?? 0;
       if (!need) continue;
-      if (caps[b] - saved.used[b] < need)
-        wait = Math.max(wait, saved.windowStart + intervalMs - now);
+      // Wait for enough of the hour's oldest charges to age out.
+      let free = caps[b] - saved.charges.reduce((n, c) => n + c[b], 0);
+      for (const c of saved.charges) {
+        if (free >= need) break;
+        free += c[b];
+        if (free >= need) wait = Math.max(wait, c.at + intervalMs - now);
+      }
       const live = saved.live;
       // Calls made since the reading come off what GitHub said was left.
       // A reading is spent once its bucket has refilled.
       if (
         live &&
         now < live[b].reset &&
-        live[b].remaining - Math.max(0, saved.used[b] - live.usedAt[b]) < need
+        live[b].remaining - Math.max(0, saved.total[b] - live.usedAt[b]) < need
       )
         wait = Math.max(wait, live[b].reset - now, 1_000);
     }
-    if (wait <= 0) for (const b of buckets) saved.used[b] += cost[b] ?? 0;
+    if (wait <= 0) {
+      saved.charges.push({
+        at: now,
+        rest: cost.rest ?? 0,
+        graphql: cost.graphql ?? 0,
+      });
+      for (const b of buckets) saved.total[b] += cost[b] ?? 0;
+    }
     store.writeLocked(this.file, saved);
     return wait;
   }
