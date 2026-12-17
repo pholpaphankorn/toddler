@@ -66,13 +66,15 @@ async function budgetedCall<T>(
   deps: OutageDeps,
   key: string,
   call: () => Promise<T>,
+  charged: boolean,
 ): Promise<T> {
+  const account = charged ? deps.account : undefined;
   if (!deps.retrying) return await call();
   for (;;) {
     await gate(deps);
     // The account's shared budget sits in front of this run's own.
     // A graceful stop lets a write finish, so only a forced stop ends its wait.
-    const paid = await deps.account?.charge(
+    const paid = await account?.charge(
       forgeCosts[key] ?? { rest: 1 },
       writes.has(key)
         ? (deps.deliverySignal ?? deps.stopping.signal)
@@ -85,7 +87,7 @@ async function budgetedCall<T>(
       if (classifyForgeError(error) !== "rate-limit") throw error;
       if (writes.has(key)) {
         // Every run on the account still waits until the real reset.
-        if (deps.account) await rateLimitReset(deps);
+        if (account) await rateLimitReset(deps);
         throw error;
       }
       // The sleep below sets the shared cooldown from the real reset.
@@ -100,6 +102,7 @@ function view<T extends object>(
   target: T,
   calls: Set<string>,
   tracker?: object,
+  charged = true,
 ): T {
   return new Proxy(target, {
     get(object, key) {
@@ -110,12 +113,18 @@ function view<T extends object>(
           const close = value.apply(object, args) as
             (() => Promise<unknown>) | undefined;
           return (
-            close && (() => budgetedCall(deps, key, async () => await close()))
+            close &&
+            (() => budgetedCall(deps, key, async () => await close(), charged))
           );
         };
       if (typeof value === "function" && calls.has(key))
         return (...args: unknown[]) =>
-          budgetedCall(deps, key, async () => await value.apply(object, args));
+          budgetedCall(
+            deps,
+            key,
+            async () => await value.apply(object, args),
+            charged,
+          );
       if (key === "tracker" && tracker) return tracker;
       return value;
     },
@@ -125,7 +134,9 @@ function view<T extends object>(
 export const budgetedTracker = <T extends object>(
   deps: OutageDeps,
   tracker: T,
-): T => view(deps, tracker, trackerCalls);
+  // False for a tracker that never reaches GitHub (local files): the run's budget applies, the account's does not.
+  charged = true,
+): T => view(deps, tracker, trackerCalls, undefined, charged);
 
 // A forge (its own tracker included) whose forge-calling methods share the run's budget.
 export const budgetedForge = <T extends object & { tracker?: object }>(

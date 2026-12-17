@@ -58,12 +58,17 @@ export class AccountBudget {
           `a forge call costs ${cost[b]} ${b} requests, more than the ${b} budget of ${this.o.caps[b]} per hour (forgeBudget in the machine settings)`,
         );
     let logged = false;
+    let fetched: Saved["live"];
     for (;;) {
       if (signal?.aborted) return false;
-      const fetched = await this.fetchLive();
       const wait = await this.o.store.withLock(() =>
         this.tryCharge(cost, fetched),
       );
+      if (wait === "live") {
+        // Only when the reading is out of date: read it outside the lock, then ask again.
+        fetched = await this.fetchLive();
+        continue;
+      }
       if (wait <= 0) return true;
       if (!logged) {
         logged = true;
@@ -101,10 +106,9 @@ export class AccountBudget {
   }
 
   // The live count is read at most once per quota interval, outside the lock so a slow endpoint holds no one else.
-  private async fetchLive(): Promise<Saved["live"] | undefined> {
+  private async fetchLive(): Promise<NonNullable<Saved["live"]>> {
     const now = this.o.now();
     const before = await this.o.store.read<Saved>(this.file);
-    if (!this.stale(before, now)) return undefined;
     const usedAt = { ...this.fresh(before).used };
     try {
       return { at: now, usedAt, ...(await this.o.live!()) };
@@ -115,8 +119,8 @@ export class AccountBudget {
     }
   }
 
-  // Under the lock: 0 when charged, else how long to wait.
-  private tryCharge(cost: Cost, fetched?: Saved["live"]): number {
+  // Under the lock: 0 when charged, "live" when the live reading must be fetched first, else how long to wait.
+  private tryCharge(cost: Cost, fetched?: Saved["live"]): number | "live" {
     const { store, caps, intervalMs } = this.o;
     const now = this.o.now();
     const saved = this.fresh(store.readLocked<Saved>(this.file));
@@ -124,7 +128,10 @@ export class AccountBudget {
       store.writeLocked(this.file, saved);
       return saved.cooldownUntil - now;
     }
-    if (fetched && this.stale(saved, now)) saved.live = fetched;
+    if (this.stale(saved, now)) {
+      if (!fetched) return "live";
+      saved.live = fetched;
+    }
     let wait = 0;
     for (const b of buckets) {
       const need = cost[b] ?? 0;

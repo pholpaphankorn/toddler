@@ -524,7 +524,8 @@ export class Runner {
       tracker:
         this.rawTracker === this.rawForge.tracker
           ? forge.tracker!
-          : budgetedTracker(this.outageDeps, this.rawTracker),
+          : // A tracker apart from the forge (local files) never reaches GitHub, so it is not charged to the account.
+            budgetedTracker(this.outageDeps, this.rawTracker, false),
     };
   }
   private waitPolling(
