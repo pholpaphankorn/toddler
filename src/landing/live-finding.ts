@@ -121,7 +121,7 @@ export async function deliverLiveFinding(
         deps.now(),
         deps.runId,
       );
-      for (const candidate of admitted) {
+      for (const [index, candidate] of admitted.entries()) {
         const duplicate = dedupeFinding(
           candidate.finding,
           known,
@@ -162,8 +162,11 @@ export async function deliverLiveFinding(
               );
           }
         } catch (error) {
-          (deps.state.heldFindings ??= []).push(candidate);
-          deps.state.filedFindings?.splice(-candidate.labels.length);
+          const unwritten = admitted.slice(index);
+          (deps.state.heldFindings ??= []).push(...unwritten);
+          deps.state.filedFindings?.splice(
+            -unwritten.reduce((sum, one) => sum + one.labels.length, 0),
+          );
           throw error;
         }
       }

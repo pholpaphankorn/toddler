@@ -22,6 +22,7 @@ const block = (title = "Broken thing") =>
         handsOn: false,
         adult: false,
         askBefore: "none",
+        repro: "false",
       },
     ],
   })}</sandcastle-findings>`;
@@ -212,13 +213,17 @@ test("a finder session that edits and commits leaves the base branch unchanged",
       buildPrintCommand: () => ({ command: "cli", stdin: "" }),
     }),
     createSandbox: async (options: { branch: string; baseBranch: string }) => {
-      created.push(options);
+      if (options.branch.startsWith("toddler/finder-")) created.push(options);
       return {
         worktreePath: `/fixture/${options.branch}`,
         close: async () => ({}),
         exec: async (command: string) => {
           commands.push(command);
-          return { exitCode: 0, stdout: "", stderr: "" };
+          return {
+            exitCode: command === "false" ? 1 : 0,
+            stdout: "",
+            stderr: "",
+          };
         },
         // The agent edits a file and commits on whatever branch it is on.
         run: async () => {

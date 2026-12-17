@@ -35,6 +35,7 @@ import {
 } from "./index.ts";
 export class FilesTracker implements Tracker {
   private open = new Map<number, ReturnType<typeof localIssue>>();
+  private specOf = new Map<number, number | undefined>();
   private root: string;
   private git: Command;
   private ref?: string;
@@ -332,6 +333,13 @@ export class FilesTracker implements Tracker {
       const decision = readFollowUp(issue.body);
       if (decision !== undefined && wontfix.has(decision)) issue.closed = true;
     }
+    // Closed files keep their spec: a landed issue is closed, and its spec is still wanted.
+    this.specOf = new Map(
+      parsed.map((issue) => [
+        issue.number,
+        Number(/^(\d+)-/.exec(issue.file)?.[1]) || undefined,
+      ]),
+    );
     this.open = new Map(
       parsed
         .filter((issue) => !issue.closed)
@@ -461,9 +469,7 @@ export class FilesTracker implements Tracker {
   lineage(issue: Issue) {
     const found = this.open.get(issue.number);
     return {
-      spec: found
-        ? Number(/^(\d+)-/.exec(found.file)?.[1]) || undefined
-        : undefined,
+      spec: this.specOf.get(issue.number),
       blockers: found?.blockedBy ?? [],
     };
   }

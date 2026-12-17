@@ -1190,7 +1190,7 @@ export class Runner {
             liveBranch,
             signal,
           );
-        this.found = [...liveFindings, ...checked.kept];
+        this.found = [...liveFindings, ...replayed];
         this.state.droppedFindings =
           (this.state.droppedFindings ?? 0) + checked.dropped;
         if (this.charter && this.charter !== "red base")
