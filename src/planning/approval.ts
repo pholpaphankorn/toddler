@@ -1,6 +1,6 @@
 // Owns the approval gate for a proposed plan: which changes are substantive, the one adult issue that asks, and the verdict read back. Leaves filing the issue and selection to the caller.
 import { createHash } from "node:crypto";
-import { findingKey, type KnownIssue } from "../findings/dedupe.ts";
+import { findingKey, type KnownIssue } from "../findings/index.ts";
 import type { Finding } from "../tracker/index.ts";
 import type { Plan } from "./index.ts";
 

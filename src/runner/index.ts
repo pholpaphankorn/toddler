@@ -64,13 +64,13 @@ import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
-import { landFinding } from "../landing/finding.ts";
+import { landFinding } from "../landing/index.ts";
 import {
   proposal,
   substantiveChanges,
   verdict,
   type QueueEntry,
-} from "../planning/approval.ts";
+} from "../planning/index.ts";
 import {
   planInput,
   planOnce,
@@ -1397,8 +1397,8 @@ export class Runner {
     const changes = substantiveChanges(current, plan);
     if (!changes.length) return plan;
     const { finding, key } = proposal(changes);
-    if (this.state.approvedPlan?.key === key)
-      return this.state.approvedPlan.plan;
+    const approved = this.state.approvedPlan;
+    if (approved?.key === key) return approved.plan;
     const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
     if (seen === "accepted") {
       this.state.approvedPlan = { key, plan };
