@@ -43,9 +43,7 @@ export type Charter = (typeof charters)[number];
 
 // The charter named on the first line of a report ("Charter: <charter>" or "Charter: red base"), if it names a known one.
 export function parseCharter(report: string): Charter | "red base" | undefined {
-  const line = /^\s*Charter:\s*(.+?)\s*$/i
-    .exec(report.split("\n", 1)[0])?.[1]
-    ?.toLowerCase();
+  const line = /^\W*Charter:\W*(.+?)\W*$/im.exec(report)?.[1]?.toLowerCase();
   if (line === "red base") return "red base";
   return charters.find((charter) => charter === line);
 }

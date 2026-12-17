@@ -93,10 +93,14 @@ test("the prompt demands the reproduce sentence, the quote, adult and the decisi
   assert.match(prompt, /last session ran at 2026-12-16/);
 });
 
-test("parseCharter reads the first line only", () => {
+test("parseCharter finds the Charter line anywhere", () => {
   assert.equal(parseCharter(`Charter: ${charters[0]}\nx`), charters[0]);
   assert.equal(parseCharter("charter: Red base\nx"), "red base");
-  assert.equal(parseCharter(`x\nCharter: ${charters[0]}`), undefined);
+  assert.equal(
+    parseCharter(`\nThe base is green.\n**Charter:** ${charters[0]}\nx`),
+    charters[0],
+  );
+  assert.equal(parseCharter("x\nCharter: red base"), "red base");
   assert.equal(parseCharter("Charter: made up"), undefined);
 });
 
@@ -127,6 +131,17 @@ test("a session through the runner records its charter and findings, and saves w
   assert.equal(runner.found[0].expected.quote, "export const ok = true;");
   assert.match(prompts[0], /No earlier session is known/);
   assert.ok(runner.state.lastFinderSession);
+});
+
+test("a charter line after prose is still read, so the session time is saved and a red base is capped", async () => {
+  const prose = (r: string) => `\nThe base suite is green.\n${r}`;
+  const ok = await session(prose(report(charters[1], finding("one"))));
+  assert.equal(ok.runner.charter, charters[1]);
+  assert.ok(ok.runner.state.lastFinderSession);
+  const red = await session(
+    prose(report("red base", finding("a"), finding("b"))),
+  );
+  assert.equal(red.runner.found.length, 1);
 });
 
 test("the next session's prompt carries the saved time of the last one", async () => {
