@@ -1402,6 +1402,7 @@ export class Runner {
     const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
     if (seen === "accepted") {
       this.state.approvedPlan = { key, plan };
+      this.store.save();
       return plan;
     }
     if (seen === "unasked") {

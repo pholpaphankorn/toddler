@@ -23,11 +23,22 @@ export function substantiveChanges(
 ): string[] {
   const now = new Map(current.map((e) => [e.issue, e]));
   const changes: string[] = [];
-  for (const e of plan.order) {
-    const old = now.get(e.issue);
-    if (!old) continue;
-    if (old.priority !== e.priority)
-      changes.push(`#${e.issue}: priority ${old.priority} -> ${e.priority}`);
+  const known = plan.order.filter((e) => now.has(e.issue));
+  // Priorities count by order, so renumbering that keeps the order is not a change.
+  const rank = (priority: (n: number) => number) => {
+    const sorted = known
+      .map((e) => e.issue)
+      .sort((a, b) => priority(a) - priority(b) || a - b);
+    return (issue: number) => sorted.indexOf(issue) + 1;
+  };
+  const before = rank((n) => now.get(n)!.priority);
+  const after = rank((n) => known.find((e) => e.issue === n)!.priority);
+  for (const e of known) {
+    const old = now.get(e.issue)!;
+    if (before(e.issue) !== after(e.issue))
+      changes.push(
+        `#${e.issue}: priority ${before(e.issue)} -> ${after(e.issue)}`,
+      );
     if (!same(old.dependencies, e.dependencies))
       changes.push(
         `#${e.issue}: depends on ${list(old.dependencies)} -> ${list(e.dependencies)}`,

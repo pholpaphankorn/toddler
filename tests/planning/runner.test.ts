@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { proposal, substantiveChanges } from "../../src/planning/approval.ts";
+import type { State } from "../../src/jobs.ts";
 import { fixture, issue } from "../runner-fixture.ts";
 
 type Hooks = { planner: unknown; loops: readonly string[] };
@@ -38,4 +40,81 @@ test("a throwing or invalid planner leaves selection unchanged", async () => {
     assert.equal(runner.plan, undefined);
     assert.ok(events.some((e) => e[0] === "stage"));
   }
+});
+
+const swap = JSON.stringify({
+  order: [1, 2].map((n) => ({
+    issue: n,
+    priority: 3 - n,
+    dependencies: [],
+    parallelSafe: false,
+    reason: "r",
+  })),
+});
+const setup = (known: () => unknown[]) => {
+  const { runner, state } = fixture();
+  const filed: unknown[][] = [];
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  t.issues = async () => [issue(1), issue(2)];
+  t.knownIssues = async () => known();
+  t.createFinding = async (...args: unknown[]) => filed.push(args);
+  (runner as unknown as Hooks).planner = async () => swap;
+  return { runner, state, filed };
+};
+const planKey = () =>
+  proposal(["#1: priority 1 -> 2", "#2: priority 2 -> 1"]).key;
+
+test("a plan with priority changes is not used while pending, and is asked about once", async () => {
+  const pending = setup(() => [
+    { number: 9, title: "t", state: "open", key: planKey() },
+  ]);
+  await pending.runner.planFirst();
+  assert.equal(pending.runner.plan, undefined);
+  assert.equal(pending.filed.length, 0);
+  const first = setup(() => []);
+  await first.runner.planFirst();
+  assert.equal(first.runner.plan, undefined);
+  assert.equal(first.filed.length, 1);
+  assert.equal(first.filed[0]?.[2], "adult");
+});
+
+test("a rejected plan leaves the queue as it is", async () => {
+  const { runner, state, filed } = setup(() => [
+    { number: 9, title: "t", state: "closed", wontfix: true, key: planKey() },
+  ]);
+  await runner.planFirst();
+  assert.equal(runner.plan, undefined);
+  assert.equal((state as State).approvedPlan, undefined);
+  assert.equal(filed.length, 0);
+});
+
+test("an accepted plan is used and recorded", async () => {
+  const { runner, state, filed } = setup(() => [
+    { number: 9, title: "t", state: "closed", key: planKey() },
+  ]);
+  await runner.planFirst();
+  assert.equal(runner.plan?.order.length, 2);
+  assert.equal((state as State).approvedPlan?.key, planKey());
+  assert.equal(filed.length, 0);
+});
+
+test("renumbering that keeps the order is not a substantive change", () => {
+  const entry = (issue: number, priority: number) => ({
+    issue,
+    priority,
+    dependencies: [],
+    parallelSafe: false,
+    reason: "r",
+  });
+  const now = [1, 2, 3].map((n) => ({
+    issue: n,
+    priority: n,
+    dependencies: [],
+  }));
+  assert.deepEqual(
+    substantiveChanges(now, {
+      order: [entry(1, 10), entry(2, 20), entry(3, 30)],
+    }),
+    [],
+  );
 });
