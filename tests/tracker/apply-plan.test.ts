@@ -229,3 +229,24 @@ test("GitLab edits priority label, blocker line and links; an unknown issue writ
   // The link-only blocker #4 was never in the approved diff, so it survives.
   assert.ok(!calls.some((c) => c[1]?.endsWith("links/78")));
 });
+
+test("planChanges rejects a cycle that runs through an unchanged issue", () => {
+  const entry = (issue: number, dependencies: number[]) => ({
+    issue,
+    priority: issue,
+    dependencies,
+    parallelSafe: true,
+    reason: "r",
+  });
+  assert.throws(
+    () =>
+      planChanges(
+        [
+          { issue: 1, priority: 1, dependencies: [] },
+          { issue: 2, priority: 2, dependencies: [1] },
+        ],
+        { order: [entry(1, [2]), entry(2, [1])] },
+      ),
+    /depend on itself/,
+  );
+});

@@ -59,6 +59,19 @@ export function planChanges(current: QueueEntry[], plan: Plan): PlanChange[] {
   };
   const before = rank((n) => now.get(n)!.priority);
   const after = rank((n) => known.find((e) => e.issue === n)!.priority);
+  // A cycle may run through an issue the plan leaves alone, so check the whole queue as it would be after the change.
+  const graph = new Map(current.map((e) => [e.issue, e.dependencies]));
+  for (const e of known) graph.set(e.issue, e.dependencies);
+  const state = new Map<number, 1 | 2>();
+  const visit = (n: number) => {
+    if (state.get(n) === 2) return;
+    if (state.get(n) === 1)
+      throw new Error(`plan makes #${n} depend on itself`);
+    state.set(n, 1);
+    for (const d of graph.get(n) ?? []) visit(d);
+    state.set(n, 2);
+  };
+  for (const n of graph.keys()) visit(n);
   const changes: PlanChange[] = [];
   for (const e of known) {
     const old = now.get(e.issue)!;
