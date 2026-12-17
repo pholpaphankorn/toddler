@@ -3,7 +3,7 @@ title: Configure the planning role and its skills
 labels: [toddler]
 blocked_by: [269]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent
