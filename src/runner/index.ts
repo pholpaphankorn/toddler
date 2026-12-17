@@ -670,6 +670,7 @@ export class Runner {
   }
   // Issues the format check left malformed or blocked this run; the base may not show the fix yet.
   private heldForFormat = new Set<number>();
+  private reportedDraftFormat = new Map<number, string>();
   async candidates(preview = false): Promise<Issue[]> {
     const found = await candidates(this.candidateDeps, preview);
     return this.heldForFormat.size
@@ -981,7 +982,13 @@ export class Runner {
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
     this.tracker.readFrom?.(baseSha);
-    if (!this.planner) await this.checkFormat(undefined);
+    if (!this.planner)
+      try {
+        await this.checkFormat(undefined);
+      } catch (error) {
+        if (error instanceof FillReadFailed) throw error;
+        console.error(`[format] ${(error as Error).message}`);
+      }
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -1517,10 +1524,17 @@ export class Runner {
     const isQueued = (n: number) => queued.some((i) => i.number === n);
     for (const m of found)
       if (isQueued(m.issue)) this.heldForFormat.add(m.issue);
-    for (const m of found)
-      console.error(
-        `[format] issue #${m.issue} is malformed: ${m.problems.join("; ")}`,
-      );
+    const reportedDrafts = new Map<number, string>();
+    for (const m of found) {
+      const problems = m.problems.join("; ");
+      if (!isQueued(m.issue)) reportedDrafts.set(m.issue, problems);
+      if (
+        isQueued(m.issue) ||
+        this.reportedDraftFormat.get(m.issue) !== problems
+      )
+        console.error(`[format] issue #${m.issue} is malformed: ${problems}`);
+    }
+    this.reportedDraftFormat = reportedDrafts;
     if (reportOnly) return;
     const tracker = this.tracker;
     for (const m of found) {

@@ -249,3 +249,34 @@ test("a malformed draft is only reported; a malformed queued issue is held from 
     [2],
   );
 });
+
+test("a tracker failure during a fill is reported without stopping selection", async (test) => {
+  const { runner, t } = setup();
+  t.issues = async () => [{ ...issue(1), body: "vague" }];
+  t.createFinding = async () => {
+    throw new Error("tracker unavailable");
+  };
+  const errors: string[] = [];
+  test.mock.method(console, "error", (message: string) => errors.push(message));
+  await runner.fill("main", () => {});
+  assert.ok(
+    errors.some((message) => message.includes("[format] tracker unavailable")),
+  );
+  assert.deepEqual(await runner.candidates(), []);
+});
+
+test("unchanged malformed drafts are reported once across planning and fill passes", async (test) => {
+  const { runner, t } = setup();
+  t.issues = async () => [];
+  t.drafts = async () => [{ ...issue(3, []), body: "vague" }];
+  const errors: string[] = [];
+  test.mock.method(console, "error", (message: string) => errors.push(message));
+  await runner.planFirst();
+  await runner.fill("main", () => {});
+  await runner.fill("main", () => {});
+  assert.equal(
+    errors.filter((message) => message.includes("issue #3 is malformed"))
+      .length,
+    1,
+  );
+});
