@@ -68,6 +68,8 @@ export interface State {
   repository: string;
   jobs: Record<number, Job>;
   droppedFindings?: number;
+  // ISO time the last finder session ended, so the next one can tell which specs landed since.
+  lastFinderSession?: string;
   // Dropped by the replay gate: no repro command, or a repro that passed on a replay.
   droppedNoRepro?: number;
   droppedFlaky?: number;
