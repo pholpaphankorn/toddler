@@ -51,14 +51,13 @@ export function inputsKey(input: PlanInput): string {
     .digest("hex");
 }
 
-// Unfinished jobs the queue no longer holds: whether they were dropped on purpose is a person's call, so resuming stops short of planning.
+// Unfinished jobs whose issue left the tracker's open backlog (jobs merely held back, e.g. awaiting landing, keep an open issue): whether they were dropped on purpose is a person's call, so resuming stops short of planning.
 export function orphanedWork(
-  input: PlanInput,
+  open: ReadonlySet<number>,
   jobs: Record<number, { status?: string }>,
 ): number[] {
-  const queued = new Set(input.issues.map((i) => i.number));
   return Object.entries(jobs)
-    .filter(([n, j]) => j.status !== "landed" && !queued.has(Number(n)))
+    .filter(([n, j]) => j.status !== "landed" && !open.has(Number(n)))
     .map(([n]) => Number(n))
     .sort((a, b) => a - b);
 }

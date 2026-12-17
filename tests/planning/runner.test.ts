@@ -267,6 +267,23 @@ test("a resumed run keeps its approved plan while inputs are unchanged, and repl
   assert.equal(calls, 1);
 });
 
+test("an approved job held with a PR is not unresolved while its issue is open", async () => {
+  const { runner, state } = setup(() => []);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return swap;
+  };
+  (state as State).jobs[2] = {
+    number: 2,
+    status: "approved",
+    pr: "https://example/pr/2",
+  } as never;
+  await runner.planFirst();
+  assert.equal(calls, 1);
+  assert.deepEqual(runner.unresolved, []);
+});
+
 test("unfinished work outside the queue is surfaced without planning or state changes", async () => {
   const { runner, state } = setup(() => []);
   let calls = 0;

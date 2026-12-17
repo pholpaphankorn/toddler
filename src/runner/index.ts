@@ -1517,12 +1517,12 @@ export class Runner {
         blockers,
       );
       const fingerprint = inputsKey(input);
-      const orphans = orphanedWork(input, this.state.jobs);
+      const orphans = orphanedWork(open, this.state.jobs);
       if (orphans.length) {
         // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.
         this.unresolved = orphans;
         console.error(
-          `[planning] unfinished work no longer queued: ${orphans.map((n) => `#${n}`).join(", ")}; needs a person's judgment, not replanning`,
+          `[planning] unfinished work no longer queued: ${orphans.map((n) => `#${n}`).join(", ")}; needs a person's judgment, not replanning. To resume planning, finish the work (status landed) or delete those jobs from .sandcastle/state.json`,
         );
         this.plan = undefined;
         this.scheduler.planParallel = new Set();
