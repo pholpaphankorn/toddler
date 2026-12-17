@@ -118,9 +118,12 @@ export class Scheduler {
     return [...this.held.keys()].filter((r) => r.provider === provider).length;
   }
   // The `parallel-safe` rule: an issue without the label runs alone and blocks other starts.
+  // Issue numbers the validated plan marked parallel-safe; they count like the label.
+  planParallel = new Set<number>();
   admit(issue: Issue, running: Issue[]): boolean {
     const safe = (item: Issue) =>
-      labels(item).includes(this.config.parallelLabel);
+      labels(item).includes(this.config.parallelLabel) ||
+      this.planParallel.has(item.number);
     return (
       running.length < this.config.maxParallelIssues &&
       (!running.length || (safe(issue) && running.every(safe)))
