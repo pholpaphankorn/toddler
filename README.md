@@ -572,6 +572,17 @@ in a disposable Seatbelt sandbox to check actual authentication and model access
 Pass `claude` or `codex` to test only one provider. Sandcastle directs Claude's own temporary
 files to Seatbelt's private temp directory.
 
+`npm run smoke:proxy` (by hand, in a normal macOS terminal; it uses your Claude and Codex
+sign-ins and a few small model calls) runs one real Claude stage and one real Codex stage on a
+disposable repository through toddler's host proxy. The repository's committed Parent Controls
+block `example.com` and turn localhost and the Keychain service off, so each stage runs in
+Seatbelt confined to the proxy's port with DNS denied. Each agent is asked to fetch
+`example.com` and commit a small file. The run passes when both stages commit their file, reach
+their model host through the proxy, and are refused `example.com`. It prints a results section
+with the hosts each stage asked the proxy for and no login values; `--report <file>` also writes
+that section to a file, and `claude` or `codex` runs one provider. The disposable repository is
+removed when everything passes, and kept with its stage logs when something fails.
+
 `toddler smoke forge <github|gitlab> <scratch-repository>` checks forge
 behaviours toddler relies on but nobody has tried yet. Run it by hand, never in
 CI, and only against a scratch repository you own. It refuses to run without
