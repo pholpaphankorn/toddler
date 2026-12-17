@@ -3,7 +3,7 @@ title: Define the planning role contract and output
 labels: [toddler]
 blocked_by: [266, 268]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent

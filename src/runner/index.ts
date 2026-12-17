@@ -65,6 +65,12 @@ import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
 import {
+  planInput,
+  planOnce,
+  type Plan,
+  type Planner,
+} from "../planning/index.ts";
+import {
   attentionSummary,
   type RunOutcome,
   type StopReason,
@@ -145,6 +151,8 @@ export interface RunnerOptions {
   server?: boolean;
   // The loops this run holds; none given: every loop the config enables.
   loops?: readonly string[];
+  // The planning stage, called once before loops select work.
+  planner?: Planner;
 }
 
 export class Runner {
@@ -156,6 +164,9 @@ export class Runner {
   sessionRoots?: SessionRoots;
   // The loops this run holds; a loop not here never starts.
   readonly loops: readonly string[];
+  private planner?: Planner;
+  // The validated plan from this run's planning stage; absent when none ran or its output was invalid.
+  plan?: Plan;
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -326,6 +337,7 @@ export class Runner {
     deadline,
     server = false,
     loops = config.loops,
+    planner,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
@@ -336,6 +348,7 @@ export class Runner {
     this.deadline = deadline;
     this.server = server;
     this.loops = loops;
+    this.planner = planner;
     if (timingPath)
       this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
@@ -1361,6 +1374,24 @@ export class Runner {
       console.error(`[resume] ${(error as Error).message}`);
     }
   }
+  // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.
+  async planFirst(): Promise<void> {
+    if (!this.planner) return;
+    try {
+      const input = planInput(await this.candidates(), this.state.jobs, {
+        loops: this.loops,
+        stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+      });
+      const limit = Math.min(
+        this.config.stageTimeoutMinutes * 60_000,
+        (this.deadline ?? Infinity) - this.clock.now(),
+      );
+      this.plan = await planOnce(this.planner, input, limit);
+    } catch {
+      this.plan = undefined;
+    }
+  }
+
   async run(baseBranch: string, swept = false): Promise<RunOutcome> {
     this.baseBranch = baseBranch;
     this.timing?.record("run-start", undefined, { base: baseBranch });
@@ -1383,6 +1414,7 @@ export class Runner {
       await this.removeLeftovers();
       if (!swept) await this.sweep();
       await this.resume(baseBranch);
+      await this.planFirst();
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         try {
