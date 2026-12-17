@@ -3,7 +3,7 @@ title: Add the refactoring finder role
 labels: [toddler]
 blocked_by: [229, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277]
 parent: 20
-status: open
+status: closed
 ---
 
 ## Parent
