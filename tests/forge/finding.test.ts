@@ -103,3 +103,58 @@ test("a regression creates a new issue and retries reuse it", async () => {
     8,
   );
 });
+
+for (const forge of ["github", "gitlab"] as const)
+  test(`${forge}: a custom adultLabel still writes the decision and a blocked follow-up`, async () => {
+    const calls: string[][] = [];
+    const stored: { number: number; body: string }[] = [];
+    const run = async (_: string, args: string[] = []) => {
+      calls.push(args);
+      if (!args.includes("POST"))
+        return forge === "github"
+          ? JSON.stringify([stored.map((i) => ({ ...i }))])
+          : stored
+              .map((i) =>
+                JSON.stringify([{ iid: i.number, description: i.body }]),
+              )
+              .join("\n");
+      const f = args.find((a) =>
+        a.startsWith(forge === "github" ? "body=" : "description="),
+      );
+      if (f === undefined) return "{}";
+      stored.push({
+        number: stored.length + 7,
+        body: f.split("=").slice(1).join("="),
+      });
+      return JSON.stringify({
+        number: stored.length + 6,
+        iid: stored.length + 6,
+      });
+    };
+    const config = {
+      ...defaults,
+      forge,
+      repository: "g/sub/r",
+      adultLabel: "needs-human",
+    } as Config;
+    const instance =
+      forge === "github"
+        ? new GitHubForge(".", config, async () => "", run)
+        : new GitLabForge(".", config, async () => "", run);
+    const out = await instance.tracker.createFinding!(
+      {
+        ...finding,
+        decision: { question: "Q?", options: ["a", "b"], recommendation: "a" },
+      },
+      "testing",
+      "adult",
+    );
+    assert.deepEqual(out, { number: 7, followUp: 8 });
+    assert.match(stored[0]!.body, /## Options/);
+    if (forge === "gitlab") {
+      const link = calls.find((c) =>
+        c.some((a) => a.startsWith("target_project_id=")),
+      )!;
+      assert.ok(link.includes("target_project_id=g/sub/r"));
+    }
+  });

@@ -22,6 +22,7 @@ const trackerCalls = new Set([
   "lineage",
   "writeFinding",
   "createFinding",
+  "closeWontfixFollowUps",
   "discardFinding",
   "close",
 ]);
@@ -33,6 +34,7 @@ const writes = new Set([
   "poll",
   "writeFinding",
   "createFinding",
+  "closeWontfixFollowUps",
   "discardFinding",
   "close",
   "closeIssue",
