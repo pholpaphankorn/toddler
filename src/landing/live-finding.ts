@@ -1,5 +1,6 @@
 import {
   applyCaps,
+  candidateFor,
   dedupeFinding,
   labelFinding,
   type Finding,
@@ -58,10 +59,27 @@ export async function deliverLiveFinding(
             handsOn: false,
             adult: false,
             askBefore: "none",
+            // Used only when askPaths covers the config file: a person then picks how it is fixed.
+            decision: {
+              question: "How should the failing live test be fixed?",
+              options: [
+                "Fix the code the live test exercises.",
+                "Change the live test or its configuration.",
+              ],
+              recommendation: "Fix the code the live test exercises.",
+            },
           },
         ]
       : [];
 
+  // A decision a person closed as won't fix closes its follow-up on every pass, for every role, not only when a finding is written.
+  try {
+    await deps.tracker.closeWontfixFollowUps?.();
+  } catch (error) {
+    console.error(
+      `[finder] closing won't-fix follow-ups failed: ${(error as Error).message}`,
+    );
+  }
   if (liveFindings.length || deps.state.heldFindings?.length)
     try {
       const known = (await deps.tracker.knownIssues?.()) ?? [];
@@ -75,14 +93,7 @@ export async function deliverLiveFinding(
       const fresh =
         duplicate.action === "skip" || !liveFindings.length
           ? []
-          : [
-              {
-                finding,
-                labels: [
-                  label.label === "ask" ? ("adult" as const) : label.label,
-                ],
-              },
-            ];
+          : [candidateFor(finding, label)];
       const admitted = applyCaps(
         deps.state,
         fresh,
@@ -101,13 +112,13 @@ export async function deliverLiveFinding(
             : {}),
         };
         try {
-          if (deps.tracker.createFinding)
+          if (deps.tracker.createFinding) {
             await deps.tracker.createFinding(
               item,
               "testing",
               candidate.labels[0]!,
             );
-          else if (deps.tracker.writeFinding) {
+          } else if (deps.tracker.writeFinding) {
             const { delivered } = await landFinding(
               {
                 tracker: deps.tracker,
@@ -142,15 +153,16 @@ export async function deliverLiveFinding(
           (candidate) => candidate.finding.fingerprint.rule === "live-test",
         )
       ) {
-        const label = labelFinding(
-          liveFindings[0]!,
-          () => undefined,
-          deps.config.askPaths,
-        ).label;
-        (deps.state.heldFindings ??= []).push({
-          finding: liveFindings[0]!,
-          labels: [label === "ask" ? "adult" : label],
-        });
+        (deps.state.heldFindings ??= []).push(
+          candidateFor(
+            liveFindings[0]!,
+            labelFinding(
+              liveFindings[0]!,
+              () => undefined,
+              deps.config.askPaths,
+            ),
+          ),
+        );
       }
       deps.save();
     }

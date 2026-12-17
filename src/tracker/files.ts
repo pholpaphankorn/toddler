@@ -15,6 +15,11 @@ import {
   readKey,
   findingKey,
   findingNotes,
+  decisionText,
+  followUpMarker,
+  readFollowUp,
+  followUpText,
+  DECISION_MARKER,
   type KnownIssue,
 } from "../findings/index.ts";
 import { type Issue } from "../issues/index.ts";
@@ -71,6 +76,8 @@ export class FilesTracker implements Tracker {
     label: "toddler" | "adult",
     base: string,
   ): Promise<WrittenFinding> {
+    // Only an adult decision issue carries a decision.
+    if (label !== "adult") finding = { ...finding, decision: undefined };
     if (finding.fingerprint) {
       const refs = (
         await this.git(
@@ -88,15 +95,23 @@ export class FilesTracker implements Tracker {
           ["ls-tree", "-r", "--name-only", ref, "--", ".sandcastle/specs"],
           { cwd: this.root },
         );
-        const file = tree
-          .split("\n")
-          .find((path) =>
-            new RegExp(`/issues/${number}-[^/]+\\.md$`).test(path),
-          );
+        // A decision and its follow-up share the branch, named by the follow-up's number.
+        const paths = tree.split("\n");
+        const at = (n: number) =>
+          paths.find((p) => new RegExp(`/issues/${n}-[^/]+\\.md$`).test(p));
+        let file = at(number);
         if (!file) continue;
-        const body = await this.git("git", ["show", `${ref}:${file}`], {
+        let body = await this.git("git", ["show", `${ref}:${file}`], {
           cwd: this.root,
         });
+        const decision = readFollowUp(body);
+        if (decision !== undefined) {
+          file = at(decision);
+          if (!file) continue;
+          body = await this.git("git", ["show", `${ref}:${file}`], {
+            cwd: this.root,
+          });
+        }
         if (readKey(body) === findingKey(finding.fingerprint)) {
           const branch = `toddler/finding-${number}`;
           const sha = await this.git("git", ["rev-parse", ref], {
@@ -193,11 +208,36 @@ export class FilesTracker implements Tracker {
         [
           `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: []\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
           `## Parent\n\n[${title} findings](../spec.md)`,
-          `## What to build\n\n### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
+          `## What to build\n\n${finding.decision ? `${DECISION_MARKER}\n\n` : ""}### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
+          ...(finding.decision ? [decisionText(finding.decision)] : []),
           `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`,
           [...findingNotes(finding), ""].join("\n"),
         ].join("\n\n"),
       );
+      // The follow-up (toddler) is blocked by the decision and written in the same commit.
+      let last = number;
+      if (finding.decision) {
+        last = number + 1;
+        const follow = `Build: ${finding.title}`.replace(/\s+/g, " ");
+        await writeFile(
+          join(
+            specs,
+            `${folder}/issues/${last}-${
+              follow
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-|-$/g, "")
+                .slice(0, 50) || "follow-up"
+            }.md`,
+          ),
+          [
+            `---\ntitle: ${JSON.stringify(follow)}\nlabels: [${this.issueLabel}, found-by-${role}]\nblocked_by: [${number}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+            `## Parent\n\n[${title} findings](../spec.md)`,
+            `${followUpText(`issue ${number}`)}\n\n${followUpMarker(number)}`,
+            `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}\n`,
+          ].join("\n\n"),
+        );
+      }
       await this.git("git", ["add", "-A", ".sandcastle/specs"], {
         cwd: directory,
       });
@@ -211,8 +251,9 @@ export class FilesTracker implements Tracker {
         ],
         { cwd: directory },
       );
+      // The branch is named by the highest number, so the next writer numbers above both issues.
       return {
-        number,
+        number: last,
         file: `.sandcastle/specs/${file}`,
         sha: await this.git("git", ["rev-parse", "HEAD"], { cwd: directory }),
       };
@@ -281,6 +322,16 @@ export class FilesTracker implements Tracker {
         );
       seen.add(issue.number);
     }
+    // A decision closed as won't fix closes its follow-up: that issue is no longer picked or waited on.
+    const wontfix = new Set(
+      parsed
+        .filter((issue) => issue.closed && issue.labels.includes("wontfix"))
+        .map((issue) => issue.number),
+    );
+    for (const issue of parsed) {
+      const decision = readFollowUp(issue.body);
+      if (decision !== undefined && wontfix.has(decision)) issue.closed = true;
+    }
     this.open = new Map(
       parsed
         .filter((issue) => !issue.closed)
@@ -342,15 +393,28 @@ export class FilesTracker implements Tracker {
         ["ls-tree", "-r", "--name-only", branch, "--", ".sandcastle/specs"],
         { cwd: this.root },
       );
-      const path = tree
-        .split("\n")
-        .find((name) => new RegExp(`/issues/${number}-[^/]+\\.md$`).test(name));
-      if (path)
-        files.push([
-          path.slice(".sandcastle/specs/".length),
-          () =>
-            this.git("git", ["show", `${branch}:${path}`], { cwd: this.root }),
-        ]);
+      // The branch is named by its highest number: a decision's follow-up sits one above the decision.
+      const names = tree.split("\n");
+      const find = (n: number) => {
+        const path = names.find((name) =>
+          new RegExp(`/issues/${n}-[^/]+\\.md$`).test(name),
+        );
+        return path
+          ? ([
+              path.slice(".sandcastle/specs/".length),
+              () =>
+                this.git("git", ["show", `${branch}:${path}`], {
+                  cwd: this.root,
+                }),
+            ] as [string, () => Promise<string>])
+          : undefined;
+      };
+      const entry = find(Number(number));
+      if (!entry) continue;
+      files.push(entry);
+      const decision = readFollowUp(await entry[1]());
+      const decided = decision === undefined ? undefined : find(decision);
+      if (decided) files.push(decided);
     }
     return Promise.all(
       files.map(async ([file, text]) => {

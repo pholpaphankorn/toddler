@@ -3,7 +3,7 @@ title: Write an undecided askBefore finding as an adult decision issue with a bl
 labels: [toddler]
 blocked_by: [276, 265]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
