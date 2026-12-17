@@ -27,6 +27,8 @@ export async function deliverLiveFinding(
     agent?: Finding[];
     // Reads a file as it is on the base commit, for the labelling rule.
     read?: ReadBase;
+    // Called with the role once per issue written.
+    wrote?: (role: string) => void;
     // The role the issues are filed under; testing when absent.
     role?: string;
   },
@@ -167,6 +169,7 @@ export async function deliverLiveFinding(
               candidate.labels[0]!,
             );
             written.set(norm(item.title), made.followUp ?? made.number);
+            deps.wrote?.(deps.role ?? "testing");
           } else if (deps.tracker.writeFinding) {
             const { delivered, number } = await landFinding(
               {
@@ -185,6 +188,7 @@ export async function deliverLiveFinding(
                 `Could not land live test finding: ${delivered.state}`,
               );
             written.set(norm(item.title), number);
+            deps.wrote?.(deps.role ?? "testing");
           }
         } catch (error) {
           const unwritten = admitted.slice(index);

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { summarize } from "../../src/outcome.ts";
 import assert from "node:assert/strict";
 import { fixture, issue, parked, realStage, stub } from "../runner-fixture.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
@@ -322,4 +323,70 @@ test("an idle run starts the testing session whose baseline is due", async () =>
   const { runner, counted } = idleRun((now) => now - 2 * 86_400_000);
   await runner.run("main");
   assert.equal(counted.finders, 1);
+});
+
+const waitingRun = (writes: boolean) => {
+  const { runner } = fixture({ loops: ["implement-review", "testing"] });
+  const built: number[] = [];
+  let written = false;
+  stub(runner).impl = async (job) => {
+    built.push(job.number);
+    return { sha: "x", stdout: "", verification: "" };
+  };
+  runner.tracker.createFinding = async () => {
+    written = true;
+    return { number: 1 };
+  };
+  runner.tracker.issues = async () => (written ? [issue(1)] : []);
+  const original = stub(runner).run.bind(stub(runner));
+  let finders = 0;
+  stub(runner).run = async (request) => {
+    if (!request.finder) return original(request);
+    finders++;
+    // The session takes six minutes before it answers.
+    await runner.clock.wait(6 * 60_000);
+    return {
+      log: "",
+      sha: "base",
+      stdout: writes
+        ? block()
+        : `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`,
+      verification: "",
+    };
+  };
+  return { runner, built, finders: () => finders };
+};
+
+test("an idle run waits for a role session, builds the issue it writes and reports the wait", async () => {
+  const { runner, built } = waitingRun(true);
+  const outcome = await runner.run("main");
+  assert.deepEqual([...new Set(built)], [1]);
+  assert.equal(outcome.stop.kind, "no-available-issues");
+  assert.ok(outcome.roleWait && outcome.roleWait.ms >= 6 * 60_000);
+  assert.deepEqual(outcome.roleWait.wrote, { testing: 1 });
+  assert.ok(
+    summarize(outcome).lines.includes(
+      `Waited for roles: ${Math.round(outcome.roleWait.ms / 60_000)} min; issues written: testing 1`,
+    ),
+  );
+});
+
+test("a role that writes nothing lets the run stop once with no available issues", async () => {
+  const { runner, built, finders } = waitingRun(false);
+  const outcome = await runner.run("main");
+  assert.deepEqual(built, []);
+  assert.equal(finders(), 1);
+  assert.equal(outcome.stop.kind, "no-available-issues");
+  assert.match(
+    summarize(outcome).lines.join("\n"),
+    /Waited for roles: \d+ min; issues written: none/,
+  );
+});
+
+test("a run that did not wait prints no role wait line", async () => {
+  const { runner } = fixture();
+  runner.tracker.issues = async () => [];
+  const outcome = await runner.run("main");
+  assert.equal(outcome.roleWait, undefined);
+  assert.ok(!summarize(outcome).lines.some((l) => l.startsWith("Waited")));
 });

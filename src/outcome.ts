@@ -24,6 +24,8 @@ export interface RunOutcome {
   loops?: string[];
   // Milliseconds spent sleeping across the run.
   sleptMs: number;
+  // Set only for a run that sat idle waiting for role loops: the time, and the issues each role wrote.
+  roleWait?: { ms: number; wrote: Record<string, number> };
   // Milliseconds the forge was unreachable across the run.
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
@@ -94,6 +96,15 @@ export function summarize(outcome: RunOutcome): {
       stopLine(outcome.stop),
       ...(outcome.sleptMs
         ? [`Slept: ${Math.round(outcome.sleptMs / 60_000)} min in total`]
+        : []),
+      ...(outcome.roleWait
+        ? [
+            `Waited for roles: ${Math.round(outcome.roleWait.ms / 60_000)} min; issues written: ${
+              Object.entries(outcome.roleWait.wrote)
+                .map(([role, n]) => `${role} ${n}`)
+                .join(", ") || "none"
+            }`,
+          ]
         : []),
       ...(outcome.offlineMs
         ? [`Offline: ${Math.round(outcome.offlineMs / 60_000)} min in total`]

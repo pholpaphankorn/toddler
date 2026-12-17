@@ -461,7 +461,14 @@ A stop lifts when a fresh reading no longer triggers it (for example after a res
 prints providers, stops and how they lift, slots, the next stages and whether the run would sleep; `toddler plan --json` gives the same data for scripts (per-model stops under `unavailableModels`).
 
 The runner exits when no ready issue remains, no agent is working and nothing is
-waiting to land. When every provider is stopped it sleeps until the earliest reset
+waiting to land. With a role loop enabled (testing, refactoring or security), an
+idle run first starts any role session that is due, then waits until every running
+role session has ended and each finding it wrote is an issue or dropped, and checks
+the backlog again, building any new issues in the same run. It stops with "no
+available issues" only when no role has work left; the summary then adds one
+"Waited for roles" line with the minutes waited and the issues written, by role. A
+run with only the implementation loop stops at once. When every provider is stopped
+it sleeps until the earliest reset
 (plus a minute, rechecking at least every 30 minutes) and carries on; an interrupt
 ends the sleep. Blocked issues, issues with workflow requests, and issues that needed
 attention during this run are not scheduled again in it. A missing login or
