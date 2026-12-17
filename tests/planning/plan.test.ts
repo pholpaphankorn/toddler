@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   checkPlan,
   defaultPlanner,
+  parallelWork,
   planInput,
   planOnce,
 } from "../../src/planning/index.ts";
@@ -12,6 +13,8 @@ const entry = (issue: number, more = {}) => ({
   priority: issue,
   dependencies: [],
   parallelSafe: true,
+  parallelBasis:
+    "no shared state or conflict evidence with other queued issues",
   reason: "because",
   ...more,
 });
@@ -107,7 +110,9 @@ test("a plan never puts an issue before its open blocker, by priority not array 
   const blockers = { 1: [2] };
   const text = (order: [number, number][]) =>
     JSON.stringify({
-      order: order.map(([n, priority]) => entry(n, { priority })),
+      order: order.map(([n, priority]) =>
+        entry(n, { priority, parallelSafe: false }),
+      ),
     });
   const q = [1, 2];
   // Blocker ranked after its dependent: rejected, whatever the array order.
@@ -232,4 +237,50 @@ test("a blocker cycle yields no plan", async () => {
     { 1: [2], 2: [1] },
   );
   assert.equal(await planOnce(defaultPlanner, input), undefined);
+});
+
+test("a parallel-safe entry needs a basis that is not just different file names", () => {
+  for (const parallelBasis of [undefined, " ", "they touch different files"]) {
+    const e: Record<string, unknown> = entry(1, { parallelBasis });
+    assert.equal(
+      checkPlan(JSON.stringify({ order: [e] }), [1]),
+      undefined,
+      String(parallelBasis),
+    );
+  }
+  assert.ok(checkPlan(JSON.stringify({ order: [entry(1)] }), [1]));
+});
+
+test("an issue is never parallel-safe beside its blocker, and the scheduler gets only eligible work", () => {
+  const unsafe = JSON.stringify({
+    order: [entry(1), entry(2, { priority: 2, dependencies: [1] })],
+  });
+  assert.equal(checkPlan(unsafe, [1, 2], { 2: [1] }), undefined);
+  const ok = checkPlan(
+    JSON.stringify({
+      order: [
+        entry(1),
+        entry(2, { priority: 2, dependencies: [1], parallelSafe: false }),
+        entry(3),
+      ],
+    }),
+    [1, 2, 3],
+    { 2: [1] },
+  );
+  assert.deepEqual(parallelWork(ok!), [1, 3]);
+});
+
+test("the default planner gives a basis and keeps blocked issues out of parallel work", async () => {
+  const input = planInput(
+    [1, 2].map(
+      (number) => ({ number, title: "", body: "", labels: [] }) as never,
+    ),
+    {},
+    settings,
+    undefined,
+    { 2: [1] },
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.deepEqual(parallelWork(plan!), [1]);
+  assert.ok(plan!.order[0].parallelBasis);
 });

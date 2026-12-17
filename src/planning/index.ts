@@ -23,6 +23,8 @@ export interface PlanEntry {
   priority: number;
   dependencies: number[];
   parallelSafe: boolean;
+  // Why it may run beside other issues: required when parallelSafe. Evidence of no conflict, not just different file names.
+  parallelBasis?: string;
   reason: string;
   // An estimate, not a promise; say so in the text.
   estimate?: string;
@@ -68,6 +70,22 @@ const record = (v: unknown): v is Record<string, unknown> =>
 const count = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
 
+// A basis that only says the files or paths differ is not evidence of independence.
+const onlyPaths = (basis: string) =>
+  /\b(different|separate|distinct|disjoint|other)\b[^.]*\b(files?|paths?|directories|folders?)\b/i.test(
+    basis,
+  ) &&
+  !/\b(no (shared|overlap)|conflict|test|contract|interface|state|schema)/i.test(
+    basis,
+  );
+
+// The issues the plan marks able to run beside others: what the scheduler is handed.
+export function parallelWork(plan: Plan): number[] {
+  return plan.order
+    .filter((e) => e.parallelSafe && e.dependencies.length === 0)
+    .map((e) => e.issue);
+}
+
 // The whole plan or nothing: any bad entry rejects it. Entries must name queued issues, each once, with dependencies on queued issues.
 export function checkPlan(
   text: string,
@@ -91,6 +109,13 @@ export function checkPlan(
           (d) => count(d) && queued.includes(d) && d !== e.issue,
         ) ||
         typeof e.parallelSafe !== "boolean" ||
+        (e.parallelBasis !== undefined &&
+          typeof e.parallelBasis !== "string") ||
+        (e.parallelSafe === true &&
+          (typeof e.parallelBasis !== "string" ||
+            e.parallelBasis.trim() === "" ||
+            onlyPaths(e.parallelBasis) ||
+            e.dependencies.length > 0)) ||
         typeof e.reason !== "string" ||
         e.reason.trim() === "" ||
         (e.estimate !== undefined && typeof e.estimate !== "string") ||
@@ -105,6 +130,9 @@ export function checkPlan(
         priority: e.priority,
         dependencies: [...(e.dependencies as number[])],
         parallelSafe: e.parallelSafe,
+        ...(e.parallelBasis === undefined
+          ? {}
+          : { parallelBasis: e.parallelBasis }),
         reason: e.reason,
         ...(e.estimate === undefined ? {} : { estimate: e.estimate }),
         ...(e.estimateBasis === undefined
@@ -119,6 +147,8 @@ export function checkPlan(
         if (!queued.includes(b)) continue;
         const r = rank.get(b);
         if (r === undefined || r >= e.priority) return undefined;
+        // A declared blocker is never weakened: a dependent is not parallel-safe beside its prerequisite.
+        if (e.parallelSafe) return undefined;
       }
     return { order };
   } catch {
@@ -149,7 +179,13 @@ export const defaultPlanner: Planner = async (input) => {
       issue: issue.number,
       priority: order.length + 1,
       dependencies: issue.blockers.filter((b) => queued.has(b)),
-      parallelSafe: true,
+      parallelSafe: issue.blockers.every((b) => !queued.has(b)),
+      ...(issue.blockers.every((b) => !queued.has(b))
+        ? {
+            parallelBasis:
+              "No open blockers; the built-in planner has no other conflict evidence, so this rests on declared dependencies only.",
+          }
+        : {}),
       ...(est
         ? {
             estimate: `~${est.p50Minutes} min (estimate, 85th percentile ~${est.p85Minutes} min)`,

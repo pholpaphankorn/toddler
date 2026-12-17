@@ -74,6 +74,7 @@ import {
   type QueueEntry,
 } from "../planning/index.ts";
 import {
+  parallelWork,
   planInput,
   planOnce,
   type Plan,
@@ -1498,8 +1499,12 @@ export class Runner {
       this.plan = await this.approve(
         await planOnce(this.planner, input, limit),
       );
+      this.scheduler.planParallel = new Set(
+        this.plan ? parallelWork(this.plan) : [],
+      );
     } catch {
       this.plan = undefined;
+      this.scheduler.planParallel = new Set();
     }
   }
 
