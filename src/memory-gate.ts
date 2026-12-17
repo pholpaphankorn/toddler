@@ -46,21 +46,40 @@ export function warnOnce(log: (msg: string) => void = console.error) {
 
 const warnUnreadable = warnOnce();
 
-export const readMacPressure = () =>
-  new Promise<PressureLevel | undefined>((resolve) =>
-    execFile(
-      "sysctl",
-      ["-n", "kern.memorystatus_vm_pressure_level"],
-      (error, out) => {
-        const level = error ? undefined : parsePressure(out);
-        if (level === undefined)
-          warnUnreadable(
-            error ? error.message.trim() : `output "${out.trim()}"`,
-          );
-        resolve(level);
-      },
+// `memory_pressure` runs where the sysctl is refused. Its "free percentage" is the kernel's own reclaim-aware figure (not vm_stat's free pages); at or below 10% is critical, at or below 20% warning.
+export function parseFreePercentage(out: string): PressureLevel | undefined {
+  const m = /memory free percentage:\s*(\d+)%/.exec(out);
+  if (!m) return undefined;
+  const pct = Number(m[1]);
+  return pct <= 10 ? "critical" : pct <= 20 ? "warning" : "normal";
+}
+
+const run = (cmd: string, args: string[]) =>
+  new Promise<{ out: string; error?: Error }>((resolve) =>
+    execFile(cmd, args, (error, out) =>
+      resolve({ out: String(out), error: error ?? undefined }),
     ),
   );
+
+export async function readMacPressure(
+  exec: typeof run = run,
+): Promise<PressureLevel | undefined> {
+  const sysctl = await exec("sysctl", [
+    "-n",
+    "kern.memorystatus_vm_pressure_level",
+  ]);
+  const level = sysctl.error ? undefined : parsePressure(sysctl.out);
+  if (level) return level;
+  const mp = await exec("memory_pressure", []);
+  const fallback = mp.error ? undefined : parseFreePercentage(mp.out);
+  if (!fallback)
+    warnUnreadable(
+      sysctl.error
+        ? sysctl.error.message.trim()
+        : `output "${sysctl.out.trim()}"`,
+    );
+  return fallback;
+}
 
 export const linuxFloorBytes = 1024 ** 3;
 

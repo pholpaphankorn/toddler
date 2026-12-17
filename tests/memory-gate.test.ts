@@ -7,8 +7,10 @@ import { MachineStore } from "../src/machine.ts";
 import {
   availableGate,
   linuxAvailable,
+  parseFreePercentage,
   parsePressure,
   pressureGate,
+  readMacPressure,
   warnOnce,
   type PressureLevel,
 } from "../src/memory-gate.ts";
@@ -77,6 +79,22 @@ test("parsePressure reads the sysctl levels", () => {
   assert.equal(parsePressure("2\n"), "warning");
   assert.equal(parsePressure("4\n"), "critical");
   assert.equal(parsePressure("junk"), undefined);
+});
+
+test("memory_pressure percentage maps to a level", () => {
+  const out = (n: number) => `x\nSystem-wide memory free percentage: ${n}%\n`;
+  assert.equal(parseFreePercentage(out(74)), "normal");
+  assert.equal(parseFreePercentage(out(20)), "warning");
+  assert.equal(parseFreePercentage(out(10)), "critical");
+  assert.equal(parseFreePercentage("junk"), undefined);
+});
+
+test("readMacPressure falls back to memory_pressure when sysctl is refused", async () => {
+  const exec = async (cmd: string) =>
+    cmd === "sysctl"
+      ? { out: "", error: new Error("Operation not permitted") }
+      : { out: "System-wide memory free percentage: 5%\n" };
+  assert.equal(await readMacPressure(exec), "critical");
 });
 
 const GB = 1024 ** 3;
