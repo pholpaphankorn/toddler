@@ -1,6 +1,7 @@
 // Gives each finding one label by the host's rule: adult, toddler by a quote found on the base commit, ask a person (issue 277), or toddler by toddler's own decision.
 import { matchesGlob } from "node:path";
 import type { Finding } from "./index.ts";
+import { DECISION_MARKER, decisionLines } from "./decision.ts";
 
 export type Labelled =
   | { label: "adult"; hands: true }
@@ -32,11 +33,13 @@ export function quoteFound(finding: Finding, read: ReadBase): boolean {
   if (!quotable(path)) return false;
   const text = read(clean(path));
   const want = quote.trim();
-  return (
-    text !== undefined &&
-    want !== "" &&
-    text.split(/\r\n|\r|\n/).some((line) => line.trim() === want)
-  );
+  if (text === undefined || want === "") return false;
+  // A decision issue counts only once closed, and only by what a person recorded under Decision.
+  if (text.includes(DECISION_MARKER))
+    return (
+      /^status:\s*closed\s*$/m.test(text) && decisionLines(text).includes(want)
+    );
+  return text.split(/\r\n|\r|\n/).some((line) => line.trim() === want);
 }
 
 export function labelFinding(

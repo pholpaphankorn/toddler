@@ -2,7 +2,15 @@
 import { createHash } from "node:crypto";
 import type { Finding } from "./index.ts";
 
-import { findingNotes, norm } from "../findings/index.ts";
+import {
+  DECISION_MARKER,
+  decisionText,
+  findingNotes,
+  followUpMarker,
+  followUpText,
+  norm,
+  readFollowUp,
+} from "../findings/index.ts";
 
 // A stable fingerprint of what the finding says, so a later dedupe can match it.
 export const fingerprint = (finding: Finding) =>
@@ -28,38 +36,93 @@ export const findingBody = (finding: Finding) =>
     `## Expected\n\n${finding.expected}`,
     `## Actual\n\n${finding.actual}`,
     `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`,
+    ...(finding.decision
+      ? [DECISION_MARKER, decisionText(finding.decision)]
+      : []),
     ...findingNotes(finding),
     `<!-- toddler-finding: ${fingerprint(finding)} -->`,
   ].join("\n\n");
 
+export interface FindingIo {
+  existing(foundBy: string): Promise<
+    {
+      number: number;
+      body?: string | null;
+      // Closed as won't fix.
+      wontfix?: boolean;
+      open?: boolean;
+    }[]
+  >;
+  create(input: {
+    title: string;
+    body: string;
+    labels: string[];
+  }): Promise<number>;
+  // Makes `follower` wait on `blocker`: the forge's own blocked-by edge.
+  block?(follower: number, blocker: number): Promise<void>;
+  close?(number: number): Promise<void>;
+}
+
 // Creates the issue once: an issue the role already filed with this fingerprint is returned instead of a second one.
-// A failed read or write throws and creates nothing, so a retry starts clean.
+// A decision finding is an adult decision issue plus a toddler follow-up blocked by it (`followLabel`); each is created once.
+// A failed read or write throws and creates nothing more, so a retry starts clean.
 export async function createFindingIssue(
   finding: Finding,
   role: string,
   label: string,
-  io: {
-    existing(
-      foundBy: string,
-    ): Promise<{ number: number; body?: string | null }[]>;
-    create(input: {
-      title: string;
-      body: string;
-      labels: string[];
-    }): Promise<number>;
-  },
-): Promise<{ number: number }> {
+  io: FindingIo,
+  followLabel = "toddler",
+): Promise<{ number: number; followUp?: number }> {
   const foundBy = `found-by-${role}`;
   const print = fingerprint(finding);
-  const same = (await io.existing(foundBy)).find(
-    (item) => readMarker(item.body) === print,
-  );
-  if (same) return { number: same.number };
-  return {
-    number: await io.create({
+  const items = await io.existing(foundBy);
+  const same = items.find((item) => readMarker(item.body) === print);
+  const number =
+    same?.number ??
+    (await io.create({
       title: finding.title.replace(/\s+/g, " ").trim(),
       body: findingBody(finding),
       labels: [label, foundBy],
-    }),
-  };
+    }));
+  if (!finding.decision) return { number };
+  let followUp = items.find(
+    (item) => readFollowUp(item.body) === number,
+  )?.number;
+  if (followUp === undefined) {
+    followUp = await io.create({
+      title: `Build: ${finding.title}`.replace(/\s+/g, " ").trim(),
+      body: [
+        followUpText(`#${number}`),
+        `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`,
+        followUpMarker(number),
+      ].join("\n\n"),
+      labels: [followLabel, foundBy],
+    });
+    await io.block?.(followUp, number);
+  }
+  return { number, followUp };
+}
+
+// Closes the follow-up of every decision a person closed as won't fix.
+export async function closeWontfixFollowUps(
+  role: string,
+  io: Pick<FindingIo, "existing" | "close">,
+): Promise<number[]> {
+  const items = await io.existing(`found-by-${role}`);
+  const dropped = new Set(
+    items.filter((i) => i.open === false && i.wontfix).map((i) => i.number),
+  );
+  const closed: number[] = [];
+  for (const item of items) {
+    const decision = readFollowUp(item.body);
+    if (
+      item.open !== false &&
+      decision !== undefined &&
+      dropped.has(decision)
+    ) {
+      await io.close?.(item.number);
+      closed.push(item.number);
+    }
+  }
+  return closed;
 }

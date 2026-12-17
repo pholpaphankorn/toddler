@@ -15,7 +15,11 @@ import { validatePushRemote } from "./push-remote.ts";
 import { fetchBase } from "./fetch.ts";
 import { deliverRequest } from "./request.ts";
 import { deliverPush, pollPush } from "./push.ts";
-import { createFindingIssue } from "../tracker/index.ts";
+import {
+  closeWontfixFollowUps,
+  createFindingIssue,
+  type FindingIo,
+} from "../tracker/index.ts";
 import { readKey } from "../findings/index.ts";
 import { setupLabels, specChildren, toddlerLabels } from "./labels.ts";
 const githubMethods = {
@@ -147,6 +151,75 @@ export class GitHubForge implements Forge {
     this.gitCommand = gitCommand;
     this.ghCommand = ghCommand;
     const gh = (args: string[]) => this.gh(args);
+    const findingIo: FindingIo = {
+      existing: async (foundBy) =>
+        (
+          JSON.parse(
+            await gh([
+              "api",
+              "--paginate",
+              "--slurp",
+              `repos/${config.repository}/issues?state=all&labels=${encodeURIComponent(foundBy)}&per_page=100`,
+            ]),
+          ).flat() as {
+            number: number;
+            body: string | null;
+            state?: string;
+            state_reason?: string | null;
+            labels?: { name: string }[];
+            pull_request?: unknown;
+          }[]
+        )
+          .filter((item) => !item.pull_request)
+          .map((item) => ({
+            number: item.number,
+            body: item.body,
+            open: item.state !== "closed",
+            wontfix:
+              item.state_reason === "not_planned" ||
+              (item.labels ?? []).some((l) => l.name === "wontfix"),
+          })),
+      create: async ({ title, body, labels }) =>
+        JSON.parse(
+          await gh([
+            "api",
+            "--method",
+            "POST",
+            `repos/${config.repository}/issues`,
+            "-f",
+            `title=${title}`,
+            "-f",
+            `body=${body}`,
+            ...labels.flatMap((name) => ["-f", `labels[]=${name}`]),
+          ]),
+        ).number,
+      // GitHub's native blocked-by edge, as spec 3 blocks an issue.
+      block: async (follower, blocker) => {
+        const id = JSON.parse(
+          await gh(["api", `repos/${config.repository}/issues/${blocker}`]),
+        ).id;
+        await gh([
+          "api",
+          "--method",
+          "POST",
+          `repos/${config.repository}/issues/${follower}/dependencies/blocked_by`,
+          "-F",
+          `issue_id=${id}`,
+        ]);
+      },
+      close: async (number) => {
+        await gh([
+          "api",
+          "--method",
+          "PATCH",
+          `repos/${config.repository}/issues/${number}`,
+          "-f",
+          "state=closed",
+          "-f",
+          "state_reason=not_planned",
+        ]);
+      },
+    };
     this.tracker = {
       issues: async () => {
         const items: {
@@ -313,38 +386,10 @@ export class GitHubForge implements Forge {
           finding,
           role,
           label === "adult" ? config.adultLabel : config.issueLabel,
-          {
-            existing: async (foundBy) =>
-              (
-                JSON.parse(
-                  await gh([
-                    "api",
-                    "--paginate",
-                    "--slurp",
-                    `repos/${config.repository}/issues?state=all&labels=${encodeURIComponent(foundBy)}&per_page=100`,
-                  ]),
-                ).flat() as {
-                  number: number;
-                  body: string | null;
-                  pull_request?: unknown;
-                }[]
-              ).filter((item) => !item.pull_request),
-            create: async ({ title, body, labels }) =>
-              JSON.parse(
-                await gh([
-                  "api",
-                  "--method",
-                  "POST",
-                  `repos/${config.repository}/issues`,
-                  "-f",
-                  `title=${title}`,
-                  "-f",
-                  `body=${body}`,
-                  ...labels.flatMap((name) => ["-f", `labels[]=${name}`]),
-                ]),
-              ).number,
-          },
+          findingIo,
+          config.issueLabel,
         ),
+      closeWontfixFollowUps: (role) => closeWontfixFollowUps(role, findingIo),
       close: async () => undefined,
       spec: async (id) => {
         const [owner, name] = config.repository.split("/");

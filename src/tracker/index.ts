@@ -26,6 +26,8 @@ export interface Finding {
   fingerprint?: { role: string; rule: string; file: string; symbol: string };
   // The closed issue this finding is a regression of; the body links it.
   regressionOf?: number;
+  // Set on an undecided askBefore finding: written as an adult decision issue plus a blocked toddler follow-up.
+  decision?: { question: string; options: string[]; recommendation: string };
 }
 // Where a written finding sits: its issue number and the host commit that holds the file.
 export interface WrittenFinding {
@@ -72,7 +74,9 @@ export interface Tracker {
     finding: Finding,
     role: string,
     label: "toddler" | "adult",
-  ): Promise<{ number: number }>;
+  ): Promise<{ number: number; followUp?: number }>;
+  // Closes the follow-up of each decision a person closed as won't fix; returns the numbers closed.
+  closeWontfixFollowUps?(role: string): Promise<number[]>;
   // Drops a written finding's branch so its number is free to take again.
   discardFinding?(branch: string): Promise<void>;
   markFindingPending?(branch: string, pending: boolean): Promise<void>;
