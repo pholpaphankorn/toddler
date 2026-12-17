@@ -3,7 +3,7 @@ title: Document loops, loop selection, caps and finder labels for people using t
 labels: [toddler, parallel-safe]
 blocked_by: [272]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent

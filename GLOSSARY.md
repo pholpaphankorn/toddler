@@ -107,3 +107,14 @@ _Avoid_: down, disconnected, idle
 
 **Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, a request that waited too long to land (CI that never finishes, auto-merge that never fires), the same issue failing 6 stages in a row (by default) after toddler sent each failure back to the agent). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota or losing its local login.
 _Avoid_: paused, stuck, failed
+
+**Loop**: a repeating cycle of roles that one run keeps going, named in `loops` or by `--loop`: `implement-review` and `testing`.
+_Avoid_: pipeline, mode
+
+**Finding**: a problem a finder stage reports, with steps, expected, actual and a failing repro. One that passes the gate becomes an issue (or, when undecided, a decision issue plus a follow-up).
+_Avoid_: bug report, alert
+
+**Finder stage**: the stage of a loop where a role such as testing looks for findings instead of working an issue.
+
+**Issue cap**: the new-issue limit per role: a count and a window (`day`, `hour` or `run`) in `issueCap`, default 10 per local day. Beside it, the open-issue limit (`openIssueLimit`, default 10) stops new filing while that many of the role's `toddler` issues are open. Adult issues have their own two (`adultIssueCap`, `adultOpenLimit`), the adult cap.
+_Avoid_: quota, rate limit
