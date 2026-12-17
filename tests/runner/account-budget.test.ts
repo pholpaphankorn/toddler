@@ -20,11 +20,13 @@ function twoRuns(caps = { rest: 100, graphql: 100 }) {
       account: "octo",
       caps,
       now: () => clock.t,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-        clock.t += ms;
-      },
     });
+    // A hold waits through the run's own clock, which here is the budget's virtual one.
+    runner.clock.now = () => clock.t;
+    runner.clock.wait = async (ms) => {
+      sleeps.push(ms);
+      clock.t += ms;
+    };
     runner.retrying = true;
     return runner;
   };
@@ -87,11 +89,12 @@ function held() {
     }),
     account: "octo",
     caps: { rest: 3, graphql: 1 },
-    sleep: (_ms, signal) =>
-      new Promise<void>((resolve) =>
-        signal?.addEventListener("abort", () => resolve(), { once: true }),
-      ),
   });
+  runner.clock.wait = (_ms, signal) =>
+    new Promise<void>((resolve) => {
+      if (signal?.aborted) return resolve();
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
   runner.retrying = true;
   raw(runner).base = async () => "main";
   return runner;
@@ -145,4 +148,17 @@ test("a GraphQL-only method is charged to the GraphQL bucket", async () => {
   assert.equal(clock.t, start);
   await a.budgeted().forge.hasRequest("x");
   assert.deepEqual(sleeps, [3_600_000]);
+});
+
+test("a quota poll still runs while a call waits on the budget", async () => {
+  const { clock, a } = twoRuns({ rest: 1, graphql: 1 });
+  raw(a).base = async () => "main";
+  let polls = 0;
+  a.scheduler.nextPollAt = () => clock.t + 60_000;
+  a.scheduler.poll = async () => void polls++;
+  await a.account!.charge({ rest: 1 });
+  const before = a.rateLimitedMs;
+  await a.budgeted().forge.base("main");
+  assert.ok(polls >= 1);
+  assert.equal(a.rateLimitedMs - before, 3_600_000);
 });

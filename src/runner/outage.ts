@@ -40,7 +40,11 @@ export interface OutageDeps {
   retrying: boolean;
   /** The account's budget shared with other runs, when there is one. */
   account?: {
-    charge(cost: Cost, signal?: AbortSignal): Promise<boolean>;
+    charge(
+      cost: Cost,
+      signal?: AbortSignal,
+      sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>,
+    ): Promise<boolean>;
     cooldown(until: number): Promise<void>;
   };
   offlineSince?: number;
@@ -121,6 +125,8 @@ export async function waitPolling(
   deps: OutageDeps,
   ms: number,
   signal: AbortSignal = deps.stopping.signal,
+  // False for a wait only `signal` ends, such as a delivery a graceful stop lets finish.
+  stoppable = true,
 ): Promise<void> {
   const deadline = deps.clock.now() + ms;
   for (;;) {
@@ -128,9 +134,9 @@ export async function waitPolling(
     const until = due === undefined ? deadline : Math.min(deadline, due);
     await deps.clock.wait(
       Math.max(0, until - deps.clock.now()),
-      AbortSignal.any([deps.stopping.signal, signal]),
+      stoppable ? AbortSignal.any([deps.stopping.signal, signal]) : signal,
     );
-    if (deps.stopping.signal.aborted || signal.aborted) return;
+    if ((stoppable && deps.stopping.signal.aborted) || signal.aborted) return;
     if (due !== undefined && deps.clock.now() >= due)
       await deps.scheduler.poll();
     if (deps.clock.now() >= deadline) return;

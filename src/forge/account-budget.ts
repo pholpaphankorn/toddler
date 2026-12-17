@@ -51,7 +51,13 @@ export class AccountBudget {
   }
 
   // Waits until every bucket in `cost` can pay for it, then charges it. Returns false, uncharged, once `signal` fires.
-  async charge(cost: Cost, signal?: AbortSignal): Promise<boolean> {
+  // `sleep` replaces the budget's own timer so the caller can keep working through a hold.
+  async charge(
+    cost: Cost,
+    signal?: AbortSignal,
+    sleep: (ms: number, signal?: AbortSignal) => Promise<unknown> = this.o
+      .sleep,
+  ): Promise<boolean> {
     for (const b of buckets)
       if ((cost[b] ?? 0) > this.o.caps[b])
         throw new Error(
@@ -76,7 +82,7 @@ export class AccountBudget {
           `[run] forge call held by the shared ${this.o.account} budget for ${Math.ceil(wait / 1000)} s`,
         );
       }
-      await this.o.sleep(wait, signal);
+      await sleep(wait, signal);
     }
   }
 

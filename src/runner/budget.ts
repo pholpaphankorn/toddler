@@ -4,6 +4,7 @@ import {
   gate,
   rateLimitReset,
   rateLimitSleep,
+  waitPolling,
   type OutageDeps,
 } from "./outage.ts";
 
@@ -97,6 +98,12 @@ async function budgetedCall<T>(
       writes.has(key)
         ? (deps.deliverySignal ?? deps.stopping.signal)
         : deps.stopping.signal,
+      // Hold through the run's own wait so quota polling carries on, and count it as rate-limited time.
+      async (ms, signal) => {
+        const from = deps.clock.now();
+        await waitPolling(deps, ms, signal, false);
+        deps.rateLimitedMs += deps.clock.now() - from;
+      },
     );
     if (paid === false) throw new BudgetStopped();
     try {
