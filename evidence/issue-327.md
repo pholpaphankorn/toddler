@@ -41,3 +41,8 @@ both: run `docs/ci/github-actions.yml` by `workflow_dispatch` on a scratch repos
 - GitHub `--for 55` ended every run at once under the default `stageTimeoutMinutes` (180). Both templates now fail early unless `.sandcastle/config.json` sets `stageTimeoutMinutes` below `--for`, and say so in their header; tests pin the pairing.
 - GitLab: `--for 170`, `timeout: 3h`, to fit gitlab.com hosted runners (3-hour cap, as recalled from GitLab docs, not checked here). Self-hosted runners can raise both.
 - GitHub dry run and GitLab hosted Bubblewrap result: still not observed (no Docker daemon, no forge login, pushing forbidden here). Nothing is claimed.
+
+## Review round 4
+
+- GitLab template sets `FF_GIT_URLS_WITHOUT_TOKENS: "true"` besides the `set-url` reset; a new test uses an included-config `insteadOf` fixture to show `configCredentials` flags such a rewrite (set-url does not remove it).
+- GitHub dry run and GitLab hosted Bubblewrap result: still not observed (no Docker daemon, no forge login, pushing forbidden). Nothing is claimed; these two need someone with Docker and forge access.

@@ -156,3 +156,22 @@ test("GitLab origin reset leaves a clone holding the job token credential-free",
   });
   assert.deepEqual(await configCredentials(dir), []);
 });
+
+test("GitLab template enables FF_GIT_URLS_WITHOUT_TOKENS; an included token insteadOf rewrite is what it guards against", async () => {
+  assert.match(gitlab, /FF_GIT_URLS_WITHOUT_TOKENS: "true"/);
+  const dir = mkdtempSync(join(tmpdir(), "ci-clone-"));
+  const included = join(dir, "included-config");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  git("init", "-q");
+  git(
+    "config",
+    "--file",
+    included,
+    "url.https://gitlab-ci-token:jobtoken123@gitlab.example.com/.insteadOf",
+    "https://gitlab.example.com/",
+  );
+  git("config", "include.path", included);
+  // set-url alone cannot clear an included rewrite, so the flag must stop the runner writing it.
+  assert.equal((await configCredentials(dir)).length, 1);
+});

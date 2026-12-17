@@ -23,6 +23,8 @@ toddler:
     TODDLER_GIT_NAME: toddler
     TODDLER_GIT_EMAIL: toddler@users.noreply.gitlab.com
     GIT_DEPTH: "0"
+    # Keeps the runner from writing the job token into origin or url.*.insteadOf rewrites.
+    FF_GIT_URLS_WITHOUT_TOKENS: "true"
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
