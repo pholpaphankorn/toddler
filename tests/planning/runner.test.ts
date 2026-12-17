@@ -284,6 +284,23 @@ test("an approved job held with a PR is not unresolved while its issue is open",
   assert.deepEqual(runner.unresolved, []);
 });
 
+test("an approved job with a PR whose issue closed (merged by hand) is not unresolved", async () => {
+  const { runner, state } = setup(() => []);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return swap;
+  };
+  (state as State).jobs[9] = {
+    number: 9,
+    status: "approved",
+    pr: "https://example/pr/9",
+  } as never;
+  await runner.planFirst();
+  assert.equal(calls, 1);
+  assert.deepEqual(runner.unresolved, []);
+});
+
 test("unfinished work outside the queue is surfaced without planning or state changes", async () => {
   const { runner, state } = setup(() => []);
   let calls = 0;

@@ -54,10 +54,22 @@ export function inputsKey(input: PlanInput): string {
 // Unfinished jobs whose issue left the tracker's open backlog (jobs merely held back, e.g. awaiting landing, keep an open issue): whether they were dropped on purpose is a person's call, so resuming stops short of planning.
 export function orphanedWork(
   open: ReadonlySet<number>,
-  jobs: Record<number, { status?: string }>,
+  jobs: Record<
+    number,
+    { status?: string; pr?: unknown; deliveredSha?: string }
+  >,
 ): number[] {
   return Object.entries(jobs)
-    .filter(([n, j]) => j.status !== "landed" && !open.has(Number(n)))
+    .filter(
+      ([n, j]) =>
+        j.status !== "landed" &&
+        !open.has(Number(n)) &&
+        // Delivered work (a PR or SHA handed over) merged by a person between runs is settled by landing's recheck, not a judgment call.
+        !(
+          (j.status === "approved" || j.status === "landing") &&
+          (j.pr || j.deliveredSha)
+        ),
+    )
     .map(([n]) => Number(n))
     .sort((a, b) => a - b);
 }
