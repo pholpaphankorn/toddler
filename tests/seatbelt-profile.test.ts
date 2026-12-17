@@ -193,6 +193,15 @@ sys.exit(l.bootstrap_look_up(b,b"com.apple.SecurityServer",ctypes.byref(p)))'`;
       assert.equal(on!.exitCode, 0);
     });
 
+    // Issue 249's live smoke: Codex 0.174 loads root certificates through the SecurityServer service, so with it refused every TLS handshake failed until the sandbox was given the roots as a file.
+    it("keychain off still gives TLS clients the system root certificates, as a readable file", async () => {
+      const [roots] = await inSandbox(rules({}), { keychain: false }, [
+        `/usr/bin/openssl crl2pkcs7 -nocrl -certfile "$SSL_CERT_FILE" | /usr/bin/openssl pkcs7 -print_certs -noout | grep -c '^subject='`,
+      ]);
+      assert.equal(roots!.exitCode, 0, roots!.stdout);
+      assert.ok(Number(roots!.stdout.trim()) > 0, roots!.stdout);
+    });
+
     const dial = (p: string) =>
       `node -e 'require("net").connect(${p},"127.0.0.1").on("connect",()=>process.exit(0)).on("error",()=>process.exit(1))'`;
 

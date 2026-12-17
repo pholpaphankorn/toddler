@@ -239,6 +239,45 @@ describe("host site proxy", () => {
     assert.match(open, /network-inbound/);
   });
 
+  // Issue 249's live smoke: with the Keychain rule off, Codex 0.174 found no root certificates and failed every TLS handshake.
+  it("with the Keychain rule off, points the sandbox at the system roots file", () => {
+    const original = childProcess.spawn;
+    const envs: (NodeJS.ProcessEnv | undefined)[] = [];
+    childProcess.spawn = ((
+      _c: string,
+      _a: string[],
+      options?: { env?: NodeJS.ProcessEnv },
+    ) => {
+      envs.push(options?.env);
+      return {} as never;
+    }) as never;
+    let keychain = false;
+    const undo = confineSandboxes(
+      { port: 4321, stop: async () => {} },
+      () => true,
+      () => ({ keychain }),
+    );
+    const sandboxEnv = { HOME: "/private/home", HTTPS_PROXY: "proxy" };
+    try {
+      childProcess.spawn("/usr/bin/sandbox-exec", ["-p", "P", "--", "x"], {
+        env: sandboxEnv,
+      });
+      keychain = true;
+      childProcess.spawn("/usr/bin/sandbox-exec", ["-p", "P", "--", "x"], {
+        env: sandboxEnv,
+      });
+    } finally {
+      undo();
+      childProcess.spawn = original;
+    }
+    assert.deepEqual(envs[0], {
+      HOME: "/private/home",
+      HTTPS_PROXY: "proxy",
+      SSL_CERT_FILE: "/etc/ssl/cert.pem",
+    });
+    assert.deepEqual(envs[1], sandboxEnv);
+  });
+
   it("refuses to start Bubblewrap while rules are active (fail closed)", () => {
     const original = childProcess.spawn;
     let started = 0;

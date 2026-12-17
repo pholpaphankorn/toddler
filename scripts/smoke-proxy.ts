@@ -1,8 +1,9 @@
 // By hand, with consent (issue 249): one real Claude stage and one real Codex stage on a disposable
 // repository, each through toddler's host proxy with Parent Controls on: example.com blocked,
-// localhost and the Keychain service off. It uses this computer's own sign-ins, read the way
-// `toddler run` reads them, and a few small model calls. It never prints a login. Everything else
-// lives in a temp folder, which is removed when every check passes and kept for diagnosis otherwise.
+// localhost and the Keychain service off. It uses this computer's own sign-ins, read and renewed
+// before each stage the way `toddler run` does, and a few small model calls. It never prints a
+// login. Everything else lives in a temp folder, which is removed when every check passes and kept
+// for diagnosis otherwise.
 // Usage: node scripts/smoke-proxy.ts [claude|codex] [--report <file>]
 import { execFileSync } from "node:child_process";
 import {
@@ -27,6 +28,7 @@ import { machineRulesFile } from "../src/config/parent-control.ts";
 import { sandboxedStage, startSiteControl } from "../src/cli/run.ts";
 import { modelHosts, type ProxyDecision } from "../src/proxy.ts";
 import { realClock } from "../src/scheduler.ts";
+import { renewBeforeStage, type Renewals } from "../src/runner/logins.ts";
 import { StageFailure } from "../src/stage/index.ts";
 
 const blockedSite = "example.com";
@@ -140,6 +142,7 @@ interface Outcome {
 }
 const outcomes: Outcome[] = [];
 const versions: string[] = [];
+const renewals: Renewals = new Map();
 try {
   const stage = await sandboxedStage(
     config,
@@ -164,6 +167,19 @@ try {
       versions.push(
         `${names[provider]} ${(await providerAdapters[provider].version()).trim()}`,
       );
+      // As in `toddler run`: a failed Claude renewal still starts the stage, a failed Codex one does not.
+      if (
+        !(await renewBeforeStage(
+          renewals,
+          provider,
+          config.stageTimeoutMinutes,
+        )) &&
+        provider === "codex"
+      ) {
+        const error = new StageFailure("Codex login renewal failed");
+        error.login = true;
+        throw error;
+      }
       const result = await stage.run({
         job: {
           number: n + 1,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fixture, issue, usage, stub } from "./runner-fixture.ts";
 import { Quotas } from "../src/quota/index.ts";
 import { StageFailure } from "../src/runner/index.ts";
+import { renewBeforeStage } from "../src/runner/logins.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import type { Provider } from "../src/config/index.ts";
 
@@ -247,6 +248,20 @@ test("Codex renews when it has less than the stage timeout left, not the 2 h Cla
     await runner.run("main");
     assert.equal(ran[0], "codex implementation");
     assert.equal(renewed.includes("codex"), expected);
+  }
+});
+
+// Issue 249's live smoke starts its stages without the runner, and handed Claude a stored access token that had expired hours before: the stage got HTTP 401.
+test("an expired Claude login is renewed before a stage started outside the runner", async () => {
+  for (const renewal of [true, false]) {
+    let renewals = 0;
+    providerAdapters.claude.loginLeft = async () => -14 * 3_600_000;
+    providerAdapters.claude.renewLogin = async () => (renewals++, renewal);
+    const { result } = await logged(() =>
+      renewBeforeStage(new Map(), "claude", 15),
+    );
+    assert.equal(renewals, 1);
+    assert.equal(result, renewal);
   }
 });
 
