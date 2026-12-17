@@ -3,7 +3,7 @@ title: Resume from saved planning decisions
 labels: [toddler]
 blocked_by: [280, 272]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent

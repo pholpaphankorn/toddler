@@ -58,12 +58,11 @@ async function files() {
   await writeFile(join(dir, "2-b.md"), two);
   await writeFile(join(dir, "3-c.md"), "---\nstatus: closed\n---\n");
   const git = (...a: string[]) =>
-    execFileSync(
-      "git",
-      ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...a],
-      { encoding: "utf8" },
-    ).trim();
+    execFileSync("git", ["-C", root, ...a], { encoding: "utf8" }).trim();
   git("init", "-q");
+  // Kept in the repository's config, not -c flags, so the tracker's own commit has an author on a runner with no global identity.
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@example.com");
   git("add", "-A");
   git("commit", "-qm", "base");
   return { root, dir, one, two, git };

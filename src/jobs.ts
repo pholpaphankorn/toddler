@@ -71,7 +71,12 @@ export interface State {
   jobs: Record<number, Job>;
   droppedFindings?: number;
   // The queue plan a person accepted, kept so a continued run uses it without asking again.
-  approvedPlan?: { key: string; plan: import("./planning/index.ts").Plan };
+  approvedPlan?: {
+    key: string;
+    plan: import("./planning/index.ts").Plan;
+    // Fingerprint of the planner inputs it was made from; an unchanged one lets a resumed run keep the plan.
+    inputs?: string;
+  };
   // ISO time the last finder session ended, so the next one can tell which specs landed since.
   lastFinderSession?: string;
   // ISO time the last baseline testing session started, for one a night.

@@ -1,4 +1,5 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
+import { createHash } from "node:crypto";
 import type { Issue } from "../issues/index.ts";
 import type { Repair } from "./format.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
@@ -45,6 +46,36 @@ export interface Plan {
 
 // Runs the planning agent on the input and returns its text; it is given nothing but the input.
 export type Planner = (input: PlanInput) => Promise<string>;
+
+// What a saved plan rests on: the queued issues and settings. Estimates and job progress change every run and do not invalidate a plan.
+export function inputsKey(input: PlanInput): string {
+  return createHash("sha1")
+    .update(JSON.stringify({ issues: input.issues, settings: input.settings }))
+    .digest("hex");
+}
+
+// Unfinished jobs whose issue left the tracker's open backlog (jobs merely held back, e.g. awaiting landing, keep an open issue): whether they were dropped on purpose is a person's call, so resuming stops short of planning.
+export function orphanedWork(
+  open: ReadonlySet<number>,
+  jobs: Record<
+    number,
+    { status?: string; pr?: unknown; deliveredSha?: string }
+  >,
+): number[] {
+  return Object.entries(jobs)
+    .filter(
+      ([n, j]) =>
+        j.status !== "landed" &&
+        !open.has(Number(n)) &&
+        // Delivered work (a PR or SHA handed over) merged by a person between runs is settled by landing's recheck, not a judgment call.
+        !(
+          (j.status === "approved" || j.status === "landing") &&
+          (j.pr || j.deliveredSha)
+        ),
+    )
+    .map(([n]) => Number(n))
+    .sort((a, b) => a - b);
+}
 
 // Only listed fields are copied, so tokens and other config never reach the planner.
 export function planInput(
