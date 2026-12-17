@@ -1,7 +1,7 @@
 // Owns the sandboxed stage and the Runner wiring behind `toddler run` and `toddler plan`. Leaves the run loop to runner/index.ts and one run to run-session.ts.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { NightLog } from "../night-summary.ts";
 import { fileURLToPath } from "node:url";
 import { type Config } from "../config/index.ts";
@@ -168,7 +168,7 @@ export async function run(mode: string, root: string, config: Config) {
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const machine = new MachineStore();
-  const night = new NightLog(machine, basename(root));
+  const night = new NightLog(machine, root);
   const sessions = new SessionCap({
     store: machine,
     cap: () => loadMachineSettings().sessionCap,

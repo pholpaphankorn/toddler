@@ -123,6 +123,7 @@ export function sharedUsage(
           const ms = Math.min(error.retryAfterMs, BACKOFF_CAP_MS);
           result = { backoffUntil: at + ms };
           failure = new RateLimitedError(ms, error.headers);
+          seen.backoff?.();
         } else if (error instanceof ScopeError)
           result = { readAt: at, scope: true };
         else if (error instanceof LoginError) result = {};
