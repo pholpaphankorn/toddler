@@ -202,6 +202,7 @@ test("GitLab edits priority label, blocker line and links; an unknown issue writ
     if (path.includes("/links"))
       return JSON.stringify([
         { link_type: "is_blocked_by", iid: 5, issue_link_id: 77 },
+        { link_type: "is_blocked_by", iid: 4, issue_link_id: 78 },
       ]);
     const n = Number(/issues\/(\d+)/.exec(path)?.[1]);
     if (n === 99) throw new Error("404 not found");
@@ -225,4 +226,6 @@ test("GitLab edits priority label, blocker line and links; an unknown issue writ
   assert.ok(put.includes("description=Spec: #1\nBlocked by: #3\nmore"));
   assert.ok(calls[1][1].endsWith("links/77"));
   assert.ok(calls[2].includes("target_issue_iid=3"));
+  // The link-only blocker #4 was never in the approved diff, so it survives.
+  assert.ok(!calls.some((c) => c[1]?.endsWith("links/78")));
 });

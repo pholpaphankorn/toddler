@@ -212,7 +212,20 @@ export class GitLabForge implements Forge {
           const have = links
             .get(c.issue)!
             .filter((l) => l.link_type === "is_blocked_by");
-          for (const l of have.filter((l) => !want.has(l.iid)))
+          // Only blockers the approval diff showed (the body line) may be removed; link-only blockers survive.
+          const approved = new Set(
+            (item.description ?? "")
+              .split(/\r?\n/)
+              .flatMap((line: string) => [
+                ...(/^Blocked by:\s*(.*)$/i.exec(line)?.[1] ?? "").matchAll(
+                  /#(\d+)/g,
+                ),
+              ])
+              .map((ref: RegExpMatchArray) => Number(ref[1])),
+          );
+          for (const l of have.filter(
+            (l) => approved.has(l.iid) && !want.has(l.iid),
+          ))
             await this.api(
               `${this.project}/issues/${c.issue}/links/${l.issue_link_id}`,
               ["-X", "DELETE"],
