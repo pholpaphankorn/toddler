@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  checkPlan,
+  defaultPlanner,
+  planInput,
+  planOnce,
+} from "../../src/planning/index.ts";
+
+const entry = (issue: number, more = {}) => ({
+  issue,
+  priority: issue,
+  dependencies: [],
+  parallelSafe: true,
+  reason: "because",
+  ...more,
+});
+const settings = { loops: ["implement-review"], stageTimeoutMinutes: 30 };
+
+test("a valid plan keeps order, priorities, dependencies, parallel-safety and reasons", () => {
+  const plan = checkPlan(
+    JSON.stringify({
+      order: [entry(2), entry(1, { dependencies: [2], parallelSafe: false })],
+    }),
+    [1, 2],
+  );
+  assert.deepEqual(
+    plan?.order.map((e) => [e.issue, e.dependencies, e.parallelSafe]),
+    [
+      [2, [], true],
+      [1, [2], false],
+    ],
+  );
+});
+
+test("invalid output gives no plan, not part of one", () => {
+  const bad = [
+    "not json",
+    JSON.stringify({ order: [entry(1), entry(9)] }),
+    JSON.stringify({ order: [entry(1), entry(1)] }),
+    JSON.stringify({ order: [entry(1, { reason: " " })] }),
+    JSON.stringify({ order: [entry(1, { dependencies: [1] })] }),
+    JSON.stringify({ order: [entry(1, { parallelSafe: "yes" })] }),
+  ];
+  for (const text of bad) assert.equal(checkPlan(text, [1, 2]), undefined);
+});
+
+test("planner input carries only queue, state and settings, never credentials", () => {
+  const issue = {
+    number: 1,
+    title: "t",
+    body: null,
+    labels: ["toddler"],
+    token: "ghp_secret",
+  };
+  const input = planInput([issue], { 1: { status: "review" } }, {
+    ...settings,
+    token: "ghp_secret",
+  } as typeof settings);
+  assert.ok(!JSON.stringify(input).includes("ghp_secret"));
+  assert.deepEqual(input.jobs, { 1: "review" });
+});
+
+test("planOnce returns nothing when the planner throws or answers badly", async () => {
+  const input = planInput(
+    [{ number: 1, title: "t", labels: [] }],
+    {},
+    settings,
+  );
+  assert.equal(
+    await planOnce(async () => {
+      throw new Error("down");
+    }, input),
+    undefined,
+  );
+  assert.equal(await planOnce(async () => "{}", input), undefined);
+  assert.ok(
+    await planOnce(async () => JSON.stringify({ order: [entry(1)] }), input),
+  );
+});
+
+test("a planner that never answers yields no plan once time is up", async () => {
+  const input = planInput([], {}, settings);
+  assert.equal(
+    await planOnce(() => new Promise(() => {}), input, 10),
+    undefined,
+  );
+});
+
+test("the built-in planner returns a valid plan", async () => {
+  const input = planInput(
+    [
+      { number: 2, title: "b", body: "", labels: [] },
+      { number: 1, title: "a", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.deepEqual(
+    plan?.order.map((e) => e.issue),
+    [1, 2],
+  );
+});
