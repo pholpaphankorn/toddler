@@ -3,7 +3,7 @@ title: Validate and repair issue format before selection
 labels: [toddler]
 blocked_by: [262, 280]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent
