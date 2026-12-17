@@ -66,6 +66,7 @@ import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
 import { landFinding } from "../landing/index.ts";
 import {
+  intentProblems,
   intentQuestion,
   malformed,
   safeRepair,
@@ -1438,18 +1439,22 @@ export class Runner {
     const tracker = this.tracker;
     for (const m of found) {
       const issue = issues.find((i) => i.number === m.issue)!;
-      const repair = tracker.repairIssue
-        ? plan?.repairs
-            ?.filter((r) => r.issue === m.issue)
-            .map((r) => safeRepair(issue, r, this.config))
-            .find(Boolean)
-        : undefined;
+      const repair =
+        tracker.repairIssue || tracker.writeRepair
+          ? plan?.repairs
+              ?.filter((r) => r.issue === m.issue)
+              .map((r) => safeRepair(issue, r, this.config))
+              .find(Boolean)
+          : undefined;
       if (repair) {
         const { issue: n, ...fields } = repair;
-        await tracker.repairIssue!(n, fields);
+        await this.writeRepair(n, fields);
         continue;
       }
-      const { finding, key } = intentQuestion(m);
+      // A missing label alone is only reported: it says nothing about what is wanted.
+      const wanted = intentProblems(m, this.config);
+      if (!wanted.length) continue;
+      const { finding, key } = intentQuestion({ ...m, problems: wanted });
       const known = (await tracker.knownIssues?.()) ?? [];
       let asked = known.find(
         (k) => k.key === key && k.state === "open",
@@ -1471,7 +1476,38 @@ export class Runner {
           )?.number;
       }
       if (asked !== undefined)
-        await tracker.repairIssue?.(m.issue, { blockedBy: [asked] });
+        await this.writeRepair(m.issue, { blockedBy: [asked] });
+    }
+  }
+  // A repair goes through the tracker: committed on the base and delivered when the tracker reads from the base, else written directly.
+  private async writeRepair(
+    number: number,
+    repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
+  ): Promise<void> {
+    const tracker = this.tracker;
+    if (!tracker.writeRepair) {
+      await tracker.repairIssue?.(number, repair);
+      return;
+    }
+    const base = await this.forge.base(this.baseBranch);
+    const written = await tracker.writeRepair(number, repair, base.ref);
+    if (!written) return;
+    try {
+      const delivered = await this.forge.deliver({
+        signal: this.stopping.signal,
+        branch: written.branch,
+        sha: written.sha,
+        base: base.branch,
+        issue: number,
+        title: `Repair format of issue ${number}`,
+        body: `## Summary\n\ntoddler's host repaired the format of issue ${number} before selection.\n`,
+      });
+      if (delivered.state !== "landed" && delivered.state !== "waiting")
+        console.error(
+          `[format] repair of issue #${number} was not delivered (${delivered.state})`,
+        );
+    } finally {
+      await tracker.discardFinding?.(written.branch);
     }
   }
   // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.

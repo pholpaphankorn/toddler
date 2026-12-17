@@ -369,36 +369,82 @@ export class FilesTracker implements Tracker {
         labels,
       }));
   }
-  // Writes a format-only repair into the issue file's working-tree copy: adds labels and blockers to the frontmatter, replaces the body; every other line is kept as it is.
-  async repairIssue(
+  // The host's commit on `base` that applies a format-only repair, in a throwaway worktree, so the user's checkout is untouched
+  // and the repair is read from the base like every other issue: adds labels and blockers to the frontmatter, replaces the body;
+  // every other line is kept as it is. Held by the branch `toddler/repair-<number>`; undefined when nothing changes.
+  async writeRepair(
     number: number,
     repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
-  ): Promise<void> {
-    await this.issues();
-    const found = this.open.get(number);
-    if (!found) throw new Error(`no open issue file for issue ${number}`);
-    const path = join(this.root, ".sandcastle/specs", found.file);
-    const text = await readFile(path, "utf8");
-    const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-    const lines = front ? front[1].split(/\r?\n/) : [];
-    const setList = (key: string, items: (string | number)[]) => {
-      const line = `${key}: [${items.join(", ")}]`;
-      const at = lines.findIndex((l) => new RegExp(`^\\s*${key}:`).test(l));
-      if (at >= 0) lines[at] = line;
-      else lines.push(line);
-    };
-    const labels = [...new Set([...found.labels, ...(repair.addLabels ?? [])])];
-    if (labels.length > found.labels.length) setList("labels", labels);
-    const blockers = [
-      ...new Set([...found.blockedBy, ...(repair.blockedBy ?? [])]),
-    ];
-    if (blockers.length > found.blockedBy.length)
-      setList("blocked_by", blockers);
-    const body = repair.body ?? (front ? text.slice(front[0].length) : text);
-    await writeFile(
-      path,
-      lines.length ? `---\n${lines.join("\n")}\n---\n${body}` : body,
-    );
+    base: string,
+  ): Promise<{ branch: string; sha: string } | undefined> {
+    const directory = await mkdtemp(join(tmpdir(), "toddler-repair-"));
+    try {
+      await this.git("git", ["worktree", "add", "--detach", directory, base], {
+        cwd: this.root,
+      });
+      const specs = join(directory, ".sandcastle/specs");
+      const names = existsSync(specs)
+        ? await readdir(specs, { recursive: true })
+        : [];
+      const file = names.find(
+        (n) =>
+          Number(/^\d+-[^/]+\/issues\/(\d+)[^/]*\.md$/.exec(n)?.[1]) === number,
+      );
+      if (!file) throw new Error(`no issue file for issue ${number}`);
+      const path = join(specs, file);
+      const text = await readFile(path, "utf8");
+      const found = localIssue(file, text);
+      if (found.closed) throw new Error(`issue ${number} is closed`);
+      const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+      const lines = front ? front[1].split(/\r?\n/) : [];
+      const setList = (key: string, items: (string | number)[]) => {
+        const line = `${key}: [${items.join(", ")}]`;
+        const at = lines.findIndex((l) => new RegExp(`^\\s*${key}:`).test(l));
+        if (at >= 0) lines[at] = line;
+        else lines.push(line);
+      };
+      const labels = [
+        ...new Set([...found.labels, ...(repair.addLabels ?? [])]),
+      ];
+      if (labels.length > found.labels.length) setList("labels", labels);
+      const blockers = [
+        ...new Set([...found.blockedBy, ...(repair.blockedBy ?? [])]),
+      ];
+      if (blockers.length > found.blockedBy.length)
+        setList("blocked_by", blockers);
+      const body = repair.body ?? (front ? text.slice(front[0].length) : text);
+      const next = lines.length
+        ? `---\n${lines.join("\n")}\n---\n${body}`
+        : body;
+      if (next === text) return undefined;
+      await writeFile(path, next);
+      await this.git("git", ["add", "-A", ".sandcastle/specs"], {
+        cwd: directory,
+      });
+      await this.git(
+        "git",
+        [
+          "commit",
+          "--no-verify",
+          "-qm",
+          `Repair format of local issue ${number}`,
+        ],
+        { cwd: directory },
+      );
+      const sha = await this.git("git", ["rev-parse", "HEAD"], {
+        cwd: directory,
+      });
+      const branch = `toddler/repair-${number}`;
+      await this.git("git", ["update-ref", `refs/heads/${branch}`, sha], {
+        cwd: this.root,
+      });
+      return { branch, sha };
+    } finally {
+      await this.git("git", ["worktree", "remove", "--force", directory], {
+        cwd: this.root,
+      });
+      await rm(directory, { recursive: true, force: true });
+    }
   }
   async knownIssues(): Promise<KnownIssue[]> {
     const head = this.ref ?? "HEAD";

@@ -145,3 +145,12 @@ test("a safe proposed repair is written instead of asking", async () => {
   assert.equal(filed.length, 0);
   assert.deepEqual(repairs, [[1, { body }]]);
 });
+
+test("an issue whose only problem is a missing label is reported, not asked about", async () => {
+  const { runner, t, filed, repairs } = setup();
+  t.issues = async () => [];
+  t.drafts = async () => [{ ...issue(3, []), body: good }];
+  await runner.planFirst();
+  assert.equal(filed.length, 0);
+  assert.deepEqual(repairs, []);
+});

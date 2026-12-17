@@ -77,6 +77,12 @@ export interface Tracker {
   ): Promise<{ number: number; followUp?: number }>;
   // Open issues that lack the toddler label, which `issues()` leaves out; only the files tracker keeps them (forges list by label).
   drafts?(): Promise<Issue[]>;
+  // The host's commit on `base` that applies a format-only repair to the issue's file, held by a branch the caller lands; undefined when nothing changes. For trackers that read issues from the base branch.
+  writeRepair?(
+    number: number,
+    repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
+    base: string,
+  ): Promise<{ branch: string; sha: string } | undefined>;
   // Writes a format-only repair through the tracker: labels and body are added to, `blockedBy` lists issues added as blockers. Everything else on the issue is left as it is. Idempotent.
   repairIssue?(
     number: number,

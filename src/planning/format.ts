@@ -24,13 +24,21 @@ interface Labels {
 const section = (body: string, name: string) =>
   new RegExp(`^##\\s+${name}\\s*$`, "im").test(body);
 
+const labelProblem = (config: Labels) =>
+  `missing required label \`${config.issueLabel}\``;
+
+// Problems that only a person can fix by saying what is wanted; a missing label is reported, never asked about.
+export function intentProblems(item: Malformed, config: Labels): string[] {
+  return item.problems.filter((p) => p !== labelProblem(config));
+}
+
 // Shape problems in an issue, by the issue template: a title, the template's sections, a checklist and the toddler label.
 export function problems(issue: Issue, config: Labels): string[] {
   const body = issue.body ?? "";
   const found: string[] = [];
   if (!issue.title.trim()) found.push("missing title");
   if (!issue.labels.includes(config.issueLabel))
-    found.push(`missing required label \`${config.issueLabel}\``);
+    found.push(labelProblem(config));
   if (!body.trim()) found.push("empty body");
   else {
     if (!section(body, "What to build"))
