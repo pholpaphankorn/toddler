@@ -1596,10 +1596,9 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
-          // A refresh happens only between batches: never while an issue is running, so work in flight is not reordered.
+          // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
           if (
             !this.working.size &&
-            !this.landingJobs.size &&
             !this.finding &&
             !this.interrupted &&
             !failure

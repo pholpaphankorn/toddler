@@ -19,6 +19,7 @@ const agentModule = new URL("../../src/sandbox/agent.ts", import.meta.url).href;
 // Stands in for the agent CLI: writes `stopped` when a stop signal reaches it.
 // `wait` lets the trap run as soon as the signal arrives.
 const agentScript = `trap 'echo > "$TMPDIR/stopped"; exit 1' TERM INT
+echo > "$TMPDIR/ready"
 sleep 600 &
 wait
 `;
@@ -65,7 +66,9 @@ async function start(
     const group = /^(\d+) \w+$/.exec(
       existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim() : "",
     )?.[1];
-    if (group) return { agent, group: Number(group) };
+    // Ready only once the agent's trap is installed, or a stop could kill it untrapped.
+    if (group && existsSync(join(temp, "ready")))
+      return { agent, group: Number(group) };
     if (agent.exitCode !== null) assert.fail("agent exited before starting");
     await new Promise<void>((resolve) => setImmediate(resolve));
   }

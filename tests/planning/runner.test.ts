@@ -369,14 +369,20 @@ test("a tracker change while an issue is running does not replan until the work 
     return JSON.stringify({ order: [] });
   };
   let during: number | undefined;
+  const started: Record<number, number> = {};
   const stages = runner.stages as unknown as { impl: Function };
   const impl = stages.impl;
   stages.impl = async (...args: unknown[]) => {
-    t.issues = async () => [issue(1), issue(2)];
+    const n = (args[0] as { number?: number })?.number;
+    if (n !== undefined) started[n] ??= calls;
+    if (n === 1) t.issues = async () => [issue(1), issue(2)];
+    if (n !== 1) return impl(...args);
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
     during ??= calls;
     return impl(...args);
   };
   await runner.run("main");
   assert.equal(during, 1);
+  // #2 is planned (a second plan call) before its first stage.
+  assert.equal(started[2], 2);
 });
