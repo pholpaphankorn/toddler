@@ -46,11 +46,28 @@ const writes = new Set([
 ]);
 
 // Estimated cost of a call by bucket; any call not listed is one REST request.
-const forgeCosts: Record<string, Cost> = {
+// Paginated tracker reads cost one request per page, so they get a larger fixed estimate.
+const PAGED: Cost = { rest: 5 };
+const forgeCosts: Record<string, Cost | ((args: unknown[]) => Cost)> = {
   poll: { rest: 2, graphql: 1 },
   deliver: { rest: 3, graphql: 1 },
   openRequests: { graphql: 1 },
+  hasRequest: { graphql: 1 },
   setupLabels: { rest: 10 },
+  // Without a branch the default branch comes from `gh repo view`, which is GraphQL.
+  base: (args) => (args[0] === undefined ? { graphql: 1 } : { rest: 1 }),
+  spec: { graphql: 1 },
+  closeIssue: { graphql: 1 },
+  issues: PAGED,
+  comments: PAGED,
+  knownIssues: PAGED,
+  adultHistory: PAGED,
+  blocked: PAGED,
+};
+
+const cost = (key: string, args: unknown[]): Cost => {
+  const c = forgeCosts[key] ?? { rest: 1 };
+  return typeof c === "function" ? c(args) : c;
 };
 
 // Thrown when the run is stopped while a call waits on the shared budget; the runner treats it as an interruption.
@@ -67,6 +84,7 @@ async function budgetedCall<T>(
   key: string,
   call: () => Promise<T>,
   charged: boolean,
+  args: unknown[] = [],
 ): Promise<T> {
   const account = charged ? deps.account : undefined;
   if (!deps.retrying) return await call();
@@ -75,7 +93,7 @@ async function budgetedCall<T>(
     // The account's shared budget sits in front of this run's own.
     // A graceful stop lets a write finish, so only a forced stop ends its wait.
     const paid = await account?.charge(
-      forgeCosts[key] ?? { rest: 1 },
+      cost(key, args),
       writes.has(key)
         ? (deps.deliverySignal ?? deps.stopping.signal)
         : deps.stopping.signal,
@@ -124,6 +142,7 @@ function view<T extends object>(
             key,
             async () => await value.apply(object, args),
             charged,
+            args,
           );
       if (key === "tracker" && tracker) return tracker;
       return value;

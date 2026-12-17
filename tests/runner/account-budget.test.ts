@@ -33,16 +33,16 @@ function twoRuns(caps = { rest: 100, graphql: 100 }) {
 
 // The runner's own forge sits behind the budget view; the test double goes on the raw forge.
 const raw = (runner: object) =>
-  (runner as unknown as { rawForge: { hasRequest: unknown } }).rawForge;
+  (runner as unknown as { rawForge: { base: unknown } }).rawForge;
 
 test("budgeted forge calls charge the account budget", async () => {
   const { clock, sleeps, a, b } = twoRuns({ rest: 2, graphql: 1 });
-  for (const r of [a, b]) raw(r).hasRequest = async () => false;
+  for (const r of [a, b]) raw(r).base = async () => "main";
   const start = clock.t;
-  await a.budgeted().forge.hasRequest("x");
-  await b.budgeted().forge.hasRequest("x");
+  await a.budgeted().forge.base("main");
+  await b.budgeted().forge.base("main");
   assert.equal(clock.t, start);
-  await a.budgeted().forge.hasRequest("x");
+  await a.budgeted().forge.base("main");
   assert.deepEqual(sleeps, [3_600_000]);
 });
 
@@ -57,22 +57,22 @@ test("a rate-limit reply in one run holds the other run until the real reset", a
   const before = clock.t;
   a.clock.wait = async (ms) => void (clock.t += ms);
   let limited = false;
-  raw(a).hasRequest = async () => {
+  raw(a).base = async () => {
     if (!limited) throw ((limited = true), new Error("HTTP 429"));
-    return false;
+    return "main";
   };
-  raw(b).hasRequest = async () => false;
+  raw(b).base = async () => "main";
   const log = console.log;
   console.log = () => {};
   try {
-    await a.budgeted().forge.hasRequest("x");
+    await a.budgeted().forge.base("main");
   } finally {
     console.log = log;
   }
   // A has slept out its own wait; put the clock back to see B held.
   clock.t = before;
   sleeps.length = 0;
-  await b.budgeted().forge.hasRequest("y");
+  await b.budgeted().forge.base("main");
   assert.deepEqual(sleeps, [20 * 60_000]);
   assert.equal(clock.t, reset);
 });
@@ -93,7 +93,7 @@ function held() {
       ),
   });
   runner.retrying = true;
-  raw(runner).hasRequest = async () => false;
+  raw(runner).base = async () => "main";
   return runner;
 }
 const pause = () => new Promise((r) => setTimeout(r, 20));
@@ -103,7 +103,7 @@ test("an interrupt during a budget hold leaves the job without attention", async
   await runner.account!.charge({ rest: 3 });
   const job = { number: 1, status: "implementing" } as unknown as Job;
   const run = runner.attend(issue(1), job, async () => {
-    await runner.budgeted().forge.hasRequest("y");
+    await runner.budgeted().forge.base("main");
   });
   await pause();
   runner.interrupted = true;
@@ -134,4 +134,15 @@ test("a call costing more than the bucket's cap fails at once", async () => {
     a.account!.charge({ rest: 10 }),
     /more than the rest budget/,
   );
+});
+
+test("a GraphQL-only method is charged to the GraphQL bucket", async () => {
+  const { clock, sleeps, a } = twoRuns({ rest: 5, graphql: 1 });
+  (a as unknown as { rawForge: { hasRequest: unknown } }).rawForge.hasRequest =
+    async () => false;
+  const start = clock.t;
+  await a.budgeted().forge.hasRequest("x");
+  assert.equal(clock.t, start);
+  await a.budgeted().forge.hasRequest("x");
+  assert.deepEqual(sleeps, [3_600_000]);
 });
