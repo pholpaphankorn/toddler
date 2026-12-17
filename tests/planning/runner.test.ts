@@ -55,7 +55,11 @@ const setup = (known: () => unknown[]) => {
   const { runner, state } = fixture();
   const filed: unknown[][] = [];
   const t = runner.tracker as unknown as Record<string, unknown>;
-  t.issues = async () => [issue(1), issue(2)];
+  const ok = (n: number) => ({
+    ...issue(n, ["toddler"]),
+    body: "## What to build\n\nx\n\n## Acceptance criteria\n\n- [ ] y",
+  });
+  t.issues = async () => [ok(1), ok(2)];
   t.knownIssues = async () => known();
   t.createFinding = async (...args: unknown[]) => filed.push(args);
   (runner as unknown as Hooks).planner = async () => swap;

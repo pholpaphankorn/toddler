@@ -1763,8 +1763,13 @@ function mergeFixRun(
     forge: "github",
     ...overrides,
   });
+  runner.tracker.issues = async () => [
+    {
+      ...issue(1, ["toddler"]),
+      body: "## What to build\n\nx\n\n## Acceptance criteria\n\n- [ ] y",
+    },
+  ];
   state.jobs[1].baseSha = repo.git("rev-parse", "main");
-  runner.tracker.issues = async () => [issue(1)];
   // A scripted request forge, on the real git of a NoneForge.
   runner.forge.request = { name: "pull request" };
   runner.forge.base = async (branch = "main") => {

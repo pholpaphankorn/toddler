@@ -66,6 +66,9 @@ import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
 import { landFinding } from "../landing/index.ts";
 import {
+  intentQuestion,
+  malformed,
+  safeRepair,
   proposal,
   substantiveChanges,
   verdict,
@@ -1421,21 +1424,75 @@ export class Runner {
     }
     return undefined;
   }
+  // Before selection: report malformed issues, apply the role's safe format repairs through the tracker, and ask an adult issue for any intent that is missing, blocking the malformed issue on it.
+  private async checkFormat(plan: Plan | undefined): Promise<void> {
+    const issues = await this.candidates();
+    const found = malformed(issues, this.config);
+    for (const m of found)
+      console.error(
+        `[format] issue #${m.issue} is malformed: ${m.problems.join("; ")}`,
+      );
+    const tracker = this.tracker;
+    for (const m of found) {
+      const issue = issues.find((i) => i.number === m.issue)!;
+      const repair = tracker.repairIssue
+        ? plan?.repairs
+            ?.filter((r) => r.issue === m.issue)
+            .map((r) => safeRepair(issue, r, this.config))
+            .find(Boolean)
+        : undefined;
+      if (repair) {
+        const { issue: n, ...fields } = repair;
+        await tracker.repairIssue!(n, fields);
+        continue;
+      }
+      const { finding, key } = intentQuestion(m);
+      const known = (await tracker.knownIssues?.()) ?? [];
+      let asked = known.find(
+        (k) => k.key === key && k.state === "open",
+      )?.number;
+      if (!known.some((k) => k.key === key)) {
+        if (tracker.createFinding)
+          asked = (await tracker.createFinding(finding, "planning", "adult"))
+            .number;
+        else if (tracker.writeFinding)
+          asked = (
+            await landFinding(
+              { tracker, forge: this.forge, config: this.config },
+              finding,
+              "planning",
+              "adult",
+              this.baseBranch,
+              this.stopping.signal,
+            )
+          )?.number;
+      }
+      if (asked !== undefined)
+        await tracker.repairIssue?.(m.issue, { blockedBy: [asked] });
+    }
+  }
   // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
+    let proposed: Plan | undefined;
+    try {
+      if (this.planner) {
+        const input = planInput(await this.candidates(), this.state.jobs, {
+          loops: this.loops,
+          stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+        });
+        const limit = Math.min(
+          this.config.stageTimeoutMinutes * 60_000,
+          (this.deadline ?? Infinity) - this.clock.now(),
+        );
+        proposed = await planOnce(this.planner, input, limit);
+      }
+      await this.checkFormat(proposed);
+    } catch (error) {
+      console.error(`[format] ${(error as Error).message}`);
+    }
     if (!this.planner) return;
     try {
-      const input = planInput(await this.candidates(), this.state.jobs, {
-        loops: this.loops,
-        stageTimeoutMinutes: this.config.stageTimeoutMinutes,
-      });
-      const limit = Math.min(
-        this.config.stageTimeoutMinutes * 60_000,
-        (this.deadline ?? Infinity) - this.clock.now(),
-      );
-      this.plan = await this.approve(
-        await planOnce(this.planner, input, limit),
-      );
+      this.plan = await this.approve(proposed);
     } catch {
       this.plan = undefined;
     }

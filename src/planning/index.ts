@@ -1,5 +1,6 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
 import type { Issue } from "../issues/index.ts";
+import type { Repair } from "./format.ts";
 
 export interface PlanInput {
   issues: { number: number; title: string; body: string; labels: string[] }[];
@@ -20,6 +21,8 @@ export interface PlanEntry {
 }
 export interface Plan {
   order: PlanEntry[];
+  // Format corrections the role proposes; the host applies only the safe ones.
+  repairs?: Repair[];
 }
 
 // Runs the planning agent on the input and returns its text; it is given nothing but the input.
@@ -89,7 +92,29 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
         ...(e.estimate === undefined ? {} : { estimate: e.estimate }),
       });
     }
-    return { order };
+    // Malformed repairs are dropped one by one; they never reject the plan.
+    const repairs = Array.isArray(value.repairs)
+      ? value.repairs.flatMap((r): Repair[] =>
+          record(r) &&
+          count(r.issue) &&
+          queued.includes(r.issue) &&
+          (r.body === undefined || typeof r.body === "string") &&
+          (r.addLabels === undefined ||
+            (Array.isArray(r.addLabels) &&
+              r.addLabels.every((l) => typeof l === "string")))
+            ? [
+                {
+                  issue: r.issue,
+                  ...(r.body === undefined ? {} : { body: r.body as string }),
+                  ...(r.addLabels === undefined
+                    ? {}
+                    : { addLabels: [...(r.addLabels as string[])] }),
+                },
+              ]
+            : [],
+        )
+      : [];
+    return { order, ...(repairs.length ? { repairs } : {}) };
   } catch {
     return undefined;
   }
@@ -136,3 +161,4 @@ export async function planOnce(
   }
 }
 export * from "./approval.ts";
+export * from "./format.ts";

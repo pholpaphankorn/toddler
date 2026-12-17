@@ -75,6 +75,11 @@ export interface Tracker {
     role: string,
     label: "toddler" | "adult",
   ): Promise<{ number: number; followUp?: number }>;
+  // Writes a format-only repair through the tracker: labels and body are added to, `blockedBy` lists issues added as blockers. Everything else on the issue is left as it is. Idempotent.
+  repairIssue?(
+    number: number,
+    repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
+  ): Promise<void>;
   // Closes the follow-up of each decision a person closed as won't fix; returns the numbers closed.
   closeWontfixFollowUps?(role?: string): Promise<number[]>;
   // Drops a written finding's branch so its number is free to take again.
