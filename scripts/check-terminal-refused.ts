@@ -51,11 +51,21 @@ if (process.argv[2] === "--moments") {
 }
 
 if (process.argv[2] === "--helper") {
-  // osascript waits here for the person's answer; toddler's own calls give up after 5 seconds.
+  // Waits for the person's answer before the moments, whose calls give up after 5 seconds and
+  // would otherwise run while macOS's question is still on screen. Counting windows sends
+  // Terminal an Apple event; asking for its name would not, since AppleScript answers that
+  // itself.
   const ask = run(
     "osascript",
-    ["-e", 'tell application "Terminal" to get name'],
-    150_000,
+    [
+      "-e",
+      "with timeout of 300 seconds",
+      "-e",
+      'tell application "Terminal" to count windows',
+      "-e",
+      "end timeout",
+    ],
+    330_000,
   );
   // script(1) gives the moments a pseudo-terminal, as toddler needs a controlling terminal to
   // ring and to look up its tab; the bell it writes comes back as output.
@@ -162,7 +172,7 @@ try {
   console.log(
     `macOS will ask whether "${helperName}" may control Terminal. Click Don't Allow.`,
   );
-  const opened = run("open", ["-W", "-n", app], 300_000);
+  const opened = run("open", ["-W", "-n", app], 420_000);
   if (opened.status !== 0)
     throw new Error(`open failed: ${opened.stderr.trim()}`);
   if (existsSync(resultFile))
@@ -200,8 +210,12 @@ const refusals = lines.filter(
 );
 const carriedOn = result.status === 0 && lines.includes("carried on");
 console.log(
-  `macOS's answer to the helper: ${result.ask.status === 0 ? "allowed" : result.ask.stderr || `exit ${result.ask.status}`}`,
+  `macOS's answer to the helper: ${result.ask.status === 0 ? "allowed" : result.ask.stderr || `no answer (exit ${result.ask.status})`}`,
 );
+if (result.ask.status !== 0 && !/\(-1743\)/.test(result.ask.stderr))
+  console.log(
+    "If macOS's question is still on screen, click Don't Allow, then run the check again.",
+  );
 console.log("What toddler logged:");
 for (const line of lines) console.log(`  ${line}`);
 console.log("");
