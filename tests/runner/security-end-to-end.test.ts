@@ -61,6 +61,7 @@ function repo() {
 function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
   let agentRuns = 0;
   const prompts: string[] = [];
+  const commands: string[] = [];
   const runner = fixture({ loops: ["security"], ...over }, r.root).runner;
   runner.gitCommand = command;
   runner.tracker = new FilesTracker(r.root);
@@ -76,11 +77,14 @@ function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
     createSandbox: async () => ({
       worktreePath: r.root,
       close: async () => ({}),
-      exec: async (cmd: string) => ({
-        exitCode: cmd.startsWith("umask") ? 0 : 1,
-        stdout: "",
-        stderr: "",
-      }),
+      exec: async (cmd: string) => {
+        commands.push(cmd);
+        return {
+          exitCode: cmd.startsWith("umask") ? 0 : 1,
+          stdout: "",
+          stderr: "",
+        };
+      },
       run: async ({ prompt }: { prompt: string }) => {
         agentRuns++;
         prompts.push(prompt);
@@ -105,7 +109,7 @@ function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
     }
     return out.join("\n");
   };
-  return { runner, run, runs: () => agentRuns, prompts };
+  return { runner, run, runs: () => agentRuns, prompts, commands };
 }
 
 const tracked = (r: ReturnType<typeof repo>) =>
@@ -178,4 +182,29 @@ test("the weekly red team runs in a scratch repository, never the project", asyn
   assert.ok(s.runner.state.lastRedTeam);
   assert.ok(!s.prompts[0]!.includes(r.root));
   void logs;
+});
+
+test("the red team installs nothing in its empty scratch repository", async () => {
+  const r = repo();
+  const s = session(r, { install: "npm ci" });
+  s.runner.state.lastThreatModel = new Date(Date.now() + 1e9).toISOString();
+  s.runner.state.securityCommit = "x";
+  await s.run();
+  assert.equal(s.runs(), 1);
+  assert.ok(!s.commands.includes("npm ci"));
+});
+
+test("a sensitive session does not block the due threat model and red team", async () => {
+  const r = repo();
+  const s = session(r, { securityPaths: ["src/"] });
+  s.runner.state.securityCommit = "x";
+  (s.runner as unknown as { scanned: unknown }).scanned = {
+    alerts: [],
+    failed: [],
+    changed: ["src/a.ts"],
+  };
+  await s.run();
+  await s.run();
+  await s.run();
+  assert.ok(s.runs() >= 2);
 });

@@ -114,6 +114,7 @@ export interface StageRunner {
     state: State,
     baseBranch: string,
     signal: AbortSignal,
+    repo?: string,
   ): Promise<Finding[]>;
   verify(
     job: { number: number },
@@ -362,7 +363,6 @@ export class Stage implements StageRunner {
       seen.log = log;
       // Each stage gets a fresh worktree without ignored files such as node_modules, so install from the committed lockfile.
       if (
-        !repo &&
         config.install.trim() &&
         (await exec(this.host, sandbox, config.install, signal, { log }))
           .exitCode
@@ -626,7 +626,9 @@ export class Stage implements StageRunner {
         `finder-${provider}-${this.clock.now()}.log`,
       );
       seen.log = log;
+      // A scratch repository has no lockfile to install from.
       if (
+        !repo &&
         config.install.trim() &&
         (await exec(this.host, sandbox, config.install, signal, { log }))
           .exitCode
@@ -693,10 +695,12 @@ export class Stage implements StageRunner {
     state: State,
     baseBranch: string,
     signal: AbortSignal,
+    repo?: string,
   ): Promise<Finding[]> {
     // Loaded on use: replay.ts imports this file.
     const { replayFindings } = await import("../findings/index.ts");
-    return replayFindings(this.host, findings, state, baseBranch, signal);
+    const host = repo ? { ...this.host, root: repo } : this.host;
+    return replayFindings(host, findings, state, baseBranch, signal);
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
   async verify(

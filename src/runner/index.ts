@@ -1148,8 +1148,9 @@ export class Runner {
     const now = this.clock.now();
     const due = securityDue(
       this.state,
-      this.scanned.alerts,
-      this.scanned.changed,
+      // A reason already tried this run must not hide the later ones.
+      this.securityTried.has("findings") ? [] : this.scanned.alerts,
+      this.securityTried.has("sensitive") ? [] : this.scanned.changed,
       this.config.securityPaths,
       now,
     );
@@ -1226,8 +1227,10 @@ export class Runner {
               await this.stages.replay?.(
                 [finding],
                 this.state,
-                baseBranch,
+                // A red-team finding reproduces in its scratch repository, which is gone afterwards.
+                scratch ? "main" : baseBranch,
                 signal,
+                scratch,
               )
             )?.length ?? 1) > 0,
           to: {
