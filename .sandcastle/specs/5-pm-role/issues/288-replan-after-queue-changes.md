@@ -3,7 +3,7 @@ title: Replan after findings and tracker changes
 labels: [toddler]
 blocked_by: [280, 267, 272]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent

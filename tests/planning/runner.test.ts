@@ -316,3 +316,124 @@ test("unfinished work outside the queue is surfaced without planning or state ch
   assert.equal(runner.plan, undefined);
   assert.equal(JSON.stringify(state), before);
 });
+
+test("a refresh replans only when the queue changed, and a new accepted finding is planned in", async () => {
+  const { runner } = setup(() => []);
+  let calls = 0;
+  let seen: number[] = [];
+  (runner as unknown as Hooks).planner = async (input: {
+    issues: { number: number }[];
+  }) => {
+    calls++;
+    seen = input.issues.map((i) => i.number);
+    return swap;
+  };
+  await runner.planFirst();
+  await runner.planFirst();
+  assert.equal(calls, 1);
+  (runner.tracker as unknown as Record<string, unknown>).issues = async () => [
+    issue(1),
+    issue(2),
+    issue(3),
+  ];
+  await runner.planFirst();
+  assert.equal(calls, 2);
+  assert.ok(seen.includes(3));
+});
+
+test("a failed tracker read during a refresh recovers the saved plan on the next one", async () => {
+  const { runner } = setup(() => [
+    { number: 9, title: "t", state: "closed", key: planKey() },
+  ]);
+  await runner.planFirst();
+  assert.ok(runner.plan);
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  const read = t.issues;
+  t.issues = async () => {
+    throw new Error("transient");
+  };
+  await runner.planFirst();
+  assert.equal(runner.plan, undefined);
+  t.issues = read;
+  await runner.planFirst();
+  assert.ok(runner.plan);
+});
+
+test("a tracker change while an issue is running does not replan until the work finishes", async () => {
+  const { runner } = fixture();
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  t.issues = async () => [issue(1)];
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return JSON.stringify({ order: [] });
+  };
+  let during: number | undefined;
+  const started: Record<number, number> = {};
+  const stages = runner.stages as unknown as { impl: Function };
+  const impl = stages.impl;
+  stages.impl = async (...args: unknown[]) => {
+    const n = (args[0] as { number?: number })?.number;
+    if (n !== undefined) started[n] ??= calls;
+    if (n === 1) t.issues = async () => [issue(1), issue(2)];
+    if (n !== 1) return impl(...args);
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    during ??= calls;
+    return impl(...args);
+  };
+  await runner.run("main");
+  assert.equal(during, 1);
+  // #2 is planned (a second plan call) before its first stage.
+  assert.equal(started[2], 2);
+});
+
+test("a fixed queue of issues finishing one by one is planned once, with no extra approval finding", async () => {
+  const { runner } = setup(() => []);
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  t.issues = async () => [issue(1), issue(2), issue(3)];
+  const filed: unknown[] = [];
+  t.createFinding = async (...args: unknown[]) => filed.push(args);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return JSON.stringify({
+      order: [1, 2, 3].map((n) => ({
+        issue: n,
+        priority: 4 - n,
+        dependencies: [],
+        parallelSafe: false,
+        reason: "r",
+      })),
+    });
+  };
+  await runner.run("main");
+  assert.equal(calls, 1);
+  assert.equal(filed.length, 1);
+});
+
+test("a tracker that reads a fixed commit sees a landed finding in the plan before it is selected", async () => {
+  const { runner } = fixture();
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  let landed = false;
+  let visible = false;
+  t.readFrom = () => {
+    visible = landed;
+  };
+  t.issues = async () => (visible ? [issue(1), issue(2)] : [issue(1)]);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return JSON.stringify({ order: [] });
+  };
+  const started: Record<number, number> = {};
+  const stages = runner.stages as unknown as { impl: Function };
+  const impl = stages.impl;
+  stages.impl = async (...args: unknown[]) => {
+    const n = (args[0] as { number?: number })?.number;
+    if (n !== undefined) started[n] ??= calls;
+    if (n === 1) landed = true;
+    return impl(...args);
+  };
+  await runner.run("main");
+  assert.equal(started[2], 2);
+});

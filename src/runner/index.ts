@@ -184,6 +184,16 @@ export class Runner {
   plan?: Plan;
   // Unfinished jobs a resumed run found outside the queue; surfaced, never completed or dropped.
   unresolved: number[] = [];
+  // What the last planning attempt looked at; a refresh with the same view does nothing, even after a failed plan.
+  private planned?: string;
+  private plannedBasis?: {
+    issues: Map<
+      number,
+      { title: string; body: string; labels: string[]; blockers: number[] }
+    >;
+    settings: string;
+    orphans: string;
+  };
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -1485,11 +1495,15 @@ export class Runner {
     }
     return undefined;
   }
-  // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.
+  // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
     if (!this.planner) return;
+    // Set once the view is recorded: a planner failure after that is not retried, but a failed read is.
+    let viewed = false;
     try {
       const issues = await this.candidates();
+      // A refresh with nothing left to select has nothing to plan.
+      if (this.planned !== undefined && !issues.length) return;
       const open = new Set((await this.tracker.issues()).map((i) => i.number));
       const blockers: Record<number, number[]> = {};
       for (const issue of issues)
@@ -1511,6 +1525,44 @@ export class Runner {
       );
       const fingerprint = inputsKey(input);
       const orphans = orphanedWork(open, this.state.jobs);
+      const view = `${fingerprint}:${orphans.join(",")}`;
+      if (view === this.planned) return;
+      // Toddler's own progress (an issue finished or landing, a blocker closed) only shrinks the queue: keep the plan, filtered, without calling the planner.
+      const basis = this.plannedBasis;
+      if (
+        this.planned !== undefined &&
+        basis &&
+        basis.orphans === orphans.join(",") &&
+        basis.settings === JSON.stringify(input.settings) &&
+        input.issues.every((i) => {
+          const old = basis.issues.get(i.number);
+          return (
+            old &&
+            old.title === i.title &&
+            old.body === i.body &&
+            JSON.stringify(old.labels) === JSON.stringify(i.labels) &&
+            JSON.stringify(old.blockers.filter((b) => open.has(b))) ===
+              JSON.stringify(i.blockers)
+          );
+        })
+      ) {
+        const left = new Set(input.issues.map((i) => i.number));
+        if (this.plan)
+          this.plan = {
+            order: this.plan.order.filter((e) => left.has(e.issue)),
+          };
+        this.scheduler.planParallel = new Set(
+          this.plan ? parallelWork(this.plan) : [],
+        );
+        return;
+      }
+      this.planned = view;
+      this.plannedBasis = {
+        issues: new Map(input.issues.map((i) => [i.number, i])),
+        settings: JSON.stringify(input.settings),
+        orphans: orphans.join(","),
+      };
+      viewed = true;
       if (orphans.length) {
         // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.
         this.unresolved = orphans;
@@ -1539,6 +1591,7 @@ export class Runner {
         this.plan ? parallelWork(this.plan) : [],
       );
     } catch {
+      if (!viewed) this.planned = undefined;
       this.plan = undefined;
       this.scheduler.planParallel = new Set();
     }
@@ -1578,6 +1631,21 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
+          // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
+          if (
+            !this.working.size &&
+            !this.finding &&
+            !this.interrupted &&
+            !failure
+          ) {
+            // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
+            if (this.tracker.readFrom)
+              try {
+                const base = await this.forge.base(baseBranch);
+                this.tracker.readFrom(await this.git(["rev-parse", base.ref]));
+              } catch {}
+            await this.planFirst();
+          }
           if (
             !this.interrupted &&
             !failure &&
