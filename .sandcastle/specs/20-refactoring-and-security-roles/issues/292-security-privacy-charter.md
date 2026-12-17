@@ -3,7 +3,7 @@ title: Define the security role privacy charter
 labels: [toddler]
 blocked_by: [291]
 parent: 20
-status: open
+status: closed
 ---
 
 ## Parent
