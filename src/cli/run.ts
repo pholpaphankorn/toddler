@@ -14,6 +14,7 @@ import {
   type SiteProxy,
 } from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
+import { systemMemoryGate } from "../memory-gate.ts";
 import { SessionCap, capSessions } from "../session-cap.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
@@ -169,6 +170,7 @@ export async function run(mode: string, root: string, config: Config) {
   const sessions = new SessionCap({
     store: machine,
     cap: () => loadMachineSettings().sessionCap,
+    memory: systemMemoryGate(),
   });
   // Other projects on this computer may borrow from this project's history.
   if (mode === "run")

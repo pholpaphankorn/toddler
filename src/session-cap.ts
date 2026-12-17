@@ -1,6 +1,7 @@
 // Owns the machine-wide count of live agent and verify sessions and the stage wrapper that takes a slot per session. Leaves what a stage does to stage/.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { MemoryGate } from "./memory-gate.ts";
 import type { MachineStore } from "./machine.ts";
 import type { StageRunner } from "./stage/index.ts";
 
@@ -11,6 +12,8 @@ type Entry = { id: string; pid: number; started: string };
 export interface SlotWait {
   what: string;
   ms?: number;
+  /** Set when the wait is for memory rather than a slot. */
+  reason?: string;
 }
 
 export interface SessionCapOptions {
@@ -19,6 +22,8 @@ export interface SessionCapOptions {
   cap: () => number;
   pollMs?: number;
   now?: () => number;
+  /** Holds new sessions while it names a reason; running sessions are not touched. */
+  memory?: MemoryGate;
 }
 
 // Live sessions of every run, in one file under the machine lock. Entries of dead processes do not count.
@@ -29,11 +34,13 @@ export class SessionCap {
   private cap: () => number;
   private pollMs: number;
   private now: () => number;
+  private memory?: MemoryGate;
   constructor(o: SessionCapOptions) {
     this.store = o.store;
     this.cap = o.cap;
     this.pollMs = o.pollMs ?? 200;
     this.now = o.now ?? Date.now;
+    this.memory = o.memory;
   }
 
   // Waits for a free machine slot and returns the function that gives it back. Rejects when `signal` aborts first.
@@ -46,6 +53,16 @@ export class SessionCap {
     let delay = this.pollMs;
     for (;;) {
       signal?.throwIfAborted();
+      const reason = await this.memory?.();
+      if (reason) {
+        if (!wait?.reason) {
+          wait = { what, reason };
+          this.waits.push(wait);
+        }
+        await sleep(delay, undefined, { signal }).catch(() => {});
+        delay = Math.min(delay * 2, this.pollMs * 10);
+        continue;
+      }
       const got = await this.store.withLock(async () => {
         const live: Entry[] = [];
         const times = new Map<number, string | undefined>();
