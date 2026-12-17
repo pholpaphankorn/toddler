@@ -56,3 +56,7 @@ By inspection only (not run): the GitHub `docker run --user "$(stat -c %u:%g .)"
 ## Review round 6
 
 Re-checked 2026-12-17: `gh auth status` is still not logged in, `bwrap` is not installed here, and pushing or starting hosted runs is forbidden in this stage. The GitHub dry run and the GitLab hosted-runner Sandbox row were not run; no `toddler doctor` output exists and none is claimed. Both need a person with forge access (steps in the round-2 section).
+
+## Review round 7
+
+Re-checked 2026-12-17: `gh auth status` not logged in, `bwrap` absent, pushing and starting hosted runs forbidden. The GitHub dry run and GitLab hosted Sandbox row still were not run; no `toddler doctor` output exists and none is claimed.
