@@ -3,7 +3,7 @@ title: Start a due role session before an idle run stops
 labels: [toddler]
 blocked_by: [266, 267, 272, 330]
 parent: 23
-status: open
+status: closed
 ---
 
 ## Parent
