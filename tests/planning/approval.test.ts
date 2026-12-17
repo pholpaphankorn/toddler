@@ -34,6 +34,25 @@ test("only priority and dependency changes are substantive", () => {
   );
 });
 
+test("newly granted parallel-safety is substantive and shows its basis", () => {
+  const plan = {
+    order: [
+      { ...entry(1, 1), parallelSafe: true, parallelBasis: "no shared state" },
+      entry(2, 2),
+    ],
+  };
+  assert.deepEqual(substantiveChanges(current, plan), [
+    "#1: run in parallel with other work (basis: no shared state)",
+  ]);
+  assert.deepEqual(
+    substantiveChanges(
+      [{ ...current[0]!, parallelSafe: true }, current[1]!],
+      plan,
+    ),
+    [],
+  );
+});
+
 test("one proposal separates substantive changes from format-only repairs", () => {
   const { finding } = proposal(["#1: priority 1 -> 2"], ["fixed a label"]);
   assert.match(

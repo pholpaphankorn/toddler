@@ -1412,6 +1412,9 @@ export class Runner {
         issue: issue.number,
         priority: issue.priority ?? (label ? Number(label) : index + 1),
         dependencies: blockers.filter((b) => queued.has(b)),
+        parallelSafe:
+          this.config.parallelLabel !== undefined &&
+          issue.labels.includes(this.config.parallelLabel),
       });
     }
     const approved = this.state.approvedPlan;

@@ -9,6 +9,8 @@ export interface QueueEntry {
   issue: number;
   priority: number;
   dependencies: number[];
+  // Already labelled parallel-safe by a person.
+  parallelSafe?: boolean;
 }
 
 const same = (a: number[], b: number[]) =>
@@ -16,7 +18,7 @@ const same = (a: number[], b: number[]) =>
 const list = (n: number[]) =>
   n.length ? n.map((d) => `#${d}`).join(", ") : "none";
 
-// Only priority and dependency changes count; parallel-safety, reasons and estimates do not affect selection.
+// Priority, dependency and newly granted parallel-safety changes count, since each changes what runs; reasons and estimates do not.
 export function substantiveChanges(
   current: QueueEntry[],
   plan: Plan,
@@ -42,6 +44,10 @@ export function substantiveChanges(
     if (!same(old.dependencies, e.dependencies))
       changes.push(
         `#${e.issue}: depends on ${list(old.dependencies)} -> ${list(e.dependencies)}`,
+      );
+    if (e.parallelSafe && !old.parallelSafe)
+      changes.push(
+        `#${e.issue}: run in parallel with other work (basis: ${e.parallelBasis ?? "none given"})`,
       );
   }
   return changes;
@@ -111,7 +117,7 @@ export function proposal(
       title: "Approve proposed queue changes",
       steps: [],
       expected: "A person accepts or rejects these changes.",
-      actual: `Substantive changes (priority or dependencies; they change which issue toddler picks next):\n${bullets(changes)}\n\nFormat-only repairs (no effect on selection):\n${bullets(repairs)}`,
+      actual: `Substantive changes (priority, dependencies or parallel-safety; they change which issue toddler picks next):\n${bullets(changes)}\n\nFormat-only repairs (no effect on selection):\n${bullets(repairs)}`,
       acceptance: [
         "Accept: close this issue as completed.",
         "Reject: close this issue as won't fix. With no response the queue stays as it is.",
