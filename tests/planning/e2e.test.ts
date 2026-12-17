@@ -31,6 +31,8 @@ function scenario(
   decision: "accepted" | "rejected" | "pending",
   // Tracker priorities; pass a previous run's map to resume against what it wrote.
   priority = new Map<number, number>(),
+  // false: the tracker does not report priority back (the case the saved plan exists for).
+  readBack = true,
 ) {
   const { runner, events, state } = fixture({ landing: "request" });
   const t = runner.tracker as unknown as Rec;
@@ -41,7 +43,10 @@ function scenario(
   // The fake tracker keeps priorities: issues() follows them, and applyPlan rewrites them.
   t.issues = async () =>
     issues
-      .map((i) => ({ ...i, priority: priority.get(i.number) }))
+      .map((i) => ({
+        ...i,
+        priority: readBack ? priority.get(i.number) : undefined,
+      }))
       .sort(
         (a, b) =>
           (a.priority ?? a.number) - (b.priority ?? b.number) ||
@@ -197,19 +202,30 @@ test("a resumed run keeps the approved plan, asks for no new approval and writes
   const approved = first.state.approvedPlan;
   assert.ok(approved);
   assert.equal(first.writes.length, 1);
-  // Priority is not read back from the tracker, so the resumed run sees the same inputs as the first one.
-  const resumed = scenario("accepted");
-  resumed.setKey(approvalKey);
-  resumed.state.approvedPlan = approved;
+  // Resume against the tracker the first run wrote to: #12 now sorts before #10.
+  const resume = (saved: boolean, readBack: boolean) => {
+    const r = scenario("accepted", new Map(first.priority), readBack);
+    r.setKey(approvalKey);
+    if (saved) r.state.approvedPlan = structuredClone(approved);
+    return r;
+  };
+  // Resumed against the tracker the first run wrote to: #12 now sorts before #10, so the inputs
+  // changed and the planner is asked again; the saved plan still stands, with no approval or write.
+  const resumed = resume(true, true);
   await resumed.runner.planFirst();
-  // The saved plan matches the input fingerprint: the planner is not asked again.
-  assert.equal(resumed.calls(), 0);
+  assert.equal(resumed.calls(), 1);
   assert.equal(resumed.writes.length, 0);
   assert.equal(resumed.filed.length, 0);
-  // Without the saved plan the same run has to ask the planner.
-  const fresh = scenario("accepted");
-  fresh.setKey(approvalKey);
-  await fresh.runner.planFirst();
-  assert.equal(fresh.calls(), 1);
+  // A tracker that reports no priority leaves the queue unlike the plan. Only the saved plan
+  // keeps the run from planning and writing the approved changes again.
+  const kept = resume(true, false);
+  await kept.runner.planFirst();
+  assert.equal(kept.calls(), 0);
+  assert.equal(kept.writes.length, 0);
+  assert.equal(kept.filed.length, 0);
+  const lost = resume(false, false);
+  await lost.runner.planFirst();
+  assert.equal(lost.calls(), 1);
+  assert.equal(lost.writes.length, 1);
   assert.deepEqual(resumed.runner.plan, first.runner.plan);
 });
