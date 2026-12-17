@@ -54,9 +54,13 @@ export function withBlockedBy(body: string, deps: number[]): string {
   const lines = body.split("\n");
   const at = lines.findIndex((l) => /^Blocked by:/i.test(l.trim()));
   if (at >= 0) {
-    if (line) lines.splice(at, 1, line);
-    else lines.splice(at, 1);
-    return lines.join("\n");
+    // GitLab reads blockers from every such line, so the others go too.
+    const kept = lines.filter(
+      (l, i) => i === at || !/^Blocked by:/i.test(l.trim()),
+    );
+    if (line) kept.splice(kept.indexOf(lines[at]), 1, line);
+    else kept.splice(kept.indexOf(lines[at]), 1);
+    return kept.join("\n");
   }
   if (!line) return body;
   return `${body.replace(/\s*$/, "")}${body.trim() ? "\n\n" : ""}${line}\n`;

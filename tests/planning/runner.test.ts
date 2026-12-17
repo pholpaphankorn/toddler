@@ -98,6 +98,34 @@ test("an accepted plan is used and recorded", async () => {
   assert.equal(filed.length, 0);
 });
 
+test("an accepted plan is applied by the host; a failed apply leaves it unrecorded", async () => {
+  const accepted = () => [
+    { number: 9, title: "t", state: "closed", key: planKey() },
+  ];
+  const ok = setup(accepted);
+  const got: unknown[] = [];
+  (ok.runner.tracker as unknown as Record<string, unknown>).applyPlan = async (
+    changes: unknown,
+  ) => {
+    got.push(changes);
+  };
+  await ok.runner.planFirst();
+  assert.equal(got.length, 1);
+  assert.deepEqual(got[0], [
+    { issue: 1, priority: 2 },
+    { issue: 2, priority: 1 },
+  ]);
+  assert.ok((ok.state as State).approvedPlan);
+  const bad = setup(accepted);
+  (bad.runner.tracker as unknown as Record<string, unknown>).applyPlan =
+    async () => {
+      throw new Error("no");
+    };
+  await bad.runner.planFirst();
+  assert.equal(bad.runner.plan, undefined);
+  assert.equal((bad.state as State).approvedPlan, undefined);
+});
+
 test("renumbering that keeps the order is not a substantive change", () => {
   const entry = (issue: number, priority: number) => ({
     issue,

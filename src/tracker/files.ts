@@ -359,9 +359,31 @@ export class FilesTracker implements Tracker {
         labels,
       }));
   }
-  // Writes `priority` and `blocked_by` frontmatter in the working tree's issue files; all files are checked and rewritten in memory before the first is written.
-  async applyPlan(changes: PlanChange[]): Promise<void> {
-    const dir = join(this.root, ".sandcastle/specs");
+  // The host's commit on `base` that sets `priority` and `blocked_by` frontmatter in open issue files and nothing else.
+  // Issues are checked against `base`, the ref the run reads, and the set is rewritten in memory before any write; the
+  // working checkout is never touched. The commit is held by `toddler/plan-<sha>`; the caller lands the branch.
+  async writePlan(
+    changes: PlanChange[],
+    base: string,
+  ): Promise<{ branch: string; sha: string; issue: number }> {
+    const directory = await mkdtemp(join(tmpdir(), "toddler-plan-"));
+    try {
+      await this.git("git", ["worktree", "add", "--detach", directory, base], {
+        cwd: this.root,
+      });
+      return await this.commitPlan(changes, directory);
+    } finally {
+      await this.git("git", ["worktree", "remove", "--force", directory], {
+        cwd: this.root,
+      });
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+  private async commitPlan(
+    changes: PlanChange[],
+    directory: string,
+  ): Promise<{ branch: string; sha: string; issue: number }> {
+    const dir = join(directory, ".sandcastle/specs");
     const names = existsSync(dir)
       ? await readdir(dir, { recursive: true })
       : [];
@@ -391,6 +413,22 @@ export class FilesTracker implements Tracker {
       return [file.path, text] as const;
     });
     for (const [path, text] of writes) await writeFile(path, text);
+    await this.git("git", ["add", "-A", ".sandcastle/specs"], {
+      cwd: directory,
+    });
+    await this.git(
+      "git",
+      ["commit", "--no-verify", "-qm", "Apply approved planning changes"],
+      { cwd: directory },
+    );
+    const sha = await this.git("git", ["rev-parse", "HEAD"], {
+      cwd: directory,
+    });
+    const branch = `toddler/plan-${sha.slice(0, 12)}`;
+    await this.git("git", ["update-ref", `refs/heads/${branch}`, sha], {
+      cwd: this.root,
+    });
+    return { branch, sha, issue: changes[0].issue };
   }
   async knownIssues(): Promise<KnownIssue[]> {
     const head = this.ref ?? "HEAD";

@@ -41,6 +41,11 @@ export interface WrittenFinding {
 export interface Tracker {
   // Applies approved priority and dependency changes and nothing else; the whole set is checked first and an invalid one changes nothing.
   applyPlan?(changes: PlanChange[]): Promise<void>;
+  // File trackers keep issues in git: the same change set as a host commit on `base`, held by a branch the caller lands.
+  writePlan?(
+    changes: PlanChange[],
+    base: string,
+  ): Promise<{ branch: string; sha: string; issue: number }>;
   issues(): Promise<Issue[]>;
   // Read issues and specs from this git ref (the base ref new worktrees start from), never the working tree.
   readFrom?(ref: string): void;

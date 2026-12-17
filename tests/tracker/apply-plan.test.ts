@@ -7,6 +7,8 @@ import { FilesTracker } from "../../src/tracker/files.ts";
 import { GitHubForge, GitLabForge } from "../../src/forge/index.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import { planChanges } from "../../src/planning/index.ts";
+import { execFileSync } from "node:child_process";
+import { withBlockedBy } from "../../src/tracker/plan-apply.ts";
 
 const config = {
   ...defaults,
@@ -55,31 +57,61 @@ async function files() {
   await writeFile(join(dir, "1-a.md"), one);
   await writeFile(join(dir, "2-b.md"), two);
   await writeFile(join(dir, "3-c.md"), "---\nstatus: closed\n---\n");
-  return { root, dir, one, two };
+  const git = (...a: string[]) =>
+    execFileSync(
+      "git",
+      ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...a],
+      { encoding: "utf8" },
+    ).trim();
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  return { root, dir, one, two, git };
 }
 
-test("files tracker applies priority and dependencies and keeps other fields", async () => {
-  const { root, dir } = await files();
+test("files tracker commits priority and dependencies on the base and keeps other fields", async () => {
+  const { root, dir, one, git } = await files();
   try {
-    await new FilesTracker(root).applyPlan([
-      { issue: 1, priority: 2 },
-      { issue: 2, priority: 1, dependencies: [] },
-    ]);
+    const written = await new FilesTracker(root).writePlan(
+      [
+        { issue: 1, priority: 2 },
+        { issue: 2, priority: 1, dependencies: [] },
+      ],
+      "HEAD",
+    );
+    const show = (n: string) =>
+      git("show", `${written.sha}:.sandcastle/specs/1-s/issues/${n}`);
     assert.equal(
-      await readFile(join(dir, "1-a.md"), "utf8"),
-      "---\ntitle: One\nlabels: [toddler]\npriority: 2\n---\nBody one\n",
+      show("1-a.md"),
+      "---\ntitle: One\nlabels: [toddler]\npriority: 2\n---\nBody one",
     );
     assert.equal(
-      await readFile(join(dir, "2-b.md"), "utf8"),
-      "---\ntitle: Two: x\nlabels: [toddler, parallel-safe]\nblocked_by: []\npriority: 1\n---\nBody two\n",
+      show("2-b.md"),
+      "---\ntitle: Two: x\nlabels: [toddler, parallel-safe]\nblocked_by: []\npriority: 1\n---\nBody two",
+    );
+    assert.equal(git("rev-parse", `refs/heads/${written.branch}`), written.sha);
+    // The checkout is untouched.
+    assert.equal(await readFile(join(dir, "1-a.md"), "utf8"), one);
+    assert.equal(git("status", "--porcelain"), "");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("files tracker checks issues against the base ref, not the checkout", async () => {
+  const { root, dir, git } = await files();
+  try {
+    await writeFile(join(dir, "4-d.md"), "---\ntitle: D\n---\n");
+    await assert.rejects(
+      new FilesTracker(root).writePlan([{ issue: 4, priority: 1 }], "HEAD"),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("files tracker rejects an invalid change set and changes nothing", async () => {
-  const { root, dir, one, two } = await files();
+test("files tracker rejects an invalid change set and writes nothing", async () => {
+  const { root, git } = await files();
   try {
     const tracker = new FilesTracker(root);
     for (const bad of [
@@ -101,12 +133,18 @@ test("files tracker rejects an invalid change set and changes nothing", async ()
         { issue: 2, dependencies: [1] },
       ],
     ])
-      await assert.rejects(tracker.applyPlan(bad));
-    assert.equal(await readFile(join(dir, "1-a.md"), "utf8"), one);
-    assert.equal(await readFile(join(dir, "2-b.md"), "utf8"), two);
+      await assert.rejects(tracker.writePlan(bad, "HEAD"));
+    assert.equal(git("for-each-ref", "refs/heads/toddler"), "");
+    assert.equal(git("status", "--porcelain"), "");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("withBlockedBy removes or rewrites every Blocked by line", () => {
+  const body = "a\nBlocked by: #4\nb\nBlocked by: #5\n";
+  assert.equal(withBlockedBy(body, []), "a\nb\n");
+  assert.equal(withBlockedBy(body, [7]), "a\nBlocked by: #7\nb\n");
 });
 
 test("GitHub applies labels and edges only, and an unknown issue writes nothing", async () => {

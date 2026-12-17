@@ -64,7 +64,7 @@ import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
-import { landFinding } from "../landing/index.ts";
+import { landFinding, landPlan } from "../landing/index.ts";
 import {
   proposal,
   substantiveChanges,
@@ -1404,7 +1404,15 @@ export class Runner {
     if (seen === "accepted") {
       // The host, not the planner, writes the approved changes; a rejected set changes nothing and the queue stays as it is.
       try {
-        await this.tracker.applyPlan?.(planChanges(current, plan));
+        const applied = planChanges(current, plan);
+        if (this.tracker.writePlan)
+          await landPlan(
+            { tracker: this.tracker, forge: this.forge },
+            applied,
+            this.baseBranch,
+            this.stopping.signal,
+          );
+        else await this.tracker.applyPlan?.(applied);
       } catch (error) {
         console.error(`[planning] not applied: ${(error as Error).message}`);
         return undefined;
