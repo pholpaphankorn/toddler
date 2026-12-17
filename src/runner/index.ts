@@ -84,7 +84,7 @@ import { type Ranker, RankingError } from "../rankers/index.ts";
 import { command, type Command } from "../process.ts";
 import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
-import { budgetedForge, budgetedTracker } from "./budget.ts";
+import { BudgetStopped, budgetedForge, budgetedTracker } from "./budget.ts";
 import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
@@ -174,6 +174,8 @@ export interface RunnerOptions {
   save: () => void;
   git?: Command;
   gh?: Command;
+  /** The account's forge budget shared with other runs. */
+  account?: OutageDeps["account"];
   ranker?: Ranker;
   tracker?: Tracker;
   forge?: Forge;
@@ -280,6 +282,7 @@ export class Runner {
     { since: number; failures: number; until: number }
   >();
   limited?: Promise<void>;
+  account?: OutageDeps["account"];
   // Set once the run (or its startup lookup) is online: only then do forge failures sleep or back off; planning lets them throw.
   retrying = false;
   // Start of the current fill pass: a backoff that ends after it is still owed a retry.
@@ -362,6 +365,10 @@ export class Runner {
   // Aborted on interrupt, so waits end at once.
   stopping = new AbortController();
   private fatalStop = new AbortController();
+  // Ended only by a forced stop, so a graceful one lets deliveries finish.
+  get deliverySignal(): AbortSignal {
+    return this.fatalStop.signal;
+  }
   cancelDelivery() {
     this.fatalStop.abort();
   }
@@ -393,6 +400,7 @@ export class Runner {
     deadline,
     server = false,
     loops = config.loops,
+    account,
     planner,
     planTiming,
     freeSpace = async (path) => {
@@ -419,6 +427,7 @@ export class Runner {
     this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
+    this.account = account;
     const connected = connect(
       root,
       config,
@@ -515,7 +524,8 @@ export class Runner {
       tracker:
         this.rawTracker === this.rawForge.tracker
           ? forge.tracker!
-          : budgetedTracker(this.outageDeps, this.rawTracker),
+          : // A tracker apart from the forge (local files) never reaches GitHub, so it is not charged to the account.
+            budgetedTracker(this.outageDeps, this.rawTracker, false),
     };
   }
   private waitPolling(
@@ -903,6 +913,11 @@ export class Runner {
       }
       await action();
     } catch (error) {
+      // An interrupt ended a wait on the shared budget: the job is not at fault and stays as it was.
+      if (error instanceof BudgetStopped && this.interrupted) {
+        this.endStage(job, "interrupted");
+        return;
+      }
       if (
         !(error instanceof AttentionError) &&
         (await this.diskFailure(error))
