@@ -62,6 +62,25 @@ export function labelFinding(
 export const decisionSection = (finding: Finding) =>
   `## Decision toddler made\n\n${finding.decision?.recommendation ?? "Toddler chose the smallest change that satisfies the expected behaviour above."}`;
 
+// The candidate the caps count and the tracker writes for a labelled finding.
+// An ask finding is an adult decision plus its toddler follow-up, so it must carry a decision; any other label never does.
+export function candidateFor(
+  finding: Finding,
+  labelled: Labelled,
+): { finding: Finding; labels: ("adult" | "toddler")[] } {
+  if (labelled.label === "ask") {
+    if (!finding.decision)
+      throw new Error(
+        "An undecided finding needs a decision: a question, options and a recommendation",
+      );
+    return { finding, labels: ["adult", "toddler"] };
+  }
+  return {
+    finding: { ...finding, decision: undefined },
+    labels: [labelled.label],
+  };
+}
+
 // What the run summary says about findings toddler decided for itself.
 export const decidedSummary = (titles: string[]) =>
   titles.length

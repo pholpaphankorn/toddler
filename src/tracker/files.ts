@@ -76,6 +76,8 @@ export class FilesTracker implements Tracker {
     label: "toddler" | "adult",
     base: string,
   ): Promise<WrittenFinding> {
+    // Only an adult decision issue carries a decision.
+    if (label !== "adult") finding = { ...finding, decision: undefined };
     if (finding.fingerprint) {
       const refs = (
         await this.git(

@@ -76,7 +76,7 @@ export interface Tracker {
     label: "toddler" | "adult",
   ): Promise<{ number: number; followUp?: number }>;
   // Closes the follow-up of each decision a person closed as won't fix; returns the numbers closed.
-  closeWontfixFollowUps?(role: string): Promise<number[]>;
+  closeWontfixFollowUps?(role?: string): Promise<number[]>;
   // Drops a written finding's branch so its number is free to take again.
   discardFinding?(branch: string): Promise<void>;
   markFindingPending?(branch: string, pending: boolean): Promise<void>;

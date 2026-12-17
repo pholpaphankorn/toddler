@@ -44,7 +44,8 @@ export const findingBody = (finding: Finding) =>
   ].join("\n\n");
 
 export interface FindingIo {
-  existing(foundBy: string): Promise<
+  // Without `foundBy`, every issue of every role.
+  existing(foundBy?: string): Promise<
     {
       number: number;
       body?: string | null;
@@ -73,6 +74,8 @@ export async function createFindingIssue(
   io: FindingIo,
   followLabel = "toddler",
 ): Promise<{ number: number; followUp?: number }> {
+  // Only an adult decision issue carries a decision; any other label writes a plain issue.
+  if (label !== "adult") finding = { ...finding, decision: undefined };
   const foundBy = `found-by-${role}`;
   const print = fingerprint(finding);
   const items = await io.existing(foundBy);
@@ -104,12 +107,12 @@ export async function createFindingIssue(
   return { number, followUp };
 }
 
-// Closes the follow-up of every decision a person closed as won't fix.
+// Closes the follow-up of every decision a person closed as won't fix; without a role, for every role.
 export async function closeWontfixFollowUps(
-  role: string,
+  role: string | undefined,
   io: Pick<FindingIo, "existing" | "close">,
 ): Promise<number[]> {
-  const items = await io.existing(`found-by-${role}`);
+  const items = await io.existing(role && `found-by-${role}`);
   const dropped = new Set(
     items.filter((i) => i.open === false && i.wontfix).map((i) => i.number),
   );

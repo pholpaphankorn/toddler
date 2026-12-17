@@ -159,7 +159,7 @@ export class GitHubForge implements Forge {
               "api",
               "--paginate",
               "--slurp",
-              `repos/${config.repository}/issues?state=all&labels=${encodeURIComponent(foundBy)}&per_page=100`,
+              `repos/${config.repository}/issues?state=all${foundBy ? `&labels=${encodeURIComponent(foundBy)}` : ""}&per_page=100`,
             ]),
           ).flat() as {
             number: number;
@@ -396,7 +396,8 @@ export class GitHubForge implements Forge {
           findingIo,
           config.issueLabel,
         ),
-      closeWontfixFollowUps: (role) => closeWontfixFollowUps(role, findingIo),
+      closeWontfixFollowUps: (role?: string) =>
+        closeWontfixFollowUps(role, findingIo),
       close: async () => undefined,
       spec: async (id) => {
         const [owner, name] = config.repository.split("/");

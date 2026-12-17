@@ -102,7 +102,7 @@ export class GitLabForge implements Forge {
       existing: async (foundBy) =>
         (
           await this.list(
-            `${this.project}/issues?state=all&labels=${encodeURIComponent(foundBy)}&per_page=100`,
+            `${this.project}/issues?state=all${foundBy ? `&labels=${encodeURIComponent(foundBy)}` : ""}&per_page=100`,
           )
         ).map((item: any) => ({
           number: item.iid,
@@ -194,7 +194,8 @@ export class GitLabForge implements Forge {
           findingIo,
           config.issueLabel,
         ),
-      closeWontfixFollowUps: (role) => closeWontfixFollowUps(role, findingIo),
+      closeWontfixFollowUps: (role?: string) =>
+        closeWontfixFollowUps(role, findingIo),
       // Spec and blockers are the lines the issue body carries.
       lineage: (issue) => {
         const lines = (issue.body ?? "").split(/\r?\n/);

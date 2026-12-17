@@ -9,6 +9,7 @@ import { GitHubForge } from "../../src/forge/github.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import {
   applyCaps,
+  candidateFor,
   labelFinding,
   type Candidate,
   type Finding,
@@ -237,6 +238,71 @@ test("github: a decision issue and a blocked follow-up are created once; won't f
   stored[0]!.state_reason = "not_planned";
   assert.deepEqual(await tracker.closeWontfixFollowUps!("testing"), [8]);
   assert.equal(stored[1]!.state, "closed");
+});
+
+test("an ask finding goes through labelFinding and applyCaps as a pair, and is written as decision plus follow-up", async () => {
+  const ask = {
+    ...finding,
+    askBefore: "delete-important-data",
+    adult: false,
+    handsOn: false,
+    expected: { path: "none.md", quote: "nope" },
+  } as unknown as Finding;
+  const labelled = labelFinding(ask, () => undefined, []);
+  assert.equal(labelled.label, "ask");
+  const candidate = candidateFor(ask, labelled);
+  assert.deepEqual(candidate.labels, ["adult", "toddler"]);
+  const state: State = { repository: "r", jobs: {} };
+  const limits = {
+    issueCap: { count: 5, per: "day" as const },
+    openIssueLimit: 10,
+    adultIssueCap: { count: 5, per: "day" as const },
+    adultOpenLimit: 10,
+  };
+  const [admitted] = applyCaps(
+    state,
+    [candidate],
+    [],
+    limits,
+    Date.now(),
+    "r1",
+  );
+  assert.deepEqual(
+    state.filedFindings!.map((f) => f.label),
+    ["adult", "toddler"],
+  );
+  const items: { number: number; body: string; labels: string[] }[] = [];
+  const io = {
+    existing: async () => items,
+    create: async (i: { body: string; labels: string[] }) => {
+      items.push({ number: items.length + 1, ...i });
+      return items.length;
+    },
+    block: async () => {},
+  };
+  const made = await createFindingIssue(
+    { ...admitted!.finding, expected: "nope" } as never,
+    "testing",
+    admitted!.labels[0]!,
+    io,
+  );
+  assert.deepEqual(made, { number: 1, followUp: 2 });
+  assert.match(items[0]!.body, /## Options/);
+  assert.deepEqual(items[1]!.labels, ["toddler", "found-by-testing"]);
+  // An ask finding with no decision is refused; a toddler label never writes a decision issue.
+  assert.throws(() =>
+    candidateFor({ ...ask, decision: undefined }, { label: "ask" }),
+  );
+  const plain = candidateFor(ask, { label: "toddler", by: "decision" });
+  assert.equal(plain.finding.decision, undefined);
+  const before = items.length;
+  await createFindingIssue(
+    { ...ask, title: "other", expected: "nope" } as never,
+    "testing",
+    "toddler",
+    io,
+  );
+  assert.equal(items.length, before + 1);
 });
 
 test("a block call that fails once is retried: the follow-up still gets linked", async () => {
