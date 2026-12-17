@@ -1,7 +1,8 @@
-// One nightly security pass: host scans, a session only when due, checked findings routed to a public or private destination. The caller hands `shared` to the shared finding gate.
+// One security pass: a session only when due, its checked findings routed to a public or private destination. The caller hands `shared` to the shared finding gate.
 import type { State } from "../jobs.ts";
 import { checkFindings, type Finding } from "../findings/index.ts";
 import {
+  isPublic,
   routeSecurity,
   type Destinations,
   type PrivateVault,
@@ -9,9 +10,8 @@ import {
 import { securityPrompt } from "./prompts.ts";
 import {
   markSecuritySession,
-  runScans,
   securityDue,
-  type Exec,
+  type Alert,
   type Scanner,
 } from "./scan.ts";
 
@@ -22,9 +22,8 @@ export * from "./redteam.ts";
 
 export interface PassDeps {
   state: State;
-  scanners: Scanner[];
-  exec: Exec;
-  cwd: string;
+  // The host's scan results; no agent ran them.
+  scan: () => Promise<{ alerts: Alert[]; failed: string[] }>;
   commit: string;
   changed: string[];
   sensitive: string[];
@@ -36,9 +35,25 @@ export interface PassDeps {
   // The host's own check that a finding is real (a replay); never a model.
   verify: (finding: Finding) => Promise<boolean>;
 }
+export type { Scanner };
+
+// A session's output: only security findings the host verified are routed.
+export async function routeOutput(
+  output: string,
+  deps: Pick<PassDeps, "state" | "verify" | "to">,
+) {
+  const real: Finding[] = [];
+  for (const finding of checkFindings(output, deps.state)) {
+    if (finding.fingerprint.role !== "security") continue;
+    // Unverified details are in the session log too: mask them from now on.
+    if (!isPublic(finding)) deps.to.vault.add(finding);
+    if (await deps.verify(finding)) real.push(finding);
+  }
+  return routeSecurity(real, deps.to);
+}
 
 export async function securityPass(deps: PassDeps) {
-  const { alerts, failed } = await runScans(deps.scanners, deps.exec, deps.cwd);
+  const { alerts, failed } = await deps.scan();
   const due = securityDue(
     deps.state,
     alerts,
@@ -48,12 +63,7 @@ export async function securityPass(deps: PassDeps) {
   );
   if (!due) return { due, failed, shared: [] as Finding[] };
   const output = await deps.agent(securityPrompt(due, deps.vault));
-  const checked = checkFindings(output, deps.state);
-  const real: Finding[] = [];
-  for (const finding of checked)
-    if (finding.fingerprint.role === "security" && (await deps.verify(finding)))
-      real.push(finding);
-  const routed = routeSecurity(real, deps.to);
+  const routed = await routeOutput(output, deps);
   markSecuritySession(deps.state, due, deps.commit, deps.now);
   return { due, failed, ...routed };
 }

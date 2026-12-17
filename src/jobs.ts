@@ -96,6 +96,8 @@ export interface State {
   securityCommit?: string;
   // ISO time of the last weekly threat-model session.
   lastThreatModel?: string;
+  // ISO time of the last weekly red-team exercise.
+  lastRedTeam?: string;
   // When each finding was written, for the cap windows.
   filedFindings?: import("./findings/index.ts").Filed[];
 }

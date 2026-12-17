@@ -1,5 +1,6 @@
 // Owns the host-side security scans and the decision to start an agent session from them. No agent sees the repository here.
 import { matchesGlob } from "node:path";
+import { execFile } from "node:child_process";
 import type { State } from "../jobs.ts";
 import { norm } from "../findings/index.ts";
 
@@ -25,6 +26,20 @@ export type Exec = (
   args: string[],
   cwd: string,
 ) => Promise<{ code: number; stdout: string }>;
+
+// A non-zero exit is a result (scanners exit that way on findings); only a command that cannot run is an error.
+export const hostExec: Exec = (command, args, cwd) =>
+  new Promise((done, fail) =>
+    execFile(
+      command,
+      args,
+      { cwd, maxBuffer: 64 * 1024 * 1024 },
+      (error, stdout) =>
+        error && typeof error.code !== "number"
+          ? fail(error)
+          : done({ code: error ? (error.code as number) : 0, stdout }),
+    ),
+  );
 
 const json = (text: string): any => JSON.parse(text.trim() || "{}");
 
@@ -153,5 +168,11 @@ export function markSecuritySession(
   if (due.reason === "findings") markSeen(due.alerts, state);
   if (due.reason === "threat-model")
     state.lastThreatModel = new Date(now).toISOString();
-  state.securityCommit = commit;
+  // A session for alerts alone did not look at the changed files, so their commit stays until a sensitive or quiet-night session does.
+  if (due.reason !== "findings" || !state.securityCommit)
+    state.securityCommit = commit;
 }
+
+// The weekly red-team exercise is its own session, in a scratch repository.
+export const redTeamDue = (state: State, now: number) =>
+  now - (state.lastRedTeam ? Date.parse(state.lastRedTeam) : 0) >= WEEK;

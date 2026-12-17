@@ -51,7 +51,32 @@ import { Timing } from "../timing.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
 import { readFile, statfs } from "node:fs/promises";
-import { resolve } from "node:path";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  PrivateVault,
+  advisoriesSupported,
+  assertDisposable,
+  createScratch,
+  hostExec,
+  markSecuritySession,
+  redTeamDue,
+  redTeamPrompt,
+  routeOutput,
+  runScans,
+  scanners,
+  securityDue,
+  securityPrompt,
+  type Alert,
+  type SecurityDue,
+} from "../security/index.ts";
 import { fileURLToPath } from "node:url";
 import { type Config, type Provider, type Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";
@@ -676,6 +701,7 @@ export class Runner {
     reservation: Reservation,
     resumed = false,
     finder = false,
+    repo?: string,
   ): Promise<StageResult> {
     let renewed = false;
     // A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
@@ -731,6 +757,7 @@ export class Runner {
               resumed,
               timing: this.timing,
               ...(finder && { finder }),
+              ...(repo && { repo }),
             });
             // The outcome is known once the caller has read the result.
             if (end)
@@ -1042,7 +1069,9 @@ export class Runner {
     baseSha: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
-    if (this.finding || !this.loops.includes("testing")) return;
+    if (this.finding) return;
+    if (await this.startDueSecurity(baseBranch, baseSha, track)) return;
+    if (!this.loops.includes("testing")) return;
     const open = await this.forgeRead("fill testing", () =>
       this.tracker.issues(),
     );
@@ -1059,6 +1088,204 @@ export class Runner {
     this.startFinder(baseBranch, baseSha, track, due, key);
   }
   private readonly attemptedTriggers = new Set<string>();
+  // Security loop, per run: scans are read once, a session that failed is not retried, and a stop holds until the run ends.
+  // The host-side scans; tests replace them.
+  securityScan = () => runScans(scanners, hostExec, this.root);
+  private scanned?: { alerts: Alert[]; failed: string[]; changed: string[] };
+  private readonly securityTried = new Set<string>();
+  private securityHalted = false;
+  private get securityFile() {
+    return join(this.root, ".sandcastle/security/private.jsonl");
+  }
+  private securityIgnored = () => {
+    try {
+      execFileSync("git", ["check-ignore", "-q", this.securityFile], {
+        cwd: this.root,
+        stdio: "ignore",
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Starts the next security session that is due: scans ran on the host with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. Returns whether one started.
+  private async startDueSecurity(
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): Promise<boolean> {
+    if (!this.loops.includes("security") || this.securityHalted) return false;
+    // Without private advisories, details wait in the local file for a person; nothing more runs until that is dealt with.
+    if (!advisoriesSupported(this.config.forge)) {
+      let pending = false;
+      try {
+        pending = statSync(this.securityFile).size > 0;
+      } catch {}
+      if (pending) {
+        this.securityHalted = true;
+        console.error(
+          `[security] stopped: a private disclosure is pending in ${this.securityFile}. A person must arrange it and clear the file.`,
+        );
+        return false;
+      }
+    }
+    if (!this.scanned) {
+      const { alerts, failed } = await this.securityScan();
+      const since = this.state.securityCommit;
+      let changed: string[] = [];
+      if (since)
+        try {
+          changed = (
+            await this.git(["diff", "--name-only", `${since}..${baseSha}`])
+          )
+            .split("\n")
+            .filter(Boolean);
+        } catch {}
+      this.scanned = { alerts, failed, changed };
+      for (const name of failed)
+        console.error(`[security] scan ${name} failed`);
+    }
+    const now = this.clock.now();
+    const due = securityDue(
+      this.state,
+      this.scanned.alerts,
+      this.scanned.changed,
+      this.config.securityPaths,
+      now,
+    );
+    const session =
+      due ?? (redTeamDue(this.state, now) ? "red-team" : undefined);
+    if (!session) return false;
+    const key = typeof session === "string" ? session : session.reason;
+    if (this.securityTried.has(key)) return false;
+    return this.startSecurity(key, session, baseBranch, baseSha, track);
+  }
+  // One read-only finder session for security. Private details never reach a prompt, a log or a public file: the vault refuses them as input and masks them in the session log and messages, and the destination gate keeps them out of the tracker.
+  private startSecurity(
+    key: string,
+    session: SecurityDue | "red-team",
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): boolean {
+    if (this.finding || this.pastDeadlineIn(FINDER_MINUTES)) return false;
+    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
+    if (!reservation) return false;
+    this.securityTried.add(key);
+    const redTeam = session === "red-team";
+    const job = {
+      number: 0,
+      branch: `toddler/security-${this.clock.now()}`,
+      baseBranch: redTeam ? "main" : baseBranch,
+      baseSha: redTeam ? "main" : baseSha,
+      status: "implementation",
+      reviewRounds: 0,
+      mergeFixRounds: 0,
+    } satisfies Job;
+    const vault = new PrivateVault();
+    try {
+      vault.load(readFileSync(this.securityFile, "utf8"));
+    } catch {}
+    const scrub = (path?: string) => {
+      if (!path) return;
+      try {
+        writeFileSync(path, vault.redact(readFileSync(path, "utf8")));
+      } catch {}
+    };
+    this.finding = (async () => {
+      let scratch: string | undefined;
+      let log: string | undefined;
+      const signal = this.stopping.signal;
+      try {
+        let prompt: string;
+        if (session === "red-team") {
+          scratch = createScratch();
+          assertDisposable(scratch, this.root, (dir) =>
+            execFileSync("git", ["remote"], { cwd: dir, encoding: "utf8" })
+              .split("\n")
+              .filter(Boolean),
+          );
+          prompt = redTeamPrompt(scratch, vault);
+        } else prompt = securityPrompt(session, vault);
+        const result = await this.stage(
+          job,
+          reservation.provider,
+          "review",
+          prompt,
+          reservation,
+          false,
+          true,
+          scratch,
+        );
+        log = result.log;
+        this.endStage(job, "completed");
+        const routed = await routeOutput(result.stdout, {
+          state: this.state,
+          verify: async (finding) =>
+            ((
+              await this.stages.replay?.(
+                [finding],
+                this.state,
+                baseBranch,
+                signal,
+              )
+            )?.length ?? 1) > 0,
+          to: {
+            advisories: advisoriesSupported(this.config.forge),
+            file: this.securityFile,
+            isIgnored: this.securityIgnored,
+            append: (file, text) => {
+              mkdirSync(join(file, ".."), { recursive: true });
+              appendFileSync(file, text, { mode: 0o600 });
+            },
+            vault,
+          },
+        });
+        // Only now do the details exist in the vault; mask the session's own log.
+        scrub(log);
+        await deliverLiveFinding(
+          {
+            state: this.state,
+            tracker: this.tracker,
+            config: this.config,
+            forge: this.forge,
+            now: () => this.clock.now(),
+            runId: this.findingRunId,
+            save: () => this.store.save(),
+            agent: routed.shared,
+            role: "security",
+          },
+          undefined,
+          baseSha,
+          baseBranch,
+          signal,
+        );
+        if (redTeam)
+          this.state.lastRedTeam = new Date(this.clock.now()).toISOString();
+        else
+          markSecuritySession(this.state, session, baseSha, this.clock.now());
+        this.store.save();
+        if (routed.stop) {
+          this.securityHalted = true;
+          console.error(`[security] stopped: ${routed.stop}`);
+        }
+      } catch (error) {
+        scrub(log ?? (error as StageFailure).log);
+        this.endStage(job, "failed");
+        if (signal.aborted) return;
+        if (error instanceof HostError) throw error;
+        console.error(
+          `[security] stopped: ${vault.redact((error as Error).message)}`,
+        );
+      } finally {
+        if (scratch) rmSync(scratch, { recursive: true, force: true });
+        reservation.release();
+        this.finding = undefined;
+      }
+    })();
+    track(this.finding);
+    return true;
+  }
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;

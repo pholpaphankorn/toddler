@@ -1,15 +1,34 @@
 // Owns where a red-team exercise may run: a disposable scratch repository with no real credentials. Leaves the exercise itself to the agent.
 import { mkdtempSync, writeFileSync, existsSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join, relative, isAbsolute } from "node:path";
 import { tmpdir } from "node:os";
 
 export const SCRATCH_MARKER = ".toddler-disposable";
 
-// A fresh empty folder under the system temp directory, marked disposable.
+// A fresh folder under the system temp directory, marked disposable and holding one commit on `main` so a sandbox can branch from it.
 export function createScratch(parent = tmpdir()): string {
   const dir = mkdtempSync(join(parent, "toddler-redteam-"));
   writeFileSync(join(dir, SCRATCH_MARKER), "disposable\n");
-  return realpathSync(dir);
+  const real = realpathSync(dir);
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=toddler",
+        "-c",
+        "user.email=toddler@invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd: real, stdio: "ignore" },
+    );
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-qm", "scratch");
+  return real;
 }
 
 const inside = (parent: string, child: string) => {
@@ -34,10 +53,3 @@ export function assertDisposable(
   if (inside(real, root) || inside(root, real)) fail("overlaps the project");
   if (remotes(real).length) fail("has a git remote");
 }
-
-// The only environment a red-team session gets: no tokens, keys or logins.
-export const redTeamEnv = (scratch: string): Record<string, string> => ({
-  PATH: "/usr/bin:/bin",
-  HOME: scratch,
-  TMPDIR: scratch,
-});

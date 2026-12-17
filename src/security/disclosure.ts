@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Finding } from "../findings/index.ts";
 
 // Details of private findings. Anything registered here is refused as model input and masked in logs.
+// Only free-text details count: a rule, file or symbol name is generic and often public, so blocking it would stop ordinary prompts.
 export class PrivateVault {
   private pieces = new Set<string>();
   add(finding: Finding) {
@@ -12,13 +13,17 @@ export class PrivateVault {
       finding.evidence,
       finding.repro,
       finding.expected.quote,
-      finding.fingerprint.rule,
-      finding.fingerprint.file,
-      finding.fingerprint.symbol,
       ...finding.steps,
-      ...finding.acceptance,
     ])
-      if (part && part.trim().length >= 4) this.pieces.add(part.trim());
+      for (const line of (part ?? "").split(/\r?\n/))
+        if (line.trim().length >= 12) this.pieces.add(line.trim());
+  }
+  // Learns what earlier runs stored in the local file (one JSON finding per line), so a later run guards it too.
+  load(text: string) {
+    for (const line of text.split("\n"))
+      try {
+        this.add(JSON.parse(line));
+      } catch {}
   }
   // Throws before the text can reach a model.
   guard(text: string): string {
@@ -94,17 +99,8 @@ export interface Routed {
   stop?: string;
 }
 
-const draft = (finding: Finding, advisories: boolean) =>
-  [
-    `## ${finding.title}`,
-    advisories ? "(draft for a private security advisory)" : "(private)",
-    `Severity: ${finding.severity}`,
-    `Location: ${finding.fingerprint.file} ${finding.fingerprint.symbol}`,
-    `Steps:\n${finding.steps.map((s) => `- ${s}`).join("\n")}`,
-    `Actual: ${finding.actual}`,
-    `Evidence:\n${finding.evidence}`,
-    "",
-  ].join("\n");
+// One JSON finding per line: a person prepares the advisory from it, and the vault reads it back in later runs.
+const draft = (finding: Finding) => `${JSON.stringify(finding)}\n`;
 
 export function routeSecurity(findings: Finding[], to: Destinations): Routed {
   const shared: Finding[] = [];
@@ -120,7 +116,7 @@ export function routeSecurity(findings: Finding[], to: Destinations): Routed {
       stop = `Private security details cannot be stored: ${to.file} is not gitignored. A person must arrange private disclosure.`;
       continue;
     }
-    to.append(to.file, draft(finding, to.advisories));
+    to.append(to.file, draft(finding));
     shared.push(handoff(finding, to.advisories));
     if (!to.advisories)
       stop = `Private disclosure is unavailable on this forge; details are in ${to.file}. A person must arrange private disclosure.`;

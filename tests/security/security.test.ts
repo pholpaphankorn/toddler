@@ -24,8 +24,8 @@ import {
   THREAT_QUESTIONS,
   assertDisposable,
   createScratch,
-  redTeamEnv,
   routeSecurity,
+  runScans,
   scanners,
   securityPass,
   securityPrompt,
@@ -242,9 +242,7 @@ async function pass(over: Record<string, unknown> = {}) {
   const f = fixture({ loops: ["security"] }, r.root).runner;
   const base = {
     state: f.state,
-    scanners,
-    exec,
-    cwd: r.root,
+    scan: () => runScans(scanners, exec, r.root),
     commit: "c1",
     changed: [] as string[],
     sensitive: ["src/proxy.ts"],
@@ -323,9 +321,8 @@ test("red-team runs only in a marked scratch folder outside the project with no 
     () => assertDisposable(scratch, r.root, () => ["origin"]),
     /remote/,
   );
-  assert.ok(existsSync(scratch) && readdirSync(scratch).length === 1);
-  const e = redTeamEnv(scratch);
-  assert.deepEqual(Object.keys(e).sort(), ["HOME", "PATH", "TMPDIR"]);
+  assert.ok(existsSync(join(scratch, ".git")));
+  assert.ok(readdirSync(scratch).includes(".toddler-disposable"));
 });
 
 test("default scanner parsers keep no secret and mark only dependencies as published", () => {
@@ -343,4 +340,36 @@ test("default scanner parsers keep no secret and mark only dependencies as publi
   )[0]!;
   assert.equal(alert.published, false);
   assert.ok(!JSON.stringify(alert).includes("S3CR3T"));
+});
+
+test("a rule or path name alone never blocks a prompt, but a stored private detail does after a reload", () => {
+  const vault = new PrivateVault();
+  vault.add(
+    finding({
+      fingerprint: {
+        role: "security",
+        rule: "Tampering",
+        file: "src/proxy.ts",
+        symbol: "x",
+      },
+    }),
+  );
+  assert.doesNotThrow(() => securityPrompt({ reason: "threat-model" }, vault));
+  assert.doesNotThrow(() =>
+    securityPrompt({ reason: "sensitive", files: ["src/proxy.ts"] }, vault),
+  );
+  const later = new PrivateVault();
+  later.load(`${JSON.stringify(finding())}\nnot json\n`);
+  assert.throws(() => later.guard(`see ${SECRET}`), /Private/);
+});
+
+test("sensitive changes seen alongside new alerts are still reviewed on a later session", async () => {
+  const p = await pass();
+  p.state.securityCommit = "c0";
+  const first = await p.run({ changed: ["src/proxy.ts"] });
+  assert.equal(first.due?.reason, "findings");
+  assert.equal(p.state.securityCommit, "c0");
+  const second = await p.run({ changed: ["src/proxy.ts"] });
+  assert.equal(second.due?.reason, "sensitive");
+  assert.equal(p.state.securityCommit, "c1");
 });

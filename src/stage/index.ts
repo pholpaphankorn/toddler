@@ -92,6 +92,8 @@ export interface StageRequest {
   timing?: Timing;
   // A finder session: a throwaway branch on the landed base, nothing kept but the findings block it ends with.
   finder?: boolean;
+  // A finder session on this scratch repository instead of the project: red-team only.
+  repo?: string;
 }
 // One finder charter session never runs longer than this.
 export const FINDER_MINUTES = 90;
@@ -333,6 +335,7 @@ export class Stage implements StageRunner {
       resumed,
       timing,
       finder,
+      repo,
     }: StageRequest,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
@@ -341,7 +344,7 @@ export class Stage implements StageRunner {
     signal.throwIfAborted();
     if (finder)
       return this.findIn(
-        { job, provider, model: reserved, prompt, signal },
+        { job, provider, model: reserved, prompt, signal, repo },
         seen,
       );
     const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
@@ -359,6 +362,7 @@ export class Stage implements StageRunner {
       seen.log = log;
       // Each stage gets a fresh worktree without ignored files such as node_modules, so install from the committed lockfile.
       if (
+        !repo &&
         config.install.trim() &&
         (await exec(this.host, sandbox, config.install, signal, { log }))
           .exitCode
@@ -604,12 +608,17 @@ export class Stage implements StageRunner {
       model: reserved,
       prompt,
       signal,
-    }: Pick<StageRequest, "job" | "provider" | "model" | "prompt" | "signal">,
+      repo,
+    }: Pick<
+      StageRequest,
+      "job" | "provider" | "model" | "prompt" | "signal" | "repo"
+    >,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
     const adapter = this.providers[provider];
-    const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
+    const host = repo ? { ...this.host, root: repo } : this.host;
+    const sandbox = await createSandbox(host, job.branch, job.baseSha);
     try {
       const log = join(
         this.root,
@@ -633,7 +642,7 @@ export class Stage implements StageRunner {
       const effort = config.roles.review.efforts[provider];
       const built = await adapter.buildAgent({ sandcastle, model, effort });
       const setup = await exec(
-        this.host,
+        host,
         sandbox,
         `umask 077; ${skillLinks(config.roles.testing.skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
         signal,
@@ -676,13 +685,7 @@ export class Stage implements StageRunner {
       };
     } finally {
       await stopAgent(sandbox, adapter.stopSignal);
-      await discardSandbox(
-        this.host,
-        sandbox,
-        job.number,
-        job.branch,
-        "finder",
-      );
+      await discardSandbox(host, sandbox, job.number, job.branch, "finder");
     }
   }
   async replay(
