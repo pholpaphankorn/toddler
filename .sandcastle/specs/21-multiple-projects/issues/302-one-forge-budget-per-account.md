@@ -3,7 +3,7 @@ title: Share one forge request budget per GitHub account across runs
 labels: [toddler]
 blocked_by: [268, 300]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
