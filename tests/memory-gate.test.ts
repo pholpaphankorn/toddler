@@ -140,6 +140,29 @@ test("in a container the cgroup limit is the ceiling", async () => {
   assert.equal(await linuxAvailable(v1), 64 * GB);
 });
 
+test("inactive file cache in a container does not hold sessions", async () => {
+  const v2: Record<string, string> = {
+    "memory.max": String(4 * GB),
+    "memory.current": String(3.5 * GB),
+    "memory.stat": `anon 1\ninactive_file ${3 * GB}\n`,
+  };
+  const m = {
+    meminfo: async () => meminfo(64 * GB),
+    cgroup: async (f: string) => v2[f],
+  };
+  assert.equal(await linuxAvailable(m), 3.5 * GB);
+  const v1: Record<string, string> = {
+    "memory/memory.limit_in_bytes": String(4 * GB),
+    "memory/memory.usage_in_bytes": String(3.5 * GB),
+    "memory/memory.stat": `total_inactive_file ${3 * GB}\n`,
+  };
+  assert.equal(
+    await linuxAvailable({ ...m, cgroup: async (f) => v1[f] }),
+    3.5 * GB,
+  );
+  assert.equal(await availableGate(() => linuxAvailable(m), GB)(), undefined);
+});
+
 test("a slot wait that turns into a memory wait stays one closed entry", async () => {
   let reason: string | undefined;
   const c = new SessionCap({

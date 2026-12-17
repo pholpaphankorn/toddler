@@ -103,17 +103,28 @@ export async function linuxAvailable(
     (await m.meminfo()) ?? "",
   )?.[1];
   let avail = kb === undefined ? undefined : Number(kb) * 1024;
-  const pairs = [
-    ["memory.max", "memory.current"],
-    ["memory/memory.limit_in_bytes", "memory/memory.usage_in_bytes"],
+  const sets = [
+    ["memory.max", "memory.current", "memory.stat", "inactive_file"],
+    [
+      "memory/memory.limit_in_bytes",
+      "memory/memory.usage_in_bytes",
+      "memory/memory.stat",
+      "total_inactive_file",
+    ],
   ] as const;
-  for (const [limitFile, usageFile] of pairs) {
+  for (const [limitFile, usageFile, statFile, key] of sets) {
     const limit = num(await m.cgroup(limitFile)); // v2 says "max" for no limit
     const usage = num(await m.cgroup(usageFile));
     // v1 reports an enormous number for no limit.
     if (limit === undefined || usage === undefined || limit >= 2 ** 60)
       continue;
-    const left = Math.max(0, limit - usage);
+    // Usage counts file cache the kernel frees only when asked, so a held run would never clear it. Use the working set (as docker stats and Kubernetes do).
+    const inactive = num(
+      new RegExp(`^${key}\\s+(\\d+)`, "m").exec(
+        (await m.cgroup(statFile)) ?? "",
+      )?.[1],
+    );
+    const left = Math.max(0, limit - Math.max(0, usage - (inactive ?? 0)));
     avail = avail === undefined ? left : Math.min(avail, left);
     break;
   }
