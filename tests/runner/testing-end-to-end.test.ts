@@ -1,0 +1,165 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fixture, realStage } from "../runner-fixture.ts";
+import { command } from "../../src/process.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { NoneForge } from "../../src/forge/none.ts";
+import { charters, REPRODUCE_THEN_PASS } from "../../src/runner/prompts.ts";
+
+const REPRO = "sh check.sh";
+const decided = "Widgets must stay stable.";
+
+const finding = (rule: string, extra: object = {}) => ({
+  title: `Finding ${rule}`,
+  kind: "bug",
+  severity: "low",
+  fingerprint: { role: "testing", rule, file: "src/a.ts", symbol: rule },
+  steps: ["run sh check.sh"],
+  expected: { path: "README.md", quote: decided },
+  actual: "check.sh exits 1",
+  environment: { commit: "c", node: "n", git: "g", macos: "m" },
+  evidence: "FAIL: widget unstable",
+  acceptance: [REPRODUCE_THEN_PASS],
+  handsOn: false,
+  adult: false,
+  askBefore: "none",
+  repro: REPRO,
+  ...extra,
+});
+
+// A scratch repository whose check.sh is seeded to fail, so the replay sees a real failure.
+function scratch() {
+  const root = mkdtempSync(join(tmpdir(), "testing-e2e-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  writeFileSync(
+    join(root, "check.sh"),
+    "echo 'FAIL: widget unstable'\nexit 1\n",
+  );
+  writeFileSync(join(root, "README.md"), `# Widgets\n\n${decided}\n`);
+  mkdirSync(join(root, ".sandcastle"));
+  writeFileSync(join(root, ".sandcastle/config.json"), "{}");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("branch", "-M", "main");
+  return { root, git, sha: git("rev-parse", "HEAD") };
+}
+
+// A runner over the scratch repository with a fake agent; the repro runs for real in the scratch repository.
+function sessions(repo: ReturnType<typeof scratch>) {
+  let answer: object[] = [];
+  const runner = fixture({ loops: ["testing"] }, repo.root).runner;
+  runner.gitCommand = command;
+  runner.tracker = new FilesTracker(repo.root);
+  runner.forge = new NoneForge(repo.root);
+  const cli = (model: string) => ({
+    model,
+    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+  });
+  realStage(runner, {
+    codex: cli,
+    claudeCode: cli,
+    createSandbox: async () => ({
+      worktreePath: repo.root,
+      close: async () => ({}),
+      exec: async (cmd: string) => {
+        // Skill and login setup touches the host; only the repro runs for real.
+        if (cmd.startsWith("umask"))
+          return { exitCode: 0, stdout: "", stderr: "" };
+        const run = spawnSync("sh", ["-c", cmd], {
+          cwd: repo.root,
+          encoding: "utf8",
+        });
+        return {
+          exitCode: run.status ?? 1,
+          stdout: run.stdout,
+          stderr: run.stderr,
+        };
+      },
+      run: async () => ({
+        stdout: `Charter: ${charters[0]}\n<sandcastle-findings>${JSON.stringify({ findings: answer })}</sandcastle-findings>`,
+      }),
+    }),
+  });
+  return async (findings: object[]) => {
+    answer = findings;
+    const tracked: Promise<void>[] = [];
+    await runner.fillFinder("main", (p) => tracked.push(p));
+    await Promise.all(tracked);
+    return runner;
+  };
+}
+
+const read = (repo: ReturnType<typeof scratch>) => new FilesTracker(repo.root);
+
+test("a testing session writes one issue, and the same session again writes nothing new", async () => {
+  const repo = scratch();
+  try {
+    const run = sessions(repo);
+    const runner = await run([finding("flaky")]);
+    assert.equal(runner.charter, charters[0]);
+    const issues = await read(repo).issues();
+    assert.equal(issues.length, 1);
+    const body = issues[0]!.body ?? "";
+    assert.match(body, /flaky/);
+    assert.match(body, /sh check\.sh/);
+    assert.ok(body.includes(REPRODUCE_THEN_PASS));
+
+    await run([finding("flaky")]);
+    assert.equal((await read(repo).issues()).length, 1);
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true });
+  }
+});
+
+test("a finding quoting a decided base line is a toddler issue", async () => {
+  const repo = scratch();
+  try {
+    await sessions(repo)([finding("decided")]);
+    const issues = await read(repo).issues();
+    assert.equal(issues.length, 1);
+    assert.ok(issues[0]!.labels.includes("toddler"));
+    assert.ok(!issues[0]!.labels.includes("adult"));
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true });
+  }
+});
+
+test("an undecided askBefore finding is one adult decision issue and one blocked toddler follow-up", async () => {
+  const repo = scratch();
+  try {
+    await sessions(repo)([
+      finding("undecided", {
+        expected: { path: "README.md", quote: "No such line." },
+        askBefore: "delete-important-data",
+        decision: {
+          question: "Delete the cache?",
+          options: ["Delete it", "Keep it"],
+          recommendation: "Keep it",
+        },
+      }),
+    ]);
+    const tracker = read(repo);
+    const ready = await tracker.issues();
+    assert.equal(ready.length, 1, "only the follow-up is a toddler issue");
+    assert.ok(ready[0]!.labels.includes("toddler"));
+    assert.equal(await tracker.blocked(ready[0]!), true);
+    const files = execFileSync("git", ["ls-files", ".sandcastle/specs"], {
+      cwd: repo.root,
+      encoding: "utf8",
+    });
+    assert.equal(
+      files.split("\n").filter((f) => f.includes("/issues/")).length,
+      2,
+    );
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true });
+  }
+});
