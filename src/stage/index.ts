@@ -345,7 +345,7 @@ export class Stage implements StageRunner {
     signal.throwIfAborted();
     if (finder)
       return this.findIn(
-        { job, provider, model: reserved, prompt, signal, repo },
+        { job, provider, model: reserved, role, prompt, signal, repo },
         seen,
       );
     const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
@@ -600,18 +600,19 @@ export class Stage implements StageRunner {
         );
     }
   }
-  // A finder session: a fresh worktree on the landed base, the review role's models. The throwaway branch is deleted afterwards, so whatever the session committed never reaches the base.
+  // A finder session: a fresh worktree on the landed base. The throwaway branch is deleted afterwards, so whatever the session committed never reaches the base.
   private async findIn(
     {
       job,
       provider,
       model: reserved,
+      role,
       prompt,
       signal,
       repo,
     }: Pick<
       StageRequest,
-      "job" | "provider" | "model" | "prompt" | "signal" | "repo"
+      "job" | "provider" | "model" | "role" | "prompt" | "signal" | "repo"
     >,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
@@ -639,14 +640,16 @@ export class Stage implements StageRunner {
           undefined,
           true,
         );
+      // The testing finder runs as the review role, on its models and effort with the testing role's skills; a security session is its own role for all three.
+      const finder = role === "security" ? "security" : "testing";
       const model =
-        reserved ?? modelList(config.roles.review.models[provider])[0];
-      const effort = config.roles.review.efforts[provider];
+        reserved ?? modelList(config.roles[role].models[provider])[0];
+      const effort = config.roles[role].efforts[provider];
       const built = await adapter.buildAgent({ sandcastle, model, effort });
       const setup = await exec(
         host,
         sandbox,
-        `umask 077; ${skillLinks(config.roles.testing.skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
+        `umask 077; ${skillLinks(config.roles[finder].skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
         signal,
         { stdin: built.setupStdin, log },
       );
@@ -665,7 +668,7 @@ export class Stage implements StageRunner {
         adapter,
         sandbox,
         prompt,
-        role: "testing",
+        role: finder,
         job,
         provider,
         log,

@@ -102,3 +102,82 @@ test("vendors selected nested skills from a local git repository", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Trail of Bits' skills repository has no tags, keeps skills under plugins/<plugin>/skills/ and declares its version only in its plugin marketplace file.
+test("vendors from a commit pin under a manifest path, versioned by the plugin marketplace", () => {
+  const root = mkdtempSync(join(tmpdir(), "toddler-vendor-test-"));
+  try {
+    const upstream = join(root, "upstream"),
+      checkout = join(root, "checkout");
+    const skill = join(upstream, "plugins", "check", "skills", "check");
+    mkdirSync(skill, { recursive: true });
+    mkdirSync(join(upstream, ".claude-plugin"));
+    writeFileSync(join(skill, "SKILL.md"), "pinned\n");
+    writeFileSync(join(upstream, "LICENSE"), "fixture license\n");
+    writeFileSync(
+      join(upstream, ".claude-plugin/marketplace.json"),
+      '{"metadata":{"version":"1.0.0"}}',
+    );
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", upstream, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    const commit = (message: string) =>
+      git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.com",
+        "commit",
+        "-qm",
+        message,
+      );
+    git("init");
+    git("add", ".");
+    commit("pinned");
+    const pinned = git("rev-parse", "HEAD");
+    writeFileSync(join(skill, "SKILL.md"), "later\n");
+    git("add", ".");
+    commit("later");
+    mkdirSync(join(checkout, "scripts"), { recursive: true });
+    const script = join(checkout, "scripts/vendor-skills.sh");
+    cpSync(
+      fileURLToPath(new URL("../scripts/vendor-skills.sh", import.meta.url)),
+      script,
+    );
+    const manifest = join(root, "manifest.json");
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        fixture: {
+          repo: `file://${upstream}`,
+          ref: pinned,
+          path: "plugins",
+          skills: ["check"],
+        },
+      }),
+    );
+    const result = spawnSync("sh", [script], {
+      env: { ...process.env, SKILLS_MANIFEST: manifest },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const dest = join(checkout, "vendor/skills/fixture");
+    assert.equal(
+      readFileSync(join(dest, "check/SKILL.md"), "utf8"),
+      "pinned\n",
+    );
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(dest, "UPSTREAM.json"), "utf8")),
+      {
+        repo: `file://${upstream}`,
+        ref: pinned,
+        version: "1.0.0",
+        commit: pinned,
+      },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

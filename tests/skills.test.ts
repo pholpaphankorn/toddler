@@ -108,6 +108,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
         review: ["tdd"],
         testing: defaults.roles.testing.skills,
         planning: defaults.roles.planning.skills,
+        security: defaults.roles.security.skills,
       },
     );
     write({ implementation: [] });
@@ -123,6 +124,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
         review: defaults.roles.review.skills,
         testing: defaults.roles.testing.skills,
         planning: defaults.roles.planning.skills,
+        security: defaults.roles.security.skills,
       },
     );
     write({ review: ["missing"] });
@@ -199,6 +201,45 @@ test("planning role has its three skills and rejects bad settings with the path"
     assert.throws(
       () => load({ efforts: { claude: "huge" } }),
       /roles\.planning\.efforts/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Spec 20 names the security role's skills; the maintainer chose the review role's models and effort for it.
+test("security role has spec 20's five skills on the review role's models and effort", () => {
+  assert.deepEqual(defaults.roles.security.skills, [
+    "threat-model",
+    "security-triage",
+    "fp-check",
+    "differential-review",
+    "supply-chain-risk-auditor",
+  ]);
+  assert.deepEqual(
+    defaults.roles.security.models,
+    defaults.roles.review.models,
+  );
+  assert.deepEqual(
+    defaults.roles.security.efforts,
+    defaults.roles.review.efforts,
+  );
+  const root = mkdtempSync(join(tmpdir(), "security-skills-"));
+  try {
+    mkdirSync(join(root, ".sandcastle"));
+    const load = (security: unknown) => {
+      writeFileSync(
+        join(root, ".sandcastle/config.json"),
+        JSON.stringify({ repository: "owner/repo", roles: { security } }),
+      );
+      return loadConfig(root);
+    };
+    assert.deepEqual(load({}).roles.security.skills, [
+      ...defaults.roles.security.skills,
+    ]);
+    assert.throws(
+      () => load({ skills: ["fp-chek"] }),
+      /roles\.security\.skills: "fp-chek"/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

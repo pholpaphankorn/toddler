@@ -93,7 +93,7 @@ export async function runAgent({
         const found =
           role === "review"
             ? text.includes("</sandcastle-review>")
-            : role === "testing"
+            : role === "testing" || role === "security"
               ? text.includes("</sandcastle-findings>")
               : /(?:^|\n)SANDCASTLE_IMPLEMENTATION_COMPLETE(?:\r?\n|$)/.test(
                   text,
