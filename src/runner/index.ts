@@ -125,6 +125,7 @@ import {
 } from "../leftovers.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
 import { markSession, testingDue, type TestingDue } from "./testing-cadence.ts";
+import type { SlotWait } from "../session-cap.ts";
 import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
@@ -170,6 +171,10 @@ export interface RunnerOptions {
   config: Config;
   quotas: Quotas;
   stage?: StageRunner;
+  // Waits for a machine session slot so far; the summary lists them.
+  slotWaits?: () => SlotWait[];
+  /** Takes a machine session slot; a stage holds it from before its login renewal until it ends. */
+  acquireSlot?: (what: string, signal?: AbortSignal) => Promise<() => void>;
   state: State;
   save: () => void;
   git?: Command;
@@ -244,6 +249,11 @@ export class Runner {
   config: Config;
   scheduler: Scheduler;
   stages: StageRunner = unavailable;
+  private slotWaits?: () => SlotWait[];
+  private acquireSlot?: (
+    what: string,
+    signal?: AbortSignal,
+  ) => Promise<() => void>;
   store: JobStore;
   pids: Pids;
   private sweepLeftovers: boolean;
@@ -384,6 +394,8 @@ export class Runner {
     config,
     quotas,
     stage,
+    slotWaits,
+    acquireSlot,
     state,
     save,
     git = command,
@@ -424,6 +436,8 @@ export class Runner {
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
     if (stage) this.stages = stage;
+    this.slotWaits = slotWaits;
+    this.acquireSlot = acquireSlot;
     this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
@@ -721,6 +735,36 @@ export class Runner {
     reservation: Reservation,
     resumed = false,
     finder = false,
+    repo?: string,
+  ): Promise<StageResult> {
+    // The machine slot comes first, so the wait is outside the timing span, the deadline check and the login renewal.
+    const release = await this.acquireSlot?.(
+      finder ? `finder ${role}` : `#${job.number} ${role}`,
+      this.stopping.signal,
+    );
+    try {
+      return await this.stageInSlot(
+        job,
+        provider,
+        role,
+        prompt,
+        reservation,
+        resumed,
+        finder,
+        repo,
+      );
+    } finally {
+      release?.();
+    }
+  }
+  private async stageInSlot(
+    job: Job,
+    provider: Provider,
+    role: Role,
+    prompt: string,
+    reservation: Reservation,
+    resumed: boolean,
+    finder: boolean,
     repo?: string,
   ): Promise<StageResult> {
     let renewed = false;
@@ -2218,6 +2262,9 @@ export class Runner {
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
       quotaHeld: [...this.heldIssues],
+      ...(this.slotWaits?.().length && {
+        slotWaits: this.slotWaits().map((w) => ({ ...w })),
+      }),
       loginStopped: this.scheduler.quotas.loginStops(),
       quotaBackoff: this.config.providers.filter(
         (provider) => this.scheduler.quotas.retryAt(provider) !== undefined,

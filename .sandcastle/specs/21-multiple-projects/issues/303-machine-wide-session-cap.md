@@ -3,7 +3,7 @@ title: Cap the agent sessions running at once across every run
 labels: [toddler]
 blocked_by: [267, 300]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent

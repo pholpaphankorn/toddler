@@ -14,6 +14,7 @@ import {
   type SiteProxy,
 } from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
+import { SessionCap, capSessions } from "../session-cap.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
 import { Quotas } from "../quota/index.ts";
@@ -165,6 +166,10 @@ export async function run(mode: string, root: string, config: Config) {
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const machine = new MachineStore();
+  const sessions = new SessionCap({
+    store: machine,
+    cap: () => loadMachineSettings().sessionCap,
+  });
   // Other projects on this computer may borrow from this project's history.
   if (mode === "run")
     registerProject(join(root, ".sandcastle/logs/timing.jsonl"));
@@ -202,8 +207,13 @@ export async function run(mode: string, root: string, config: Config) {
       quotas,
       stage:
         mode === "run"
-          ? await sandboxedStage(config, root, clock, streams, proxy)
+          ? capSessions(
+              await sandboxedStage(config, root, clock, streams, proxy),
+              sessions,
+            )
           : undefined,
+      slotWaits: () => sessions.waits,
+      acquireSlot: (what, signal) => sessions.acquire(what, signal),
       clock,
       probe:
         config.forge === "none"
@@ -302,6 +312,7 @@ export async function run(mode: string, root: string, config: Config) {
     if (server || deadline !== undefined)
       console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
   } finally {
+    await sessions.releaseAll();
     await control?.stop();
   }
 }

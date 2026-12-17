@@ -109,8 +109,8 @@ export interface MachineStoreOptions {
 // The shared folder: every read and write holds one machine-wide lock, and each file is written whole then renamed into place.
 export class MachineStore {
   readonly dir: string;
-  private pids: Pids;
-  private pid: number;
+  readonly pids: Pids;
+  readonly pid: number;
   private io: MachineIo;
   private timeoutMs: number;
 
