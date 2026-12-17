@@ -27,6 +27,8 @@ export interface OutageDeps {
   config: { forge: string };
   clock: Clock;
   stopping: AbortController;
+  /** Aborted only by a forced stop; waits on writes that must finish a graceful stop end here. */
+  deliverySignal?: AbortSignal;
   interrupted: boolean;
   scheduler: Scheduler;
   ghCommand: Command;

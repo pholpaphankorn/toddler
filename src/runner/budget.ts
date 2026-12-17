@@ -53,6 +53,13 @@ const forgeCosts: Record<string, Cost> = {
   setupLabels: { rest: 10 },
 };
 
+// Thrown when the run is stopped while a call waits on the shared budget; the runner treats it as an interruption.
+export class BudgetStopped extends Error {
+  constructor() {
+    super("stopped while waiting for the forge budget");
+  }
+}
+
 // Runs one call after the cooldown. A read refused for a rate limit sleeps to the reset, shared by every loop, and asks again.
 // Any other failure, and every failure of a write, is passed on untouched.
 async function budgetedCall<T>(
@@ -64,12 +71,14 @@ async function budgetedCall<T>(
   for (;;) {
     await gate(deps);
     // The account's shared budget sits in front of this run's own.
+    // A graceful stop lets a write finish, so only a forced stop ends its wait.
     const paid = await deps.account?.charge(
       forgeCosts[key] ?? { rest: 1 },
-      deps.stopping.signal,
+      writes.has(key)
+        ? (deps.deliverySignal ?? deps.stopping.signal)
+        : deps.stopping.signal,
     );
-    if (paid === false)
-      throw new Error("stopped while waiting for the forge budget");
+    if (paid === false) throw new BudgetStopped();
     try {
       return await call();
     } catch (error) {

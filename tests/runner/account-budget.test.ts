@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "../runner-fixture.ts";
+import { fixture, issue } from "../runner-fixture.ts";
+import type { Job } from "../../src/runner/index.ts";
 import { MachineStore } from "../../src/machine.ts";
 import { AccountBudget } from "../../src/forge/index.ts";
 
@@ -74,6 +75,57 @@ test("a rate-limit reply in one run holds the other run until the real reset", a
   await b.budgeted().forge.hasRequest("y");
   assert.deepEqual(sleeps, [20 * 60_000]);
   assert.equal(clock.t, reset);
+});
+
+// Spends the runner's only budgeted call; a later sleep holds until its signal aborts, as a real wait would.
+function held() {
+  const { runner } = fixture({ landing: "request" });
+  runner.account = new AccountBudget({
+    store: new MachineStore({
+      dir: mkdtempSync(join(tmpdir(), "acct-")),
+      pids: { startTime: async () => "x" },
+    }),
+    account: "octo",
+    caps: { rest: 3, graphql: 1 },
+    sleep: (_ms, signal) =>
+      new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      ),
+  });
+  runner.retrying = true;
+  raw(runner).hasRequest = async () => false;
+  return runner;
+}
+const pause = () => new Promise((r) => setTimeout(r, 20));
+
+test("an interrupt during a budget hold leaves the job without attention", async () => {
+  const runner = held();
+  await runner.account!.charge({ rest: 3 });
+  const job = { number: 1, status: "implementing" } as unknown as Job;
+  const run = runner.attend(issue(1), job, async () => {
+    await runner.budgeted().forge.hasRequest("y");
+  });
+  await pause();
+  runner.interrupted = true;
+  await run;
+  assert.equal(job.attention, undefined);
+});
+
+test("a graceful stop does not cut short a delivery held on the budget", async () => {
+  const runner = held();
+  await runner.account!.charge({ rest: 3 });
+  let settled = false;
+  const call = runner
+    .budgeted()
+    .forge.deliver({} as never)
+    .catch((e: Error) => e)
+    .finally(() => (settled = true));
+  await pause();
+  runner.interrupted = true;
+  await pause();
+  assert.equal(settled, false);
+  runner.cancelDelivery();
+  assert.match(String(await call), /stopped while waiting/);
 });
 
 test("a call costing more than the bucket's cap fails at once", async () => {

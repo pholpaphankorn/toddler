@@ -84,7 +84,7 @@ import { type Ranker, RankingError } from "../rankers/index.ts";
 import { command, type Command } from "../process.ts";
 import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
-import { budgetedForge, budgetedTracker } from "./budget.ts";
+import { BudgetStopped, budgetedForge, budgetedTracker } from "./budget.ts";
 import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
@@ -365,6 +365,10 @@ export class Runner {
   // Aborted on interrupt, so waits end at once.
   stopping = new AbortController();
   private fatalStop = new AbortController();
+  // Ended only by a forced stop, so a graceful one lets deliveries finish.
+  get deliverySignal(): AbortSignal {
+    return this.fatalStop.signal;
+  }
   cancelDelivery() {
     this.fatalStop.abort();
   }
@@ -908,6 +912,11 @@ export class Runner {
       }
       await action();
     } catch (error) {
+      // An interrupt ended a wait on the shared budget: the job is not at fault and stays as it was.
+      if (error instanceof BudgetStopped && this.interrupted) {
+        this.endStage(job, "interrupted");
+        return;
+      }
       if (
         !(error instanceof AttentionError) &&
         (await this.diskFailure(error))
