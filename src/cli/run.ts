@@ -203,6 +203,7 @@ export async function run(mode: string, root: string, config: Config) {
             )
           : undefined,
       slotWaits: () => sessions.waits,
+      acquireSlot: (what, signal) => sessions.acquire(what, signal),
       clock,
       probe:
         config.forge === "none"

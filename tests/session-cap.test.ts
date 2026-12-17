@@ -29,6 +29,14 @@ function fake(counter: { now: number; max: number }): StageRunner {
     verify: async () => (await session(), { passed: true }),
   };
 }
+const held = async (cap: SessionCap, s: StageRunner, r: never) => {
+  const release = await cap.acquire("#1 implementer");
+  try {
+    return await s.run(r);
+  } finally {
+    release();
+  }
+};
 const request = (n: number, finder = false) =>
   ({
     job: { number: n },
@@ -46,7 +54,7 @@ test("two runs of ten sessions each never exceed a machine cap of ten", async ()
   const sb = capSessions(fake(counter), b);
   await Promise.all(
     Array.from({ length: 10 }, (_, i) => [
-      sa.run(request(i)),
+      held(a, sa, request(i)),
       sb.verify({ number: i }, "sha"),
     ]).flat(),
   );
@@ -69,7 +77,7 @@ test("a session ending lets the next waiting one start; a finder holds a slot", 
 
   const counter = { now: 0, max: 0 };
   const stage = capSessions(fake(counter), cap);
-  await Promise.all([stage.run(request(0, true)), stage.run(request(1))]);
+  await Promise.all([held(cap, stage, request(0, true)), held(cap, stage, request(1))]);
   assert.equal(counter.max, 1);
   assert.equal(cap.waits.at(-1)?.what, "#1 implementer");
 });

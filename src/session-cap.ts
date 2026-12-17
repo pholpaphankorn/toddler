@@ -43,12 +43,15 @@ export class SessionCap {
     const started = (await pids.startTime(pid)) ?? "";
     let wait: SlotWait | undefined;
     const t0 = this.now();
+    let delay = this.pollMs;
     for (;;) {
       signal?.throwIfAborted();
       const got = await this.store.withLock(async () => {
         const live: Entry[] = [];
+        const times = new Map<number, string | undefined>();
         for (const e of this.store.readLocked<Entry[]>(FILE) ?? []) {
-          const now = await pids.startTime(e.pid);
+          if (!times.has(e.pid)) times.set(e.pid, await pids.startTime(e.pid));
+          const now = times.get(e.pid);
           if (now !== undefined && (!e.started || now === e.started))
             live.push(e);
         }
@@ -62,7 +65,8 @@ export class SessionCap {
         wait = { what };
         this.waits.push(wait);
       }
-      await sleep(this.pollMs, undefined, { signal }).catch(() => {});
+      await sleep(delay, undefined, { signal }).catch(() => {});
+      delay = Math.min(delay * 2, this.pollMs * 10);
     }
     if (wait) wait.ms = this.now() - t0;
     this.held.add(id);
@@ -70,8 +74,11 @@ export class SessionCap {
     return () => {
       if (done) return;
       done = true;
-      this.held.delete(id);
-      void this.drop([id]);
+      // A failed write leaves the id held, so releaseAll tries again.
+      this.drop([id]).then(
+        () => this.held.delete(id),
+        () => {},
+      );
     };
   }
 
@@ -89,7 +96,7 @@ export class SessionCap {
   }
 }
 
-// The stage with a machine slot held for each agent stage (finder and testing included) and each verify run.
+// The stage with a machine slot held for each verify run and scoring; the runner takes one for each agent stage itself, before its own pre-stage steps.
 export function capSessions(stage: StageRunner, cap: SessionCap): StageRunner {
   const inSlot = async <T>(
     what: string,
@@ -110,14 +117,7 @@ export function capSessions(stage: StageRunner, cap: SessionCap): StageRunner {
           stage.score!(sha, provider, model, prompt, signal),
         ),
     }),
-    run: (request) =>
-      inSlot(
-        request.finder
-          ? `finder ${request.role}`
-          : `#${request.job.number} ${request.role}`,
-        request.signal,
-        () => stage.run(request),
-      ),
+    run: (request) => stage.run(request),
     ...(stage.replay && {
       replay: (...args: Parameters<NonNullable<StageRunner["replay"]>>) =>
         stage.replay!(...args),

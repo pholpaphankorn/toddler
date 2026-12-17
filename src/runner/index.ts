@@ -173,6 +173,11 @@ export interface RunnerOptions {
   stage?: StageRunner;
   // Waits for a machine session slot so far; the summary lists them.
   slotWaits?: () => SlotWait[];
+  /** Takes a machine session slot; a stage holds it from before its login renewal until it ends. */
+  acquireSlot?: (
+    what: string,
+    signal?: AbortSignal,
+  ) => Promise<() => void>;
   state: State;
   save: () => void;
   git?: Command;
@@ -246,6 +251,10 @@ export class Runner {
   scheduler: Scheduler;
   stages: StageRunner = unavailable;
   private slotWaits?: () => SlotWait[];
+  private acquireSlot?: (
+    what: string,
+    signal?: AbortSignal,
+  ) => Promise<() => void>;
   store: JobStore;
   pids: Pids;
   private sweepLeftovers: boolean;
@@ -382,6 +391,7 @@ export class Runner {
     quotas,
     stage,
     slotWaits,
+    acquireSlot,
     state,
     save,
     git = command,
@@ -422,6 +432,7 @@ export class Runner {
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
     if (stage) this.stages = stage;
     this.slotWaits = slotWaits;
+    this.acquireSlot = acquireSlot;
     this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
@@ -717,6 +728,36 @@ export class Runner {
     reservation: Reservation,
     resumed = false,
     finder = false,
+    repo?: string,
+  ): Promise<StageResult> {
+    // The machine slot comes first, so the wait is outside the timing span, the deadline check and the login renewal.
+    const release = await this.acquireSlot?.(
+      finder ? `finder ${role}` : `#${job.number} ${role}`,
+      this.stopping.signal,
+    );
+    try {
+      return await this.stageInSlot(
+        job,
+        provider,
+        role,
+        prompt,
+        reservation,
+        resumed,
+        finder,
+        repo,
+      );
+    } finally {
+      release?.();
+    }
+  }
+  private async stageInSlot(
+    job: Job,
+    provider: Provider,
+    role: Role,
+    prompt: string,
+    reservation: Reservation,
+    resumed: boolean,
+    finder: boolean,
     repo?: string,
   ): Promise<StageResult> {
     let renewed = false;
