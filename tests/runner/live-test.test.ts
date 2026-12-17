@@ -337,7 +337,6 @@ test("a hosted finding request is submitted and the testing session starts", asy
     await Promise.all(tracked);
     assert.match(prompt, /hosted-tail/);
     assert.ok(submitted);
-    runner.finderRan = false;
     const again: Promise<void>[] = [];
     runner.startFinder("main", sha, (p) => again.push(p));
     await Promise.all(again);
@@ -659,7 +658,6 @@ test("a tracker error keeps the finding for a later run", async () => {
       };
     };
     for (let i = 0; i < 2; i++) {
-      runner.finderRan = false;
       const tracked: Promise<void>[] = [];
       runner.startFinder("main", sha, (p) => tracked.push(p));
       await Promise.all(tracked);

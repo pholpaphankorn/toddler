@@ -3,6 +3,7 @@ import {
   candidateFor,
   dedupeFinding,
   labelFinding,
+  type ReadBase,
   type Finding,
 } from "../findings/index.ts";
 import { fence } from "../logtail.ts";
@@ -21,6 +22,10 @@ export async function deliverLiveFinding(
     now: () => number;
     runId: string;
     save: () => void;
+    // Findings a testing session returned, already shape-checked and replayed.
+    agent?: Finding[];
+    // Reads a file as it is on the base commit, for the labelling rule.
+    read?: ReadBase;
   },
   live: { passed: boolean; tail: string } | undefined,
   liveBase: string,
@@ -80,20 +85,34 @@ export async function deliverLiveFinding(
       `[finder] closing won't-fix follow-ups failed: ${(error as Error).message}`,
     );
   }
-  if (liveFindings.length || deps.state.heldFindings?.length)
+  const all = [...liveFindings, ...(deps.agent ?? [])];
+  if (all.length || deps.state.heldFindings?.length)
     try {
       const known = (await deps.tracker.knownIssues?.()) ?? [];
-      const finding = liveFindings[0] ?? deps.state.heldFindings![0]!.finding;
-      const duplicate = dedupeFinding(finding, known, deps.state, deps.now());
-      const label = labelFinding(
-        finding,
-        () => undefined,
-        deps.config.askPaths,
-      );
-      const fresh =
-        duplicate.action === "skip" || !liveFindings.length
-          ? []
-          : [candidateFor(finding, label)];
+      const fresh = [];
+      for (const finding of all) {
+        if (
+          dedupeFinding(finding, known, deps.state, deps.now()).action ===
+          "skip"
+        )
+          continue;
+        try {
+          fresh.push(
+            candidateFor(
+              finding,
+              labelFinding(
+                finding,
+                deps.read ?? (() => undefined),
+                deps.config.askPaths,
+              ),
+            ),
+          );
+        } catch (error) {
+          console.error(
+            `[finder] dropped a finding: ${(error as Error).message}`,
+          );
+        }
+      }
       const admitted = applyCaps(
         deps.state,
         fresh,
@@ -102,7 +121,13 @@ export async function deliverLiveFinding(
         deps.now(),
         deps.runId,
       );
-      for (const candidate of admitted) {
+      for (const [index, candidate] of admitted.entries()) {
+        const duplicate = dedupeFinding(
+          candidate.finding,
+          known,
+          deps.state,
+          deps.now(),
+        );
         const item = {
           ...candidate.finding,
           expected: candidate.finding.expected.quote,
@@ -137,8 +162,11 @@ export async function deliverLiveFinding(
               );
           }
         } catch (error) {
-          (deps.state.heldFindings ??= []).push(candidate);
-          deps.state.filedFindings?.splice(-candidate.labels.length);
+          const unwritten = admitted.slice(index);
+          (deps.state.heldFindings ??= []).push(...unwritten);
+          deps.state.filedFindings?.splice(
+            -unwritten.reduce((sum, one) => sum + one.labels.length, 0),
+          );
           throw error;
         }
       }
@@ -163,6 +191,29 @@ export async function deliverLiveFinding(
             ),
           ),
         );
+      }
+      for (const finding of deps.agent ?? []) {
+        try {
+          const print = JSON.stringify(finding.fingerprint);
+          if (
+            (deps.state.heldFindings ?? []).some(
+              (held) => JSON.stringify(held.finding.fingerprint) === print,
+            )
+          )
+            continue;
+          (deps.state.heldFindings ??= []).push(
+            candidateFor(
+              finding,
+              labelFinding(
+                finding,
+                deps.read ?? (() => undefined),
+                deps.config.askPaths,
+              ),
+            ),
+          );
+        } catch {
+          // A finding that cannot be labelled cannot be held either.
+        }
       }
       deps.save();
     }

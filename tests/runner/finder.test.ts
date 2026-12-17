@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, parked, realStage, stub } from "../runner-fixture.ts";
+import { StageFailure } from "../../src/stage/errors.ts";
 import type { Job } from "../../src/runner/index.ts";
 
 const block = (title = "Broken thing") =>
@@ -22,6 +23,7 @@ const block = (title = "Broken thing") =>
         handsOn: false,
         adult: false,
         askBefore: "none",
+        repro: "false",
       },
     ],
   })}</sandcastle-findings>`;
@@ -181,7 +183,6 @@ test("a finder does not start when its provider has no spare quota", async () =>
   await runner.fill("main", track);
   await Promise.all(tracked);
   assert.equal(finders, 0);
-  assert.equal(runner.finderRan, false);
 });
 
 test("a finder stops at a deadline it cannot fit, whatever the stage timeout", async () => {
@@ -212,13 +213,17 @@ test("a finder session that edits and commits leaves the base branch unchanged",
       buildPrintCommand: () => ({ command: "cli", stdin: "" }),
     }),
     createSandbox: async (options: { branch: string; baseBranch: string }) => {
-      created.push(options);
+      if (options.branch.startsWith("toddler/finder-")) created.push(options);
       return {
         worktreePath: `/fixture/${options.branch}`,
         close: async () => ({}),
         exec: async (command: string) => {
           commands.push(command);
-          return { exitCode: 0, stdout: "", stderr: "" };
+          return {
+            exitCode: command === "false" ? 1 : 0,
+            stdout: "",
+            stderr: "",
+          };
         },
         // The agent edits a file and commits on whatever branch it is on.
         run: async () => {
@@ -272,6 +277,18 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
     runner.found.map((f) => f.title),
     ["Broken thing"],
   );
+});
+
+test("a testing session that keeps failing is tried once per trigger in a run, not back to back", async () => {
+  const { runner } = fixture({ loops: ["testing"] });
+  let finders = 0;
+  stub(runner).run = async () => {
+    finders++;
+    throw new StageFailure("agent failed");
+  };
+  runner.tracker.issues = async () => [];
+  await runner.run("main");
+  assert.equal(finders, 1);
 });
 
 test("an idle run with both loops on runs one finder and ends", async () => {
