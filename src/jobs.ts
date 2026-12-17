@@ -90,6 +90,14 @@ export interface State {
   nearDuplicates?: { role: string; title: string; of: number }[];
   // Findings that passed the gate but wait for a cap or the open-issue limit, in the order found.
   heldFindings?: import("./findings/index.ts").Candidate[];
+  // Scanner alert keys the security loop has already met, so only new ones start a session.
+  securitySeen?: string[];
+  // Commit the security loop last looked at, to find changes to sensitive paths.
+  securityCommit?: string;
+  // ISO time of the last weekly threat-model session.
+  lastThreatModel?: string;
+  // ISO time of the last weekly red-team exercise.
+  lastRedTeam?: string;
   // When each finding was written, for the cap windows.
   filedFindings?: import("./findings/index.ts").Filed[];
 }

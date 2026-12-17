@@ -47,6 +47,8 @@ export const defaults = {
   adultOpenLimit: 3,
   // Path patterns (globs); an undecided finding on one of them goes to a person first.
   askPaths: [] as string[],
+  // Path patterns whose change starts a security review session.
+  securityPaths: [] as string[],
   roles: {
     implementation: {
       skills: ["tdd", "diagnosing-bugs", "codebase-design", "ponytail"],

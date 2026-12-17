@@ -26,6 +26,8 @@ export async function deliverLiveFinding(
     agent?: Finding[];
     // Reads a file as it is on the base commit, for the labelling rule.
     read?: ReadBase;
+    // The role the issues are filed under; testing when absent.
+    role?: string;
   },
   live: { passed: boolean; tail: string } | undefined,
   liveBase: string,
@@ -140,7 +142,7 @@ export async function deliverLiveFinding(
           if (deps.tracker.createFinding) {
             await deps.tracker.createFinding(
               item,
-              "testing",
+              deps.role ?? "testing",
               candidate.labels[0]!,
             );
           } else if (deps.tracker.writeFinding) {
@@ -151,7 +153,7 @@ export async function deliverLiveFinding(
                 config: deps.config,
               },
               item,
-              "testing",
+              deps.role ?? "testing",
               candidate.labels[0]!,
               liveBranch,
               signal,

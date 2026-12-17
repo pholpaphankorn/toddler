@@ -40,6 +40,14 @@ export function validateProject(
       ))
   )
     throw new Error(`${path}: askPaths must be a list of path patterns`);
+  if (
+    project.securityPaths !== undefined &&
+    (!Array.isArray(project.securityPaths) ||
+      !project.securityPaths.every(
+        (p: unknown) => typeof p === "string" && p.trim(),
+      ))
+  )
+    throw new Error(`${path}: securityPaths must be a list of path patterns`);
   if (project.roles !== undefined) {
     if (!isObject(project.roles)) throw new Error(`${path}: invalid roles`);
     for (const [role, settings] of Object.entries(project.roles)) {
