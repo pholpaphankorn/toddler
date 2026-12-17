@@ -352,11 +352,12 @@ export class FilesTracker implements Tracker {
     return [...this.open.values()]
       .filter((issue) => issue.labels.includes(this.issueLabel))
       .sort((a, b) => a.number - b.number)
-      .map(({ number, title, body, labels }) => ({
+      .map(({ number, title, body, labels, priority }) => ({
         number,
         title,
         body,
         labels,
+        ...(priority === undefined ? {} : { priority }),
       }));
   }
   // The host's commit on `base` that sets `priority` and `blocked_by` frontmatter in open issue files and nothing else.
@@ -398,7 +399,13 @@ export class FilesTracker implements Tracker {
       const issue = localIssue(name, text);
       found.set(issue.number, { path, text, closed: issue.closed });
     }
-    checkChanges(changes, (n) => found.has(n) && !found.get(n)!.closed);
+    // Only an issue being changed must be open; a blocker may be closed.
+    checkChanges(
+      changes,
+      (n) =>
+        found.has(n) &&
+        (!changes.some((c) => c.issue === n) || !found.get(n)!.closed),
+    );
     const writes = changes.map((c) => {
       const file = found.get(c.issue)!;
       let text = file.text;
@@ -826,6 +833,9 @@ export function localIssue(
     blockedBy,
     closed: fields.status?.toLowerCase() === "closed",
     assignee: fields.assignee || undefined,
+    priority: /^\d+$/.test(fields.priority ?? "")
+      ? Number(fields.priority)
+      : undefined,
     file,
   };
 }

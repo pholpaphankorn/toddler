@@ -73,10 +73,13 @@ export function planChanges(current: QueueEntry[], plan: Plan): PlanChange[] {
   };
   for (const n of graph.keys()) visit(n);
   const changes: PlanChange[] = [];
+  // Stored numbers may come from earlier plans, so once the order changes every issue whose stored number is not its new rank is rewritten.
+  const reorder = known.some((e) => before(e.issue) !== after(e.issue));
   for (const e of known) {
     const old = now.get(e.issue)!;
     const change: PlanChange = { issue: e.issue };
-    if (before(e.issue) !== after(e.issue)) change.priority = after(e.issue);
+    if (reorder && old.priority !== after(e.issue))
+      change.priority = after(e.issue);
     if (!same(old.dependencies, e.dependencies))
       change.dependencies = [...e.dependencies];
     if (change.priority !== undefined || change.dependencies)

@@ -125,7 +125,7 @@ test("files tracker rejects an invalid change set and writes nothing", async () 
       ],
       [
         { issue: 1, priority: 1 },
-        { issue: 2, dependencies: [3] },
+        { issue: 3, priority: 2 },
       ],
       [{ issue: 1, priority: 0 }],
       [
