@@ -62,7 +62,9 @@ test(
     const minutes = Number(/--for (\d+)/.exec(run?.run)?.[1]);
     assert.ok(minutes > 0 && minutes < 60 && job["timeout-minutes"] <= 360);
     assert.ok(
-      steps.some((s) => /stageTimeoutMinutes/.test(s.run ?? "") && /s<55/.test(s.run)),
+      steps.some(
+        (s) => /stageTimeoutMinutes/.test(s.run ?? "") && /s<55/.test(s.run),
+      ),
     );
   },
 );
