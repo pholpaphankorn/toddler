@@ -134,6 +134,7 @@ import {
   type RefactoringDue,
 } from "../refactoring/index.ts";
 import type { SlotWait } from "../session-cap.ts";
+import type { NightLog } from "../night-summary.ts";
 import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
@@ -181,6 +182,8 @@ export interface RunnerOptions {
   stage?: StageRunner;
   // Waits for a machine session slot so far; the summary lists them.
   slotWaits?: () => SlotWait[];
+  // Where waits and cleanup go for the night summary.
+  night?: NightLog;
   /** Takes a machine session slot; a stage holds it from before its login renewal until it ends. */
   acquireSlot?: (what: string, signal?: AbortSignal) => Promise<() => void>;
   state: State;
@@ -258,6 +261,7 @@ export class Runner {
   scheduler: Scheduler;
   stages: StageRunner = unavailable;
   private slotWaits?: () => SlotWait[];
+  private night?: NightLog;
   private acquireSlot?: (
     what: string,
     signal?: AbortSignal,
@@ -363,6 +367,8 @@ export class Runner {
       set diskLow(value: boolean) {
         runner.diskLow = value;
       },
+      onDiskWait: () =>
+        runner.night?.note({ wait: "disk floor", what: "low disk" }),
       sweep: () => runner.sweep(),
       removeLeftovers: () => runner.removeLeftovers(),
       waitPolling: (ms, signal) => runner.waitPolling(ms, signal),
@@ -403,6 +409,7 @@ export class Runner {
     quotas,
     stage,
     slotWaits,
+    night,
     acquireSlot,
     state,
     save,
@@ -429,6 +436,7 @@ export class Runner {
     },
   }: RunnerOptions) {
     this.freeSpace = freeSpace;
+    this.night = night;
     this.diskFloor = diskFloor;
     this.deadline = deadline;
     this.server = server;
@@ -1700,6 +1708,8 @@ export class Runner {
     if (!this.sweepLeftovers) return;
     try {
       const report = await this.cleanOld();
+      if (report.removed.length || report.needsDecision.length)
+        this.night?.note({ cleanup: report });
       // Later passes find less; keep what every pass reported.
       this.leftovers = {
         removed: [...(this.leftovers?.removed ?? []), ...report.removed],
