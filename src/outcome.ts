@@ -47,6 +47,8 @@ export interface RunOutcome {
   // What a run on a fresh checkout rebuilt from the forge: adopted requests, deleted branches, issues started again.
   resumed?: { adopted: number[]; deleted: string[]; restarted: number[] };
   attention: { number: number; reason: string; detail: string; log?: string }[];
+  // Each wait for a machine session slot; `ms` is absent for one still waiting.
+  slotWaits?: { what: string; ms?: number }[];
   // Issues held back for quota when the run ended.
   quotaHeld?: number[];
   // Leftovers older than a week: paths removed, and preserved worktrees with uncommitted edits kept for a person to decide.
