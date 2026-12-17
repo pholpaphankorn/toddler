@@ -86,3 +86,20 @@ test("a failed write throws and files nothing", async () => {
     /boom/,
   );
 });
+
+test("a regression creates a new issue and retries reuse it", async () => {
+  const { tracker } = fake("github");
+  assert.equal(
+    (await tracker.createFinding!(finding, "testing", "toddler")).number,
+    7,
+  );
+  const regression = { ...finding, regressionOf: 7 };
+  assert.equal(
+    (await tracker.createFinding!(regression, "testing", "toddler")).number,
+    8,
+  );
+  assert.equal(
+    (await tracker.createFinding!(regression, "testing", "toddler")).number,
+    8,
+  );
+});

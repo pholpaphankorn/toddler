@@ -266,3 +266,50 @@ test("a written finding keeps its key and regression link, and the tracker reads
   );
   assert.equal(known.find((k) => k.number === 41)?.state, "open");
 });
+
+test("every moved delivery discards its undelivered branch", async () => {
+  const { repo, tracker } = fixture();
+  const forge = {
+    base: async () => ({ branch: "main", ref: "main" }),
+    deliver: async () => ({ state: "moved" }),
+  } as unknown as Forge;
+  const out = await landFinding(
+    { tracker, forge, config: { landing: "push" } },
+    finding(),
+    "testing",
+    "toddler",
+    "main",
+  );
+  assert.equal(out.delivered.state, "moved");
+  assert.equal(repo.git("branch", "--list", "toddler/finding-*").trim(), "");
+});
+
+test("an uncertain delivery retries the exact held commit", async () => {
+  const { repo, tracker } = fixture();
+  const print = { role: "testing", rule: "live-test", file: "a", symbol: "s" };
+  const item = { ...finding(), fingerprint: print };
+  const seen: Delivery[] = [];
+  const forge = {
+    base: async () => ({ branch: "main", ref: "main" }),
+    deliver: async (d: Delivery) => {
+      seen.push(d);
+      if (seen.length === 1) throw new Error("request lookup failed");
+      return { state: "waiting", url: "u" };
+    },
+  } as unknown as Forge;
+  const deps = { tracker, forge, config: { landing: "request" as const } };
+  await assert.rejects(
+    landFinding(deps, item, "testing", "toddler", "main"),
+    /request lookup failed/,
+  );
+  assert.equal(
+    (await tracker.knownIssues()).some(
+      (issue) => issue.key === findingKey(print),
+    ),
+    false,
+  );
+  await landFinding(deps, item, "testing", "toddler", "main");
+  assert.equal(seen[1].sha, seen[0].sha);
+  assert.equal(seen[1].branch, seen[0].branch);
+  assert.equal(repo.git("rev-parse", seen[0].branch), seen[0].sha);
+});

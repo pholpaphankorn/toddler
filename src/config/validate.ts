@@ -237,6 +237,9 @@ export function validateConfig(
     );
   }
   config.verify ??= "";
+  if (config.liveTest !== undefined && typeof config.liveTest !== "string") {
+    throw new Error(`${path}: "liveTest" must be a shell command`);
+  }
   if (typeof config.verify !== "string") {
     throw new Error(
       `${path}: "verify" must be a shell command that checks the project (e.g. "npm test")`,

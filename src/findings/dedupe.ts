@@ -44,7 +44,7 @@ export const findingNotes = (finding: {
   ].filter(Boolean);
 
 export const readKey = (body: string | null | undefined) =>
-  /<!-- toddler-key: (.+?) -->/.exec(body ?? "")?.[1];
+  [...(body ?? "").matchAll(/^<!-- toddler-key: (.+?) -->$/gm)].at(-1)?.[1];
 
 const words = (title: string) =>
   new Set(
