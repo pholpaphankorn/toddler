@@ -101,13 +101,14 @@ export async function deliverLiveFinding(
             : {}),
         };
         try {
-          if (deps.tracker.createFinding)
+          if (deps.tracker.createFinding) {
+            await deps.tracker.closeWontfixFollowUps?.("testing");
             await deps.tracker.createFinding(
               item,
               "testing",
               candidate.labels[0]!,
             );
-          else if (deps.tracker.writeFinding) {
+          } else if (deps.tracker.writeFinding) {
             const { delivered } = await landFinding(
               {
                 tracker: deps.tracker,

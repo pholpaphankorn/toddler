@@ -13,6 +13,7 @@ import {
   type Candidate,
   type Finding,
 } from "../../src/findings/index.ts";
+import { createFindingIssue } from "../../src/tracker/forge-finding.ts";
 import type { State } from "../../src/jobs.ts";
 
 const decision = {
@@ -153,6 +154,7 @@ test("github: a decision issue and a blocked follow-up are created once; won't f
     state: string;
     state_reason?: string;
   }[] = [];
+  const edges: number[][] = [];
   const run = async (_: string, args: string[] = []) => {
     calls.push(args);
     const field = (name: string) =>
@@ -186,7 +188,18 @@ test("github: a decision issue and a blocked follow-up are created once; won't f
       });
       return JSON.stringify({ number });
     }
-    if (args.includes("POST")) return "{}";
+    if (args.includes("POST")) {
+      const m = /issues\/(\d+)\/dependencies/.exec(args.at(-3) ?? "");
+      const id = args.at(-1)?.split("=")[1];
+      if (m) edges.push([Number(m[1]), Number(id) / 100]);
+      return "{}";
+    }
+    if (args.at(-1)?.includes("/dependencies/blocked_by?"))
+      return JSON.stringify(
+        edges
+          .filter((e) => args.at(-1)!.includes(`/issues/${e[0]}/`))
+          .map((e) => ({ number: e[1] })),
+      );
     const single = /issues\/(\d+)$/.exec(args.at(-1) ?? "");
     if (single)
       return JSON.stringify(stored.find((i) => i.number === Number(single[1])));
@@ -224,4 +237,30 @@ test("github: a decision issue and a blocked follow-up are created once; won't f
   stored[0]!.state_reason = "not_planned";
   assert.deepEqual(await tracker.closeWontfixFollowUps!("testing"), [8]);
   assert.equal(stored[1]!.state, "closed");
+});
+
+test("a block call that fails once is retried: the follow-up still gets linked", async () => {
+  const items: { number: number; body: string; open: boolean }[] = [];
+  const links: number[][] = [];
+  let failBlock = true;
+  const io = {
+    existing: async () => items,
+    create: async (i: { body: string }) => {
+      items.push({ number: items.length + 1, body: i.body, open: true });
+      return items.length;
+    },
+    block: async (f: number, b: number) => {
+      if (failBlock) {
+        failBlock = false;
+        throw new Error("rate limited");
+      }
+      links.push([f, b]);
+    },
+  };
+  await assert.rejects(createFindingIssue(finding, "testing", "adult", io));
+  assert.equal(links.length, 0);
+  const out = await createFindingIssue(finding, "testing", "adult", io);
+  assert.deepEqual(out, { number: 1, followUp: 2 });
+  assert.deepEqual(links, [[2, 1]]);
+  assert.equal(items.length, 2);
 });

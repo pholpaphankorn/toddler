@@ -98,8 +98,9 @@ export async function createFindingIssue(
       ].join("\n\n"),
       labels: [followLabel, foundBy],
     });
-    await io.block?.(followUp, number);
   }
+  // Always linked: a retry after a failed block call still blocks the follow-up (io.block is idempotent).
+  await io.block?.(followUp, number);
   return { number, followUp };
 }
 

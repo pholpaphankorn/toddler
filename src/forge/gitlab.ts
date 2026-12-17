@@ -125,6 +125,16 @@ export class GitLabForge implements Forge {
         ).iid,
       // The follower is blocked by the blocker through GitLab's own link, as spec 3 blocks an issue.
       block: async (follower, blocker) => {
+        const links = await this.list(
+          `${this.project}/issues/${follower}/links?per_page=100`,
+        );
+        if (
+          links.some(
+            (item: any) =>
+              item.link_type === "is_blocked_by" && item.iid === blocker,
+          )
+        )
+          return;
         await this.api(`${this.project}/issues/${follower}/links`, [
           "--method",
           "POST",

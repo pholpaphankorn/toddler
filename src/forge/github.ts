@@ -195,6 +195,13 @@ export class GitHubForge implements Forge {
         ).number,
       // GitHub's native blocked-by edge, as spec 3 blocks an issue.
       block: async (follower, blocker) => {
+        const have = JSON.parse(
+          await gh([
+            "api",
+            `repos/${config.repository}/issues/${follower}/dependencies/blocked_by?per_page=100`,
+          ]),
+        ) as { number: number }[];
+        if (have.flat().some((item) => item.number === blocker)) return;
         const id = JSON.parse(
           await gh(["api", `repos/${config.repository}/issues/${blocker}`]),
         ).id;
