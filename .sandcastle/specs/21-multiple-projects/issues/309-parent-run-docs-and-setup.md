@@ -3,7 +3,7 @@ title: Document the parent folder run and the shared limits
 labels: [toddler]
 blocked_by: [307, 308]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
