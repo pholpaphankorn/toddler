@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, realStage } from "../runner-fixture.ts";
@@ -97,6 +103,15 @@ function sessions(repo: ReturnType<typeof scratch>) {
   };
 }
 
+const issueFiles = (repo: ReturnType<typeof scratch>) =>
+  execFileSync(
+    "git",
+    ["ls-files", "-co", "--exclude-standard", ".sandcastle/specs"],
+    { cwd: repo.root, encoding: "utf8" },
+  )
+    .split("\n")
+    .filter((f) => f.includes("/issues/"));
+
 const read = (repo: ReturnType<typeof scratch>) => new FilesTracker(repo.root);
 
 test("a testing session writes one issue, and the same session again writes nothing new", async () => {
@@ -122,11 +137,22 @@ test("a testing session writes one issue, and the same session again writes noth
 test("a finding quoting a decided base line is a toddler issue", async () => {
   const repo = scratch();
   try {
-    await sessions(repo)([finding("decided")]);
+    // askBefore would make a missed quote an adult decision, so only a found quote yields one toddler issue.
+    await sessions(repo)([
+      finding("decided", {
+        askBefore: "delete-important-data",
+        decision: {
+          question: "Delete the cache?",
+          options: ["Delete it", "Keep it"],
+          recommendation: "Keep it",
+        },
+      }),
+    ]);
     const issues = await read(repo).issues();
     assert.equal(issues.length, 1);
     assert.ok(issues[0]!.labels.includes("toddler"));
     assert.ok(!issues[0]!.labels.includes("adult"));
+    assert.equal(issueFiles(repo).length, 1, "no adult decision issue");
   } finally {
     rmSync(repo.root, { recursive: true, force: true });
   }
@@ -151,13 +177,17 @@ test("an undecided askBefore finding is one adult decision issue and one blocked
     assert.equal(ready.length, 1, "only the follow-up is a toddler issue");
     assert.ok(ready[0]!.labels.includes("toddler"));
     assert.equal(await tracker.blocked(ready[0]!), true);
-    const files = execFileSync("git", ["ls-files", ".sandcastle/specs"], {
-      cwd: repo.root,
-      encoding: "utf8",
-    });
-    assert.equal(
-      files.split("\n").filter((f) => f.includes("/issues/")).length,
-      2,
+    const files = issueFiles(repo);
+    assert.equal(files.length, 2);
+    const texts = files.map((f) => readFileSync(join(repo.root, f), "utf8"));
+    const adult = texts.filter((t) => /^labels:.*\badult\b/m.test(t));
+    assert.equal(adult.length, 1, "exactly one adult decision issue");
+    const number = /(\d+)-[^/]*$/.exec(files[texts.indexOf(adult[0]!)]!)?.[1];
+    assert.ok(number, "the adult issue has a number");
+    const follow = texts.find((t) => t !== adult[0])!;
+    assert.match(
+      follow,
+      new RegExp(`^blocked_by: \\[${Number(number)}\\]`, "m"),
     );
   } finally {
     rmSync(repo.root, { recursive: true, force: true });
