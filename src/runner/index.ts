@@ -1488,6 +1488,7 @@ export class Runner {
         {
           loops: this.loops,
           stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+          parallelLabel: this.config.parallelLabel,
         },
         timing,
         blockers,

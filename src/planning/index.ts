@@ -15,7 +15,12 @@ export interface PlanInput {
   estimates?: PlanTiming;
   // Saved run state the planner needs to continue: job number to status.
   jobs: Record<number, string>;
-  settings: { loops: readonly string[]; stageTimeoutMinutes: number };
+  settings: {
+    loops: readonly string[];
+    stageTimeoutMinutes: number;
+    // The label that already marks an issue as able to run beside others.
+    parallelLabel?: string;
+  };
 }
 
 export interface PlanEntry {
@@ -61,6 +66,9 @@ export function planInput(
     settings: {
       loops: [...settings.loops],
       stageTimeoutMinutes: settings.stageTimeoutMinutes,
+      ...(settings.parallelLabel === undefined
+        ? {}
+        : { parallelLabel: settings.parallelLabel }),
     },
   };
 }
@@ -70,14 +78,14 @@ const record = (v: unknown): v is Record<string, unknown> =>
 const count = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
 
-// A basis that only says the files or paths differ is not evidence of independence.
+// A basis must cite conflict evidence (shared state, a contract, tests...), and must not rest on files or paths differing.
+const cites =
+  /\b(shared|conflicts?|contracts?|interfaces?|schemas?|state|tests?|fixtures?|config(uration)?|database|migrations?|lockfile|api)\b/i;
+const namesFiles =
+  /\b(files?|paths?|directories|folders?)\b|\.(ts|js|tsx|md|json|py)\b|\b(src|lib)\//i;
+const denies = /\b(no|not|neither|nor|without|never)\b/i;
 const onlyPaths = (basis: string) =>
-  /\b(different|separate|distinct|disjoint|other)\b[^.]*\b(files?|paths?|directories|folders?)\b/i.test(
-    basis,
-  ) &&
-  !/\b(no (shared|overlap)|conflict|test|contract|interface|state|schema)/i.test(
-    basis,
-  );
+  !cites.test(basis) || (namesFiles.test(basis) && !denies.test(basis));
 
 // The issues the plan marks able to run beside others: what the scheduler is handed.
 export function parallelWork(plan: Plan): number[] {
@@ -175,15 +183,20 @@ export const defaultPlanner: Planner = async (input) => {
     const [issue] = left.splice(at, 1);
     done.add(issue.number);
     const est = estimates.get(issue.number);
+    // No blockers is not evidence of safety: only an issue already labelled parallel-safe is marked.
+    const label = input.settings.parallelLabel;
+    const safe =
+      label !== undefined &&
+      issue.labels.includes(label) &&
+      issue.blockers.every((b) => !queued.has(b));
     order.push({
       issue: issue.number,
       priority: order.length + 1,
       dependencies: issue.blockers.filter((b) => queued.has(b)),
-      parallelSafe: issue.blockers.every((b) => !queued.has(b)),
-      ...(issue.blockers.every((b) => !queued.has(b))
+      parallelSafe: safe,
+      ...(safe
         ? {
-            parallelBasis:
-              "No open blockers; the built-in planner has no other conflict evidence, so this rests on declared dependencies only.",
+            parallelBasis: `Carries the ${label} label, set by a person who judged it independent; no open blockers. No shared state or conflicts were found by the built-in planner itself.`,
           }
         : {}),
       ...(est

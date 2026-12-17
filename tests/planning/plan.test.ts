@@ -240,7 +240,13 @@ test("a blocker cycle yields no plan", async () => {
 });
 
 test("a parallel-safe entry needs a basis that is not just different file names", () => {
-  for (const parallelBasis of [undefined, " ", "they touch different files"]) {
+  for (const parallelBasis of [
+    undefined,
+    " ",
+    "they touch different files",
+    "touches src/a.ts while #2 touches src/b.ts",
+    "the tests live in different files",
+  ]) {
     const e: Record<string, unknown> = entry(1, { parallelBasis });
     assert.equal(
       checkPlan(JSON.stringify({ order: [e] }), [1]),
@@ -270,13 +276,15 @@ test("an issue is never parallel-safe beside its blocker, and the scheduler gets
   assert.deepEqual(parallelWork(ok!), [1, 3]);
 });
 
-test("the default planner gives a basis and keeps blocked issues out of parallel work", async () => {
+test("the default planner marks only labelled, unblocked issues parallel-safe", async () => {
   const input = planInput(
-    [1, 2].map(
-      (number) => ({ number, title: "", body: "", labels: [] }) as never,
-    ),
+    [
+      { number: 1, labels: ["parallel-safe"] },
+      { number: 2, labels: ["parallel-safe"] },
+      { number: 3, labels: [] },
+    ].map((i) => ({ title: "", body: "", ...i }) as never),
     {},
-    settings,
+    { ...settings, parallelLabel: "parallel-safe" },
     undefined,
     { 2: [1] },
   );

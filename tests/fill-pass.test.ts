@@ -141,3 +141,15 @@ test("picks in one pass see each other", async () => {
   assert.equal(s.running("codex") + s.running("claude"), fill.starts.length);
   for (const { reservation } of fill.starts) reservation.release();
 });
+
+test("plan-marked unlabelled issues start together; unmarked ones wait", async () => {
+  const s = await setup(3);
+  s.planParallel = new Set([1, 2]);
+  const fill = fillPass(s, [issue(1), issue(2), issue(3)], {}, []);
+  assert.deepEqual(
+    fill.starts.map((x) => x.issue.number),
+    [1, 2],
+  );
+  assert.equal(fill.waits[0].issue.number, 3);
+  for (const { reservation } of fill.starts) reservation.release();
+});
