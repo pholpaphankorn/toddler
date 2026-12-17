@@ -17,6 +17,7 @@ import {
   isLoopback,
   siteProxyEnv,
   startSiteProxy,
+  type ProxyDecision,
   type SiteProxy,
 } from "../src/proxy.ts";
 
@@ -123,6 +124,41 @@ describe("host site proxy", () => {
     }
     assert.ok(isLoopback("0:0:0:0:0:0:0:1") && isLoopback("::ffff:7f00:1"));
     assert.ok(isLoopback("::ffff:127.0.0.1") && !isLoopback("example.com"));
+  });
+
+  // Issue 249's live run reads these to show which hosts each real stage reached and which it was refused.
+  it("tells its observer what became of each tunnel", async () => {
+    const closed = createServer();
+    await new Promise<void>((r) => closed.listen(0, "127.0.0.1", r));
+    const closedPort = (closed.address() as { port: number }).port;
+    await new Promise<void>((r) => closed.close(() => r()));
+    const seen: ProxyDecision[] = [];
+    const proxy = await startSiteProxy(
+      () => rules({ blockSites: ["localhost"] }),
+      () => [],
+      (decision) => seen.push(decision),
+    );
+    try {
+      assert.equal(
+        (await connectThrough(proxy, "localhost", port)).status,
+        403,
+      );
+      assert.equal(
+        (await connectThrough(proxy, "127.0.0.1", port)).status,
+        200,
+      );
+      assert.equal(
+        (await connectThrough(proxy, "127.0.0.1", closedPort)).status,
+        502,
+      );
+    } finally {
+      await proxy.stop();
+    }
+    assert.deepEqual(seen, [
+      { host: "localhost", port, outcome: "refused" },
+      { host: "127.0.0.1", port, outcome: "connected" },
+      { host: "127.0.0.1", port: closedPort, outcome: "failed" },
+    ]);
   });
 
   it("forwards plain http after the host check", async () => {

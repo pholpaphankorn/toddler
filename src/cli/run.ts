@@ -7,7 +7,12 @@ import { type Config } from "../config/index.ts";
 import { command, command as runCommand, type Command } from "../process.ts";
 import { sandboxProvider } from "../sandbox.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
-import { confineSandboxes, startSiteProxy, type SiteProxy } from "../proxy.ts";
+import {
+  confineSandboxes,
+  startSiteProxy,
+  type ProxyDecision,
+  type SiteProxy,
+} from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
@@ -81,10 +86,14 @@ export const serverGit = (config: Config): Command =>
     : runCommand;
 
 // Starts the host proxy and confines sandboxes to it while rules are set; shared by `run` and `init`. `stop` undoes both.
-export async function startSiteControl(config: Config) {
+export async function startSiteControl(
+  config: Config,
+  observe?: (decision: ProxyDecision) => void,
+) {
   const proxy = await startSiteProxy(
     () => config.parentControl,
     () => config.providers,
+    observe,
   );
   const unconfine = confineSandboxes(
     proxy,
