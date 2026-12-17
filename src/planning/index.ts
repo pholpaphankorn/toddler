@@ -16,7 +16,12 @@ export interface PlanInput {
   estimates?: PlanTiming;
   // Saved run state the planner needs to continue: job number to status.
   jobs: Record<number, string>;
-  settings: { loops: readonly string[]; stageTimeoutMinutes: number };
+  settings: {
+    loops: readonly string[];
+    stageTimeoutMinutes: number;
+    // The label that already marks an issue as able to run beside others.
+    parallelLabel?: string;
+  };
 }
 
 export interface PlanEntry {
@@ -24,6 +29,8 @@ export interface PlanEntry {
   priority: number;
   dependencies: number[];
   parallelSafe: boolean;
+  // Why it may run beside other issues: required when parallelSafe. Evidence of no conflict, not just different file names.
+  parallelBasis?: string;
   reason: string;
   // An estimate, not a promise; say so in the text.
   estimate?: string;
@@ -62,6 +69,9 @@ export function planInput(
     settings: {
       loops: [...settings.loops],
       stageTimeoutMinutes: settings.stageTimeoutMinutes,
+      ...(settings.parallelLabel === undefined
+        ? {}
+        : { parallelLabel: settings.parallelLabel }),
     },
   };
 }
@@ -70,6 +80,29 @@ const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const count = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
+
+// A basis must cite conflict evidence (shared state, a contract, tests...), and must not rest on files or paths differing.
+const cites =
+  /\b(shared|conflicts?|contracts?|interfaces?|schemas?|state|tests?|fixtures?|config(uration)?|database|migrations?|lockfile|api)\b/i;
+const namesFiles =
+  /\b(files?|paths?|directories|folders?)\b|\.(ts|js|tsx|md|json|py)\b|\b(src|lib)\//i;
+const pathToken = /\S*\/\S*|\S+\.(ts|js|tsx|md|json|py)\b/gi;
+const noConflict = /\b(no|not|neither|nor|without|never)\s+conflicts?\b/gi;
+// Evidence words count only outside file/path talk and bare "no conflicts" claims: "different files, so no conflicts" fails.
+const onlyPaths = (basis: string) =>
+  !cites.test(
+    (namesFiles.test(basis) ? basis.replace(/\btests?\b/gi, " ") : basis)
+      .replace(pathToken, " ")
+      .replace(noConflict, " ")
+      .replace(namesFiles, " "),
+  );
+
+// The issues the plan marks able to run beside others: what the scheduler is handed.
+export function parallelWork(plan: Plan): number[] {
+  return plan.order
+    .filter((e) => e.parallelSafe && e.dependencies.length === 0)
+    .map((e) => e.issue);
+}
 
 // The whole plan or nothing: any bad entry rejects it. Entries must name queued issues, each once, with dependencies on queued issues.
 export function checkPlan(
@@ -94,6 +127,13 @@ export function checkPlan(
           (d) => count(d) && queued.includes(d) && d !== e.issue,
         ) ||
         typeof e.parallelSafe !== "boolean" ||
+        (e.parallelBasis !== undefined &&
+          typeof e.parallelBasis !== "string") ||
+        (e.parallelSafe === true &&
+          (typeof e.parallelBasis !== "string" ||
+            e.parallelBasis.trim() === "" ||
+            onlyPaths(e.parallelBasis) ||
+            e.dependencies.length > 0)) ||
         typeof e.reason !== "string" ||
         e.reason.trim() === "" ||
         (e.estimate !== undefined && typeof e.estimate !== "string") ||
@@ -108,6 +148,9 @@ export function checkPlan(
         priority: e.priority,
         dependencies: [...(e.dependencies as number[])],
         parallelSafe: e.parallelSafe,
+        ...(e.parallelBasis === undefined
+          ? {}
+          : { parallelBasis: e.parallelBasis }),
         reason: e.reason,
         ...(e.estimate === undefined ? {} : { estimate: e.estimate }),
         ...(e.estimateBasis === undefined
@@ -121,6 +164,8 @@ export function checkPlan(
         if (!queued.includes(b)) continue;
         const r = rank.get(b);
         if (r === undefined || r >= e.priority) return undefined;
+        // A declared blocker is never weakened: a dependent is not parallel-safe beside its prerequisite.
+        if (e.parallelSafe) return undefined;
       }
     // Malformed repairs are dropped one by one; they never reject the plan.
     const repairs = Array.isArray(value.repairs)
@@ -169,11 +214,22 @@ export const defaultPlanner: Planner = async (input) => {
     const [issue] = left.splice(at, 1);
     done.add(issue.number);
     const est = estimates.get(issue.number);
+    // No blockers is not evidence of safety: only an issue already labelled parallel-safe is marked.
+    const label = input.settings.parallelLabel;
+    const safe =
+      label !== undefined &&
+      issue.labels.includes(label) &&
+      issue.blockers.every((b) => !queued.has(b));
     order.push({
       issue: issue.number,
       priority: order.length + 1,
       dependencies: issue.blockers.filter((b) => queued.has(b)),
-      parallelSafe: true,
+      parallelSafe: safe,
+      ...(safe
+        ? {
+            parallelBasis: `Carries the ${label} label, set by a person who judged it independent; no open blockers. No shared state or conflicts were found by the built-in planner itself.`,
+          }
+        : {}),
       ...(est
         ? {
             estimate: `~${est.p50Minutes} min (estimate, 85th percentile ~${est.p85Minutes} min)`,

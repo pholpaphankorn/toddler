@@ -66,7 +66,8 @@ export function fillPass(
           fill.waits.push({ at, issue, role, stage, reason });
         if (!scheduler.admit(issue, busy)) {
           const safe = (item: Issue) =>
-            labels(item).includes(config.parallelLabel);
+            labels(item).includes(config.parallelLabel) ||
+            scheduler.planParallel.has(item.number);
           if (busy.length >= config.maxParallelIssues)
             wait({ kind: "no-slot" });
           else

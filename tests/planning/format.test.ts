@@ -106,7 +106,7 @@ test("plan repairs are read, bad ones dropped without rejecting the plan", () =>
     issue: 1,
     priority: 1,
     dependencies: [],
-    parallelSafe: true,
+    parallelSafe: false,
     reason: "r",
   };
   const plan = checkPlan(
@@ -211,14 +211,14 @@ test("a safe proposed repair is written instead of asking", async () => {
           issue: 1,
           priority: 1,
           dependencies: [],
-          parallelSafe: true,
+          parallelSafe: false,
           reason: "r",
         },
         {
           issue: 2,
           priority: 2,
           dependencies: [],
-          parallelSafe: true,
+          parallelSafe: false,
           reason: "r",
         },
       ],

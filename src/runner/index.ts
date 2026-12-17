@@ -78,6 +78,7 @@ import {
   type QueueEntry,
 } from "../planning/index.ts";
 import {
+  parallelWork,
   planInput,
   planOnce,
   type Plan,
@@ -1420,6 +1421,9 @@ export class Runner {
         issue: issue.number,
         priority: issue.priority ?? (label ? Number(label) : index + 1),
         dependencies: blockers.filter((b) => queued.has(b)),
+        parallelSafe:
+          this.config.parallelLabel !== undefined &&
+          issue.labels.includes(this.config.parallelLabel),
       });
     }
     const approved = this.state.approvedPlan;
@@ -1445,7 +1449,9 @@ export class Runner {
               }
             : c,
         );
-        if (this.tracker.writePlan)
+        if (!applied.length) {
+          // Only a parallel-safety grant: nothing to write to the tracker.
+        } else if (this.tracker.writePlan)
           await landPlan(
             { tracker: this.tracker, forge: this.forge },
             applied,
@@ -1592,6 +1598,7 @@ export class Runner {
           {
             loops: this.loops,
             stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+            parallelLabel: this.config.parallelLabel,
           },
           timing,
           blockers,
@@ -1609,8 +1616,12 @@ export class Runner {
     if (!this.planner) return;
     try {
       this.plan = await this.approve(proposed);
+      this.scheduler.planParallel = new Set(
+        this.plan ? parallelWork(this.plan) : [],
+      );
     } catch {
       this.plan = undefined;
+      this.scheduler.planParallel = new Set();
     }
   }
 

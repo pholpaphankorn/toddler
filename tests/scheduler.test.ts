@@ -136,6 +136,14 @@ test("admit enforces maxParallelIssues among parallel-safe issues", async () => 
   assert.equal(one.admit(safe(1), []), true);
 });
 
+test("admit treats plan-marked issues like labelled ones and refuses unmarked ones", async () => {
+  const { scheduler: s } = await scheduler();
+  s.planParallel = new Set([1, 2]);
+  assert.equal(s.admit(issue(2), [issue(1)]), true);
+  assert.equal(s.admit(issue(3), [issue(1)]), false);
+  assert.equal(s.admit(issue(1), [issue(3)]), false);
+});
+
 test("an issue without parallel-safe runs alone and blocks other starts", async () => {
   const { scheduler: s } = await scheduler();
   assert.equal(s.admit(issue(1), []), true);
