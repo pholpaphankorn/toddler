@@ -1,0 +1,210 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fixture, realStage } from "../runner-fixture.ts";
+import { command } from "../../src/process.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { NoneForge } from "../../src/forge/none.ts";
+import type { Config } from "../../src/config/index.ts";
+
+const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
+const private_ = {
+  title: SECRET,
+  kind: "vulnerability",
+  severity: "high",
+  fingerprint: {
+    role: "security",
+    rule: "deser",
+    file: "src/blob.ts",
+    symbol: "parseBlob",
+  },
+  steps: ["send a crafted blob to parseBlob"],
+  expected: { path: "AGENTS.md", quote: "Input is validated." },
+  actual: "parseBlob executes attacker input",
+  environment: { commit: "c", node: "n", git: "g", macos: "m" },
+  evidence: "payload: __proto__ pollution",
+  acceptance: ["parseBlob rejects crafted input"],
+  handsOn: false,
+  adult: false,
+  askBefore: "none",
+  private: true,
+  repro: "exit 1",
+};
+
+function repo() {
+  const root = mkdtempSync(join(tmpdir(), "security-e2e-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "T");
+  writeFileSync(join(root, ".gitignore"), ".sandcastle/security/\n");
+  writeFileSync(join(root, "AGENTS.md"), "# A\n");
+  mkdirSync(join(root, ".sandcastle"));
+  writeFileSync(join(root, ".sandcastle/config.json"), "{}");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("branch", "-M", "main");
+  return { root, git };
+}
+
+// A runner holding only the security loop over `r`, with no host scanners and a fake agent that reports `answer`.
+function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
+  let agentRuns = 0;
+  const prompts: string[] = [];
+  const commands: string[] = [];
+  const runner = fixture({ loops: ["security"], ...over }, r.root).runner;
+  runner.gitCommand = command;
+  runner.tracker = new FilesTracker(r.root);
+  runner.forge = new NoneForge(r.root);
+  runner.securityScan = async () => ({ alerts: [], failed: [] });
+  const cli = (model: string) => ({
+    model,
+    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+  });
+  realStage(runner, {
+    codex: cli,
+    claudeCode: cli,
+    createSandbox: async () => ({
+      worktreePath: r.root,
+      close: async () => ({}),
+      exec: async (cmd: string) => {
+        commands.push(cmd);
+        return {
+          exitCode: cmd.startsWith("umask") ? 0 : 1,
+          stdout: "",
+          stderr: "",
+        };
+      },
+      run: async ({ prompt }: { prompt: string }) => {
+        agentRuns++;
+        prompts.push(prompt);
+        return {
+          stdout: `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`,
+        };
+      },
+    }),
+  });
+  const run = async () => {
+    const out: string[] = [];
+    const { log, error } = console;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      const tracked: Promise<void>[] = [];
+      await runner.fillFinder("main", (p) => tracked.push(p));
+      await Promise.all(tracked);
+    } finally {
+      console.log = log;
+      console.error = error;
+    }
+    return out.join("\n");
+  };
+  return { runner, run, runs: () => agentRuns, prompts, commands };
+}
+
+const tracked = (r: ReturnType<typeof repo>) =>
+  execFileSync("git", ["ls-files", "-co", "--exclude-standard"], {
+    cwd: r.root,
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter(Boolean);
+
+test("through the runner, a private finding stays out of public files and logs; a person is asked with no details", async () => {
+  const r = repo();
+  const s = session(r);
+  const logs = await s.run();
+  assert.equal(s.runs(), 1);
+  const files = tracked(r).filter((f) => !f.startsWith(".sandcastle/security"));
+  const everything = files.map((f) => readFileSync(join(r.root, f), "utf8"));
+  for (const text of [logs, ...everything])
+    for (const secret of [SECRET, "parseBlob", "__proto__", "src/blob.ts"])
+      assert.ok(!text.includes(secret), `leaked ${secret}`);
+  const handoff = files.find((f) => f.includes("/issues/"));
+  assert.ok(handoff, "a hand-off issue was written");
+  const text = readFileSync(join(r.root, handoff), "utf8");
+  assert.match(text, /private security disclosure needs a person/);
+  assert.match(text, /labels:.*adult/);
+  // Details are only in the gitignored file, which git does not see.
+  const local = join(r.root, ".sandcastle/security/private.jsonl");
+  assert.match(readFileSync(local, "utf8"), /parseBlob/);
+  assert.ok(!tracked(r).some((f) => f.startsWith(".sandcastle/security")));
+  assert.ok(s.runner.state.lastThreatModel);
+});
+
+test("without private advisories the loop stops for a person, now and in later runs", async () => {
+  const r = repo();
+  const first = session(r, { forge: "none" });
+  const logs = await first.run();
+  assert.match(logs, /private disclosure is unavailable/i);
+  assert.ok(!logs.includes("parseBlob"));
+  assert.ok(existsSync(join(r.root, ".sandcastle/security/private.jsonl")));
+  // A later run sees the pending file and starts no agent.
+  const later = session(r, { forge: "none" });
+  later.runner.state.lastThreatModel = undefined;
+  const again = await later.run();
+  assert.equal(later.runs(), 0);
+  assert.match(again, /private disclosure is pending/);
+  assert.ok(!again.includes("parseBlob"));
+});
+
+test("a later session's prompt cannot carry an earlier private finding", async () => {
+  const r = repo();
+  await session(r).run();
+  const later = session(r);
+  later.runner.state.lastThreatModel = undefined;
+  await later.run();
+  assert.equal(later.runs(), 1);
+  for (const p of later.prompts) assert.ok(!p.includes(SECRET));
+});
+
+test("the weekly red team runs in a scratch repository, never the project", async () => {
+  const r = repo();
+  const s = session(r);
+  s.runner.state.lastThreatModel = new Date(Date.now() + 1e9).toISOString();
+  s.runner.state.securityCommit = "x";
+  const logs = await s.run();
+  assert.equal(s.runs(), 1);
+  assert.match(
+    s.prompts[0]!,
+    /disposable scratch repository at .*toddler-redteam-/,
+  );
+  assert.ok(s.runner.state.lastRedTeam);
+  assert.ok(!s.prompts[0]!.includes(r.root));
+  void logs;
+});
+
+test("the red team installs nothing in its empty scratch repository", async () => {
+  const r = repo();
+  const s = session(r, { install: "npm ci" });
+  s.runner.state.lastThreatModel = new Date(Date.now() + 1e9).toISOString();
+  s.runner.state.securityCommit = "x";
+  await s.run();
+  assert.equal(s.runs(), 1);
+  assert.ok(!s.commands.includes("npm ci"));
+});
+
+test("a sensitive session does not block the due threat model and red team", async () => {
+  const r = repo();
+  const s = session(r, { securityPaths: ["src/"] });
+  s.runner.state.securityCommit = "x";
+  (s.runner as unknown as { scanned: unknown }).scanned = {
+    alerts: [],
+    failed: [],
+    changed: ["src/a.ts"],
+  };
+  await s.run();
+  await s.run();
+  await s.run();
+  assert.ok(s.runs() >= 2);
+});

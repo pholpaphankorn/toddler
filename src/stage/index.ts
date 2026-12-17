@@ -92,6 +92,8 @@ export interface StageRequest {
   timing?: Timing;
   // A finder session: a throwaway branch on the landed base, nothing kept but the findings block it ends with.
   finder?: boolean;
+  // A finder session on this scratch repository instead of the project: red-team only.
+  repo?: string;
 }
 // One finder charter session never runs longer than this.
 export const FINDER_MINUTES = 90;
@@ -112,6 +114,7 @@ export interface StageRunner {
     state: State,
     baseBranch: string,
     signal: AbortSignal,
+    repo?: string,
   ): Promise<Finding[]>;
   verify(
     job: { number: number },
@@ -333,6 +336,7 @@ export class Stage implements StageRunner {
       resumed,
       timing,
       finder,
+      repo,
     }: StageRequest,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
@@ -341,7 +345,7 @@ export class Stage implements StageRunner {
     signal.throwIfAborted();
     if (finder)
       return this.findIn(
-        { job, provider, model: reserved, prompt, signal },
+        { job, provider, model: reserved, prompt, signal, repo },
         seen,
       );
     const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
@@ -604,12 +608,17 @@ export class Stage implements StageRunner {
       model: reserved,
       prompt,
       signal,
-    }: Pick<StageRequest, "job" | "provider" | "model" | "prompt" | "signal">,
+      repo,
+    }: Pick<
+      StageRequest,
+      "job" | "provider" | "model" | "prompt" | "signal" | "repo"
+    >,
     seen: { log?: string; limit?: LimitSignal; login?: boolean },
   ): Promise<StageResult> {
     const { config, sandcastle } = this;
     const adapter = this.providers[provider];
-    const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
+    const host = repo ? { ...this.host, root: repo } : this.host;
+    const sandbox = await createSandbox(host, job.branch, job.baseSha);
     try {
       const log = join(
         this.root,
@@ -617,7 +626,9 @@ export class Stage implements StageRunner {
         `finder-${provider}-${this.clock.now()}.log`,
       );
       seen.log = log;
+      // A scratch repository has no lockfile to install from.
       if (
+        !repo &&
         config.install.trim() &&
         (await exec(this.host, sandbox, config.install, signal, { log }))
           .exitCode
@@ -633,7 +644,7 @@ export class Stage implements StageRunner {
       const effort = config.roles.review.efforts[provider];
       const built = await adapter.buildAgent({ sandcastle, model, effort });
       const setup = await exec(
-        this.host,
+        host,
         sandbox,
         `umask 077; ${skillLinks(config.roles.testing.skills)}${built.setupCommand ? ` && ${built.setupCommand}` : ""}`,
         signal,
@@ -676,13 +687,7 @@ export class Stage implements StageRunner {
       };
     } finally {
       await stopAgent(sandbox, adapter.stopSignal);
-      await discardSandbox(
-        this.host,
-        sandbox,
-        job.number,
-        job.branch,
-        "finder",
-      );
+      await discardSandbox(host, sandbox, job.number, job.branch, "finder");
     }
   }
   async replay(
@@ -690,10 +695,12 @@ export class Stage implements StageRunner {
     state: State,
     baseBranch: string,
     signal: AbortSignal,
+    repo?: string,
   ): Promise<Finding[]> {
     // Loaded on use: replay.ts imports this file.
     const { replayFindings } = await import("../findings/index.ts");
-    return replayFindings(this.host, findings, state, baseBranch, signal);
+    const host = repo ? { ...this.host, root: repo } : this.host;
+    return replayFindings(host, findings, state, baseBranch, signal);
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
   async verify(
