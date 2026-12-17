@@ -26,6 +26,9 @@ export interface AccountBudgetOptions {
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>;
   log?: (line: string) => void;
+  /** Told of each call charged, and of the first hold of each call. */
+  onCharge?: (cost: Cost) => void;
+  onHold?: () => void;
   /** One quota interval: GitHub's hour. */
   intervalMs?: number;
 }
@@ -33,8 +36,10 @@ export interface AccountBudgetOptions {
 const buckets: Bucket[] = ["rest", "graphql"];
 
 export class AccountBudget {
-  private o: Required<Omit<AccountBudgetOptions, "live">> &
-    Pick<AccountBudgetOptions, "live">;
+  private o: Required<
+    Omit<AccountBudgetOptions, "live" | "onCharge" | "onHold">
+  > &
+    Pick<AccountBudgetOptions, "live" | "onCharge" | "onHold">;
   constructor(o: AccountBudgetOptions) {
     this.o = {
       now: Date.now,
@@ -77,9 +82,13 @@ export class AccountBudget {
         fetched = await this.fetchLive();
         continue;
       }
-      if (wait <= 0) return true;
+      if (wait <= 0) {
+        this.o.onCharge?.(cost);
+        return true;
+      }
       if (!logged) {
         logged = true;
+        this.o.onHold?.();
         this.o.log(
           `[run] forge call held by the shared ${this.o.account} budget for ${Math.ceil(wait / 1000)} s`,
         );
@@ -180,6 +189,8 @@ export async function githubAccountBudget(o: {
   caps: Record<Bucket, number>;
   gh: Command;
   cwd: string;
+  onCharge?: (cost: Cost) => void;
+  onHold?: () => void;
 }): Promise<AccountBudget> {
   const api = (path: string) => o.gh("gh", ["api", path], { cwd: o.cwd });
   let account = "github";
@@ -190,6 +201,8 @@ export async function githubAccountBudget(o: {
     store: o.store,
     account,
     caps: o.caps,
+    onCharge: o.onCharge,
+    onHold: o.onHold,
     live: async () => {
       const { resources } = JSON.parse(await api("rate_limit")) as {
         resources: Record<string, { remaining: number; reset: number }>;

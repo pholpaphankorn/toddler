@@ -20,6 +20,8 @@ export interface DiskDeps {
   removeLeftovers(): Promise<void>;
   waitPolling(ms: number, signal: AbortSignal): Promise<void>;
   waitUntilReady(): Promise<boolean>;
+  /** Told once each time a gate starts waiting for space. */
+  onDiskWait?(): void;
 }
 
 export async function diskFailure(
@@ -74,6 +76,7 @@ export async function waitForDisk(
   await deps.removeLeftovers();
   await deps.sweep();
   free = await deps.freeSpace(deps.root);
+  if (free < deps.diskFloor) deps.onDiskWait?.();
   while (free < deps.diskFloor && !deps.interrupted && !signal.aborted) {
     deps.diskLow = true;
     console.log(

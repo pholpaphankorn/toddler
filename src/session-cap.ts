@@ -24,6 +24,13 @@ export interface SessionCapOptions {
   now?: () => number;
   /** Holds new sessions while it names a reason; running sessions are not touched. */
   memory?: MemoryGate;
+  /** Told of each session started and of each wait with its reason. */
+  onStart?: (what: string) => void;
+  onWait?: (
+    what: string,
+    reason: "session cap" | "memory pressure",
+    detail?: string,
+  ) => void;
 }
 
 // Live sessions of every run, in one file under the machine lock. Entries of dead processes do not count.
@@ -35,12 +42,16 @@ export class SessionCap {
   private pollMs: number;
   private now: () => number;
   private memory?: MemoryGate;
+  private onStart?: SessionCapOptions["onStart"];
+  private onWait?: SessionCapOptions["onWait"];
   constructor(o: SessionCapOptions) {
     this.store = o.store;
     this.cap = o.cap;
     this.pollMs = o.pollMs ?? 200;
     this.now = o.now ?? Date.now;
     this.memory = o.memory;
+    this.onStart = o.onStart;
+    this.onWait = o.onWait;
   }
 
   // Waits for a free machine slot and returns the function that gives it back. Rejects when `signal` aborts first.
@@ -58,6 +69,7 @@ export class SessionCap {
         if (!wait) {
           wait = { what, reason };
           this.waits.push(wait);
+          this.onWait?.(what, "memory pressure", reason);
         } else if (!wait.reason) wait.reason = reason;
         await sleep(delay, undefined, { signal }).catch(() => {});
         delay = Math.min(delay * 2, this.pollMs * 10);
@@ -81,11 +93,13 @@ export class SessionCap {
       if (!wait) {
         wait = { what };
         this.waits.push(wait);
+        this.onWait?.(what, "session cap");
       }
       await sleep(delay, undefined, { signal }).catch(() => {});
       delay = Math.min(delay * 2, this.pollMs * 10);
     }
     if (wait) wait.ms = this.now() - t0;
+    this.onStart?.(what);
     this.held.add(id);
     let done = false;
     return () => {

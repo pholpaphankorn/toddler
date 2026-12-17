@@ -176,3 +176,21 @@ test("runs asking for a fresh reading together share one network read, and a 429
   await assert.rejects(s.read("claude", config, s.now()), RateLimitedError);
   assert.equal(s.reads(), 3);
 });
+
+test("sharedUsage records the run's own 429 as a back-off", async () => {
+  const store = new MachineStore({
+    dir: mkdtempSync(join(tmpdir(), "q-")),
+    pids: { startTime: async () => "t" },
+  });
+  let backoffs = 0;
+  const read = sharedUsage(
+    store,
+    async () => {
+      throw new RateLimitedError(1000, "429");
+    },
+    Date.now,
+    { backoff: () => backoffs++ },
+  );
+  await assert.rejects(() => read("claude", config), RateLimitedError);
+  assert.equal(backoffs, 1);
+});
