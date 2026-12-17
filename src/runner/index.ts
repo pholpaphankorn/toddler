@@ -186,6 +186,14 @@ export class Runner {
   unresolved: number[] = [];
   // What the last planning attempt looked at; a refresh with the same view does nothing, even after a failed plan.
   private planned?: string;
+  private plannedBasis?: {
+    issues: Map<
+      number,
+      { title: string; body: string; labels: string[]; blockers: number[] }
+    >;
+    settings: string;
+    orphans: string;
+  };
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -1526,7 +1534,41 @@ export class Runner {
       const orphans = orphanedWork(open, this.state.jobs);
       const view = `${fingerprint}:${orphans.join(",")}`;
       if (view === this.planned) return;
+      // Toddler's own progress (an issue finished or landing, a blocker closed) only shrinks the queue: keep the plan, filtered, without calling the planner.
+      const basis = this.plannedBasis;
+      if (
+        this.planned !== undefined &&
+        basis &&
+        basis.orphans === orphans.join(",") &&
+        basis.settings === JSON.stringify(input.settings) &&
+        input.issues.every((i) => {
+          const old = basis.issues.get(i.number);
+          return (
+            old &&
+            old.title === i.title &&
+            old.body === i.body &&
+            JSON.stringify(old.labels) === JSON.stringify(i.labels) &&
+            JSON.stringify(old.blockers.filter((b) => open.has(b))) ===
+              JSON.stringify(i.blockers)
+          );
+        })
+      ) {
+        const left = new Set(input.issues.map((i) => i.number));
+        if (this.plan)
+          this.plan = {
+            order: this.plan.order.filter((e) => left.has(e.issue)),
+          };
+        this.scheduler.planParallel = new Set(
+          this.plan ? parallelWork(this.plan) : [],
+        );
+        return;
+      }
       this.planned = view;
+      this.plannedBasis = {
+        issues: new Map(input.issues.map((i) => [i.number, i])),
+        settings: JSON.stringify(input.settings),
+        orphans: orphans.join(","),
+      };
       viewed = true;
       if (orphans.length) {
         // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.

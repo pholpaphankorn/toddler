@@ -387,6 +387,30 @@ test("a tracker change while an issue is running does not replan until the work 
   assert.equal(started[2], 2);
 });
 
+test("a fixed queue of issues finishing one by one is planned once, with no extra approval finding", async () => {
+  const { runner } = setup(() => []);
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  t.issues = async () => [issue(1), issue(2), issue(3)];
+  const filed: unknown[] = [];
+  t.createFinding = async (...args: unknown[]) => filed.push(args);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return JSON.stringify({
+      order: [1, 2, 3].map((n) => ({
+        issue: n,
+        priority: 4 - n,
+        dependencies: [],
+        parallelSafe: false,
+        reason: "r",
+      })),
+    });
+  };
+  await runner.run("main");
+  assert.equal(calls, 1);
+  assert.equal(filed.length, 1);
+});
+
 test("a tracker that reads a fixed commit sees a landed finding in the plan before it is selected", async () => {
   const { runner } = fixture();
   const t = runner.tracker as unknown as Record<string, unknown>;
