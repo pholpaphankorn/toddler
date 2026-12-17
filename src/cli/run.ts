@@ -24,6 +24,7 @@ import { RunLog } from "./run-log.ts";
 import { runSession } from "./run-session.ts";
 import { loopFlags, selectLoops } from "../loops.ts";
 import { Runner, httpsProbe } from "../runner/index.ts";
+import { githubAccountBudget } from "../forge/index.ts";
 import { writeSummary } from "../summary.ts";
 import { loadState, saveState } from "../jobs.ts";
 import { Stage } from "../stage/index.ts";
@@ -193,6 +194,15 @@ export async function run(mode: string, root: string, config: Config) {
       root,
       git: serverGit(config),
       gh: forgeCli,
+      account:
+        mode === "run" && config.forge === "github"
+          ? await githubAccountBudget({
+              store: machine,
+              caps: loadMachineSettings().forgeBudget,
+              gh: forgeCli ?? command,
+              cwd: root,
+            })
+          : undefined,
       config,
       quotas,
       stage:

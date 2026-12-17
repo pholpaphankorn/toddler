@@ -1,5 +1,5 @@
 // Owns the forge outage handling: failures and backoff, the rate-limit sleep, the polling waits and the offline waits. Leaves the run loop, the fill pass and what a failure ends to index.ts.
-import { classifyForgeError } from "../forge/index.ts";
+import { classifyForgeError, type Cost } from "../forge/index.ts";
 import { HostError } from "../stage/index.ts";
 import { RankingError } from "../rankers/index.ts";
 import { LocalInputError } from "../tracker/index.ts";
@@ -27,6 +27,8 @@ export interface OutageDeps {
   config: { forge: string };
   clock: Clock;
   stopping: AbortController;
+  /** Aborted only by a forced stop; waits on writes that must finish a graceful stop end here. */
+  deliverySignal?: AbortSignal;
   interrupted: boolean;
   scheduler: Scheduler;
   ghCommand: Command;
@@ -36,6 +38,15 @@ export interface OutageDeps {
   limited?: Promise<void>;
   waiting?: Promise<void>;
   retrying: boolean;
+  /** The account's budget shared with other runs, when there is one. */
+  account?: {
+    charge(
+      cost: Cost,
+      signal?: AbortSignal,
+      sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>,
+    ): Promise<boolean>;
+    cooldown(until: number): Promise<void>;
+  };
   offlineSince?: number;
   offlineMs: number;
   rateLimitedMs: number;
@@ -114,6 +125,8 @@ export async function waitPolling(
   deps: OutageDeps,
   ms: number,
   signal: AbortSignal = deps.stopping.signal,
+  // False for a wait only `signal` ends, such as a delivery a graceful stop lets finish.
+  stoppable = true,
 ): Promise<void> {
   const deadline = deps.clock.now() + ms;
   for (;;) {
@@ -121,9 +134,9 @@ export async function waitPolling(
     const until = due === undefined ? deadline : Math.min(deadline, due);
     await deps.clock.wait(
       Math.max(0, until - deps.clock.now()),
-      AbortSignal.any([deps.stopping.signal, signal]),
+      stoppable ? AbortSignal.any([deps.stopping.signal, signal]) : signal,
     );
-    if (deps.stopping.signal.aborted || signal.aborted) return;
+    if ((stoppable && deps.stopping.signal.aborted) || signal.aborted) return;
     if (due !== undefined && deps.clock.now() >= due)
       await deps.scheduler.poll();
     if (deps.clock.now() >= deadline) return;
@@ -133,27 +146,32 @@ export async function waitPolling(
 export async function gate(deps: OutageDeps): Promise<void> {
   while (deps.limited) await deps.limited;
 }
-// Sleeps until the forge's rate limit resets (from `gh api rate_limit`), or 15 min when that can't be read.
+// When the forge's rate limit resets (from `gh api rate_limit`), or 15 min from now when that can't be read.
+// Every run on the account is held until then too.
+export async function rateLimitReset(deps: OutageDeps): Promise<number> {
+  let reset = deps.clock.now() + 15 * 60_000;
+  if (deps.config.forge === "github")
+    try {
+      const { resources } = JSON.parse(
+        await deps.ghCommand("gh", ["api", "rate_limit"], { cwd: deps.root }),
+      ) as {
+        resources: Record<string, { remaining: number; reset: number }>;
+      };
+      const ends = Object.values(resources)
+        .filter((limit) => limit.remaining === 0)
+        .map((limit) => limit.reset * 1000);
+      if (ends.length) reset = Math.max(...ends);
+    } catch {}
+  await deps.account?.cooldown(reset);
+  return reset;
+}
+// Sleeps until the forge's rate limit resets.
 export function rateLimitSleep(
   deps: OutageDeps,
   message: string,
 ): Promise<void> {
   return (deps.limited ??= (async () => {
-    let reset = deps.clock.now() + 15 * 60_000;
-    if (deps.config.forge === "github")
-      try {
-        const { resources } = JSON.parse(
-          await deps.ghCommand("gh", ["api", "rate_limit"], {
-            cwd: deps.root,
-          }),
-        ) as {
-          resources: Record<string, { remaining: number; reset: number }>;
-        };
-        const ends = Object.values(resources)
-          .filter((limit) => limit.remaining === 0)
-          .map((limit) => limit.reset * 1000);
-        if (ends.length) reset = Math.max(...ends);
-      } catch {}
+    const reset = await rateLimitReset(deps);
     const from = deps.clock.now();
     console.log(
       `[run] forge rate limited (${message}); sleeping until ${new Date(reset).toISOString()}`,

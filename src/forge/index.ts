@@ -17,6 +17,12 @@ export {
   isRejection,
 } from "./errors.ts";
 export { fetchTiming } from "./fetch.ts";
+export {
+  AccountBudget,
+  githubAccountBudget,
+  type Cost,
+  type Live,
+} from "./account-budget.ts";
 
 export interface Delivery {
   hold?: boolean;
