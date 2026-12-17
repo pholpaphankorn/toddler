@@ -3,7 +3,7 @@ title: Identify independent work for parallel selection
 labels: [toddler]
 blocked_by: [280, 266]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent
