@@ -1,0 +1,346 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fixture } from "../runner-fixture.ts";
+import { FilesTracker } from "../../src/tracker/files.ts";
+import { NoneForge } from "../../src/forge/none.ts";
+import { deliverLiveFinding } from "../../src/landing/live-finding.ts";
+import { selectLoops } from "../../src/loops.ts";
+import type { Finding } from "../../src/findings/index.ts";
+import {
+  PrivateVault,
+  STRIDE,
+  THREAT_QUESTIONS,
+  assertDisposable,
+  createScratch,
+  redTeamEnv,
+  routeSecurity,
+  scanners,
+  securityPass,
+  securityPrompt,
+  type Exec,
+  type Scanner,
+} from "../../src/security/index.ts";
+
+const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
+const env = { commit: "c", node: "n", git: "g", macos: "m" };
+const finding = (over: Partial<Finding> = {}): Finding => ({
+  title: SECRET,
+  kind: "vulnerability",
+  severity: "high",
+  fingerprint: {
+    role: "security",
+    rule: "deser",
+    file: "src/blob.ts",
+    symbol: "parseBlob",
+  },
+  steps: ["send a crafted blob to parseBlob"],
+  expected: { path: "AGENTS.md", quote: "Input is validated." },
+  actual: "parseBlob executes attacker input",
+  environment: env,
+  evidence: "payload: __proto__ pollution",
+  acceptance: ["parseBlob rejects crafted input"],
+  handsOn: false,
+  adult: false,
+  askBefore: "none",
+  private: true,
+  ...over,
+});
+const hardening = finding({
+  title: "Pin the base image digest",
+  kind: "hardening",
+  private: false,
+  fingerprint: {
+    role: "security",
+    rule: "pin",
+    file: "Dockerfile",
+    symbol: "FROM",
+  },
+  actual: "The base image tag floats.",
+  evidence: "FROM node:22",
+  steps: ["read the Dockerfile"],
+  acceptance: ["The base image is pinned."],
+});
+
+function repo() {
+  const root = mkdtempSync(join(tmpdir(), "security-"));
+  const git = (...a: string[]) =>
+    execFileSync("git", a, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "T");
+  writeFileSync(join(root, ".gitignore"), ".sandcastle/security/\n");
+  writeFileSync(join(root, "AGENTS.md"), "# A\n");
+  mkdirSync(join(root, ".sandcastle"));
+  writeFileSync(join(root, ".sandcastle/config.json"), "{}");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("branch", "-M", "main");
+  return { root, git };
+}
+
+// Routes findings, then hands what is shared to the real gate and the files tracker; returns every file the tracker wrote.
+async function file(
+  advisories: boolean,
+  findings: Finding[],
+  vault = new PrivateVault(),
+) {
+  const r = repo();
+  const localFile = join(r.root, ".sandcastle/security/private.md");
+  mkdirSync(join(r.root, ".sandcastle/security"), { recursive: true });
+  const routed = routeSecurity(findings, {
+    advisories,
+    file: localFile,
+    isIgnored: (f) => {
+      try {
+        execFileSync("git", ["check-ignore", "-q", f], { cwd: r.root });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    append: (f, text) => appendFileSync(f, text),
+    vault,
+  });
+  const runner = fixture({ loops: ["security"] }, r.root).runner;
+  runner.tracker = new FilesTracker(r.root);
+  runner.forge = new NoneForge(r.root);
+  await deliverLiveFinding(
+    {
+      state: runner.state,
+      tracker: runner.tracker,
+      config: runner.config,
+      forge: runner.forge,
+      now: () => Date.now(),
+      runId: "run",
+      save: () => {},
+      agent: routed.shared,
+    },
+    undefined,
+    r.git("rev-parse", "HEAD"),
+    "main",
+    new AbortController().signal,
+  );
+  const issuesText = r
+    .git("ls-files", ".sandcastle")
+    .split("\n")
+    .filter((p) => p.includes("issues/"))
+    .map((p) => ({ p, text: readFileSync(join(r.root, p), "utf8") }));
+  return { ...r, routed, localFile, issuesText, vault };
+}
+
+test("security is a loop a config can enable", () => {
+  assert.deepEqual(selectLoops(["security"], []), ["security"]);
+});
+
+test("a private finding reaches no public issue; only a detail-free adult hand-off does", async () => {
+  const out = await file(true, [finding(), hardening]);
+  const all = out.issuesText.map((i) => i.text).join("\n");
+  for (const secret of [SECRET, "parseBlob", "__proto__", "src/blob.ts"])
+    assert.ok(!all.includes(secret), `public issue leaks ${secret}`);
+  assert.match(all, /Pin the base image digest/);
+  const handoff = out.issuesText.find((i) =>
+    i.text.includes("private security disclosure needs a person"),
+  );
+  assert.ok(handoff);
+  assert.match(handoff.text, /labels:.*adult/);
+  assert.equal(out.routed.stop, undefined);
+  assert.match(readFileSync(out.localFile, "utf8"), /parseBlob/);
+});
+
+test("without advisories the details stay in the gitignored file and the loop stops", async () => {
+  const out = await file(false, [finding()]);
+  assert.match(out.routed.stop!, /person must arrange private disclosure/);
+  assert.ok(!out.routed.stop!.includes("parseBlob"));
+  assert.match(readFileSync(out.localFile, "utf8"), /parseBlob/);
+  assert.equal(
+    out.git("status", "--porcelain", "--", ".sandcastle/security"),
+    "",
+  );
+  assert.ok(!out.issuesText.some((i) => i.text.includes("parseBlob")));
+});
+
+test("with nowhere gitignored to keep details nothing is written and the loop stops", () => {
+  const written: string[] = [];
+  const routed = routeSecurity([finding()], {
+    advisories: true,
+    file: "/x/private.md",
+    isIgnored: () => false,
+    append: (_f, t) => written.push(t),
+    vault: new PrivateVault(),
+  });
+  assert.deepEqual(written, []);
+  assert.deepEqual(routed.shared, []);
+  assert.ok(routed.stop);
+});
+
+test("a finding not marked public is never public, whatever else it says", () => {
+  for (const odd of [
+    finding({ private: undefined }),
+    finding({ private: false, kind: "vulnerability" }),
+  ]) {
+    const routed = routeSecurity([odd], {
+      advisories: true,
+      file: "f",
+      isIgnored: () => true,
+      append: () => {},
+      vault: new PrivateVault(),
+    });
+    assert.ok(routed.shared.every((f) => f.handsOn && f.adult));
+  }
+});
+
+test("the vault keeps private details out of prompts and logs", () => {
+  const vault = new PrivateVault();
+  vault.add(finding());
+  assert.throws(() => vault.guard(`please look at ${SECRET}`), /Private/);
+  assert.equal(vault.redact(`log: ${SECRET}`), "log: [private]");
+  assert.throws(
+    () =>
+      securityPrompt({ reason: "sensitive", files: [`a/${SECRET}.ts`] }, vault),
+    /Private/,
+  );
+});
+
+test("the weekly prompt covers the four questions, STRIDE and the data flows", () => {
+  const prompt = securityPrompt({ reason: "threat-model" }, new PrivateVault());
+  for (const text of [...THREAT_QUESTIONS, ...STRIDE, "Forge credentials"])
+    assert.ok(prompt.includes(text), text);
+});
+
+const exec: Exec = async (command) => ({
+  code: 1,
+  stdout:
+    command === "npm"
+      ? JSON.stringify({ vulnerabilities: { lodash: { severity: "high" } } })
+      : command === "gitleaks"
+        ? JSON.stringify([
+            {
+              RuleID: "aws-key",
+              File: "a.env",
+              Secret: "AKIA-REAL-SECRET",
+              StartLine: 3,
+            },
+          ])
+        : "not json",
+});
+
+async function pass(over: Record<string, unknown> = {}) {
+  const r = repo();
+  const calls: string[] = [];
+  const f = fixture({ loops: ["security"] }, r.root).runner;
+  const base = {
+    state: f.state,
+    scanners,
+    exec,
+    cwd: r.root,
+    commit: "c1",
+    changed: [] as string[],
+    sensitive: ["src/proxy.ts"],
+    now: Date.parse("2026-01-10T00:00:00Z"),
+    vault: new PrivateVault(),
+    to: {
+      advisories: true,
+      file: "f",
+      isIgnored: () => true,
+      append: () => {},
+      vault: new PrivateVault(),
+    },
+    agent: async (prompt: string) => {
+      calls.push(prompt);
+      return `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`;
+    },
+    verify: async () => true,
+    ...over,
+  };
+  return {
+    calls,
+    state: f.state,
+    run: (extra = {}) => securityPass({ ...base, ...extra } as never),
+  };
+}
+
+test("scans run on the host without an agent; the secret itself never reaches the prompt", async () => {
+  const p = await pass();
+  const out = await p.run();
+  assert.equal(out.due?.reason, "findings");
+  assert.deepEqual(out.failed, ["semgrep"]);
+  assert.equal(p.calls.length, 1);
+  assert.ok(!p.calls[0]!.includes("AKIA-REAL-SECRET"));
+  assert.match(p.calls[0]!, /lodash/);
+});
+
+test("a session starts only for new alerts, sensitive changes or the weekly threat model", async () => {
+  const p = await pass();
+  p.state.lastThreatModel = "2026-01-09T00:00:00.000Z";
+  await p.run();
+  // Same alerts, nothing sensitive, threat model done: quiet.
+  assert.equal(
+    (await p.run({ now: Date.parse("2026-01-11T00:00:00Z") })).due,
+    undefined,
+  );
+  assert.equal(p.calls.length, 1);
+  const sensitive = await p.run({
+    now: Date.parse("2026-01-11T00:00:00Z"),
+    changed: ["src/proxy.ts"],
+  });
+  assert.equal(sensitive.due?.reason, "sensitive");
+  const weekly = await p.run({ now: Date.parse("2026-01-18T00:00:00Z") });
+  assert.equal(weekly.due?.reason, "threat-model");
+});
+
+test("an agent finding the host cannot verify is not filed", async () => {
+  const bad = hardening;
+  const p = await pass({
+    agent: async () =>
+      `<sandcastle-findings>${JSON.stringify({ findings: [bad] })}</sandcastle-findings>`,
+    verify: async () => false,
+  });
+  assert.deepEqual((await p.run()).shared, []);
+});
+
+test("red-team runs only in a marked scratch folder outside the project with no remote", () => {
+  const r = repo();
+  const scratch = createScratch();
+  assert.doesNotThrow(() => assertDisposable(scratch, r.root, () => []));
+  assert.throws(() => assertDisposable(r.root, r.root, () => []), /refused/);
+  assert.throws(
+    () => assertDisposable(mkdtempSync(join(tmpdir(), "x-")), r.root, () => []),
+    /not marked/,
+  );
+  assert.throws(
+    () => assertDisposable(scratch, r.root, () => ["origin"]),
+    /remote/,
+  );
+  assert.ok(existsSync(scratch) && readdirSync(scratch).length === 1);
+  const e = redTeamEnv(scratch);
+  assert.deepEqual(Object.keys(e).sort(), ["HOME", "PATH", "TMPDIR"]);
+});
+
+test("default scanner parsers keep no secret and mark only dependencies as published", () => {
+  const [npm, leaks] = scanners as [Scanner, Scanner, Scanner];
+  assert.equal(
+    npm.parse(
+      JSON.stringify({ vulnerabilities: { a: { severity: "low" } } }),
+    )[0]!.published,
+    true,
+  );
+  const alert = leaks.parse(
+    JSON.stringify([
+      { RuleID: "k", File: "f", Secret: "S3CR3T", StartLine: 1 },
+    ]),
+  )[0]!;
+  assert.equal(alert.published, false);
+  assert.ok(!JSON.stringify(alert).includes("S3CR3T"));
+});
