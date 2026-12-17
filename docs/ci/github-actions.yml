@@ -3,6 +3,8 @@
 # installed on this repository with its id in the variable TODDLER_APP_ID and its private key
 # in the secret TODDLER_APP_PRIVATE_KEY. Replace OWNER/REPOSITORY and pin a version tag.
 # Each run is capped at 55 minutes: the App token expires after an hour and cannot be renewed.
+# Set stageTimeoutMinutes in .sandcastle/config.json below 55 (for example 30): the default
+# 180 does not fit, and toddler would end the run at once. The check step fails early if not.
 name: toddler
 
 on:
@@ -36,6 +38,9 @@ jobs:
       # Ubuntu 24.04 blocks unprivileged user namespaces, which Bubblewrap needs.
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Check the stage timeout fits before --for
+        run: |
+          node -e 'const c=JSON.parse(require("fs").readFileSync(".sandcastle/config.json","utf8"));const s=c.stageTimeoutMinutes??180;if(!(s<55)){console.error("Set stageTimeoutMinutes in .sandcastle/config.json below 55 (now "+s+"): toddler ends the run at once when no stage fits before --for.");process.exit(1)}'
       - name: Run toddler
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

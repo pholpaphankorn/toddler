@@ -61,6 +61,9 @@ test(
     assert.equal(run?.env.TODDLER_LOGIN, "server");
     const minutes = Number(/--for (\d+)/.exec(run?.run)?.[1]);
     assert.ok(minutes > 0 && minutes < 60 && job["timeout-minutes"] <= 360);
+    assert.ok(
+      steps.some((s) => /stageTimeoutMinutes/.test(s.run ?? "") && /s<55/.test(s.run)),
+    );
   },
 );
 
@@ -106,14 +109,15 @@ test(
     assert.ok(ci.workflow.rules.some((r: any) => /schedule/.test(r.if)));
     assert.ok(job.rules.some((r: any) => /schedule/.test(r.if)));
     assert.equal(job.resource_group, "toddler");
-    assert.equal(job.timeout, "6h");
+    assert.equal(job.timeout, "3h");
     assert.equal(job.artifacts.expire_in, "7 days");
     assert.deepEqual(job.artifacts.paths, [
       ".sandcastle/logs/run-*.log",
       ".sandcastle/logs/summary-*.md",
     ]);
     const minutes = Number(/--for (\d+)/.exec(job.script.join("\n"))?.[1]);
-    assert.ok(minutes > 0 && minutes < 360);
+    assert.ok(minutes > 0 && minutes < 180);
+    assert.match(job.script.join("\n"), /s<170/);
     assert.equal(job.variables.TODDLER_LOGIN, "server");
   },
 );

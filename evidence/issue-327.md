@@ -35,3 +35,9 @@ No `toddler doctor` output and no GitLab Sandbox-row result exist; none is claim
 both: run `docs/ci/github-actions.yml` by `workflow_dispatch` on a scratch repository, and
 `docs/ci/gitlab-ci.yml` on a gitlab.com hosted runner, then paste the doctor `Server login`,
 `Sandbox` (Bubblewrap) and git rows here.
+
+## Review round 3
+
+- GitHub `--for 55` ended every run at once under the default `stageTimeoutMinutes` (180). Both templates now fail early unless `.sandcastle/config.json` sets `stageTimeoutMinutes` below `--for`, and say so in their header; tests pin the pairing.
+- GitLab: `--for 170`, `timeout: 3h`, to fit gitlab.com hosted runners (3-hour cap, as recalled from GitLab docs, not checked here). Self-hosted runners can raise both.
+- GitHub dry run and GitLab hosted Bubblewrap result: still not observed (no Docker daemon, no forge login, pushing forbidden here). Nothing is claimed.

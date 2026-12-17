@@ -2,7 +2,10 @@
 # Set up once, as masked CI/CD variables: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`)
 # and GITLAB_TOKEN (a project access token with api and write_repository; a CI job token
 # cannot open merge requests). Replace OWNER/REPOSITORY and pin a version tag.
-# Set the project's pipeline timeout to 6 hours or more; --for stops toddler before it.
+# Fits gitlab.com hosted runners, which end any job after 3 hours: --for is 170 minutes.
+# On self-hosted runners with a longer limit, raise `timeout` and --for together.
+# Set stageTimeoutMinutes in .sandcastle/config.json below 170 (for example 60): the default
+# 180 does not fit, and toddler would end the run at once. The check line fails early if not.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -14,7 +17,7 @@ toddler:
     entrypoint: [""]
   # One run per project at a time.
   resource_group: toddler
-  timeout: 6h
+  timeout: 3h
   variables:
     TODDLER_LOGIN: server
     TODDLER_GIT_NAME: toddler
@@ -28,7 +31,9 @@ toddler:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # The clone leaves the job token in origin's URL, which toddler refuses.
     - git remote set-url origin "${CI_SERVER_URL}/${CI_PROJECT_PATH}.git"
-    - toddler run --for 330
+    - |
+      node -e 'const c=JSON.parse(require("fs").readFileSync(".sandcastle/config.json","utf8"));const s=c.stageTimeoutMinutes??180;if(!(s<170)){console.error("Set stageTimeoutMinutes in .sandcastle/config.json below 170 (now "+s+"): toddler ends the run at once when no stage fits before --for.");process.exit(1)}'
+    - toddler run --for 170
   after_script:
     - cat .sandcastle/logs/summary-*.md || true
   artifacts:
