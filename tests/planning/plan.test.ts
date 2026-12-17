@@ -103,12 +103,59 @@ test("the built-in planner returns a valid plan", async () => {
   );
 });
 
-test("a plan never puts an issue before its open blocker", () => {
+test("a plan never puts an issue before its open blocker, by priority not array order", () => {
   const blockers = { 1: [2] };
-  const text = (order: number[]) =>
-    JSON.stringify({ order: order.map((n) => entry(n)) });
-  assert.equal(checkPlan(text([1, 2]), [1, 2], blockers), undefined);
-  assert.ok(checkPlan(text([2, 1]), [1, 2], blockers));
+  const text = (order: [number, number][]) =>
+    JSON.stringify({
+      order: order.map(([n, priority]) => entry(n, { priority })),
+    });
+  const q = [1, 2];
+  // Blocker ranked after its dependent: rejected, whatever the array order.
+  assert.equal(
+    checkPlan(
+      text([
+        [2, 2],
+        [1, 1],
+      ]),
+      q,
+      blockers,
+    ),
+    undefined,
+  );
+  assert.equal(
+    checkPlan(
+      text([
+        [1, 1],
+        [2, 2],
+      ]),
+      q,
+      blockers,
+    ),
+    undefined,
+  );
+  // Blocker ranked first: accepted even when listed second.
+  assert.ok(
+    checkPlan(
+      text([
+        [1, 2],
+        [2, 1],
+      ]),
+      q,
+      blockers,
+    ),
+  );
+  assert.ok(
+    checkPlan(
+      text([
+        [2, 1],
+        [1, 2],
+      ]),
+      q,
+      blockers,
+    ),
+  );
+  // A queued blocker missing from the plan is rejected.
+  assert.equal(checkPlan(text([[1, 1]]), q, blockers), undefined);
 });
 
 test("the built-in planner puts blockers first and plans without estimates", async () => {

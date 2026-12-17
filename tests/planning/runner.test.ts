@@ -153,7 +153,7 @@ test("an applied plan with a dependency change stays approved on the next run", 
     parallelSafe: false,
     reason: "r",
   });
-  const plan = { order: [entry(2, 1, []), entry(1, 2, [2])] };
+  const plan = { order: [entry(1, 2, [2]), entry(2, 1, [])] };
   const { runner, state } = fixture();
   const filed: unknown[][] = [];
   const t = runner.tracker as unknown as Record<string, unknown>;

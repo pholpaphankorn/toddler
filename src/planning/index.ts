@@ -96,10 +96,7 @@ export function checkPlan(
         (e.estimate !== undefined && typeof e.estimate !== "string") ||
         (e.estimateBasis !== undefined &&
           typeof e.estimateBasis !== "string") ||
-        // A queued open blocker must already be scheduled.
-        (blockers[e.issue] ?? []).some(
-          (b) => queued.includes(b) && !seen.has(b),
-        )
+        false
       )
         return undefined;
       seen.add(e.issue);
@@ -115,6 +112,14 @@ export function checkPlan(
           : { estimateBasis: e.estimateBasis }),
       });
     }
+    // Plan order is the priority field: a queued open blocker needs a lower priority than its dependent.
+    const rank = new Map(order.map((e) => [e.issue, e.priority]));
+    for (const e of order)
+      for (const b of blockers[e.issue] ?? []) {
+        if (!queued.includes(b)) continue;
+        const r = rank.get(b);
+        if (r === undefined || r >= e.priority) return undefined;
+      }
     return { order };
   } catch {
     return undefined;
