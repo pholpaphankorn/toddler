@@ -1395,10 +1395,13 @@ export class Runner {
         priority: index + 1,
         dependencies: (await this.tracker.lineage?.(issue))?.blockers ?? [],
       });
+    const approved = this.state.approvedPlan;
+    // Priority is not read back from the tracker, so a plan already approved and applied still differs from the queue; keep using it.
+    if (approved && JSON.stringify(approved.plan) === JSON.stringify(plan))
+      return approved.plan;
     const changes = substantiveChanges(current, plan);
     if (!changes.length) return plan;
     const { finding, key } = proposal(changes);
-    const approved = this.state.approvedPlan;
     if (approved?.key === key) return approved.plan;
     const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
     if (seen === "accepted") {
