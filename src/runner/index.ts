@@ -1440,7 +1440,9 @@ export class Runner {
               }
             : c,
         );
-        if (this.tracker.writePlan)
+        if (!applied.length) {
+          // Only a parallel-safety grant: nothing to write to the tracker.
+        } else if (this.tracker.writePlan)
           await landPlan(
             { tracker: this.tracker, forge: this.forge },
             applied,

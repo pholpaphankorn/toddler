@@ -246,6 +246,7 @@ test("a parallel-safe entry needs a basis that is not just different file names"
     "they touch different files",
     "touches src/a.ts while #2 touches src/b.ts",
     "the tests live in different files",
+    "they touch different files, so no conflicts",
   ]) {
     const e: Record<string, unknown> = entry(1, { parallelBasis });
     assert.equal(

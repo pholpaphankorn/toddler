@@ -83,9 +83,14 @@ const cites =
   /\b(shared|conflicts?|contracts?|interfaces?|schemas?|state|tests?|fixtures?|config(uration)?|database|migrations?|lockfile|api)\b/i;
 const namesFiles =
   /\b(files?|paths?|directories|folders?)\b|\.(ts|js|tsx|md|json|py)\b|\b(src|lib)\//i;
-const denies = /\b(no|not|neither|nor|without|never)\b/i;
+const noConflict = /\b(no|not|neither|nor|without|never)\s+conflicts?\b/gi;
+// Evidence words count only outside file/path talk and bare "no conflicts" claims: "different files, so no conflicts" fails.
 const onlyPaths = (basis: string) =>
-  !cites.test(basis) || (namesFiles.test(basis) && !denies.test(basis));
+  !cites.test(
+    (namesFiles.test(basis) ? basis.replace(/\btests?\b/gi, " ") : basis)
+      .replace(noConflict, " ")
+      .replace(namesFiles, " "),
+  );
 
 // The issues the plan marks able to run beside others: what the scheduler is handed.
 export function parallelWork(plan: Plan): number[] {

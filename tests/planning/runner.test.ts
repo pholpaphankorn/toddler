@@ -145,6 +145,40 @@ test("an accepted plan is applied by the host; a failed apply leaves it unrecord
   assert.equal((bad.state as State).approvedPlan, undefined);
 });
 
+test("an accepted plan that only grants parallel-safety is recorded without a tracker write", async () => {
+  const plan = {
+    order: [
+      {
+        issue: 1,
+        priority: 1,
+        dependencies: [],
+        parallelSafe: true,
+        parallelBasis: "no shared state or contract with the others",
+        reason: "r",
+      },
+    ],
+  };
+  const { runner, state } = fixture();
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  const current = [{ issue: 1, priority: 1, dependencies: [] }];
+  const key = proposal(substantiveChanges(current, plan)).key;
+  let writes = 0;
+  t.issues = async () => [issue(1)];
+  t.knownIssues = async () => [{ number: 9, title: "t", state: "closed", key }];
+  t.lineage = async () => ({ blockers: [] });
+  t.writePlan = async () => {
+    writes++;
+  };
+  t.applyPlan = async () => {
+    writes++;
+  };
+  (runner as unknown as Hooks).planner = async () => JSON.stringify(plan);
+  await runner.planFirst();
+  assert.equal(writes, 0);
+  assert.ok((state as State).approvedPlan);
+  assert.equal(runner.plan?.order[0]?.parallelSafe, true);
+});
+
 test("an applied plan with a dependency change stays approved on the next run", async () => {
   const entry = (n: number, priority: number, dependencies: number[]) => ({
     issue: n,
