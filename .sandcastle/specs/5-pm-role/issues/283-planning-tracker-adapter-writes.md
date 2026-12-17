@@ -3,7 +3,7 @@ title: Apply approved planning changes through tracker adapters
 labels: [toddler]
 blocked_by: [280, 261]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent

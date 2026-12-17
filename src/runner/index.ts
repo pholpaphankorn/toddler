@@ -64,10 +64,11 @@ import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
-import { landFinding } from "../landing/index.ts";
+import { landFinding, landPlan } from "../landing/index.ts";
 import {
   proposal,
   substantiveChanges,
+  planChanges,
   verdict,
   type QueueEntry,
 } from "../planning/index.ts";
@@ -1387,20 +1388,60 @@ export class Runner {
     const issues = (await this.candidates()).sort(
       (a, b) => a.number - b.number,
     );
+    const queued = new Set(issues.map((i) => i.number));
     const current: QueueEntry[] = [];
-    for (const [index, issue] of issues.entries())
+    // Blockers outside the queue (closed ones) are not the plan's to change; they travel with every change set.
+    const outside = new Map<number, number[]>();
+    for (const [index, issue] of issues.entries()) {
+      const blockers = (await this.tracker.lineage?.(issue))?.blockers ?? [];
+      outside.set(
+        issue.number,
+        blockers.filter((b) => !queued.has(b)),
+      );
+      const label = issue.labels
+        .map((l) => /^priority:(\d+)$/.exec(l)?.[1])
+        .find(Boolean);
       current.push({
         issue: issue.number,
-        priority: index + 1,
-        dependencies: (await this.tracker.lineage?.(issue))?.blockers ?? [],
+        priority: issue.priority ?? (label ? Number(label) : index + 1),
+        dependencies: blockers.filter((b) => queued.has(b)),
       });
+    }
+    const approved = this.state.approvedPlan;
+    // Priority is not read back from the tracker, so a plan already approved and applied still differs from the queue; keep using it.
+    if (approved && JSON.stringify(approved.plan) === JSON.stringify(plan))
+      return approved.plan;
     const changes = substantiveChanges(current, plan);
     if (!changes.length) return plan;
     const { finding, key } = proposal(changes);
-    const approved = this.state.approvedPlan;
     if (approved?.key === key) return approved.plan;
     const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
     if (seen === "accepted") {
+      // The host, not the planner, writes the approved changes; a rejected set changes nothing and the queue stays as it is.
+      try {
+        const applied = planChanges(current, plan).map((c) =>
+          c.dependencies
+            ? {
+                ...c,
+                dependencies: [
+                  ...c.dependencies,
+                  ...(outside.get(c.issue) ?? []),
+                ],
+              }
+            : c,
+        );
+        if (this.tracker.writePlan)
+          await landPlan(
+            { tracker: this.tracker, forge: this.forge },
+            applied,
+            this.baseBranch,
+            this.stopping.signal,
+          );
+        else await this.tracker.applyPlan?.(applied);
+      } catch (error) {
+        console.error(`[planning] not applied: ${(error as Error).message}`);
+        return undefined;
+      }
       this.state.approvedPlan = { key, plan };
       this.store.save();
       return plan;

@@ -12,6 +12,11 @@ import {
 import { readKey } from "../findings/index.ts";
 import {
   type AdultHistory,
+  type PlanChange,
+  checkChanges,
+  isPriorityLabel,
+  priorityLabel,
+  withBlockedBy,
   type Spec,
   type Tracker,
 } from "../tracker/index.ts";
@@ -155,7 +160,93 @@ export class GitLabForge implements Forge {
         ]);
       },
     };
+    // Priority is a `priority:<n>` label; blockers are the body's "Blocked by:" line plus GitLab's own links. Nothing else is touched.
+    // Every issue is fetched and the set checked before the first write.
+    const applyPlan = async (changes: PlanChange[]) => {
+      const fetched = new Map<number, any>();
+      const nums = new Set(
+        changes.flatMap((c) => [c.issue, ...(c.dependencies ?? [])]),
+      );
+      for (const n of nums) {
+        try {
+          fetched.set(n, await this.api(`${this.project}/issues/${n}`));
+        } catch {
+          // Unknown to the tracker: checkChanges rejects it.
+        }
+      }
+      checkChanges(changes, (n) => {
+        const item = fetched.get(n);
+        if (!item) return false;
+        return !changes.some((c) => c.issue === n) || item.state === "opened";
+      });
+      const links = new Map<number, any[]>();
+      for (const c of changes)
+        if (c.dependencies)
+          links.set(
+            c.issue,
+            await this.list(
+              `${this.project}/issues/${c.issue}/links?per_page=100`,
+            ),
+          );
+      for (const c of changes) {
+        const item = fetched.get(c.issue);
+        const edit: string[] = [];
+        if (c.priority !== undefined) {
+          const old = (item.labels as string[]).filter(isPriorityLabel);
+          if (old.length) edit.push("-f", `remove_labels=${old.join(",")}`);
+          edit.push("-f", `add_labels=${priorityLabel(c.priority)}`);
+        }
+        if (c.dependencies)
+          edit.push(
+            "-f",
+            `description=${withBlockedBy(item.description ?? "", c.dependencies)}`,
+          );
+        if (edit.length)
+          await this.api(`${this.project}/issues/${c.issue}`, [
+            "-X",
+            "PUT",
+            ...edit,
+          ]);
+        if (c.dependencies) {
+          const want = new Set(c.dependencies);
+          const have = links
+            .get(c.issue)!
+            .filter((l) => l.link_type === "is_blocked_by");
+          // Only blockers the approval diff showed (the body line) may be removed; link-only blockers survive.
+          const approved = new Set(
+            (item.description ?? "")
+              .split(/\r?\n/)
+              .flatMap((line: string) => [
+                ...(/^Blocked by:\s*(.*)$/i.exec(line)?.[1] ?? "").matchAll(
+                  /#(\d+)/g,
+                ),
+              ])
+              .map((ref: RegExpMatchArray) => Number(ref[1])),
+          );
+          for (const l of have.filter(
+            (l) => approved.has(l.iid) && !want.has(l.iid),
+          ))
+            await this.api(
+              `${this.project}/issues/${c.issue}/links/${l.issue_link_id}`,
+              ["-X", "DELETE"],
+            );
+          for (const d of want)
+            if (!have.some((l) => l.iid === d))
+              await this.api(`${this.project}/issues/${c.issue}/links`, [
+                "--method",
+                "POST",
+                "-f",
+                `target_project_id=${config.repository}`,
+                "-f",
+                `target_issue_iid=${d}`,
+                "-f",
+                "link_type=is_blocked_by",
+              ]);
+        }
+      }
+    };
     this.tracker = {
+      applyPlan,
       issues: async () =>
         (
           await this.list(
