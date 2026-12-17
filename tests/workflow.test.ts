@@ -158,7 +158,7 @@ async function until(check: () => boolean) {
 test("a freed slot starts the next ready issue without waiting for the others", async () => {
   const { runner, state } = fixture();
   runner.tracker.issues = async () =>
-    [1, 2, 3].map((number) => issue(number, ["parallel-safe"]));
+    [1, 2, 3].map((number) => issue(number, ["toddler", "parallel-safe"]));
   const started: number[] = [];
   const gates = new Map<number, () => void>();
   stub(runner).impl = async (job, _provider, role) => {
@@ -199,7 +199,7 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
   quotas.available = (_name, model?: string) =>
     reviewOpen || !reviewModels.includes(model as string);
   runner.tracker.issues = async () =>
-    [1, 2].map((number) => issue(number, ["parallel-safe"]));
+    [1, 2].map((number) => issue(number, ["toddler", "parallel-safe"]));
   const stages: string[] = [];
   let gate!: () => void;
   stub(runner).impl = async (job, _provider, role) => {
@@ -363,7 +363,7 @@ test("an interrupt during a sleep ends the run at once and the summary says so",
 test("after a host fault, no further stage starts or delivers", async () => {
   const { runner, events, state } = fixture();
   runner.tracker.issues = async () =>
-    [1, 2].map((number) => issue(number, ["parallel-safe"]));
+    [1, 2].map((number) => issue(number, ["toddler", "parallel-safe"]));
   const git = runner.gitCommand;
   let parsed = 0;
   runner.gitCommand = async (file, args = [], options) => {

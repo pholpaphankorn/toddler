@@ -59,6 +59,18 @@ export function malformed(issues: Issue[], config: Labels): Malformed[] {
     .filter((m) => m.problems.length);
 }
 
+// Added lines may only be blank or template headings; any other text could be invented intent.
+function addsIntent(original: string, body: string): boolean {
+  const rest = body.replace(original, "");
+  return rest
+    .split("\n")
+    .some(
+      (l) =>
+        l.trim() &&
+        !/^## (Parent|What to build|Acceptance criteria)$/.test(l.trim()),
+    );
+}
+
 // A repair is applied only when it is format-only: it adds nothing but the issue label, keeps the whole original body verbatim, and leaves the issue well-formed. Anything else would guess intent.
 export function safeRepair(
   issue: Issue,
@@ -70,8 +82,10 @@ export function safeRepair(
   const original = issue.body ?? "";
   if (
     repair.body !== undefined &&
-    (!original.trim() || !repair.body.includes(original.trim()))
+    (!original.trim() || !repair.body.includes(original))
   )
+    return undefined;
+  if (repair.body !== undefined && addsIntent(original, repair.body))
     return undefined;
   const after: Issue = {
     ...issue,

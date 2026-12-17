@@ -75,11 +75,11 @@ export const usage = (remainingPercent: number): Reading => ({
   observedAt: Date.now(),
   allowed: null,
 });
-export const issue = (number: number, labels: string[] = []) => ({
+export const issue = (number: number, labels: string[] = ["toddler"]) => ({
   number,
   labels,
   title: `Issue ${number}`,
-  body: "Fix the behavior",
+  body: "## What to build\n\nFix the behavior\n\n## Acceptance criteria\n\n- [ ] The behavior is fixed",
 });
 export const report = (verdict = "approved") =>
   `<sandcastle-review>${JSON.stringify({

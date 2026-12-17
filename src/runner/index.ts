@@ -646,8 +646,13 @@ export class Runner {
       return {};
     }
   }
-  candidates(preview = false): Promise<Issue[]> {
-    return candidates(this.candidateDeps, preview);
+  // Issues the format check left malformed or blocked this run; the base may not show the fix yet.
+  private heldForFormat = new Set<number>();
+  async candidates(preview = false): Promise<Issue[]> {
+    const found = await candidates(this.candidateDeps, preview);
+    return this.heldForFormat.size
+      ? found.filter((i) => !this.heldForFormat.has(i.number))
+      : found;
   }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(
@@ -1427,17 +1432,21 @@ export class Runner {
   }
   // Before selection: report malformed issues, apply the role's safe format repairs through the tracker, and ask an adult issue for any intent that is missing, blocking the malformed issue on it.
   private async checkFormat(plan: Plan | undefined): Promise<void> {
-    const issues = [
-      ...(await this.candidates()),
-      ...((await this.tracker.drafts?.()) ?? []),
-    ];
+    const queued = await this.candidates();
+    const drafts = (await this.tracker.drafts?.()) ?? [];
+    const issues = [...queued, ...drafts];
     const found = malformed(issues, this.config);
+    const isQueued = (n: number) => queued.some((i) => i.number === n);
+    for (const m of found)
+      if (isQueued(m.issue)) this.heldForFormat.add(m.issue);
     for (const m of found)
       console.error(
         `[format] issue #${m.issue} is malformed: ${m.problems.join("; ")}`,
       );
     const tracker = this.tracker;
     for (const m of found) {
+      // Drafts are reported without making them eligible for selection.
+      if (!isQueued(m.issue)) continue;
       const issue = issues.find((i) => i.number === m.issue)!;
       const repair =
         tracker.repairIssue || tracker.writeRepair
@@ -1449,6 +1458,7 @@ export class Runner {
       if (repair) {
         const { issue: n, ...fields } = repair;
         await this.writeRepair(n, fields);
+        if (!tracker.writeRepair) this.heldForFormat.delete(n);
         continue;
       }
       // A missing label alone is only reported: it says nothing about what is wanted.

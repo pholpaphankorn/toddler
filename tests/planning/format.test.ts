@@ -46,18 +46,52 @@ test("a repair is safe only when it adds the issue label or keeps the body", () 
     safeRepair(bad, { issue: 1, addLabels: ["toddler", "adult"] }, config),
     undefined,
   );
-  const short = make({ body: "Do the thing" });
+  const short = make({ body: "Do the thing\n\n- [ ] Done" });
   assert.ok(
     safeRepair(
       short,
       {
         issue: 1,
-        body: "## What to build\n\nDo the thing\n\n## Acceptance criteria\n\n- [ ] Done",
+        body: "## What to build\n\nDo the thing\n\n- [ ] Done\n\n## Acceptance criteria\n",
       },
       config,
     ),
   );
+  // Added criteria are invented intent.
+  assert.equal(
+    safeRepair(
+      make({ body: "Make export faster" }),
+      {
+        issue: 1,
+        body: "## What to build\n\nMake export faster\n\n## Acceptance criteria\n\n- [ ] Export finishes under 2s",
+      },
+      config,
+    ),
+    undefined,
+  );
   // Rewriting the text, or inventing a body for an empty issue, guesses intent.
+  assert.equal(
+    safeRepair(
+      short,
+      {
+        issue: 1,
+        body: `## What to build\n\n${short.body}\n\n## Acceptance criteria\n\n## Must finish under 2s`,
+      },
+      config,
+    ),
+    undefined,
+  );
+  assert.equal(
+    safeRepair(
+      make({ body: `  ${short.body}  ` }),
+      {
+        issue: 1,
+        body: `## What to build\n\n${short.body}\n\n## Acceptance criteria`,
+      },
+      config,
+    ),
+    undefined,
+  );
   assert.equal(safeRepair(short, { issue: 1, body: good }, config), undefined);
   assert.equal(
     safeRepair(make({ body: "" }), { issue: 1, body: good }, config),
@@ -98,7 +132,7 @@ const setup = () => {
   const filed: unknown[][] = [];
   const repairs: unknown[][] = [];
   t.issues = async () => [
-    issue(1, ["toddler"]),
+    { ...issue(1, ["toddler"]), body: "Fix the behavior" },
     { ...issue(2, ["toddler"]), body: good },
   ];
   t.knownIssues = async () => [];
@@ -119,8 +153,13 @@ test("missing intent is asked in an adult issue that blocks the malformed one", 
 });
 
 test("a safe proposed repair is written instead of asking", async () => {
-  const { runner, filed, repairs } = setup();
-  const body = `## What to build\n\nFix the behavior\n\n## Acceptance criteria\n\n- [ ] Done`;
+  const { runner, t, filed, repairs } = setup();
+  const original = "Fix the behavior\n\n- [ ] Done";
+  const body = `## What to build\n\nFix the behavior\n\n- [ ] Done\n\n## Acceptance criteria\n`;
+  t.issues = async () => [
+    { ...issue(1, ["toddler"]), body: original },
+    { ...issue(2, ["toddler"]), body: good },
+  ];
   (runner as unknown as { planner: unknown }).planner = async () =>
     JSON.stringify({
       order: [
@@ -153,4 +192,16 @@ test("an issue whose only problem is a missing label is reported, not asked abou
   await runner.planFirst();
   assert.equal(filed.length, 0);
   assert.deepEqual(repairs, []);
+});
+
+test("a malformed draft is only reported; a malformed queued issue is held from selection", async () => {
+  const { runner, t, filed, repairs } = setup();
+  t.drafts = async () => [{ ...issue(3, []), body: "vague" }];
+  await runner.planFirst();
+  assert.equal(filed.length, 1);
+  assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
+  assert.deepEqual(
+    (await runner.candidates()).map((i) => i.number),
+    [2],
+  );
 });
