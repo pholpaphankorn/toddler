@@ -73,9 +73,11 @@ export async function createFindingIssue(
   label: string,
   io: FindingIo,
   followLabel = "toddler",
+  // Whether the label means an adult decision issue; a configured adult label may be any text.
+  adult = label === "adult",
 ): Promise<{ number: number; followUp?: number }> {
   // Only an adult decision issue carries a decision; any other label writes a plain issue.
-  if (label !== "adult") finding = { ...finding, decision: undefined };
+  if (!adult) finding = { ...finding, decision: undefined };
   const foundBy = `found-by-${role}`;
   const print = fingerprint(finding);
   const items = await io.existing(foundBy);

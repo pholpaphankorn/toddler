@@ -395,6 +395,7 @@ export class GitHubForge implements Forge {
           label === "adult" ? config.adultLabel : config.issueLabel,
           findingIo,
           config.issueLabel,
+          label === "adult",
         ),
       closeWontfixFollowUps: (role?: string) =>
         closeWontfixFollowUps(role, findingIo),

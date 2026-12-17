@@ -139,7 +139,7 @@ export class GitLabForge implements Forge {
           "--method",
           "POST",
           "-f",
-          `target_project_id=${encodeURIComponent(config.repository)}`,
+          `target_project_id=${config.repository}`,
           "-f",
           `target_issue_iid=${blocker}`,
           "-f",
@@ -193,6 +193,7 @@ export class GitLabForge implements Forge {
           label === "adult" ? config.adultLabel : config.issueLabel,
           findingIo,
           config.issueLabel,
+          label === "adult",
         ),
       closeWontfixFollowUps: (role?: string) =>
         closeWontfixFollowUps(role, findingIo),
