@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, parked, realStage, stub } from "../runner-fixture.ts";
+import { StageFailure } from "../../src/stage/errors.ts";
 import type { Job } from "../../src/runner/index.ts";
 
 const block = (title = "Broken thing") =>
@@ -276,6 +277,18 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
     runner.found.map((f) => f.title),
     ["Broken thing"],
   );
+});
+
+test("a testing session that keeps failing is tried once per trigger in a run, not back to back", async () => {
+  const { runner } = fixture({ loops: ["testing"] });
+  let finders = 0;
+  stub(runner).run = async () => {
+    finders++;
+    throw new StageFailure("agent failed");
+  };
+  runner.tracker.issues = async () => [];
+  await runner.run("main");
+  assert.equal(finders, 1);
 });
 
 test("an idle run with both loops on runs one finder and ends", async () => {

@@ -1015,8 +1015,13 @@ export class Runner {
       testingDue(this.state, this.tracker, open, this.clock.now()),
     );
     if (!due) return;
-    this.startFinder(baseBranch, baseSha, track, due);
+    // A failed session leaves its trigger unspent for the next run, but is not retried within this one.
+    const key =
+      due.reason === "baseline" ? "baseline" : `spec:${due.landed.join(",")}`;
+    if (this.attemptedTriggers.has(key)) return;
+    this.startFinder(baseBranch, baseSha, track, due, key);
   }
+  private readonly attemptedTriggers = new Set<string>();
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;
@@ -1030,6 +1035,7 @@ export class Runner {
     baseSha: string,
     track: (promise: Promise<void>) => void,
     due?: TestingDue,
+    attemptKey?: string,
   ): void {
     if (
       this.finding ||
@@ -1039,6 +1045,7 @@ export class Runner {
       return;
     const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
     if (!reservation) return;
+    if (attemptKey) this.attemptedTriggers.add(attemptKey);
     // A throwaway branch on the landed base, never an issue branch.
     const job = {
       number: 0,
