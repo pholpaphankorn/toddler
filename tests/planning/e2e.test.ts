@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proposal, substantiveChanges } from "../../src/planning/approval.ts";
+import type { PlanInput } from "../../src/planning/index.ts";
 import type { State } from "../../src/jobs.ts";
 import { fixture, issue, stub } from "../runner-fixture.ts";
 
@@ -26,14 +27,18 @@ const proposed = {
   order: [entry(12, 1), entry(10, 2)],
 };
 
-function scenario(decision: "accepted" | "rejected" | "pending") {
+function scenario(
+  decision: "accepted" | "rejected" | "pending",
+  // Tracker priorities; pass a previous run's map to resume against what it wrote.
+  priority = new Map<number, number>(),
+) {
   const { runner, events, state } = fixture({ landing: "request" });
   const t = runner.tracker as unknown as Rec;
   const writes: unknown[] = [];
   const filed: unknown[][] = [];
   let planCalls = 0;
+  const inputs: PlanInput[] = [];
   // The fake tracker keeps priorities: issues() follows them, and applyPlan rewrites them.
-  const priority = new Map<number, number>();
   t.issues = async () =>
     issues
       .map((i) => ({ ...i, priority: priority.get(i.number) }))
@@ -93,7 +98,8 @@ function scenario(decision: "accepted" | "rejected" | "pending") {
       if (w.priority !== undefined) priority.set(w.issue, w.priority);
   };
   Object.assign(runner, {
-    planner: async () => {
+    planner: async (input: PlanInput) => {
+      inputs.push(input);
       planCalls++;
       events.push(["plan"]);
       return JSON.stringify(proposed);
@@ -107,6 +113,8 @@ function scenario(decision: "accepted" | "rejected" | "pending") {
     filed,
     implemented,
     calls: () => planCalls,
+    inputs,
+    priority,
     setKey: (k: string) => (key = k),
   };
 }
@@ -132,6 +140,18 @@ test("planning runs before selection; the blocked issue is held back and indepen
     ranked.filter((e) => e.dependencies.length === 0).map((e) => e.issue),
     [12, 10],
   );
+  // The planner was given the tracker's issues, estimates and blocker lineage.
+  const input = s.inputs[0];
+  assert.ok(input);
+  const sent = new Map(input.issues.map((i) => [i.number, i]));
+  // #11 is held back by open #10, so the planner never sees it as startable.
+  assert.deepEqual([...sent.keys()].sort(), [10, 12]);
+  assert.deepEqual(sent.get(10)?.blockers, []);
+  const est = new Map(input.estimates?.estimates.map((e) => [e.issue, e]));
+  for (const n of [10, 11, 12]) {
+    assert.equal(est.get(n)?.p50Minutes, 10 * (n - 9));
+    assert.equal(est.get(n)?.p85Minutes, 20 * (n - 9));
+  }
   // Substantive changes were written once, by the host, after approval.
   assert.equal(s.writes.length, 1);
   assert.equal(s.filed.length, 0);
@@ -170,16 +190,21 @@ test("a rejected plan leaves tracker priority and dependencies unchanged", async
   assert.equal(s.state.approvedPlan, undefined);
 });
 
-test("a resumed run preserves the approved plan without replanning", async () => {
+test("a resumed run keeps the approved plan, asks for no new approval and writes nothing", async () => {
   const first = scenario("accepted");
   first.setKey(approvalKey);
   await first.runner.planFirst();
   const approved = first.state.approvedPlan;
   assert.ok(approved);
-  const resumed = scenario("accepted");
+  assert.equal(first.writes.length, 1);
+  // The tracker keeps the priorities the first run wrote.
+  const resumed = scenario("accepted", first.priority);
+  resumed.setKey(approvalKey);
   resumed.state.approvedPlan = approved;
   await resumed.runner.planFirst();
-  assert.equal(resumed.calls(), 0);
+  // The reordered queue changes the input fingerprint, so the planner is asked once more.
+  assert.equal(resumed.calls(), 1);
   assert.equal(resumed.writes.length, 0);
+  assert.equal(resumed.filed.length, 0);
   assert.deepEqual(resumed.runner.plan, first.runner.plan);
 });
