@@ -186,6 +186,24 @@ export class GitLabForge implements Forge {
             };
           },
         ),
+      repairIssue: async (number, repair) => {
+        const fields = [
+          ...(repair.body === undefined
+            ? []
+            : ["-f", `description=${repair.body}`]),
+          ...(repair.addLabels?.length
+            ? ["-f", `add_labels=${repair.addLabels.join(",")}`]
+            : []),
+        ];
+        if (fields.length)
+          await this.api(`${this.project}/issues/${number}`, [
+            "-X",
+            "PUT",
+            ...fields,
+          ]);
+        for (const blocker of repair.blockedBy ?? [])
+          await findingIo.block!(number, blocker);
+      },
       createFinding: (finding, role, label) =>
         createFindingIssue(
           finding,

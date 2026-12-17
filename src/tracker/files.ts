@@ -356,6 +356,50 @@ export class FilesTracker implements Tracker {
         labels,
       }));
   }
+  // Open issue files without the toddler label: drafts that selection never sees, so the format check can report them.
+  async drafts(): Promise<Issue[]> {
+    await this.issues();
+    return [...this.open.values()]
+      .filter((issue) => !issue.labels.includes(this.issueLabel))
+      .sort((a, b) => a.number - b.number)
+      .map(({ number, title, body, labels }) => ({
+        number,
+        title,
+        body,
+        labels,
+      }));
+  }
+  // Writes a format-only repair into the issue file's working-tree copy: adds labels and blockers to the frontmatter, replaces the body; every other line is kept as it is.
+  async repairIssue(
+    number: number,
+    repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
+  ): Promise<void> {
+    await this.issues();
+    const found = this.open.get(number);
+    if (!found) throw new Error(`no open issue file for issue ${number}`);
+    const path = join(this.root, ".sandcastle/specs", found.file);
+    const text = await readFile(path, "utf8");
+    const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+    const lines = front ? front[1].split(/\r?\n/) : [];
+    const setList = (key: string, items: (string | number)[]) => {
+      const line = `${key}: [${items.join(", ")}]`;
+      const at = lines.findIndex((l) => new RegExp(`^\\s*${key}:`).test(l));
+      if (at >= 0) lines[at] = line;
+      else lines.push(line);
+    };
+    const labels = [...new Set([...found.labels, ...(repair.addLabels ?? [])])];
+    if (labels.length > found.labels.length) setList("labels", labels);
+    const blockers = [
+      ...new Set([...found.blockedBy, ...(repair.blockedBy ?? [])]),
+    ];
+    if (blockers.length > found.blockedBy.length)
+      setList("blocked_by", blockers);
+    const body = repair.body ?? (front ? text.slice(front[0].length) : text);
+    await writeFile(
+      path,
+      lines.length ? `---\n${lines.join("\n")}\n---\n${body}` : body,
+    );
+  }
   async knownIssues(): Promise<KnownIssue[]> {
     const head = this.ref ?? "HEAD";
     const files = (await this.files()).filter(([file]) =>

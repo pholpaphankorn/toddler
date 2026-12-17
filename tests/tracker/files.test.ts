@@ -125,6 +125,42 @@ test("files tracker parses issue frontmatter and validates issue files", async (
   }
 });
 
+test("repairIssue adds labels and blockers and keeps every other field and the body", async () => {
+  const root = await mkdtemp(join(tmpdir(), "files-repair-"));
+  try {
+    const dir = join(root, ".sandcastle/specs/1-s");
+    await mkdir(join(dir, "issues"), { recursive: true });
+    await writeFile(
+      join(dir, "issues/5-draft.md"),
+      "---\ntitle: Draft\nassignee: sam\nblocked_by: [2]\n---\nOriginal body\n",
+    );
+    await writeFile(
+      join(dir, "issues/2-other.md"),
+      "---\nlabels: [toddler]\n---\nx",
+    );
+    const tracker = new FilesTracker(root);
+    assert.deepEqual(
+      (await tracker.drafts()).map((i) => i.number),
+      [5],
+    );
+    await tracker.repairIssue(5, {
+      body: "Original body\n\n## What to build\nmore\n",
+      addLabels: ["toddler"],
+      blockedBy: [9, 2],
+    });
+    const text = await readFile(join(dir, "issues/5-draft.md"), "utf8");
+    assert.equal(
+      text,
+      "---\ntitle: Draft\nassignee: sam\nblocked_by: [2, 9]\nlabels: [toddler]\n---\nOriginal body\n\n## What to build\nmore\n",
+    );
+    await tracker.repairIssue(5, { addLabels: ["toddler"], blockedBy: [9] });
+    assert.equal(await readFile(join(dir, "issues/5-draft.md"), "utf8"), text);
+    assert.equal((await tracker.drafts()).length, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("files tracker names an issue's branch toddler/local-N", () => {
   assert.equal(new FilesTracker(".").branch(7), "toddler/local-7");
 });

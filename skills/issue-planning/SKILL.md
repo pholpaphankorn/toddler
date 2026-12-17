@@ -11,3 +11,12 @@ Give every queued issue exactly one plan entry: `issue`, `priority` (1 is first)
 - Prefer issues that unblock the most others, then the smallest.
 - Name only queued issues; never invent numbers.
 - Keep a job already in progress ahead of new work.
+
+## Format repairs (optional)
+
+If a queued issue is malformed, you may add a top-level `repairs` list to the plan. Each entry has `issue` and either or both of:
+
+- `addLabels`: only the toddler issue label.
+- `body`: the issue's whole original body, kept verbatim, with the missing template sections or checklist added around it.
+
+The host applies a repair only when it stays format-only and leaves the issue well-formed. Never guess what the issue should build: when the intent is missing or unclear, propose no repair; the host then asks a person in an `adult` issue and blocks the malformed one on it.

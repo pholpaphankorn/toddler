@@ -75,6 +75,8 @@ export interface Tracker {
     role: string,
     label: "toddler" | "adult",
   ): Promise<{ number: number; followUp?: number }>;
+  // Open issues that lack the toddler label, which `issues()` leaves out; only the files tracker keeps them (forges list by label).
+  drafts?(): Promise<Issue[]>;
   // Writes a format-only repair through the tracker: labels and body are added to, `blockedBy` lists issues added as blockers. Everything else on the issue is left as it is. Idempotent.
   repairIssue?(
     number: number,

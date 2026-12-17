@@ -1426,7 +1426,10 @@ export class Runner {
   }
   // Before selection: report malformed issues, apply the role's safe format repairs through the tracker, and ask an adult issue for any intent that is missing, blocking the malformed issue on it.
   private async checkFormat(plan: Plan | undefined): Promise<void> {
-    const issues = await this.candidates();
+    const issues = [
+      ...(await this.candidates()),
+      ...((await this.tracker.drafts?.()) ?? []),
+    ];
     const found = malformed(issues, this.config);
     for (const m of found)
       console.error(
