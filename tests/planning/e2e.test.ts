@@ -197,14 +197,19 @@ test("a resumed run keeps the approved plan, asks for no new approval and writes
   const approved = first.state.approvedPlan;
   assert.ok(approved);
   assert.equal(first.writes.length, 1);
-  // The tracker keeps the priorities the first run wrote.
-  const resumed = scenario("accepted", first.priority);
+  // Priority is not read back from the tracker, so the resumed run sees the same inputs as the first one.
+  const resumed = scenario("accepted");
   resumed.setKey(approvalKey);
   resumed.state.approvedPlan = approved;
   await resumed.runner.planFirst();
-  // The reordered queue changes the input fingerprint, so the planner is asked once more.
-  assert.equal(resumed.calls(), 1);
+  // The saved plan matches the input fingerprint: the planner is not asked again.
+  assert.equal(resumed.calls(), 0);
   assert.equal(resumed.writes.length, 0);
   assert.equal(resumed.filed.length, 0);
+  // Without the saved plan the same run has to ask the planner.
+  const fresh = scenario("accepted");
+  fresh.setKey(approvalKey);
+  await fresh.runner.planFirst();
+  assert.equal(fresh.calls(), 1);
   assert.deepEqual(resumed.runner.plan, first.runner.plan);
 });
