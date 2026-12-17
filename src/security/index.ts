@@ -7,6 +7,7 @@ import {
   type Destinations,
   type PrivateVault,
 } from "./disclosure.ts";
+import { sendToProvider, type DataClass } from "./charter.ts";
 import { securityPrompt } from "./prompts.ts";
 import {
   markSecuritySession,
@@ -33,6 +34,8 @@ export interface PassDeps {
   to: Destinations;
   // The read-only finder session; it receives only the vault-guarded prompt.
   agent: (prompt: string) => Promise<string>;
+  // Data classes the prompt carries beyond the threat-model text; each must be allowed by the charter, or nothing is sent.
+  classes?: DataClass[];
   // The host's own check that a finding is real (a replay); never a model.
   verify: (finding: Finding) => Promise<boolean>;
 }
@@ -63,7 +66,10 @@ export async function securityPass(deps: PassDeps) {
     deps.now,
   );
   if (!due) return { due, failed, shared: [] as Finding[] };
-  const output = await deps.agent(securityPrompt(due, deps.vault));
+  const prompt = securityPrompt(due, deps.vault);
+  const output = await sendToProvider(deps.classes ?? [], () =>
+    deps.agent(prompt),
+  );
   const routed = await routeOutput(output, deps);
   markSecuritySession(deps.state, due, deps.commit, deps.now);
   return { due, failed, ...routed };

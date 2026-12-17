@@ -47,6 +47,26 @@ test("flow review reports mismatches by class only", () => {
   );
 });
 
+test("the real security pass refuses a prompt carrying a forbidden class", async () => {
+  const { securityPass } = await import("../../src/security/index.ts");
+  let called = 0;
+  const deps: any = {
+    state: {},
+    scan: async () => ({ alerts: [{ message: "x" }], failed: [] }),
+    commit: "c",
+    changed: [],
+    sensitive: [],
+    now: 1,
+    vault: new PrivateVault(),
+    to: {},
+    agent: async () => (called++, ""),
+    verify: async () => false,
+    classes: ["timing-history"],
+  };
+  await assert.rejects(securityPass(deps), /timing-history/);
+  assert.equal(called, 0);
+});
+
 test("threat-model prompt carries the charter", () => {
   const p = securityPrompt({ reason: "weekly" } as any, new PrivateVault());
   assert.match(p, /privacy charter/);

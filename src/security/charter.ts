@@ -37,11 +37,13 @@ export const CHARTER: Record<DataClass, ClassRule> = {
   },
   "timing-history": {
     source: "Host clock: stage durations",
-    storage: "state.json on the Mac",
-    retention: "Kept in state.json until a person deletes it",
+    storage:
+      ".sandcastle/logs/timing.jsonl in the project; its path is listed in a machine-wide registry",
+    retention: "Kept in timing.jsonl until a person deletes the file",
     purpose: "Estimate time and schedule runs",
     toProvider: false,
-    leavesMac: "No",
+    leavesMac:
+      "No provider. Other projects on this Mac read its finished-issue records through the registry",
   },
   "session-timestamps": {
     source: "Claude and Codex usage windows and login times",
@@ -70,12 +72,13 @@ export function mayReachProvider(cls: DataClass, approvedByPerson = false) {
 
 // Sends only what the charter allows; throws otherwise so nothing leaves.
 export async function sendToProvider<T>(
-  cls: DataClass,
+  cls: DataClass | DataClass[],
   send: () => Promise<T>,
   approvedByPerson = false,
 ): Promise<T> {
-  if (!mayReachProvider(cls, approvedByPerson))
-    throw new Error(`The privacy charter does not allow ${cls} to be sent`);
+  for (const c of Array.isArray(cls) ? cls : [cls])
+    if (!mayReachProvider(c, approvedByPerson))
+      throw new Error(`The privacy charter does not allow ${c} to be sent`);
   return send();
 }
 
