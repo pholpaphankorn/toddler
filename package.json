@@ -12,6 +12,7 @@
     "typecheck": "tsc",
     "smoke:seatbelt": "node scripts/smoke-seatbelt.ts",
     "smoke:overnight": "node scripts/smoke-overnight.ts",
+    "smoke:proxy": "node scripts/smoke-proxy.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

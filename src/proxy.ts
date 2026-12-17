@@ -59,6 +59,13 @@ export interface SiteProxy {
   stop(): Promise<void>;
 }
 
+// What became of one request: refused by the rules, tunnelled or forwarded to the host, or let through by the rules but not reached.
+export interface ProxyDecision {
+  host: string;
+  port: number;
+  outcome: "refused" | "connected" | "failed";
+}
+
 // Splits a CONNECT target "host:port" or "[v6]:port".
 const target = (text: string) => {
   const m = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/.exec(text);
@@ -72,8 +79,12 @@ const blocked =
 export async function startSiteProxy(
   rules: () => ParentControl | undefined,
   providers: () => readonly string[],
+  observe: (decision: ProxyDecision) => void = () => {},
 ): Promise<SiteProxy> {
   const sockets = new Set<Socket>();
+  const loopbackRefused = "loopback refused by Parent Controls";
+  const unreached = (error: Error) =>
+    error.message === loopbackRefused ? "refused" : "failed";
   // Loopback is refused unless the rules allow localhost; checked on the resolved address too, so a name that points at loopback cannot slip by.
   const loopbackBarred = () => rules()?.localhost === false;
   const guardedLookup = ((
@@ -86,7 +97,7 @@ export async function startSiteProxy(
         ? address
         : [{ address: address as string, family: family as number }];
       if (!err && loopbackBarred() && list.some((a) => isLoopback(a.address)))
-        return cb(new Error("loopback refused by Parent Controls"));
+        return cb(new Error(loopbackRefused));
       cb(err, address, family);
     })) as never;
   const refuse = (host: string) =>
@@ -106,7 +117,9 @@ export async function startSiteProxy(
       res.writeHead(400).end("toddler proxy: http only");
       return;
     }
+    const port = Number(url.port || 80);
     if (refuse(host)) {
+      observe({ host, port, outcome: "refused" });
       res
         .writeHead(403, { "X-Toddler-Proxy": "blocked by Parent Controls" })
         .end("blocked by Parent Controls");
@@ -117,19 +130,23 @@ export async function startSiteProxy(
     const out = request(
       {
         host,
-        port: url.port || 80,
+        port,
         method: req.method,
         path: url.pathname + url.search,
         headers,
         lookup: guardedLookup,
       },
       (up) => {
+        observe({ host, port, outcome: "connected" });
         res.writeHead(up.statusCode ?? 502, up.headers);
         up.pipe(res);
       },
     );
-    out.on("error", () => {
-      if (!res.headersSent) res.writeHead(502);
+    out.on("error", (error) => {
+      if (!res.headersSent) {
+        observe({ host, port, outcome: unreached(error) });
+        res.writeHead(502);
+      }
       res.end();
     });
     req.pipe(out);
@@ -146,18 +163,23 @@ export async function startSiteProxy(
       return;
     }
     if (refuse(to.host)) {
+      observe({ ...to, outcome: "refused" });
       client.end(blocked);
       return;
     }
+    let connected = false;
     const upstream = connect(
       { port: to.port, host: to.host, lookup: guardedLookup },
       () => {
+        connected = true;
         // The address actually reached, whatever way the target was spelled.
         if (loopbackBarred() && isLoopback(upstream.remoteAddress ?? "")) {
+          observe({ ...to, outcome: "refused" });
           client.end(blocked);
           upstream.destroy();
           return;
         }
+        observe({ ...to, outcome: "connected" });
         client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head.length) upstream.write(head);
         upstream.pipe(client);
@@ -169,7 +191,8 @@ export async function startSiteProxy(
       sockets.delete(upstream);
       client.destroy();
     });
-    upstream.on("error", () => {
+    upstream.on("error", (error) => {
+      if (!connected) observe({ ...to, outcome: unreached(error) });
       if (!client.writableEnded && !client.destroyed)
         client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
     });
