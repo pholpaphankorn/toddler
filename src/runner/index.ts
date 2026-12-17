@@ -1602,8 +1602,14 @@ export class Runner {
             !this.finding &&
             !this.interrupted &&
             !failure
-          )
+          ) {
+            // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
+            try {
+              const base = await this.forge.base(baseBranch);
+              this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
+            } catch {}
             await this.planFirst();
+          }
           if (
             !this.interrupted &&
             !failure &&

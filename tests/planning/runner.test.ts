@@ -386,3 +386,30 @@ test("a tracker change while an issue is running does not replan until the work 
   // #2 is planned (a second plan call) before its first stage.
   assert.equal(started[2], 2);
 });
+
+test("a tracker that reads a fixed commit sees a landed finding in the plan before it is selected", async () => {
+  const { runner } = fixture();
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  let landed = false;
+  let visible = false;
+  t.readFrom = () => {
+    visible = landed;
+  };
+  t.issues = async () => (visible ? [issue(1), issue(2)] : [issue(1)]);
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return JSON.stringify({ order: [] });
+  };
+  const started: Record<number, number> = {};
+  const stages = runner.stages as unknown as { impl: Function };
+  const impl = stages.impl;
+  stages.impl = async (...args: unknown[]) => {
+    const n = (args[0] as { number?: number })?.number;
+    if (n !== undefined) started[n] ??= calls;
+    if (n === 1) landed = true;
+    return impl(...args);
+  };
+  await runner.run("main");
+  assert.equal(started[2], 2);
+});
