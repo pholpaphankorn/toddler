@@ -46,12 +46,16 @@ export const CHARTER: Record<DataClass, ClassRule> = {
       "No provider. Other projects on this Mac read its finished-issue records through the registry",
   },
   "session-timestamps": {
-    source: "Claude and Codex usage windows and login times",
-    storage: "state.json on the Mac",
-    retention: "Kept in state.json until a person deletes it",
-    purpose: "Quota-aware scheduling",
+    source:
+      "Local Claude Code and Codex session files (~/.claude/projects, ~/.codex/sessions), read in place only when readSessions is on (off by default)",
+    storage:
+      "Raw session files are not copied; only derived active person-minutes go into .sandcastle/logs/timing.jsonl",
+    retention:
+      "Derived minutes stay in timing.jsonl until a person deletes the file",
+    purpose: "Measure active person-time per issue",
     toProvider: false,
-    leavesMac: "No",
+    leavesMac:
+      "No provider. Other projects on this Mac read the derived minutes through the registry",
   },
   "vulnerability-details": {
     source: "Unpublished security findings",

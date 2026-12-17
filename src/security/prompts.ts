@@ -22,7 +22,7 @@ export const DATA_FLOWS = [
   "Issue text and comments: tracker → host → agent prompts",
   "Run logs and verify output: sandbox → host logs → later prompts",
   "Timing history: host → local files",
-  "Claude/Codex session timestamps and logins: provider → host proxy → sandbox",
+  "Claude/Codex session timestamps: local session files (only when readSessions is on) → derived minutes in timing.jsonl → other projects via registry; no provider",
   "Findings: agent output → host gate → tracker or forge",
   "Forge credentials: host → push and pull request calls",
 ];
