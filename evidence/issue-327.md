@@ -52,3 +52,7 @@ both: run `docs/ci/github-actions.yml` by `workflow_dispatch` on a scratch repos
 Re-checked 2026-12-17: `docker info` still "Cannot connect to the Docker daemon"; `gh auth status` still not logged in; pushing is forbidden. No dry run or hosted GitLab run was possible, so there is still no `toddler doctor` output and no GitLab Sandbox-row result. Nothing is claimed.
 
 By inspection only (not run): the GitHub `docker run --user "$(stat -c %u:%g .)"` is covered by the Dockerfile, which makes `/home/toddler` and `/home/toddler/.toddler` mode 0777 so an arbitrary uid can write. The checkout is mounted at `/work` and owned by that same uid. The dry run is still the only real check of this.
+
+## Review round 6
+
+Re-checked 2026-12-17: `gh auth status` is still not logged in, `bwrap` is not installed here, and pushing or starting hosted runs is forbidden in this stage. The GitHub dry run and the GitLab hosted-runner Sandbox row were not run; no `toddler doctor` output exists and none is claimed. Both need a person with forge access (steps in the round-2 section).
