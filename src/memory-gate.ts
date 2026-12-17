@@ -32,12 +32,33 @@ export function pressureGate(
   };
 }
 
+// Says once that the level cannot be read, so a gate that never holds is not silent.
+export function warnOnce(log: (msg: string) => void = console.error) {
+  let said = false;
+  return (why: string) => {
+    if (said) return;
+    said = true;
+    log(
+      `toddler: cannot read memory pressure (${why}); new sessions will not be held for it`,
+    );
+  };
+}
+
+const warnUnreadable = warnOnce();
+
 export const readMacPressure = () =>
   new Promise<PressureLevel | undefined>((resolve) =>
     execFile(
       "sysctl",
       ["-n", "kern.memorystatus_vm_pressure_level"],
-      (error, out) => resolve(error ? undefined : parsePressure(out)),
+      (error, out) => {
+        const level = error ? undefined : parsePressure(out);
+        if (level === undefined)
+          warnUnreadable(
+            error ? error.message.trim() : `output "${out.trim()}"`,
+          );
+        resolve(level);
+      },
     ),
   );
 

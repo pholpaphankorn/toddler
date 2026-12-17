@@ -55,10 +55,10 @@ export class SessionCap {
       signal?.throwIfAborted();
       const reason = await this.memory?.();
       if (reason) {
-        if (!wait?.reason) {
+        if (!wait) {
           wait = { what, reason };
           this.waits.push(wait);
-        }
+        } else if (!wait.reason) wait.reason = reason;
         await sleep(delay, undefined, { signal }).catch(() => {});
         delay = Math.min(delay * 2, this.pollMs * 10);
         continue;

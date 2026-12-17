@@ -9,6 +9,7 @@ import {
   linuxAvailable,
   parsePressure,
   pressureGate,
+  warnOnce,
   type PressureLevel,
 } from "../src/memory-gate.ts";
 import { SessionCap } from "../src/session-cap.ts";
@@ -119,4 +120,38 @@ test("in a container the cgroup limit is the ceiling", async () => {
       })[f],
   };
   assert.equal(await linuxAvailable(v1), 64 * GB);
+});
+
+test("a slot wait that turns into a memory wait stays one closed entry", async () => {
+  let reason: string | undefined;
+  const c = new SessionCap({
+    store: new MachineStore({
+      dir: mkdtempSync(join(tmpdir(), "mem-")),
+      pids: { startTime: async () => "t" },
+      pid: 1,
+    }),
+    cap: () => 1,
+    pollMs: 2,
+    memory: async () => reason,
+  });
+  const first = await c.acquire("#1 implementer");
+  const p = c.acquire("#2 implementer");
+  await nap(20); // waiting for the slot
+  reason = "memory pressure (warning) to ease";
+  await nap(20);
+  reason = undefined;
+  first();
+  (await p)();
+  assert.equal(c.waits.length, 1);
+  assert.equal(c.waits[0].reason, "memory pressure (warning) to ease");
+  assert.ok(c.waits[0].ms !== undefined);
+});
+
+test("an unreadable level is said once", () => {
+  const said: string[] = [];
+  const w = warnOnce((m) => said.push(m));
+  w("Operation not permitted");
+  w("again");
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Operation not permitted/);
 });

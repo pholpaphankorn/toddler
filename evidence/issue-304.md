@@ -40,6 +40,18 @@ System-wide memory free percentage: 74%
 It prints a free percentage, not a level, so it is not used: free figures
 undercount memory macOS can reclaim.
 
+## By-hand check (needs a person)
+
+Neither the sandbox nor the agent's shell can read the level. Run this in a
+normal Terminal on the target Mac and paste the output here:
+
+```
+sysctl -n kern.memorystatus_vm_pressure_level   # expect 1 on an idle Mac
+```
+
+If toddler's own run is refused too, it now prints "cannot read memory pressure
+(...)" once on stderr, so a gate that never holds is visible instead of silent.
+
 ## Linux
 
 Not read on a real host here. The reader uses `MemAvailable` in `/proc/meminfo`,
