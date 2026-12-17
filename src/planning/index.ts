@@ -2,7 +2,14 @@
 import type { Issue } from "../issues/index.ts";
 
 export interface PlanInput {
-  issues: { number: number; title: string; body: string; labels: string[] }[];
+  issues: {
+    number: number;
+    title: string;
+    body: string;
+    labels: string[];
+    // Open issues that must finish first; the planner must not schedule this issue before them.
+    blockers: number[];
+  }[];
   // Estimates from `toddler plan --json`, passed through as evidence.
   estimates?: unknown;
   // Saved run state the planner needs to continue: job number to status.
@@ -16,7 +23,10 @@ export interface PlanEntry {
   dependencies: number[];
   parallelSafe: boolean;
   reason: string;
+  // An estimate, not a promise; say so in the text.
   estimate?: string;
+  // What the estimate rests on (e.g. "similar"), when known.
+  estimateBasis?: string;
 }
 export interface Plan {
   order: PlanEntry[];
@@ -31,6 +41,7 @@ export function planInput(
   jobs: Record<number, { status?: string }>,
   settings: PlanInput["settings"],
   estimates?: unknown,
+  blockers: Record<number, number[]> = {},
 ): PlanInput {
   return {
     issues: issues.map((i) => ({
@@ -38,6 +49,7 @@ export function planInput(
       title: i.title,
       body: i.body ?? "",
       labels: [...i.labels],
+      blockers: [...(blockers[i.number] ?? [])],
     })),
     ...(estimates === undefined ? {} : { estimates }),
     jobs: Object.fromEntries(
@@ -56,7 +68,11 @@ const count = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
 
 // The whole plan or nothing: any bad entry rejects it. Entries must name queued issues, each once, with dependencies on queued issues.
-export function checkPlan(text: string, queued: number[]): Plan | undefined {
+export function checkPlan(
+  text: string,
+  queued: number[],
+  blockers: Record<number, number[]> = {},
+): Plan | undefined {
   try {
     const value: unknown = JSON.parse(text);
     if (!record(value) || !Array.isArray(value.order)) return undefined;
@@ -76,7 +92,13 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
         typeof e.parallelSafe !== "boolean" ||
         typeof e.reason !== "string" ||
         e.reason.trim() === "" ||
-        (e.estimate !== undefined && typeof e.estimate !== "string")
+        (e.estimate !== undefined && typeof e.estimate !== "string") ||
+        (e.estimateBasis !== undefined &&
+          typeof e.estimateBasis !== "string") ||
+        // A queued open blocker must already be scheduled.
+        (blockers[e.issue] ?? []).some(
+          (b) => queued.includes(b) && !seen.has(b),
+        )
       )
         return undefined;
       seen.add(e.issue);
@@ -87,6 +109,9 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
         parallelSafe: e.parallelSafe,
         reason: e.reason,
         ...(e.estimate === undefined ? {} : { estimate: e.estimate }),
+        ...(e.estimateBasis === undefined
+          ? {}
+          : { estimateBasis: e.estimateBasis }),
       });
     }
     return { order };
@@ -96,18 +121,32 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
 }
 
 // The built-in planner: queue order by issue number, each issue independent. It runs no agent and reads nothing but its input.
-export const defaultPlanner: Planner = async (input) =>
-  JSON.stringify({
-    order: [...input.issues]
-      .sort((a, b) => a.number - b.number)
-      .map((issue, index) => ({
-        issue: issue.number,
-        priority: index + 1,
-        dependencies: [],
-        parallelSafe: true,
-        reason: "Queue order: lowest issue number first.",
-      })),
-  });
+// Estimates are not needed: with none it still plans, and blockers alone decide what may go first.
+export const defaultPlanner: Planner = async (input) => {
+  const queued = new Set(input.issues.map((i) => i.number));
+  const left = [...input.issues].sort((a, b) => a.number - b.number);
+  const done = new Set<number>();
+  const order: PlanEntry[] = [];
+  while (left.length) {
+    // On a blocker cycle take the lowest number rather than drop the queue.
+    const at = Math.max(
+      0,
+      left.findIndex((i) =>
+        i.blockers.every((b) => !queued.has(b) || done.has(b)),
+      ),
+    );
+    const [issue] = left.splice(at, 1);
+    done.add(issue.number);
+    order.push({
+      issue: issue.number,
+      priority: order.length + 1,
+      dependencies: issue.blockers.filter((b) => queued.has(b)),
+      parallelSafe: true,
+      reason: "Queue order: lowest issue number first, after its blockers.",
+    });
+  }
+  return JSON.stringify({ order });
+};
 
 // One planning call, given at most `timeoutMs`. A failed or late call or invalid output yields no plan, so the queue is left as it is.
 export async function planOnce(
@@ -128,6 +167,7 @@ export async function planOnce(
     return checkPlan(
       text,
       input.issues.map((i) => i.number),
+      Object.fromEntries(input.issues.map((i) => [i.number, i.blockers])),
     );
   } catch {
     return undefined;

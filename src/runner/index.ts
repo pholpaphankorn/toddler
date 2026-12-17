@@ -1466,10 +1466,23 @@ export class Runner {
   async planFirst(): Promise<void> {
     if (!this.planner) return;
     try {
-      const input = planInput(await this.candidates(), this.state.jobs, {
-        loops: this.loops,
-        stageTimeoutMinutes: this.config.stageTimeoutMinutes,
-      });
+      const issues = await this.candidates();
+      const open = new Set((await this.tracker.issues()).map((i) => i.number));
+      const blockers: Record<number, number[]> = {};
+      for (const issue of issues)
+        blockers[issue.number] = (
+          (await this.lineage(issue)).blockers ?? []
+        ).filter((b) => open.has(b));
+      const input = planInput(
+        issues,
+        this.state.jobs,
+        {
+          loops: this.loops,
+          stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+        },
+        undefined,
+        blockers,
+      );
       const limit = Math.min(
         this.config.stageTimeoutMinutes * 60_000,
         (this.deadline ?? Infinity) - this.clock.now(),

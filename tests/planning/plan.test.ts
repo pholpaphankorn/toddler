@@ -102,3 +102,41 @@ test("the built-in planner returns a valid plan", async () => {
     [1, 2],
   );
 });
+
+test("a plan never puts an issue before its open blocker", () => {
+  const blockers = { 1: [2] };
+  const text = (order: number[]) =>
+    JSON.stringify({ order: order.map((n) => entry(n)) });
+  assert.equal(checkPlan(text([1, 2]), [1, 2], blockers), undefined);
+  assert.ok(checkPlan(text([2, 1]), [1, 2], blockers));
+});
+
+test("the built-in planner puts blockers first and plans without estimates", async () => {
+  const input = planInput(
+    [
+      { number: 1, title: "a", body: "", labels: [] },
+      { number: 2, title: "b", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+    undefined,
+    { 1: [2] },
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.deepEqual(
+    plan?.order.map((e) => e.issue),
+    [2, 1],
+  );
+});
+
+test("estimate basis is kept when given", () => {
+  const plan = checkPlan(
+    JSON.stringify({
+      order: [
+        entry(1, { estimate: "~20 min (estimate)", estimateBasis: "similar" }),
+      ],
+    }),
+    [1],
+  );
+  assert.equal(plan?.order[0].estimateBasis, "similar");
+});
