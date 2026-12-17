@@ -18,6 +18,7 @@ import {
 export * from "./scan.ts";
 export * from "./disclosure.ts";
 export * from "./prompts.ts";
+export * from "./charter.ts";
 export * from "./redteam.ts";
 
 export interface PassDeps {
