@@ -8,6 +8,8 @@ import {
   checkPlan,
 } from "../../src/planning/index.ts";
 import { fixture, issue } from "../runner-fixture.ts";
+import { findingBody } from "../../src/tracker/forge-finding.ts";
+import { followUpMarker, followUpText } from "../../src/findings/index.ts";
 
 const config = { issueLabel: "toddler", adultLabel: "adult" };
 const good =
@@ -149,6 +151,48 @@ test("missing intent is asked in an adult issue that blocks the malformed one", 
   await runner.planFirst();
   assert.equal(filed.length, 1);
   assert.equal(filed[0]?.[2], "adult");
+  assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
+});
+
+test("forge findings and decision follow-ups remain eligible for selection", async () => {
+  const { runner, t, filed } = setup();
+  t.issues = async () => [
+    {
+      ...issue(1),
+      body: findingBody({
+        title: "Bug",
+        steps: ["Run"],
+        expected: "Works",
+        actual: "Fails",
+        acceptance: ["Works"],
+        fingerprint: { role: "testing", rule: "bug", file: "a", symbol: "b" },
+      }),
+    },
+    {
+      ...issue(2),
+      body: `${followUpText("#3")}\n\n## Acceptance criteria\n\n- [ ] Done\n\n${followUpMarker(3)}`,
+    },
+  ];
+  await runner.planFirst();
+  assert.equal(filed.length, 0);
+  assert.deepEqual(
+    (await runner.candidates()).map((i) => i.number),
+    [1, 2],
+  );
+});
+
+test("closed clarification is asked again and blocks an issue still missing intent", async () => {
+  const { runner, t, filed, repairs } = setup();
+  const key = intentQuestion({
+    issue: 1,
+    problems: [
+      "missing `## What to build` section",
+      "missing `## Acceptance criteria` section",
+    ],
+  }).key;
+  t.knownIssues = async () => [{ number: 8, key, state: "closed" }];
+  await runner.planFirst();
+  assert.equal(filed.length, 1);
   assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
 });
 

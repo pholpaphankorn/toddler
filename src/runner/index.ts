@@ -1464,12 +1464,16 @@ export class Runner {
       // A missing label alone is only reported: it says nothing about what is wanted.
       const wanted = intentProblems(m, this.config);
       if (!wanted.length) continue;
-      const { finding, key } = intentQuestion({ ...m, problems: wanted });
       const known = (await tracker.knownIssues?.()) ?? [];
-      let asked = known.find(
-        (k) => k.key === key && k.state === "open",
-      )?.number;
-      if (!known.some((k) => k.key === key)) {
+      let question = intentQuestion({ ...m, problems: wanted });
+      let prior = known.find((k) => k.key === question.key);
+      while (prior?.state === "closed") {
+        question = intentQuestion({ ...m, problems: wanted }, prior.number);
+        prior = known.find((k) => k.key === question.key);
+      }
+      const { finding } = question;
+      let asked = prior?.number;
+      if (!prior) {
         if (tracker.createFinding)
           asked = (await tracker.createFinding(finding, "planning", "adult"))
             .number;

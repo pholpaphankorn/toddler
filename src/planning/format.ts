@@ -41,7 +41,10 @@ export function problems(issue: Issue, config: Labels): string[] {
     found.push(labelProblem(config));
   if (!body.trim()) found.push("empty body");
   else {
-    if (!section(body, "What to build"))
+    if (
+      !section(body, "What to build") &&
+      !(section(body, "Expected") && section(body, "Actual"))
+    )
       found.push("missing `## What to build` section");
     if (!section(body, "Acceptance criteria"))
       found.push("missing `## Acceptance criteria` section");
@@ -101,7 +104,10 @@ export function safeRepair(
 }
 
 // One adult issue per malformed issue and problem set; it asks, and never guesses, what the issue should say.
-export function intentQuestion(item: Malformed): {
+export function intentQuestion(
+  item: Malformed,
+  previous?: number,
+): {
   finding: Finding;
   key: string;
 } {
@@ -109,10 +115,11 @@ export function intentQuestion(item: Malformed): {
     role: "planning",
     rule: "issue-format",
     file: `issue-${item.issue}`,
-    symbol: createHash("sha1")
-      .update(item.problems.join("\n"))
-      .digest("hex")
-      .slice(0, 12),
+    symbol:
+      createHash("sha1")
+        .update(item.problems.join("\n"))
+        .digest("hex")
+        .slice(0, 12) + (previous === undefined ? "" : `-${previous}`),
   };
   return {
     key: findingKey(fingerprint),
@@ -124,6 +131,7 @@ export function intentQuestion(item: Malformed): {
       acceptance: [
         `Edit issue #${item.issue} to say what to build and its acceptance criteria, then close this issue.`,
       ],
+      ...(previous === undefined ? {} : { regressionOf: previous }),
       fingerprint,
     },
   };
