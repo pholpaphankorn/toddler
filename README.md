@@ -328,8 +328,8 @@ A **loop** is a repeating cycle of roles that a run keeps going. There are three
   only for a new alert, a change under `securityPaths` (empty by default), or the weekly
   threat model and red team. Its sessions run the `security` role, with the skills
   `threat-model`, `security-triage`, `fp-check`, `differential-review` and
-  `supply-chain-risk-auditor`, on the review role's models and effort unless
-  `roles.security` sets its own.
+  `supply-chain-risk-auditor`. Its default models and effort are the same as the
+  review role's defaults; `roles.security` changes them.
 
 `toddler run` starts the loops in `loops` in the config (default `["implement-review"]`).
 `--loop <name>` (or `--loop=<name>`, repeatable) picks loops for that run instead of the
