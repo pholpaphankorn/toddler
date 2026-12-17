@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  planChanges,
   proposal,
   substantiveChanges,
   verdict,
@@ -50,4 +51,15 @@ test("accepted only when closed as completed; rejection and silence keep the que
   assert.equal(verdict(known("open"), key), "pending");
   assert.equal(verdict(known("closed", true), key), "rejected");
   assert.equal(verdict(known("closed"), key), "accepted");
+});
+
+test("a plan back to number order rewrites priorities a former plan reversed", () => {
+  const stored = [
+    { issue: 1, priority: 2, dependencies: [] },
+    { issue: 2, priority: 1, dependencies: [] },
+  ];
+  assert.deepEqual(planChanges(stored, { order: [entry(1, 1), entry(2, 2)] }), [
+    { issue: 1, priority: 1 },
+    { issue: 2, priority: 2 },
+  ]);
 });

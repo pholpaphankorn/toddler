@@ -7,6 +7,10 @@ import { type Config } from "../config/index.ts";
 import { logTails } from "../logtail.ts";
 import {
   type AdultHistory,
+  type PlanChange,
+  checkChanges,
+  isPriorityLabel,
+  priorityLabel,
   type Spec,
   type Tracker,
 } from "../tracker/index.ts";
@@ -227,7 +231,86 @@ export class GitHubForge implements Forge {
         ]);
       },
     };
+    const repo = `repos/${config.repository}`;
+    // Priority is a `priority:<n>` label and blockers are native edges; nothing else on an issue is touched.
+    // Every issue is fetched and the set checked before the first write.
+    const applyPlan = async (changes: PlanChange[]) => {
+      const fetched = new Map<number, any>();
+      const nums = new Set(
+        changes.flatMap((c) => [c.issue, ...(c.dependencies ?? [])]),
+      );
+      for (const n of nums) {
+        try {
+          fetched.set(n, JSON.parse(await gh(["api", `${repo}/issues/${n}`])));
+        } catch {
+          // Unknown to the tracker: checkChanges rejects it.
+        }
+      }
+      checkChanges(changes, (n) => {
+        const item = fetched.get(n);
+        if (!item || item.pull_request) return false;
+        return !changes.some((c) => c.issue === n) || item.state === "open";
+      });
+      const edges = new Map<number, { number: number; id: number }[]>();
+      for (const c of changes)
+        if (c.dependencies)
+          edges.set(
+            c.issue,
+            JSON.parse(
+              await gh([
+                "api",
+                "--paginate",
+                "--slurp",
+                `${repo}/issues/${c.issue}/dependencies/blocked_by?per_page=100`,
+              ]),
+            ).flat(),
+          );
+      for (const c of changes) {
+        if (c.priority !== undefined) {
+          const labels: string[] = fetched
+            .get(c.issue)
+            .labels.map((l: { name: string }) => l.name);
+          for (const name of labels.filter(isPriorityLabel))
+            await gh([
+              "api",
+              "--method",
+              "DELETE",
+              `${repo}/issues/${c.issue}/labels/${encodeURIComponent(name)}`,
+            ]);
+          await gh([
+            "api",
+            "--method",
+            "POST",
+            `${repo}/issues/${c.issue}/labels`,
+            "-f",
+            `labels[]=${priorityLabel(c.priority)}`,
+          ]);
+        }
+        if (c.dependencies) {
+          const want = new Set(c.dependencies);
+          const have = edges.get(c.issue)!;
+          for (const edge of have.filter((e) => !want.has(e.number)))
+            await gh([
+              "api",
+              "--method",
+              "DELETE",
+              `${repo}/issues/${c.issue}/dependencies/blocked_by/${edge.id}`,
+            ]);
+          for (const d of want)
+            if (!have.some((e) => e.number === d))
+              await gh([
+                "api",
+                "--method",
+                "POST",
+                `${repo}/issues/${c.issue}/dependencies/blocked_by`,
+                "-F",
+                `issue_id=${fetched.get(d).id}`,
+              ]);
+        }
+      }
+    };
     this.tracker = {
+      applyPlan,
       issues: async () => {
         const items: {
           number: number;
