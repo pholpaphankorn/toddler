@@ -3,7 +3,7 @@ title: Run the real app on a Mac against a seeded failing test and record the li
 labels: [adult]
 blocked_by: [268, 273]
 parent: 19
-status: open
+status: closed
 ---
 
 ## Parent
@@ -16,8 +16,8 @@ A person runs the real toddler app on a Mac against a scratch repository whose t
 
 ## Acceptance criteria
 
-- [ ] `toddler` on the scratch repository files one testing issue for the seeded failure.
-- [ ] The implement-review loop picks up that issue in the same run.
-- [ ] The run's logs and the written issue are saved in the evidence folder.
-- [ ] A second run on the same repository files no duplicate issue.
-- [ ] The run is recorded with its commit, its Node and git versions and its result.
+- [x] `toddler` on the scratch repository files one testing issue for the seeded failure.
+- [x] The implement-review loop picks up that issue in the same run.
+- [x] The run's logs and the written issue are saved in the evidence folder.
+- [x] A second run on the same repository files no duplicate issue.
+- [x] The run is recorded with its commit, its Node and git versions and its result.
