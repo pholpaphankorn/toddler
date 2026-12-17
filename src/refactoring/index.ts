@@ -60,17 +60,18 @@ export function hotspots(
     entry.churn += Number(m[1]) + Number(m[2]);
     by.set(m[3]!, entry);
   }
-  return [...by]
-    .flatMap(([file, e]) => {
-      const size = sizes(file);
-      return size === undefined ? [] : [{ file, ...e, size }];
-    })
-    .sort(
-      (a, b) =>
-        b.commits * b.churn - a.commits * a.churn ||
-        a.file.localeCompare(b.file),
-    )
-    .slice(0, top);
+  const ranked = [...by].sort(
+    ([fa, a], [fb, b]) =>
+      b.commits * b.churn - a.commits * a.churn || fa.localeCompare(fb),
+  );
+  // Sizes are looked up in rank order and only until `top` files exist at the base.
+  const out: Hotspot[] = [];
+  for (const [file, e] of ranked) {
+    if (out.length >= top) break;
+    const size = sizes(file);
+    if (size !== undefined) out.push({ file, ...e, size });
+  }
+  return out;
 }
 
 // Reads history on the host with no agent: the last 90 days of the base commit.
@@ -80,15 +81,28 @@ export function hostHotspots(root: string, sha: string): Hotspot[] {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
     });
-  const log = git("log", "--since=90 days ago", "--numstat", "--format=", sha);
-  return hotspots(log, (file) => {
-    try {
-      return git("show", `${sha}:${file}`).split("\n").length;
-    } catch {
-      return undefined;
-    }
-  });
+  // Best effort: a git failure here gives no hotspots rather than stopping the run.
+  try {
+    const log = git(
+      "log",
+      "--since=90 days ago",
+      "--no-renames",
+      "--numstat",
+      "--format=",
+      sha,
+    );
+    return hotspots(log, (file) => {
+      try {
+        return git("show", `${sha}:${file}`).split("\n").length;
+      } catch {
+        return undefined;
+      }
+    });
+  } catch {
+    return [];
+  }
 }
 
 const RULES = `You are the refactoring role, a read-only finder. Review architecture and maintainability. Never edit files, create a branch or commit, and never write the refactoring itself.
