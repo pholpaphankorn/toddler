@@ -1,0 +1,35 @@
+# Copy into .gitlab-ci.yml. Runs toddler headless from a pipeline schedule (CI/CD > Schedules).
+# Set up once, as masked CI/CD variables: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`)
+# and GITLAB_TOKEN (a project access token with api and write_repository; a CI job token
+# cannot open merge requests). Replace OWNER/REPOSITORY and pin a version tag.
+# Set the project's pipeline timeout to 6 hours or more; --for stops toddler before it.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+toddler:
+  image:
+    name: ghcr.io/OWNER/REPOSITORY:v0.1.0
+    entrypoint: [""]
+  # One run per project at a time.
+  resource_group: toddler
+  timeout: 6h
+  variables:
+    TODDLER_LOGIN: server
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    # The clone leaves the job token in origin's URL, which toddler refuses.
+    - git remote set-url origin "${CI_SERVER_URL}/${CI_PROJECT_PATH}.git"
+    - toddler run --for 330
+  after_script:
+    - cat .sandcastle/logs/summary-*.md || true
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - .sandcastle/logs/run-*.log
+      - .sandcastle/logs/summary-*.md
