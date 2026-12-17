@@ -29,12 +29,16 @@ export async function testingDue(
       if (spec !== undefined) openSpecs.add(spec);
     }
     const landed: number[] = [];
+    const unknown: number[] = [];
     for (const job of fresh) {
-      const spec = (
-        await tracker.lineage({ number: job.number, title: "", labels: [] })
-      ).spec;
-      if (spec !== undefined && !openSpecs.has(spec)) landed.push(job.number);
+      if (job.spec === undefined) unknown.push(job.number);
+      else if (!openSpecs.has(job.spec)) landed.push(job.number);
     }
+    // A landed job with no spec can never finish one; mark it looked at.
+    if (unknown.length)
+      state.testedLanded = [
+        ...new Set([...(state.testedLanded ?? []), ...unknown]),
+      ];
     if (landed.length) return { reason: "spec", landed };
   }
   const last = state.lastBaselineSession;

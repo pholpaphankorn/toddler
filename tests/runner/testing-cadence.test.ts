@@ -86,6 +86,7 @@ test("the last issue of a spec landing starts a session, an unfinished spec does
       branch: `b${number}`,
       baseBranch: "main",
       baseSha: "base",
+      spec: 1,
       status: "landed",
       reviewRounds: 0,
       mergeFixRounds: 0,

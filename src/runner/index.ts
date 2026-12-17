@@ -1015,10 +1015,8 @@ export class Runner {
       testingDue(this.state, this.tracker, open, this.clock.now()),
     );
     if (!due) return;
-    this.finderRan = false;
     this.startFinder(baseBranch, baseSha, track, due);
   }
-  finderRan = false;
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;
@@ -1033,17 +1031,14 @@ export class Runner {
     track: (promise: Promise<void>) => void,
     due?: TestingDue,
   ): void {
-    // One finder stage per run, so an idle run still ends.
     if (
       this.finding ||
-      this.finderRan ||
       !this.loops.includes("testing") ||
       this.pastDeadlineIn(FINDER_MINUTES)
     )
       return;
     const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
     if (!reservation) return;
-    this.finderRan = true;
     if (due) {
       markSession(this.state, due, this.clock.now());
       this.store.save();

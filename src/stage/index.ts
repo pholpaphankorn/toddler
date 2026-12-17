@@ -685,7 +685,6 @@ export class Stage implements StageRunner {
       );
     }
   }
-  // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
   async replay(
     findings: Finding[],
     state: State,
@@ -696,6 +695,7 @@ export class Stage implements StageRunner {
     const { replayFindings } = await import("../findings/index.ts");
     return replayFindings(this.host, findings, state, baseBranch, signal);
   }
+  // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
   async verify(
     job: { number: number },
     sha: string,

@@ -182,7 +182,6 @@ test("a finder does not start when its provider has no spare quota", async () =>
   await runner.fill("main", track);
   await Promise.all(tracked);
   assert.equal(finders, 0);
-  assert.equal(runner.finderRan, false);
 });
 
 test("a finder stops at a deadline it cannot fit, whatever the stage timeout", async () => {

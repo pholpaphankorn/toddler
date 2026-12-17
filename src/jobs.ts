@@ -10,6 +10,8 @@ export interface Job {
   baseSha: string;
   // The newest base a merge fix round merged in; the landed size is measured against it, not the older baseSha.
   sizeBase?: string;
+  // The spec this issue belongs to, noted when work starts.
+  spec?: number;
   status: "implementation" | "review" | "approved" | "landing" | "landed";
   reviewRounds: number;
   // Stage failures since a stage last passed or a run retried the issue.
