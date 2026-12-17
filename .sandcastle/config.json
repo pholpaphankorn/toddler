@@ -5,5 +5,6 @@
   "install": "npm ci",
   "format": "npm run format",
   "verify": "npm run format:check && npm test",
-  "liveTest": "if [ \"$(uname -s)\" = Darwin ]; then npm ci && npm run smoke:overnight; fi"
+  "liveTest": "if [ \"$(uname -s)\" = Darwin ]; then npm ci && npm run smoke:overnight; fi",
+  "loops": ["implement-review", "testing"]
 }

@@ -318,12 +318,15 @@ and worktrees are ignored by Git.
 
 ## Loops, findings and caps
 
-A **loop** is a repeating cycle of roles that a run keeps going. There are two:
+A **loop** is a repeating cycle of roles that a run keeps going. There are three:
 
 - `implement-review`: the queue described below (implement, review, land).
 - `testing`: a finder loop. Its finder stage runs the testing role against the landed
   base and reports **findings**: problems it can show, each with steps, the expected
   quote, the actual result and a failing repro command.
+- `security`: a finder loop. The host scans each run without an agent; a session runs
+  only for a new alert, a change under `securityPaths` (empty by default), or the weekly
+  threat model and red team.
 
 `toddler run` starts the loops in `loops` in the config (default `["implement-review"]`).
 `--loop <name>` (or `--loop=<name>`, repeatable) picks loops for that run instead of the
