@@ -274,7 +274,10 @@ ${
 
 const sandboxExec = "/usr/bin/sandbox-exec";
 
-// Sandcastle builds its Seatbelt profile with open egress and takes no option to narrow it, so every sandbox-exec this process starts (while `active()` says so) gets the confining rules appended. Bubblewrap cannot be confined to the proxy, so while `active()` says so a bwrap start throws: the stage fails closed instead of running with open network and DNS. Returns the undo.
+// The root certificates macOS ships as a PEM file, readable under Sandcastle's profile. Some TLS clients load the system roots through the SecurityServer service, which the Keychain rule denies: Codex 0.174 then finds no roots and fails every handshake with UnknownIssuer, its models refresh reporting "error sending request". SSL_CERT_FILE points those clients at this file instead.
+export const systemRootsFile = "/etc/ssl/cert.pem";
+
+// Sandcastle builds its Seatbelt profile with open egress and takes no option to narrow it, so every sandbox-exec this process starts (while `active()` says so) gets the confining rules appended, and with the Keychain rule off its env gets SSL_CERT_FILE. Bubblewrap cannot be confined to the proxy, so while `active()` says so a bwrap start throws: the stage fails closed instead of running with open network and DNS. Returns the undo.
 export function confineSandboxes(
   proxy: SiteProxy,
   active: () => boolean,
@@ -291,12 +294,23 @@ export function confineSandboxes(
       Array.isArray(args) &&
       args[0] === "-p" &&
       active()
-    )
+    ) {
+      const profile = rules();
       args = [
         "-p",
-        confineProfile(String(args[1]), proxy.port, rules()),
+        confineProfile(String(args[1]), proxy.port, profile),
         ...args.slice(2),
       ];
+      const options = rest[0] as childProcess.SpawnOptions | undefined;
+      if (!profile.keychain)
+        rest[0] = {
+          ...options,
+          env: {
+            ...(options?.env ?? process.env),
+            SSL_CERT_FILE: systemRootsFile,
+          },
+        };
+    }
     return (original as (...a: unknown[]) => unknown)(command, args, ...rest);
   }) as typeof childProcess.spawn;
   childProcess.spawn = patched;
