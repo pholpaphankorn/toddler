@@ -576,7 +576,11 @@ files to Seatbelt's private temp directory.
 sign-ins and a few small model calls) runs one real Claude stage and one real Codex stage on a
 disposable repository through toddler's host proxy. The repository's committed Parent Controls
 block `example.com` and turn localhost and the Keychain service off, so each stage runs in
-Seatbelt confined to the proxy's port with DNS denied. Each agent is asked to fetch
+Seatbelt confined to the proxy's port with DNS denied. With the Keychain service off, a sandbox
+gets macOS's root certificates as a file (`SSL_CERT_FILE=/etc/ssl/cert.pem`), since Codex
+otherwise reads them through the Keychain service and fails every TLS connection. Before each
+stage the smoke renews a login that is about to lapse, as `toddler run` does, so an expired
+Claude access token is renewed on the host first. Each agent is asked to fetch
 `example.com` and commit a small file. The run passes when both stages commit their file, reach
 their model host through the proxy, and are refused `example.com`. It prints a results section
 with the hosts each stage asked the proxy for and no login values; `--report <file>` also writes

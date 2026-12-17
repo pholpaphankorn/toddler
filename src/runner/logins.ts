@@ -33,6 +33,25 @@ export async function renew(
     });
   return state.running;
 }
+// Before a stage starts, a login with under 2 h left (Codex: under the stage timeout) is renewed, because the sandbox gets the stored token as it is and cannot renew it. False only when a needed renewal failed.
+export async function renewBeforeStage(
+  renewals: Renewals,
+  provider: Provider,
+  stageTimeoutMinutes: number,
+): Promise<boolean> {
+  const need =
+    provider === "codex" ? stageTimeoutMinutes * 60_000 : 2 * 3_600_000;
+  const left = await providerAdapters[provider]
+    .loginLeft()
+    .catch(() => undefined);
+  if (left === undefined || left >= need) return true;
+  return renew(
+    renewals,
+    provider,
+    renewals.get(provider)?.generation ?? 0,
+    need,
+  );
+}
 export async function failed(
   scheduler: Scheduler,
   error: unknown,
