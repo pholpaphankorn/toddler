@@ -192,6 +192,29 @@ export async function deliverLiveFinding(
           ),
         );
       }
+      for (const finding of deps.agent ?? []) {
+        try {
+          const print = JSON.stringify(finding.fingerprint);
+          if (
+            (deps.state.heldFindings ?? []).some(
+              (held) => JSON.stringify(held.finding.fingerprint) === print,
+            )
+          )
+            continue;
+          (deps.state.heldFindings ??= []).push(
+            candidateFor(
+              finding,
+              labelFinding(
+                finding,
+                deps.read ?? (() => undefined),
+                deps.config.askPaths,
+              ),
+            ),
+          );
+        } catch {
+          // A finding that cannot be labelled cannot be held either.
+        }
+      }
       deps.save();
     }
   return liveFindings;

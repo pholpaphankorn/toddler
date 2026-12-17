@@ -1039,10 +1039,6 @@ export class Runner {
       return;
     const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
     if (!reservation) return;
-    if (due) {
-      markSession(this.state, due, this.clock.now());
-      this.store.save();
-    }
     // A throwaway branch on the landed base, never an issue branch.
     const job = {
       number: 0,
@@ -1141,6 +1137,11 @@ export class Runner {
           true,
         );
         this.endStage(job, "completed");
+        // Only a session that ran spends its trigger; a failed one is tried again.
+        if (due) {
+          markSession(this.state, due, this.clock.now());
+          this.store.save();
+        }
         this.charter = parseCharter(result.stdout);
         const checked = checkTestingRules(
           this.charter,
