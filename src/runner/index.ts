@@ -1254,6 +1254,7 @@ export class Runner {
             forge: this.forge,
             now: () => this.clock.now(),
             runId: this.findingRunId,
+            wrote: this.wrote,
             save: () => this.store.save(),
             agent: replayed,
             role: "refactoring",
@@ -1455,6 +1456,7 @@ export class Runner {
             forge: this.forge,
             now: () => this.clock.now(),
             runId: this.findingRunId,
+            wrote: this.wrote,
             save: () => this.store.save(),
             agent: routed.shared,
             role: "security",
@@ -1490,6 +1492,11 @@ export class Runner {
     track(this.finding);
     return true;
   }
+  // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
+  private readonly roleIssues = new Map<string, number>();
+  private waitedMs = 0;
+  private readonly wrote = (role: string) =>
+    void this.roleIssues.set(role, (this.roleIssues.get(role) ?? 0) + 1);
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;
@@ -1587,6 +1594,7 @@ export class Runner {
             forge: this.forge,
             now: () => this.clock.now(),
             runId: this.findingRunId,
+            wrote: this.wrote,
             save: () => this.store.save(),
           },
           live,
@@ -1638,6 +1646,7 @@ export class Runner {
               forge: this.forge,
               now: () => this.clock.now(),
               runId: this.findingRunId,
+              wrote: this.wrote,
               save: () => this.store.save(),
               agent: replayed,
               read: (path) => {
@@ -2310,6 +2319,11 @@ export class Runner {
             }
             continue;
           }
+          // Idle except for a role session: the run waits for role work, then checks the backlog again.
+          const roleWaitFrom =
+            this.finding && !this.working.size && !this.landingJobs.size
+              ? this.clock.now()
+              : undefined;
           // The one wait: a slot or landing finishing, or the quota poll falling due.
           const due = this.scheduler.nextPollAt();
           const cancel = new AbortController();
@@ -2338,6 +2352,8 @@ export class Runner {
             );
           const woke = await Promise.race(waits);
           cancel.abort();
+          if (roleWaitFrom !== undefined)
+            this.waitedMs += this.clock.now() - roleWaitFrom;
           if (woke === "poll") {
             if (this.interrupted) continue;
             if (this.clock.now() >= due!) await this.scheduler.poll();
@@ -2380,6 +2396,12 @@ export class Runner {
       }),
       ...(this.resumed && { resumed: this.resumed }),
       sleptMs: slept,
+      ...(this.waitedMs > 0 && {
+        roleWait: {
+          ms: this.waitedMs,
+          wrote: Object.fromEntries(this.roleIssues),
+        },
+      }),
       ...(this.diskLow && { diskLow: true }),
       offlineMs:
         this.offlineMs +

@@ -3,7 +3,7 @@ title: Stop an idle run only when no role loop has work left
 labels: [toddler]
 blocked_by: [331]
 parent: 23
-status: open
+status: closed
 ---
 
 ## Parent
