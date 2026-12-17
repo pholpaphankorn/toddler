@@ -138,27 +138,32 @@ export async function waitPolling(
 export async function gate(deps: OutageDeps): Promise<void> {
   while (deps.limited) await deps.limited;
 }
-// Sleeps until the forge's rate limit resets (from `gh api rate_limit`), or 15 min when that can't be read.
+// When the forge's rate limit resets (from `gh api rate_limit`), or 15 min from now when that can't be read.
+// Every run on the account is held until then too.
+export async function rateLimitReset(deps: OutageDeps): Promise<number> {
+  let reset = deps.clock.now() + 15 * 60_000;
+  if (deps.config.forge === "github")
+    try {
+      const { resources } = JSON.parse(
+        await deps.ghCommand("gh", ["api", "rate_limit"], { cwd: deps.root }),
+      ) as {
+        resources: Record<string, { remaining: number; reset: number }>;
+      };
+      const ends = Object.values(resources)
+        .filter((limit) => limit.remaining === 0)
+        .map((limit) => limit.reset * 1000);
+      if (ends.length) reset = Math.max(...ends);
+    } catch {}
+  await deps.account?.cooldown(reset);
+  return reset;
+}
+// Sleeps until the forge's rate limit resets.
 export function rateLimitSleep(
   deps: OutageDeps,
   message: string,
 ): Promise<void> {
   return (deps.limited ??= (async () => {
-    let reset = deps.clock.now() + 15 * 60_000;
-    if (deps.config.forge === "github")
-      try {
-        const { resources } = JSON.parse(
-          await deps.ghCommand("gh", ["api", "rate_limit"], {
-            cwd: deps.root,
-          }),
-        ) as {
-          resources: Record<string, { remaining: number; reset: number }>;
-        };
-        const ends = Object.values(resources)
-          .filter((limit) => limit.remaining === 0)
-          .map((limit) => limit.reset * 1000);
-        if (ends.length) reset = Math.max(...ends);
-      } catch {}
+    const reset = await rateLimitReset(deps);
     const from = deps.clock.now();
     console.log(
       `[run] forge rate limited (${message}); sleeping until ${new Date(reset).toISOString()}`,

@@ -1,6 +1,11 @@
 // Owns the one forge request budget every loop shares: a forge or tracker wrapped so each call waits out the run's cooldown and rate-limit sleep. Leaves the sleep itself to outage.ts.
 import { classifyForgeError, type Cost } from "../forge/index.ts";
-import { gate, rateLimitSleep, type OutageDeps } from "./outage.ts";
+import {
+  gate,
+  rateLimitReset,
+  rateLimitSleep,
+  type OutageDeps,
+} from "./outage.ts";
 
 // The methods that reach the forge (or the tracker) and always return a promise. The synchronous ones stay as they are.
 const forgeCalls = new Set([
@@ -63,11 +68,13 @@ async function budgetedCall<T>(
     try {
       return await call();
     } catch (error) {
-      if (classifyForgeError(error) === "rate-limit")
-        // Every run on the account waits, not just this one; the run's own sleep reads the real reset.
-        await deps.account?.cooldown(deps.clock.now() + 15 * 60_000);
-      if (writes.has(key) || classifyForgeError(error) !== "rate-limit")
+      if (classifyForgeError(error) !== "rate-limit") throw error;
+      if (writes.has(key)) {
+        // Every run on the account still waits until the real reset.
+        if (deps.account) await rateLimitReset(deps);
         throw error;
+      }
+      // The sleep below sets the shared cooldown from the real reset.
       await rateLimitSleep(deps, String((error as Error)?.message ?? error));
       if (deps.stopping.signal.aborted) throw error;
     }

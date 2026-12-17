@@ -1,6 +1,7 @@
 // Owns the forge request budget shared by every run on one GitHub account: a REST and a GraphQL bucket, a shared cooldown and the live remaining count. Leaves the per-run budget to runner/budget.ts.
 import { setTimeout as sleepFor } from "node:timers/promises";
 import { MachineStore } from "../machine.ts";
+import type { Command } from "../process.ts";
 
 export type Bucket = "rest" | "graphql";
 export type Cost = Partial<Record<Bucket, number>>;
@@ -46,8 +47,16 @@ export class AccountBudget {
 
   // Waits until every bucket in `cost` can pay for it, then charges it.
   async charge(cost: Cost): Promise<void> {
+    for (const b of buckets)
+      if ((cost[b] ?? 0) > this.o.caps[b])
+        throw new Error(
+          `a forge call costs ${cost[b]} ${b} requests, more than the ${b} budget of ${this.o.caps[b]} per hour (forgeBudget in the machine settings)`,
+        );
     for (;;) {
-      const wait = await this.o.store.withLock(() => this.tryCharge(cost));
+      const fetched = await this.fetchLive();
+      const wait = await this.o.store.withLock(() =>
+        this.tryCharge(cost, fetched),
+      );
       if (wait <= 0) return;
       await this.o.sleep(wait);
     }
@@ -71,8 +80,30 @@ export class AccountBudget {
     };
   }
 
+  private stale(saved: Saved | undefined, now: number): boolean {
+    return (
+      !!this.o.live &&
+      (!saved?.live || now - saved.live.at >= this.o.intervalMs)
+    );
+  }
+
+  // The live count is read at most once per quota interval, outside the lock so a slow endpoint holds no one else.
+  private async fetchLive(): Promise<Saved["live"] | undefined> {
+    const now = this.o.now();
+    const before = await this.o.store.read<Saved>(this.file);
+    if (!this.stale(before, now)) return undefined;
+    const usedAt = { ...this.fresh(before).used };
+    try {
+      return { at: now, usedAt, ...(await this.o.live!()) };
+    } catch {
+      // An unreadable endpoint leaves the local count in charge until the next interval.
+      const open = { remaining: Infinity, reset: 0 };
+      return { at: now, usedAt, rest: open, graphql: open };
+    }
+  }
+
   // Under the lock: 0 when charged, else how long to wait.
-  private async tryCharge(cost: Cost): Promise<number> {
+  private tryCharge(cost: Cost, fetched?: Saved["live"]): number {
     const { store, caps, intervalMs } = this.o;
     const now = this.o.now();
     const saved = this.fresh(store.readLocked<Saved>(this.file));
@@ -80,17 +111,7 @@ export class AccountBudget {
       store.writeLocked(this.file, saved);
       return saved.cooldownUntil - now;
     }
-    // The live count is read at most once per quota interval.
-    if (this.o.live && (!saved.live || now - saved.live.at >= intervalMs)) {
-      const usedAt = { ...saved.used };
-      try {
-        saved.live = { at: now, usedAt, ...(await this.o.live()) };
-      } catch {
-        // An unreadable endpoint leaves the local count in charge until the next interval.
-        const open = { remaining: Infinity, reset: 0 };
-        saved.live = { at: now, usedAt, rest: open, graphql: open };
-      }
-    }
+    if (fetched && this.stale(saved, now)) saved.live = fetched;
     let wait = 0;
     for (const b of buckets) {
       const need = cost[b] ?? 0;
@@ -103,7 +124,7 @@ export class AccountBudget {
       if (
         live &&
         now < live[b].reset &&
-        live[b].remaining - (saved.used[b] - live.usedAt[b]) < need
+        live[b].remaining - Math.max(0, saved.used[b] - live.usedAt[b]) < need
       )
         wait = Math.max(wait, live[b].reset - now, 1_000);
     }
@@ -111,4 +132,33 @@ export class AccountBudget {
     store.writeLocked(this.file, saved);
     return wait;
   }
+}
+
+// The budget for the GitHub account `gh` is logged in as, with GitHub's own rate-limit endpoint as the live count.
+export async function githubAccountBudget(o: {
+  store: MachineStore;
+  caps: Record<Bucket, number>;
+  gh: Command;
+  cwd: string;
+}): Promise<AccountBudget> {
+  const api = (path: string) => o.gh("gh", ["api", path], { cwd: o.cwd });
+  let account = "github";
+  try {
+    account = String(JSON.parse(await api("user")).login || account);
+  } catch {}
+  return new AccountBudget({
+    store: o.store,
+    account,
+    caps: o.caps,
+    live: async () => {
+      const { resources } = JSON.parse(await api("rate_limit")) as {
+        resources: Record<string, { remaining: number; reset: number }>;
+      };
+      const read = (r: { remaining: number; reset: number }) => ({
+        remaining: r.remaining,
+        reset: r.reset * 1000,
+      });
+      return { rest: read(resources.core), graphql: read(resources.graphql) };
+    },
+  });
 }

@@ -174,6 +174,8 @@ export interface RunnerOptions {
   save: () => void;
   git?: Command;
   gh?: Command;
+  /** The account's forge budget shared with other runs. */
+  account?: OutageDeps["account"];
   ranker?: Ranker;
   tracker?: Tracker;
   forge?: Forge;
@@ -280,6 +282,7 @@ export class Runner {
     { since: number; failures: number; until: number }
   >();
   limited?: Promise<void>;
+  account?: OutageDeps["account"];
   // Set once the run (or its startup lookup) is online: only then do forge failures sleep or back off; planning lets them throw.
   retrying = false;
   // Start of the current fill pass: a backoff that ends after it is still owed a retry.
@@ -393,6 +396,7 @@ export class Runner {
     deadline,
     server = false,
     loops = config.loops,
+    account,
     planner,
     planTiming,
     freeSpace = async (path) => {
@@ -419,6 +423,7 @@ export class Runner {
     this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
+    this.account = account;
     const connected = connect(
       root,
       config,
