@@ -77,7 +77,10 @@ test("a session ending lets the next waiting one start; a finder holds a slot", 
 
   const counter = { now: 0, max: 0 };
   const stage = capSessions(fake(counter), cap);
-  await Promise.all([held(cap, stage, request(0, true)), held(cap, stage, request(1))]);
+  await Promise.all([
+    held(cap, stage, request(0, true)),
+    held(cap, stage, request(1)),
+  ]);
   assert.equal(counter.max, 1);
   assert.equal(cap.waits.at(-1)?.what, "#1 implementer");
 });

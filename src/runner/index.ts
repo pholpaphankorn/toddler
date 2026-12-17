@@ -174,10 +174,7 @@ export interface RunnerOptions {
   // Waits for a machine session slot so far; the summary lists them.
   slotWaits?: () => SlotWait[];
   /** Takes a machine session slot; a stage holds it from before its login renewal until it ends. */
-  acquireSlot?: (
-    what: string,
-    signal?: AbortSignal,
-  ) => Promise<() => void>;
+  acquireSlot?: (what: string, signal?: AbortSignal) => Promise<() => void>;
   state: State;
   save: () => void;
   git?: Command;
