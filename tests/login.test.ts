@@ -176,8 +176,8 @@ test("two parallel stages failing on login together share one renewal and both r
     },
   });
   runner.tracker.issues = async () => [
-    issue(1, [runner.config.parallelLabel]),
-    issue(2, [runner.config.parallelLabel]),
+    issue(1, [runner.config.issueLabel, runner.config.parallelLabel]),
+    issue(2, [runner.config.issueLabel, runner.config.parallelLabel]),
   ];
   providerAdapters.codex.renewLogin = async () => {
     renewed.push("codex");

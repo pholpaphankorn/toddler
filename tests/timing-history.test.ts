@@ -148,7 +148,9 @@ test("a fake run records outcomes, rounds, tokens, the issue as picked, and run 
   const picked = got.find((line) => line.event === "picked")!;
   assert.equal(
     picked.issueHash,
-    createHash("sha256").update("Issue 1\0Fix the behavior").digest("hex"),
+    createHash("sha256")
+      .update(`Issue 1\0${issue(1).body}`)
+      .digest("hex"),
   );
   assert.deepEqual(picked.labels, ["toddler"]);
   assert.equal(picked.spec, 5);

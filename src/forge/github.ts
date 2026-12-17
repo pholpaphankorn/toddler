@@ -471,6 +471,28 @@ export class GitHubForge implements Forge {
                   labels.includes("wontfix")),
             };
           }),
+      repairIssue: async (number, repair) => {
+        const base = `repos/${config.repository}/issues/${number}`;
+        if (repair.body !== undefined)
+          await gh([
+            "api",
+            "--method",
+            "PATCH",
+            base,
+            "-f",
+            `body=${repair.body}`,
+          ]);
+        if (repair.addLabels?.length)
+          await gh([
+            "api",
+            "--method",
+            "POST",
+            `${base}/labels`,
+            ...repair.addLabels.flatMap((name) => ["-f", `labels[]=${name}`]),
+          ]);
+        for (const blocker of repair.blockedBy ?? [])
+          await findingIo.block!(number, blocker);
+      },
       createFinding: (finding, role, label) =>
         createFindingIssue(
           finding,
