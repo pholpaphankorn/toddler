@@ -98,6 +98,10 @@ export interface State {
   lastThreatModel?: string;
   // ISO time of the last weekly red-team exercise.
   lastRedTeam?: string;
+  // ISO time the last refactoring review started.
+  lastRefactoring?: string;
+  // Landed jobs a refactoring review has already counted.
+  refactoredLanded?: number[];
   // When each finding was written, for the cap windows.
   filedFindings?: import("./findings/index.ts").Filed[];
 }

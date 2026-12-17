@@ -125,6 +125,14 @@ import {
 } from "../leftovers.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
 import { markSession, testingDue, type TestingDue } from "./testing-cadence.ts";
+import {
+  checkRefactoring,
+  hostHotspots,
+  markRefactoring,
+  refactoringDue,
+  refactoringPrompt,
+  type RefactoringDue,
+} from "../refactoring/index.ts";
 import type { SlotWait } from "../session-cap.ts";
 import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
 
@@ -1147,6 +1155,7 @@ export class Runner {
   ): Promise<void> {
     if (this.finding) return;
     if (await this.startDueSecurity(baseBranch, baseSha, track)) return;
+    if (this.startDueRefactoring(baseBranch, baseSha, track)) return;
     if (!this.loops.includes("testing")) return;
     const open = await this.forgeRead("fill testing", () =>
       this.tracker.issues(),
@@ -1164,6 +1173,114 @@ export class Runner {
     this.startFinder(baseBranch, baseSha, track, due, key);
   }
   private readonly attemptedTriggers = new Set<string>();
+  // Refactoring loop: a review after 10 landed issues or 7 days. A failed session is not retried within this run.
+  private refactoringTried = false;
+  private startDueRefactoring(
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): boolean {
+    if (!this.loops.includes("refactoring") || this.refactoringTried)
+      return false;
+    const due = refactoringDue(this.state, this.clock.now());
+    if (!due) return false;
+    return this.startRefactoring(due, baseBranch, baseSha, track);
+  }
+  // One read-only finder session. The agent gets only a prompt; the host measured the hotspots, replays repros and writes any issues.
+  private startRefactoring(
+    due: RefactoringDue,
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): boolean {
+    if (this.finding || this.pastDeadlineIn(FINDER_MINUTES)) return false;
+    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
+    if (!reservation) return false;
+    this.refactoringTried = true;
+    const job = {
+      number: 0,
+      branch: `toddler/refactoring-${this.clock.now()}`,
+      baseBranch,
+      baseSha,
+      status: "implementation",
+      reviewRounds: 0,
+      mergeFixRounds: 0,
+    } satisfies Job;
+    const signal = this.stopping.signal;
+    this.finding = (async () => {
+      try {
+        const result = await this.stage(
+          job,
+          reservation.provider,
+          "review",
+          refactoringPrompt(
+            baseBranch,
+            baseSha,
+            hostHotspots(this.root, baseSha),
+          ),
+          reservation,
+          false,
+          true,
+        );
+        this.endStage(job, "completed");
+        const checked = checkRefactoring(
+          checkFindings(result.stdout, this.state),
+        );
+        this.state.droppedFindings =
+          (this.state.droppedFindings ?? 0) + checked.dropped;
+        // The shared replay gate keeps the order, so blockers stay ahead of what they block.
+        const replayed =
+          (await this.stages.replay?.(
+            checked.kept,
+            this.state,
+            baseBranch,
+            signal,
+          )) ?? checked.kept;
+        markRefactoring(this.state, due, this.clock.now());
+        this.store.save();
+        await deliverLiveFinding(
+          {
+            state: this.state,
+            tracker: this.tracker,
+            config: this.config,
+            forge: this.forge,
+            now: () => this.clock.now(),
+            runId: this.findingRunId,
+            save: () => this.store.save(),
+            agent: replayed,
+            role: "refactoring",
+            read: (path) => {
+              try {
+                return execFileSync("git", ["show", `${baseSha}:${path}`], {
+                  cwd: this.root,
+                  encoding: "utf8",
+                  stdio: ["ignore", "pipe", "ignore"],
+                });
+              } catch {
+                return undefined;
+              }
+            },
+          },
+          undefined,
+          baseSha,
+          baseBranch,
+          signal,
+        );
+        this.found = replayed;
+      } catch (error) {
+        this.endStage(job, "failed");
+        if (signal.aborted) return;
+        if (!(error instanceof StageCancelled || error instanceof StageFailure))
+          throw error;
+        console.error(`[refactoring] stopped: ${(error as Error).message}`);
+      } finally {
+        reservation.release();
+        this.finding = undefined;
+      }
+    })();
+    track(this.finding);
+    return true;
+  }
   // Security loop, per run: scans are read once, a session that failed is not retried, and a stop holds until the run ends.
   // The host-side scans; tests replace them.
   securityScan = () => runScans(scanners, hostExec, this.root);
