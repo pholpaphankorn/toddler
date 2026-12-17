@@ -216,11 +216,7 @@ export async function run(mode: string, root: string, config: Config) {
         await runner.candidates(true),
         state.jobs,
       );
-      const { open, blockedBy, timing } = await timingFor(
-        runner,
-        root,
-        config,
-      );
+      const { open, blockedBy, timing } = await timingFor(runner, root, config);
       const adults = estimateAdults(
         open
           .filter((issue) => issue.labels.includes(config.adultLabel))
