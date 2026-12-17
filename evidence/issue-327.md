@@ -46,3 +46,9 @@ both: run `docs/ci/github-actions.yml` by `workflow_dispatch` on a scratch repos
 
 - GitLab template sets `FF_GIT_URLS_WITHOUT_TOKENS: "true"` besides the `set-url` reset; a new test uses an included-config `insteadOf` fixture to show `configCredentials` flags such a rewrite (set-url does not remove it).
 - GitHub dry run and GitLab hosted Bubblewrap result: still not observed (no Docker daemon, no forge login, pushing forbidden). Nothing is claimed; these two need someone with Docker and forge access.
+
+## Review round 5
+
+Re-checked 2026-12-17: `docker info` still "Cannot connect to the Docker daemon"; `gh auth status` still not logged in; pushing is forbidden. No dry run or hosted GitLab run was possible, so there is still no `toddler doctor` output and no GitLab Sandbox-row result. Nothing is claimed.
+
+By inspection only (not run): the GitHub `docker run --user "$(stat -c %u:%g .)"` is covered by the Dockerfile, which makes `/home/toddler` and `/home/toddler/.toddler` mode 0777 so an arbitrary uid can write. The checkout is mounted at `/work` and owned by that same uid. The dry run is still the only real check of this.
