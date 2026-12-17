@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkPlan, planInput, planOnce } from "../../src/planning/index.ts";
+import {
+  checkPlan,
+  defaultPlanner,
+  planInput,
+  planOnce,
+} from "../../src/planning/index.ts";
 
 const entry = (issue: number, more = {}) => ({
   issue,
@@ -71,5 +76,29 @@ test("planOnce returns nothing when the planner throws or answers badly", async 
   assert.equal(await planOnce(async () => "{}", input), undefined);
   assert.ok(
     await planOnce(async () => JSON.stringify({ order: [entry(1)] }), input),
+  );
+});
+
+test("a planner that never answers yields no plan once time is up", async () => {
+  const input = planInput([], {}, settings);
+  assert.equal(
+    await planOnce(() => new Promise(() => {}), input, 10),
+    undefined,
+  );
+});
+
+test("the built-in planner returns a valid plan", async () => {
+  const input = planInput(
+    [
+      { number: 2, title: "b", body: "", labels: [] },
+      { number: 1, title: "a", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.deepEqual(
+    plan?.order.map((e) => e.issue),
+    [1, 2],
   );
 });

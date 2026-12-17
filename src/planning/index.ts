@@ -95,17 +95,43 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
   }
 }
 
-// One planning call. A failed call or invalid output yields no plan, so the queue is left as it is.
+// The built-in planner: queue order by issue number, each issue independent. It runs no agent and reads nothing but its input.
+export const defaultPlanner: Planner = async (input) =>
+  JSON.stringify({
+    order: [...input.issues]
+      .sort((a, b) => a.number - b.number)
+      .map((issue, index) => ({
+        issue: issue.number,
+        priority: index + 1,
+        dependencies: [],
+        parallelSafe: true,
+        reason: "Queue order: lowest issue number first.",
+      })),
+  });
+
+// One planning call, given at most `timeoutMs`. A failed or late call or invalid output yields no plan, so the queue is left as it is.
 export async function planOnce(
   planner: Planner,
   input: PlanInput,
+  timeoutMs = Infinity,
 ): Promise<Plan | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const late = new Promise<never>((_, reject) => {
+      if (Number.isFinite(timeoutMs))
+        timer = setTimeout(
+          () => reject(new Error("planning timed out")),
+          Math.max(0, timeoutMs),
+        );
+    });
+    const text = await Promise.race([planner(input), late]);
     return checkPlan(
-      await planner(input),
+      text,
       input.issues.map((i) => i.number),
     );
   } catch {
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }

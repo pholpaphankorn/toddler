@@ -1294,12 +1294,15 @@ export class Runner {
   async planFirst(): Promise<void> {
     if (!this.planner) return;
     try {
-      const input = planInput(
-        await this.candidates(),
-        this.state.jobs,
-        this.config,
+      const input = planInput(await this.candidates(), this.state.jobs, {
+        loops: this.loops,
+        stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+      });
+      const limit = Math.min(
+        this.config.stageTimeoutMinutes * 60_000,
+        (this.deadline ?? Infinity) - this.clock.now(),
       );
-      this.plan = await planOnce(this.planner, input);
+      this.plan = await planOnce(this.planner, input, limit);
     } catch {
       this.plan = undefined;
     }
