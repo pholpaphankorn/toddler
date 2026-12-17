@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proposal, substantiveChanges } from "../../src/planning/approval.ts";
 import type { State } from "../../src/jobs.ts";
-import { fixture, issue } from "../runner-fixture.ts";
+import { fixture, issue, stub } from "../runner-fixture.ts";
 
 type Rec = Record<string, unknown>;
 const body = (what: string) =>
@@ -21,18 +21,52 @@ const entry = (n: number, priority: number, dependencies: number[] = []) => ({
   parallelSafe: false,
   reason: `plan for ${n}`,
 });
-// The planner proposes a new order: docs first, then schema, then endpoint after schema.
+// #11 is blocked by open #10, so it is not startable and not planned; the planner puts independent docs before schema.
 const proposed = {
-  order: [entry(12, 1), entry(10, 2), entry(11, 3, [10])],
+  order: [entry(12, 1), entry(10, 2)],
 };
 
 function scenario(decision: "accepted" | "rejected" | "pending") {
-  const { runner, events, state } = fixture();
+  const { runner, events, state } = fixture({ landing: "request" });
   const t = runner.tracker as unknown as Rec;
   const writes: unknown[] = [];
   const filed: unknown[][] = [];
   let planCalls = 0;
-  t.issues = async () => issues;
+  // The fake tracker keeps priorities: issues() follows them, and applyPlan rewrites them.
+  const priority = new Map<number, number>();
+  t.issues = async () =>
+    issues
+      .map((i) => ({ ...i, priority: priority.get(i.number) }))
+      .sort(
+        (a, b) =>
+          (a.priority ?? a.number) - (b.priority ?? b.number) ||
+          a.number - b.number,
+      );
+  // #11 stays blocked until its blocker #10 has landed.
+  t.blocked = async (i: { number: number }, done?: (n: number) => boolean) =>
+    i.number === 11 && !done?.(10);
+  // Estimates are evidence for the planner; they must reach it.
+  (runner as unknown as Rec).planTiming = async () => ({
+    estimates: [10, 11, 12].map((issue) => ({
+      issue,
+      p50Minutes: 10 * (issue - 9),
+      p85Minutes: 20 * (issue - 9),
+      basis: "median",
+      lowConfidence: false,
+      neighbours: [],
+      scorer: "fake",
+      rubricVersion: "1",
+    })),
+    tonight: { queued: [10, 11, 12], p50: null, p85: null },
+  });
+  // Issues in the order the loop implemented them.
+  const implemented: number[] = [];
+  const stage = stub(runner);
+  const impl = stage.impl;
+  stage.impl = async (job, provider, role, prompt) => {
+    if (role === "implementation") implemented.push(job.number);
+    return impl(job, provider, role, prompt);
+  };
   t.lineage = async (i: { number: number }) => ({
     blockers: i.number === 11 ? [10] : [],
   });
@@ -53,8 +87,10 @@ function scenario(decision: "accepted" | "rejected" | "pending") {
   t.createFinding = async (...a: unknown[]) => {
     filed.push(a);
   };
-  t.applyPlan = async (c: unknown) => {
+  t.applyPlan = async (c: { issue: number; priority?: number }[]) => {
     writes.push(c);
+    for (const w of c)
+      if (w.priority !== undefined) priority.set(w.issue, w.priority);
   };
   Object.assign(runner, {
     planner: async () => {
@@ -69,15 +105,16 @@ function scenario(decision: "accepted" | "rejected" | "pending") {
     state: state as State,
     writes,
     filed,
+    implemented,
     calls: () => planCalls,
     setKey: (k: string) => (key = k),
   };
 }
-// The queue as it stands: issue order, with #11 already blocked by #10.
-const queue = [10, 11, 12].map((n, i) => ({
+// The queue as it stands: #11 is blocked by open #10, so only #10 and #12 are startable.
+const queue = [10, 12].map((n, i) => ({
   issue: n,
   priority: i + 1,
-  dependencies: n === 11 ? [10] : [],
+  dependencies: [],
 }));
 const approvalKey = proposal(substantiveChanges(queue, proposed)).key;
 
@@ -88,11 +125,8 @@ test("planning runs before selection; the blocked issue is held back and indepen
   const plan = s.runner.plan;
   assert.ok(plan);
   const byIssue = new Map(plan.order.map((e) => [e.issue, e]));
-  assert.deepEqual(byIssue.get(11)?.dependencies, [10]);
   assert.deepEqual(byIssue.get(12)?.dependencies, []);
   assert.deepEqual(byIssue.get(10)?.dependencies, []);
-  // #11 may not precede its open blocker #10.
-  assert.ok(byIssue.get(10)!.priority < byIssue.get(11)!.priority);
   const ranked = [...plan.order].sort((a, b) => a.priority - b.priority);
   assert.deepEqual(
     ranked.filter((e) => e.dependencies.length === 0).map((e) => e.issue),
@@ -109,7 +143,12 @@ test("planning runs before selection; the blocked issue is held back and indepen
   const planAt = run.events.findIndex((e) => e[0] === "plan");
   const stageAt = run.events.findIndex((e) => e[0] === "stage");
   assert.ok(planAt >= 0 && stageAt > planAt);
-  assert.equal(run.calls(), 1);
+  // Planning ran again only once #11 became eligible.
+  assert.equal(run.calls(), 2);
+  // The approved order reaches the loop: independent #12 is implemented first, and
+  // #11 never starts before its blocker #10 has been implemented.
+  assert.equal(run.implemented[0], 12);
+  assert.deepEqual(run.implemented, [12, 10, 11]);
 });
 
 test("without approval the plan is asked for once and nothing is written", async () => {
