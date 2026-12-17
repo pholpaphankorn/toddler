@@ -1,5 +1,10 @@
 // Owns the names of the loops a run can hold and which of them a run starts. Leaves what each loop does to the runner.
-export const loopNames = ["implement-review", "testing", "security"] as const;
+export const loopNames = [
+  "implement-review",
+  "testing",
+  "security",
+  "refactoring",
+] as const;
 export type LoopName = (typeof loopNames)[number];
 
 const unknown = (name: string) =>

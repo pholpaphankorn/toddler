@@ -210,7 +210,7 @@ export class FilesTracker implements Tracker {
       await writeFile(
         join(specs, file),
         [
-          `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: []\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+          `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: [${(finding.decision ? [] : (finding.blockedBy ?? [])).join(", ")}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
           `## Parent\n\n[${title} findings](../spec.md)`,
           `## What to build\n\n${finding.decision ? `${DECISION_MARKER}\n\n` : ""}### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
           ...(finding.decision ? [decisionText(finding.decision)] : []),
@@ -235,7 +235,7 @@ export class FilesTracker implements Tracker {
             }.md`,
           ),
           [
-            `---\ntitle: ${JSON.stringify(follow)}\nlabels: [${this.issueLabel}, found-by-${role}]\nblocked_by: [${number}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+            `---\ntitle: ${JSON.stringify(follow)}\nlabels: [${this.issueLabel}, found-by-${role}]\nblocked_by: [${[number, ...(finding.blockedBy ?? [])].join(", ")}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
             `## Parent\n\n[${title} findings](../spec.md)`,
             `${followUpText(`issue ${number}`)}\n\n${followUpMarker(number)}`,
             `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}\n`,
