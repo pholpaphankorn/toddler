@@ -360,6 +360,96 @@ export class FilesTracker implements Tracker {
         ...(priority === undefined ? {} : { priority }),
       }));
   }
+  // Open issue files without the toddler label: drafts that selection never sees, so the format check can report them.
+  async drafts(): Promise<Issue[]> {
+    await this.issues();
+    return [...this.open.values()]
+      .filter((issue) => !issue.labels.includes(this.issueLabel))
+      .sort((a, b) => a.number - b.number)
+      .map(({ number, title, body, labels }) => ({
+        number,
+        title,
+        body,
+        labels,
+      }));
+  }
+  // The host's commit on `base` that applies a format-only repair, in a throwaway worktree, so the user's checkout is untouched
+  // and the repair is read from the base like every other issue: adds labels and blockers to the frontmatter, replaces the body;
+  // every other line is kept as it is. Held by the branch `toddler/repair-<number>`; undefined when nothing changes.
+  async writeRepair(
+    number: number,
+    repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
+    base: string,
+  ): Promise<{ branch: string; sha: string } | undefined> {
+    const directory = await mkdtemp(join(tmpdir(), "toddler-repair-"));
+    try {
+      await this.git("git", ["worktree", "add", "--detach", directory, base], {
+        cwd: this.root,
+      });
+      const specs = join(directory, ".sandcastle/specs");
+      const names = existsSync(specs)
+        ? await readdir(specs, { recursive: true })
+        : [];
+      const file = names.find(
+        (n) =>
+          Number(/^\d+-[^/]+\/issues\/(\d+)[^/]*\.md$/.exec(n)?.[1]) === number,
+      );
+      if (!file) throw new Error(`no issue file for issue ${number}`);
+      const path = join(specs, file);
+      const text = await readFile(path, "utf8");
+      const found = localIssue(file, text);
+      if (found.closed) throw new Error(`issue ${number} is closed`);
+      const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+      const lines = front ? front[1].split(/\r?\n/) : [];
+      const setList = (key: string, items: (string | number)[]) => {
+        const line = `${key}: [${items.join(", ")}]`;
+        const at = lines.findIndex((l) => new RegExp(`^\\s*${key}:`).test(l));
+        if (at >= 0) lines[at] = line;
+        else lines.push(line);
+      };
+      const labels = [
+        ...new Set([...found.labels, ...(repair.addLabels ?? [])]),
+      ];
+      if (labels.length > found.labels.length) setList("labels", labels);
+      const blockers = [
+        ...new Set([...found.blockedBy, ...(repair.blockedBy ?? [])]),
+      ];
+      if (blockers.length > found.blockedBy.length)
+        setList("blocked_by", blockers);
+      const body = repair.body ?? (front ? text.slice(front[0].length) : text);
+      const next = lines.length
+        ? `---\n${lines.join("\n")}\n---\n${body}`
+        : body;
+      if (next === text) return undefined;
+      await writeFile(path, next);
+      await this.git("git", ["add", "-A", ".sandcastle/specs"], {
+        cwd: directory,
+      });
+      await this.git(
+        "git",
+        [
+          "commit",
+          "--no-verify",
+          "-qm",
+          `Repair format of local issue ${number}`,
+        ],
+        { cwd: directory },
+      );
+      const sha = await this.git("git", ["rev-parse", "HEAD"], {
+        cwd: directory,
+      });
+      const branch = `toddler/repair-${number}`;
+      await this.git("git", ["update-ref", `refs/heads/${branch}`, sha], {
+        cwd: this.root,
+      });
+      return { branch, sha };
+    } finally {
+      await this.git("git", ["worktree", "remove", "--force", directory], {
+        cwd: this.root,
+      });
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
   // The host's commit on `base` that sets `priority` and `blocked_by` frontmatter in open issue files and nothing else.
   // Issues are checked against `base`, the ref the run reads, and the set is rewritten in memory before any write; the
   // working checkout is never touched. The commit is held by `toddler/plan-<sha>`; the caller lands the branch.

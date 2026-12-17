@@ -92,6 +92,10 @@ import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
 import { landFinding, landPlan } from "../landing/index.ts";
 import {
+  intentProblems,
+  intentQuestion,
+  malformed,
+  safeRepair,
   proposal,
   substantiveChanges,
   planChanges,
@@ -689,8 +693,14 @@ export class Runner {
       return {};
     }
   }
-  candidates(preview = false): Promise<Issue[]> {
-    return candidates(this.candidateDeps, preview);
+  // Issues the format check left malformed or blocked this run; the base may not show the fix yet.
+  private heldForFormat = new Set<number>();
+  private reportedDraftFormat = new Map<number, string>();
+  async candidates(preview = false): Promise<Issue[]> {
+    const found = await candidates(this.candidateDeps, preview);
+    return this.heldForFormat.size
+      ? found.filter((i) => !this.heldForFormat.has(i.number))
+      : found;
   }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(
@@ -999,6 +1009,13 @@ export class Runner {
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
     this.tracker.readFrom?.(baseSha);
+    if (!this.planner)
+      try {
+        await this.checkFormat(undefined);
+      } catch (error) {
+        if (error instanceof FillReadFailed) throw error;
+        console.error(`[format] ${(error as Error).message}`);
+      }
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -1725,9 +1742,121 @@ export class Runner {
     }
     return undefined;
   }
+  // Before selection: report malformed issues, apply the role's safe format repairs through the tracker, and ask an adult issue for any intent that is missing, blocking the malformed issue on it.
+  private async checkFormat(
+    plan: Plan | undefined,
+    reportOnly = false,
+  ): Promise<void> {
+    const queued = await this.candidates();
+    const drafts = (await this.tracker.drafts?.()) ?? [];
+    const issues = [...queued, ...drafts];
+    const found = malformed(issues, this.config);
+    const isQueued = (n: number) => queued.some((i) => i.number === n);
+    for (const m of found)
+      if (isQueued(m.issue)) this.heldForFormat.add(m.issue);
+    const reportedDrafts = new Map<number, string>();
+    for (const m of found) {
+      const problems = m.problems.join("; ");
+      if (!isQueued(m.issue)) reportedDrafts.set(m.issue, problems);
+      if (
+        isQueued(m.issue) ||
+        this.reportedDraftFormat.get(m.issue) !== problems
+      )
+        console.error(`[format] issue #${m.issue} is malformed: ${problems}`);
+    }
+    this.reportedDraftFormat = reportedDrafts;
+    if (reportOnly) return;
+    const tracker = this.tracker;
+    for (const m of found) {
+      // Drafts are reported without making them eligible for selection.
+      if (!isQueued(m.issue)) continue;
+      const issue = issues.find((i) => i.number === m.issue)!;
+      const repair =
+        tracker.repairIssue || tracker.writeRepair
+          ? plan?.repairs
+              ?.filter((r) => r.issue === m.issue)
+              .map((r) => safeRepair(issue, r, this.config))
+              .find(Boolean)
+          : undefined;
+      if (repair) {
+        const { issue: n, ...fields } = repair;
+        await this.writeRepair(n, fields);
+        if (!tracker.writeRepair) this.heldForFormat.delete(n);
+        continue;
+      }
+      // A missing label alone is only reported: it says nothing about what is wanted.
+      const wanted = intentProblems(m, this.config);
+      if (!wanted.length) continue;
+      const known = (await tracker.knownIssues?.()) ?? [];
+      let question = intentQuestion({ ...m, problems: wanted });
+      let prior = known.find((k) => k.key === question.key);
+      while (prior?.state === "closed") {
+        question = intentQuestion({ ...m, problems: wanted }, prior.number);
+        prior = known.find((k) => k.key === question.key);
+      }
+      const { finding } = question;
+      let asked = prior?.number;
+      if (!prior) {
+        if (tracker.createFinding)
+          asked = (await tracker.createFinding(finding, "planning", "adult"))
+            .number;
+        else if (tracker.writeFinding)
+          asked = (
+            await landFinding(
+              { tracker, forge: this.forge, config: this.config },
+              finding,
+              "planning",
+              "adult",
+              this.baseBranch,
+              this.stopping.signal,
+            )
+          )?.number;
+      }
+      if (asked !== undefined)
+        await this.writeRepair(m.issue, { blockedBy: [asked] });
+    }
+  }
+  // A repair goes through the tracker: committed on the base and delivered when the tracker reads from the base, else written directly.
+  private async writeRepair(
+    number: number,
+    repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
+  ): Promise<void> {
+    const tracker = this.tracker;
+    if (!tracker.writeRepair) {
+      await tracker.repairIssue?.(number, repair);
+      return;
+    }
+    const base = await this.forge.base(this.baseBranch);
+    const written = await tracker.writeRepair(number, repair, base.ref);
+    if (!written) return;
+    try {
+      const delivered = await this.forge.deliver({
+        signal: this.stopping.signal,
+        branch: written.branch,
+        sha: written.sha,
+        base: base.branch,
+        issue: number,
+        title: `Repair format of issue ${number}`,
+        body: `## Summary\n\ntoddler's host repaired the format of issue ${number} before selection.\n`,
+      });
+      if (delivered.state !== "landed" && delivered.state !== "waiting")
+        console.error(
+          `[format] repair of issue #${number} was not delivered (${delivered.state})`,
+        );
+    } finally {
+      await tracker.discardFinding?.(written.branch);
+    }
+  }
   // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
-    if (!this.planner) return;
+    if (!this.planner) {
+      try {
+        await this.checkFormat(undefined);
+      } catch (error) {
+        console.error(`[format] ${(error as Error).message}`);
+      }
+      return;
+    }
     // Set once the view is recorded: a planner failure after that is not retried, but a failed read is.
     let viewed = false;
     try {
@@ -1801,22 +1930,30 @@ export class Runner {
         );
         this.plan = undefined;
         this.scheduler.planParallel = new Set();
+        await this.checkFormat(undefined, true);
         return;
       }
       this.unresolved = [];
       const saved = this.state.approvedPlan;
+      let proposed: Plan | undefined;
       if (saved?.inputs === fingerprint) {
-        this.plan = saved.plan;
+        proposed = saved.plan;
       } else {
         const limit = Math.min(
           this.config.stageTimeoutMinutes * 60_000,
           (this.deadline ?? Infinity) - this.clock.now(),
         );
-        this.plan = await this.approve(
-          await planOnce(this.planner, input, limit),
-          fingerprint,
-        );
+        proposed = await planOnce(this.planner, input, limit);
       }
+      try {
+        await this.checkFormat(proposed);
+      } catch (error) {
+        console.error(`[format] ${(error as Error).message}`);
+      }
+      this.plan =
+        saved?.inputs === fingerprint
+          ? proposed
+          : await this.approve(proposed, fingerprint);
       this.scheduler.planParallel = new Set(
         this.plan ? parallelWork(this.plan) : [],
       );
@@ -1866,6 +2003,8 @@ export class Runner {
             !this.working.size &&
             !this.finding &&
             !this.interrupted &&
+            !!this.planner &&
+            !fillWaits &&
             !failure
           ) {
             // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.

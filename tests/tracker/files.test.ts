@@ -288,3 +288,61 @@ test("lineage still names the spec of an issue that is closed", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("writeRepair commits a format-only repair on the base, read from it, leaving the checkout alone", async () => {
+  const { root, git } = await repo();
+  try {
+    const dir = ".sandcastle/specs/1-s/issues";
+    await mkdir(join(root, dir), { recursive: true });
+    await writeFile(
+      join(root, dir, "5-draft.md"),
+      "---\ntitle: Draft\nassignee: sam\nblocked_by: [2]\n---\nOriginal body\n",
+    );
+    await writeFile(
+      join(root, dir, "2-other.md"),
+      "---\nlabels: [toddler]\n---\nx",
+    );
+    git("add", ".");
+    git("commit", "-qm", "issues");
+    const base = git("rev-parse", "HEAD");
+    const tracker = new FilesTracker(root, command);
+    tracker.readFrom(base);
+    assert.deepEqual(
+      (await tracker.drafts()).map((i) => i.number),
+      [5],
+    );
+    const written = await tracker.writeRepair(
+      5,
+      {
+        body: "Original body\n\n## What to build\nmore\n",
+        addLabels: ["toddler"],
+        blockedBy: [9, 2],
+      },
+      base,
+    );
+    assert.ok(written);
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal(git("rev-parse", "HEAD"), base);
+    assert.equal(
+      git("show", `${written.sha}:${dir}/5-draft.md`),
+      "---\ntitle: Draft\nassignee: sam\nblocked_by: [2, 9]\nlabels: [toddler]\n---\nOriginal body\n\n## What to build\nmore",
+    );
+    tracker.readFrom(written.sha);
+    assert.equal((await tracker.drafts()).length, 0);
+    assert.deepEqual(
+      (await tracker.issues()).find((i) => i.number === 5)?.labels,
+      ["toddler"],
+    );
+    assert.equal(
+      await tracker.writeRepair(
+        5,
+        { addLabels: ["toddler"], blockedBy: [9] },
+        written.sha,
+      ),
+      undefined,
+    );
+    assert.equal(git("worktree", "list").split("\n").length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

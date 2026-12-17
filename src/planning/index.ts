@@ -1,6 +1,7 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
 import { createHash } from "node:crypto";
 import type { Issue } from "../issues/index.ts";
+import type { Repair } from "./format.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 
 export interface PlanInput {
@@ -39,6 +40,8 @@ export interface PlanEntry {
 }
 export interface Plan {
   order: PlanEntry[];
+  // Format corrections the role proposes; the host applies only the safe ones.
+  repairs?: Repair[];
 }
 
 // Runs the planning agent on the input and returns its text; it is given nothing but the input.
@@ -186,7 +189,6 @@ export function checkPlan(
           : { estimateBasis: e.estimateBasis }),
       });
     }
-    // Plan order is the priority field: a queued open blocker needs a lower priority than its dependent.
     const rank = new Map(order.map((e) => [e.issue, e.priority]));
     for (const e of order)
       for (const b of blockers[e.issue] ?? []) {
@@ -196,7 +198,29 @@ export function checkPlan(
         // A declared blocker is never weakened: a dependent is not parallel-safe beside its prerequisite.
         if (e.parallelSafe) return undefined;
       }
-    return { order };
+    // Malformed repairs are dropped one by one; they never reject the plan.
+    const repairs = Array.isArray(value.repairs)
+      ? value.repairs.flatMap((r): Repair[] =>
+          record(r) &&
+          count(r.issue) &&
+          queued.includes(r.issue) &&
+          (r.body === undefined || typeof r.body === "string") &&
+          (r.addLabels === undefined ||
+            (Array.isArray(r.addLabels) &&
+              r.addLabels.every((l) => typeof l === "string")))
+            ? [
+                {
+                  issue: r.issue,
+                  ...(r.body === undefined ? {} : { body: r.body as string }),
+                  ...(r.addLabels === undefined
+                    ? {}
+                    : { addLabels: [...(r.addLabels as string[])] }),
+                },
+              ]
+            : [],
+        )
+      : [];
+    return { order, ...(repairs.length ? { repairs } : {}) };
   } catch {
     return undefined;
   }
@@ -277,3 +301,4 @@ export async function planOnce(
   }
 }
 export * from "./approval.ts";
+export * from "./format.ts";
