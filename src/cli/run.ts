@@ -103,6 +103,40 @@ export async function startSiteControl(config: Config) {
   };
 }
 
+// The estimates and night forecast shown by `toddler plan` and handed to the planner.
+async function timingFor(runner: Runner, root: string, config: Config) {
+  const open = await runner.tracker.issues();
+  const blockedBy = new Map<number, number[]>();
+  await Promise.all(
+    open.map(async (issue) =>
+      blockedBy.set(issue.number, (await runner.lineage(issue)).blockers ?? []),
+    ),
+  );
+  const timingPath = join(root, ".sandcastle/logs/timing.jsonl");
+  let finished: ReturnType<typeof finishedIssues> = [];
+  try {
+    finished = finishedIssues(timingPath);
+  } catch {
+    /* History is optional. */
+  }
+  const pooled = pooledHistory(timingPath);
+  const timing = planTiming({
+    scheduler: runner.scheduler,
+    issues: open.filter((issue) => !issue.labels.includes(config.adultLabel)),
+    blockedBy,
+    open: open.map((issue) => issue.number),
+    startable: new Set(
+      (await runner.candidates(true)).map((issue) => issue.number),
+    ),
+    finished,
+    pooled,
+    backtest: await cachedBacktest(finished, pooled, config.parallelLabel),
+    parallelLabel: config.parallelLabel,
+    provider: config.providers[0],
+  });
+  return { open, blockedBy, timing };
+}
+
 export async function run(mode: string, root: string, config: Config) {
   let forgeCli: Command | undefined;
   if (mode === "run" && loginMode() === "server") {
@@ -171,6 +205,7 @@ export async function run(mode: string, root: string, config: Config) {
       server,
       loops,
       planner: mode === "run" ? defaultPlanner : undefined,
+      planTiming: async () => (await timingFor(runner, root, config)).timing,
       save: () => saveState(statePath, state),
     });
     if (mode === "plan") {
@@ -181,40 +216,11 @@ export async function run(mode: string, root: string, config: Config) {
         await runner.candidates(true),
         state.jobs,
       );
-      const open = await runner.tracker.issues();
-      const blockedBy = new Map<number, number[]>();
-      await Promise.all(
-        open.map(async (issue) =>
-          blockedBy.set(
-            issue.number,
-            (await runner.lineage(issue)).blockers ?? [],
-          ),
-        ),
+      const { open, blockedBy, timing } = await timingFor(
+        runner,
+        root,
+        config,
       );
-      const timingPath = join(root, ".sandcastle/logs/timing.jsonl");
-      let finished: ReturnType<typeof finishedIssues> = [];
-      try {
-        finished = finishedIssues(timingPath);
-      } catch {
-        /* History is optional. */
-      }
-      const pooled = pooledHistory(timingPath);
-      const timing = planTiming({
-        scheduler: runner.scheduler,
-        issues: open.filter(
-          (issue) => !issue.labels.includes(config.adultLabel),
-        ),
-        blockedBy,
-        open: open.map((issue) => issue.number),
-        startable: new Set(
-          (await runner.candidates(true)).map((issue) => issue.number),
-        ),
-        finished,
-        pooled,
-        backtest: await cachedBacktest(finished, pooled, config.parallelLabel),
-        parallelLabel: config.parallelLabel,
-        provider: config.providers[0],
-      });
       const adults = estimateAdults(
         open
           .filter((issue) => issue.labels.includes(config.adultLabel))

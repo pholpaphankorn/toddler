@@ -1,5 +1,6 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
 import type { Issue } from "../issues/index.ts";
+import type { PlanTiming } from "../plan-estimates.ts";
 
 export interface PlanInput {
   issues: {
@@ -11,7 +12,7 @@ export interface PlanInput {
     blockers: number[];
   }[];
   // Estimates from `toddler plan --json`, passed through as evidence.
-  estimates?: unknown;
+  estimates?: PlanTiming;
   // Saved run state the planner needs to continue: job number to status.
   jobs: Record<number, string>;
   settings: { loops: readonly string[]; stageTimeoutMinutes: number };
@@ -40,7 +41,7 @@ export function planInput(
   issues: Issue[],
   jobs: Record<number, { status?: string }>,
   settings: PlanInput["settings"],
-  estimates?: unknown,
+  estimates?: PlanTiming,
   blockers: Record<number, number[]> = {},
 ): PlanInput {
   return {
@@ -127,21 +128,29 @@ export const defaultPlanner: Planner = async (input) => {
   const left = [...input.issues].sort((a, b) => a.number - b.number);
   const done = new Set<number>();
   const order: PlanEntry[] = [];
+  const estimates = new Map(
+    (input.estimates?.estimates ?? []).map((e) => [e.issue, e]),
+  );
   while (left.length) {
-    // On a blocker cycle take the lowest number rather than drop the queue.
-    const at = Math.max(
-      0,
-      left.findIndex((i) =>
-        i.blockers.every((b) => !queued.has(b) || done.has(b)),
-      ),
+    const at = left.findIndex((i) =>
+      i.blockers.every((b) => !queued.has(b) || done.has(b)),
     );
+    // A blocker cycle has no valid order; planOnce turns this into no plan and the queue stays as it is.
+    if (at < 0) throw new Error("blocker cycle");
     const [issue] = left.splice(at, 1);
     done.add(issue.number);
+    const est = estimates.get(issue.number);
     order.push({
       issue: issue.number,
       priority: order.length + 1,
       dependencies: issue.blockers.filter((b) => queued.has(b)),
       parallelSafe: true,
+      ...(est
+        ? {
+            estimate: `~${est.p50Minutes} min (estimate, 85th percentile ~${est.p85Minutes} min)`,
+            estimateBasis: est.basis,
+          }
+        : {}),
       reason: "Queue order: lowest issue number first, after its blockers.",
     });
   }

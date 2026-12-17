@@ -26,6 +26,25 @@ test("planning runs once, before the first selection, with this run's loops", as
   assert.ok(plan >= 0 && stage > plan);
 });
 
+test("the planner input carries the estimates from planTiming", async () => {
+  const { runner } = fixture();
+  runner.tracker.issues = async () => [issue(1)];
+  const timing = {
+    estimates: [{ issue: 1, p50Minutes: 5, basis: "median" }],
+    tonight: { queued: [1], p50: null, p85: null },
+  };
+  let seen: unknown;
+  Object.assign(runner, {
+    planTiming: async () => timing,
+    planner: async (input: { estimates?: unknown }) => {
+      seen = input.estimates;
+      return JSON.stringify({ order: [] });
+    },
+  });
+  await runner.run("main");
+  assert.deepEqual(seen, timing);
+});
+
 test("a throwing or invalid planner leaves selection unchanged", async () => {
   for (const planner of [
     async () => {

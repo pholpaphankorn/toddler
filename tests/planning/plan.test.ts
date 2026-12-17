@@ -140,3 +140,49 @@ test("estimate basis is kept when given", () => {
   );
   assert.equal(plan?.order[0].estimateBasis, "similar");
 });
+
+const timing = {
+  estimates: [
+    {
+      issue: 1,
+      p50Minutes: 20,
+      p85Minutes: 35,
+      basis: "similar" as const,
+      lowConfidence: false,
+      neighbours: [],
+      scorer: "s",
+      rubricVersion: "v",
+    },
+  ],
+  tonight: { queued: [1], p50: null, p85: null },
+};
+
+test("the built-in planner marks estimates as estimates with their basis", async () => {
+  const input = planInput(
+    [
+      { number: 1, title: "a", body: "", labels: [] },
+      { number: 2, title: "b", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+    timing,
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.match(plan?.order[0].estimate ?? "", /~20 min \(estimate/);
+  assert.equal(plan?.order[0].estimateBasis, "similar");
+  assert.equal(plan?.order[1].estimate, undefined);
+});
+
+test("a blocker cycle yields no plan", async () => {
+  const input = planInput(
+    [
+      { number: 1, title: "a", body: "", labels: [] },
+      { number: 2, title: "b", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+    undefined,
+    { 1: [2], 2: [1] },
+  );
+  assert.equal(await planOnce(defaultPlanner, input), undefined);
+});
