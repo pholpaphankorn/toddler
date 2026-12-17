@@ -1246,7 +1246,7 @@ export class Runner {
     track: (promise: Promise<void>) => void,
   ): boolean {
     if (this.finding || this.pastDeadlineIn(FINDER_MINUTES)) return false;
-    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
+    const reservation = this.scheduler.pickSpare("security", FINDER_ISSUE);
     if (!reservation) return false;
     this.securityTried.add(key);
     const redTeam = session === "red-team";
@@ -1287,7 +1287,7 @@ export class Runner {
         const result = await this.stage(
           job,
           reservation.provider,
-          "review",
+          "security",
           prompt,
           reservation,
           false,

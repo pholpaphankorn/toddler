@@ -105,7 +105,7 @@ With no usable agent, init still writes the config and says the commands were no
 | `adultLabel`                              | no           | Label of an issue meant for a person, not toddler (default `adult`). Toddler never picks an issue carrying it on any tracker, whatever its other labels, even with `issueLabel`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `readSessions`                            | no           | `true` lets toddler read timestamps (never content) of Claude Code and Codex sessions under `~/.claude/projects` and `~/.codex/sessions` that mention an adult issue, to time it (default `false`; `toddler setup` asks once).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `issues`                                  | no           | `"forge"` (default with a forge): labeled forge issues. `"files"` (default with none): markdown files in `.sandcastle/specs/<spec>/issues/`; files need the `toddler` label too (unlabelled files are drafts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `roles`                                   | no           | Per-role settings: `roles.<role>.skills` replaces the vendored skill list (`[]` disables skills), and `roles.<role>.models.<provider>` overrides a provider's model (a name, or a list of distinct names in preference order: when one is stopped its stages move to the next; see Queue and roles), and `roles.<role>.efforts.<provider>` sets its reasoning effort (codex: `low`, `medium`, `high`, `xhigh`; claude: those or `max`; both roles default to `medium`). Omitted roles, fields, and providers keep their defaults.                                                                                                                                                                                                                                                                  |
+| `roles`                                   | no           | Per-role settings: `roles.<role>.skills` replaces the vendored skill list (`[]` disables skills), and `roles.<role>.models.<provider>` overrides a provider's model (a name, or a list of distinct names in preference order: when one is stopped its stages move to the next; see Queue and roles), and `roles.<role>.efforts.<provider>` sets its reasoning effort (codex: `low`, `medium`, `high`, `xhigh`; claude: those or `max`; each role defaults to `medium`). Omitted roles, fields, and providers keep their defaults.                                                                                                                                                                                                                                                                  |
 | anything in `defaults` in `src/config.ts` | no           | Overrides, e.g. `stopAt`, `issueLabel`, `roles`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Example:
@@ -326,7 +326,10 @@ A **loop** is a repeating cycle of roles that a run keeps going. There are three
   quote, the actual result and a failing repro command.
 - `security`: a finder loop. The host scans each run without an agent; a session runs
   only for a new alert, a change under `securityPaths` (empty by default), or the weekly
-  threat model and red team.
+  threat model and red team. Its sessions run the `security` role, with the skills
+  `threat-model`, `security-triage`, `fp-check`, `differential-review` and
+  `supply-chain-risk-auditor`, on the review role's models and effort unless
+  `roles.security` sets its own.
 
 `toddler run` starts the loops in `loops` in the config (default `["implement-review"]`).
 `--loop <name>` (or `--loop=<name>`, repeatable) picks loops for that run instead of the
@@ -527,9 +530,11 @@ rebases it onto the current base, or starts it over from the base when it does n
 
 ## Vendored skills
 
-To add a skill or bump a version, edit `vendor/skills.json`. Check which other
-skills it refers to and add those too. Run `scripts/vendor-skills.sh` (network
-access is needed for the upstream repositories), review the diff, and commit it.
+To add a skill or bump a version, edit `vendor/skills.json`. `ref` is a tag, a branch
+or a full commit id (for an upstream without tags); `path` is the folder searched for
+the skills (default `skills`). Check which other skills it refers to and add those
+too. Run `scripts/vendor-skills.sh` (network access is needed for the upstream
+repositories), review the diff, and commit it.
 Vendored files are copies of upstream files and should not be edited locally.
 
 ## Verification
