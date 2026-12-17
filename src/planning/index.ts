@@ -83,11 +83,13 @@ const cites =
   /\b(shared|conflicts?|contracts?|interfaces?|schemas?|state|tests?|fixtures?|config(uration)?|database|migrations?|lockfile|api)\b/i;
 const namesFiles =
   /\b(files?|paths?|directories|folders?)\b|\.(ts|js|tsx|md|json|py)\b|\b(src|lib)\//i;
+const pathToken = /\S*\/\S*|\S+\.(ts|js|tsx|md|json|py)\b/gi;
 const noConflict = /\b(no|not|neither|nor|without|never)\s+conflicts?\b/gi;
 // Evidence words count only outside file/path talk and bare "no conflicts" claims: "different files, so no conflicts" fails.
 const onlyPaths = (basis: string) =>
   !cites.test(
     (namesFiles.test(basis) ? basis.replace(/\btests?\b/gi, " ") : basis)
+      .replace(pathToken, " ")
       .replace(noConflict, " ")
       .replace(namesFiles, " "),
   );
