@@ -38,7 +38,7 @@ export interface OutageDeps {
   retrying: boolean;
   /** The account's budget shared with other runs, when there is one. */
   account?: {
-    charge(cost: Cost): Promise<void>;
+    charge(cost: Cost, signal?: AbortSignal): Promise<boolean>;
     cooldown(until: number): Promise<void>;
   };
   offlineSince?: number;

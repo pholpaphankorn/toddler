@@ -64,7 +64,12 @@ async function budgetedCall<T>(
   for (;;) {
     await gate(deps);
     // The account's shared budget sits in front of this run's own.
-    await deps.account?.charge(forgeCosts[key] ?? { rest: 1 });
+    const paid = await deps.account?.charge(
+      forgeCosts[key] ?? { rest: 1 },
+      deps.stopping.signal,
+    );
+    if (paid === false)
+      throw new Error("stopped while waiting for the forge budget");
     try {
       return await call();
     } catch (error) {

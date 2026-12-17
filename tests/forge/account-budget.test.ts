@@ -84,3 +84,20 @@ test("a live count lower than the local count holds the calls", async () => {
   assert.equal(clock.t, start + 120_000);
   assert.equal(reads, 1, "read once per interval");
 });
+
+test("stopping the run ends a pending charge", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "budget-"));
+  const lines: string[] = [];
+  const b = new AccountBudget({
+    store: new MachineStore({ dir, pids: { startTime: async () => "x" } }),
+    account: "octo",
+    caps: { rest: 1, graphql: 1 },
+    log: (l) => lines.push(l),
+  });
+  await b.charge({ rest: 1 });
+  const stop = new AbortController();
+  const pending = b.charge({ rest: 1 }, stop.signal);
+  setTimeout(() => stop.abort(), 20);
+  assert.equal(await pending, false);
+  assert.equal(lines.length, 1);
+});

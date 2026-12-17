@@ -22,7 +22,8 @@ export interface AccountBudgetOptions {
   caps: Record<Bucket, number>;
   live?: () => Promise<Live>;
   now?: () => number;
-  sleep?: (ms: number) => Promise<unknown>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>;
+  log?: (line: string) => void;
   /** One quota interval: GitHub's hour. */
   intervalMs?: number;
 }
@@ -35,7 +36,11 @@ export class AccountBudget {
   constructor(o: AccountBudgetOptions) {
     this.o = {
       now: Date.now,
-      sleep: (ms) => sleepFor(ms),
+      sleep: (ms, signal) =>
+        sleepFor(ms, undefined, { signal }).catch((e) => {
+          if (!signal?.aborted) throw e;
+        }),
+      log: (line) => console.log(line),
       intervalMs: 3_600_000,
       ...o,
     };
@@ -45,20 +50,28 @@ export class AccountBudget {
     return `forge-budget-${this.o.account.replace(/[^\w.-]/g, "_")}.json`;
   }
 
-  // Waits until every bucket in `cost` can pay for it, then charges it.
-  async charge(cost: Cost): Promise<void> {
+  // Waits until every bucket in `cost` can pay for it, then charges it. Returns false, uncharged, once `signal` fires.
+  async charge(cost: Cost, signal?: AbortSignal): Promise<boolean> {
     for (const b of buckets)
       if ((cost[b] ?? 0) > this.o.caps[b])
         throw new Error(
           `a forge call costs ${cost[b]} ${b} requests, more than the ${b} budget of ${this.o.caps[b]} per hour (forgeBudget in the machine settings)`,
         );
+    let logged = false;
     for (;;) {
+      if (signal?.aborted) return false;
       const fetched = await this.fetchLive();
       const wait = await this.o.store.withLock(() =>
         this.tryCharge(cost, fetched),
       );
-      if (wait <= 0) return;
-      await this.o.sleep(wait);
+      if (wait <= 0) return true;
+      if (!logged) {
+        logged = true;
+        this.o.log(
+          `[run] forge call held by the shared ${this.o.account} budget for ${Math.ceil(wait / 1000)} s`,
+        );
+      }
+      await this.o.sleep(wait, signal);
     }
   }
 
