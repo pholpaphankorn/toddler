@@ -11,6 +11,8 @@ import { init } from "./init.ts";
 import { doctor } from "./doctor.ts";
 import { setup } from "./setup.ts";
 import { run } from "./run.ts";
+import { lockRefusedExit, projectsUnder, runParent } from "./parent-run.ts";
+import { LockHeldError } from "./run-lock.ts";
 import { backfillTiming } from "../timing-backfill.ts";
 import { skill } from "./skill.ts";
 import { smokeForge } from "./smoke-forge.ts";
@@ -42,12 +44,24 @@ export async function main() {
   if (mode === "smoke") return script("smoke-agents.ts", process.argv.slice(3));
   if (!["init", "setup", "doctor", "plan", "run", "backfill"].includes(mode))
     throw new Error(usage);
-  let root: string;
+  let root: string | undefined;
   try {
     root = await command("git", ["rev-parse", "--show-toplevel"]);
   } catch {
-    throw new Error("Run toddler inside the git repository it should work on");
+    /* not in a repository: maybe a parent folder, checked below */
   }
+  if (mode === "run" && !(root && existsSync(configPath(root)))) {
+    const projects = projectsUnder(process.cwd());
+    if (projects.length) {
+      const lines = await runParent({ projects, args: process.argv.slice(2) });
+      for (const line of lines) console.log(line);
+      if (lines.some((l) => !/: (finished|stopped|refused)/.test(l)))
+        process.exitCode = 1;
+      return;
+    }
+  }
+  if (!root)
+    throw new Error("Run toddler inside the git repository it should work on");
   process.chdir(root);
   if (existsSync(join(root, ".sandcastle/.env")))
     process.loadEnvFile(join(root, ".sandcastle/.env"));
@@ -69,5 +83,11 @@ export async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
-  return run(mode, root, config);
+  try {
+    return await run(mode, root, config);
+  } catch (error) {
+    // A parent run reads this exit code as "refused".
+    if (error instanceof LockHeldError) process.exitCode = lockRefusedExit;
+    throw error;
+  }
 }
