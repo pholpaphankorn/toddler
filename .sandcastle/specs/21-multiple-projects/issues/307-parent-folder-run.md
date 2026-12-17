@@ -3,7 +3,7 @@ title: Start one independent run for each project under a parent folder
 labels: [toddler]
 blocked_by: [301, 302, 303, 305]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent
