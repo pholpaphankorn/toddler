@@ -3,7 +3,7 @@ title: Verify planning before loop selection end to end
 labels: [toddler]
 blocked_by: [282, 283, 284, 285, 286, 287, 288]
 parent: 5
-status: open
+status: closed
 ---
 
 ## Parent
