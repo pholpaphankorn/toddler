@@ -2,12 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  existsSync,
+  statSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { MachineStore } from "../../../src/machine.ts";
@@ -15,7 +18,10 @@ import {
   codexAuth,
   codexLoginLeft,
 } from "../../../src/providers/codex/login.ts";
-import { codexAdapter } from "../../../src/providers/codex/index.ts";
+import {
+  codexAdapter,
+  codexSetupCommand,
+} from "../../../src/providers/codex/index.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "codex-login-"));
 const jwt = (exp: number) =>
@@ -70,8 +76,7 @@ test("the login reaches the sandbox only through setup stdin into a 0600 file", 
     effort: "low",
   } as any);
   assert.equal(built.setupStdin, "TOKEN-BODY");
-  assert.match(built.setupCommand!, /umask 077/);
-  assert.match(built.setupCommand!, /cat > /);
+  assert.equal(built.setupCommand, codexSetupCommand);
   assert.ok(!JSON.stringify(built.setupCommand).includes("TOKEN-BODY"));
   assert.ok(!JSON.stringify(built.agent).includes("TOKEN-BODY"));
 });
@@ -163,4 +168,50 @@ test("a failing refresh reports false", async () => {
     (fn) => fn(),
   );
   assert.equal(await adapter.renewLogin(1), false);
+});
+
+// Issue: a setup command run on the host by a fake sandbox emptied the real ~/.codex/auth.json (TODD-81).
+const runSetup = (home: string, stdin: string, env: NodeJS.ProcessEnv = {}) =>
+  spawnSync("/bin/sh", ["-c", `umask 077; ${codexSetupCommand}`], {
+    input: stdin,
+    env: { ...process.env, HOME: home, ...env },
+    encoding: "utf8",
+  });
+
+test("setup writes a non-empty login by rename into a sandbox home with mode 0600", () => {
+  const home = tmp();
+  const result = runSetup(home, '{"tokens":{}}');
+  assert.equal(result.status, 0, result.stderr);
+  const file = join(home, ".codex", "auth.json");
+  assert.equal(readFileSync(file, "utf8"), '{"tokens":{}}');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(home, ".codex")), ["auth.json"]);
+});
+
+test("setup with an empty stdin keeps an existing login and fails", () => {
+  const home = tmp();
+  mkdirSync(join(home, ".codex"));
+  writeFileSync(join(home, ".codex", "auth.json"), "KEEP-ME");
+  const result = runSetup(home, "");
+  assert.notEqual(result.status, 0);
+  assert.equal(
+    readFileSync(join(home, ".codex", "auth.json"), "utf8"),
+    "KEEP-ME",
+  );
+  assert.deepEqual(readdirSync(join(home, ".codex")), ["auth.json"]);
+});
+
+test("setup refuses the account's own home", () => {
+  // A stand-in perl reports a scratch folder as the account's home; no real home is ever written.
+  const bin = tmp();
+  writeFileSync(join(bin, "perl"), '#!/bin/sh\nprintf %s "$ACCOUNT_HOME"\n');
+  chmodSync(join(bin, "perl"), 0o755);
+  const home = tmp();
+  const result = runSetup(home, "NEW-LOGIN", {
+    ACCOUNT_HOME: home,
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /refusing/);
+  assert.ok(!existsSync(join(home, ".codex")));
 });

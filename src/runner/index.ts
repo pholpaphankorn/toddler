@@ -64,6 +64,13 @@ import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, StageCancelled, workOnce } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
+import { landFinding } from "../landing/index.ts";
+import {
+  proposal,
+  substantiveChanges,
+  verdict,
+  type QueueEntry,
+} from "../planning/index.ts";
 import {
   planInput,
   planOnce,
@@ -1374,6 +1381,46 @@ export class Runner {
       console.error(`[resume] ${(error as Error).message}`);
     }
   }
+  // A plan that changes priorities or dependencies is used only once a person accepts it; until then, or on rejection, the queue stays as it is.
+  private async approve(plan: Plan | undefined): Promise<Plan | undefined> {
+    if (!plan) return undefined;
+    const issues = (await this.candidates()).sort(
+      (a, b) => a.number - b.number,
+    );
+    const current: QueueEntry[] = [];
+    for (const [index, issue] of issues.entries())
+      current.push({
+        issue: issue.number,
+        priority: index + 1,
+        dependencies: (await this.tracker.lineage?.(issue))?.blockers ?? [],
+      });
+    const changes = substantiveChanges(current, plan);
+    if (!changes.length) return plan;
+    const { finding, key } = proposal(changes);
+    const approved = this.state.approvedPlan;
+    if (approved?.key === key) return approved.plan;
+    const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
+    if (seen === "accepted") {
+      this.state.approvedPlan = { key, plan };
+      this.store.save();
+      return plan;
+    }
+    if (seen === "unasked") {
+      const label = "adult";
+      if (this.tracker.createFinding)
+        await this.tracker.createFinding(finding, "planning", label);
+      else if (this.tracker.writeFinding)
+        await landFinding(
+          { tracker: this.tracker, forge: this.forge, config: this.config },
+          finding,
+          "planning",
+          label,
+          this.baseBranch,
+          this.stopping.signal,
+        );
+    }
+    return undefined;
+  }
   // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
     if (!this.planner) return;
@@ -1386,7 +1433,9 @@ export class Runner {
         this.config.stageTimeoutMinutes * 60_000,
         (this.deadline ?? Infinity) - this.clock.now(),
       );
-      this.plan = await planOnce(this.planner, input, limit);
+      this.plan = await this.approve(
+        await planOnce(this.planner, input, limit),
+      );
     } catch {
       this.plan = undefined;
     }

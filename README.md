@@ -304,6 +304,10 @@ code. Existing logins are retained. No API keys are needed or used.
   only subscription credentials from `~/.codex/auth.json` into the sandbox's private
   home; it does not copy host settings, history, or API keys. A file-backed ChatGPT
   login is required; a Keychain-only Codex login is not currently supported here.
+  On a remote or headless machine, sign in with a device code instead of a browser: in
+  server mode run `toddler login codex` (it signs into toddler's own home), and in host
+  mode run `codex login --device-auth`. The sandbox setup writes a login only when it is
+  non-empty, by rename, and only inside a sandbox home, never your real `~/.codex/auth.json`.
 - **GitHub:** the host `gh` login handles queue reads and PR creation. Pushes use
   `origin` and its usual Git credentials (currently SSH). GitHub tokens are not passed
   to model processes. The account needs issue read access and branch/PR write access.

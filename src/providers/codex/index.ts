@@ -14,6 +14,18 @@ import type { LimitSignal } from "../adapter.ts";
 import { codexUsage, type CodexRateLimits } from "./usage.ts";
 import { codexAuth, codexLoginLeft } from "./login.ts";
 import { codexRpc } from "./rpc.ts";
+// Runs inside a sandbox with the login on stdin. A command run on the host by a
+// fake sandbox must not reach the account's own ~/.codex/auth.json, so it
+// refuses the account's home, and it replaces the file only with a non-empty
+// login, by rename, so no failure leaves it empty or half written. A subshell,
+// so `skill links && <this>` gates the whole script, not its first line.
+export const codexSetupCommand = `(\n${[
+  "real=$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null)",
+  'if [ -z "$HOME" ] || [ "$HOME" = / ] || [ "$HOME" = "$real" ]; then echo "toddler: refusing to write a Codex login outside a sandbox home" >&2; exit 1; fi',
+  'mkdir -p "$HOME/.codex" && tmp=$(mktemp "$HOME/.codex/auth.json.XXXXXX") || exit 1',
+  'if cat > "$tmp" && [ -s "$tmp" ] && mv "$tmp" "$HOME/.codex/auth.json"; then exit 0; fi',
+  'rm -f "$tmp"; exit 1',
+].join("\n")}\n)`;
 export const codexAdapter = (
   readLogin: () => Promise<string> = codexAuth,
   // Host login check: throws when `codex` is not signed in.
@@ -61,8 +73,7 @@ export const codexAdapter = (
     effort,
   }: AgentRequest): Promise<BuiltAgent> {
     return {
-      setupCommand:
-        'mkdir -p "$HOME/.codex" && (umask 077; cat > "$HOME/.codex/auth.json")',
+      setupCommand: codexSetupCommand,
       setupStdin: await readLogin(),
       agent: privateHomeAgent(
         sandcastle.codex(model, {

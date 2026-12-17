@@ -135,6 +135,17 @@ export const elapse = (minutes: number) => {
       due.resolve();
     }
 };
+// Stage setup commands (skill links, a provider's login file) write under $HOME, and a fake sandbox may run them on
+// the host. Stage tests therefore run with HOME in a scratch folder, so no test can touch the developer's real
+// ~/.codex, ~/.claude or ~/.agents. Set once per process: the scratch folder goes with the fixture root.
+let home: string | undefined;
+function scratchHome(): void {
+  if (home) return;
+  home = join(scratchRoot(), "home");
+  mkdirSync(home, { recursive: true });
+  process.env.HOME = home;
+}
+
 // The real Stage over a fake sandcastle, on whatever git the runner has now.
 export function realStage(
   runner: Runner,
@@ -162,6 +173,7 @@ export function realStage(
   },
 ) {
   limits.clear();
+  scratchHome();
   const stage = new Stage({
     sandcastle: bareExec(sandcastle),
     sandboxProvider: fake({}),
