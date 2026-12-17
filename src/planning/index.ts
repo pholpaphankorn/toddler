@@ -1,10 +1,18 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
 import type { Issue } from "../issues/index.ts";
+import type { PlanTiming } from "../plan-estimates.ts";
 
 export interface PlanInput {
-  issues: { number: number; title: string; body: string; labels: string[] }[];
+  issues: {
+    number: number;
+    title: string;
+    body: string;
+    labels: string[];
+    // Open issues that must finish first; the planner must not schedule this issue before them.
+    blockers: number[];
+  }[];
   // Estimates from `toddler plan --json`, passed through as evidence.
-  estimates?: unknown;
+  estimates?: PlanTiming;
   // Saved run state the planner needs to continue: job number to status.
   jobs: Record<number, string>;
   settings: { loops: readonly string[]; stageTimeoutMinutes: number };
@@ -16,7 +24,10 @@ export interface PlanEntry {
   dependencies: number[];
   parallelSafe: boolean;
   reason: string;
+  // An estimate, not a promise; say so in the text.
   estimate?: string;
+  // What the estimate rests on (e.g. "similar"), when known.
+  estimateBasis?: string;
 }
 export interface Plan {
   order: PlanEntry[];
@@ -30,7 +41,8 @@ export function planInput(
   issues: Issue[],
   jobs: Record<number, { status?: string }>,
   settings: PlanInput["settings"],
-  estimates?: unknown,
+  estimates?: PlanTiming,
+  blockers: Record<number, number[]> = {},
 ): PlanInput {
   return {
     issues: issues.map((i) => ({
@@ -38,6 +50,7 @@ export function planInput(
       title: i.title,
       body: i.body ?? "",
       labels: [...i.labels],
+      blockers: [...(blockers[i.number] ?? [])],
     })),
     ...(estimates === undefined ? {} : { estimates }),
     jobs: Object.fromEntries(
@@ -56,7 +69,11 @@ const count = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
 
 // The whole plan or nothing: any bad entry rejects it. Entries must name queued issues, each once, with dependencies on queued issues.
-export function checkPlan(text: string, queued: number[]): Plan | undefined {
+export function checkPlan(
+  text: string,
+  queued: number[],
+  blockers: Record<number, number[]> = {},
+): Plan | undefined {
   try {
     const value: unknown = JSON.parse(text);
     if (!record(value) || !Array.isArray(value.order)) return undefined;
@@ -76,7 +93,10 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
         typeof e.parallelSafe !== "boolean" ||
         typeof e.reason !== "string" ||
         e.reason.trim() === "" ||
-        (e.estimate !== undefined && typeof e.estimate !== "string")
+        (e.estimate !== undefined && typeof e.estimate !== "string") ||
+        (e.estimateBasis !== undefined &&
+          typeof e.estimateBasis !== "string") ||
+        false
       )
         return undefined;
       seen.add(e.issue);
@@ -87,8 +107,19 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
         parallelSafe: e.parallelSafe,
         reason: e.reason,
         ...(e.estimate === undefined ? {} : { estimate: e.estimate }),
+        ...(e.estimateBasis === undefined
+          ? {}
+          : { estimateBasis: e.estimateBasis }),
       });
     }
+    // Plan order is the priority field: a queued open blocker needs a lower priority than its dependent.
+    const rank = new Map(order.map((e) => [e.issue, e.priority]));
+    for (const e of order)
+      for (const b of blockers[e.issue] ?? []) {
+        if (!queued.includes(b)) continue;
+        const r = rank.get(b);
+        if (r === undefined || r >= e.priority) return undefined;
+      }
     return { order };
   } catch {
     return undefined;
@@ -96,18 +127,40 @@ export function checkPlan(text: string, queued: number[]): Plan | undefined {
 }
 
 // The built-in planner: queue order by issue number, each issue independent. It runs no agent and reads nothing but its input.
-export const defaultPlanner: Planner = async (input) =>
-  JSON.stringify({
-    order: [...input.issues]
-      .sort((a, b) => a.number - b.number)
-      .map((issue, index) => ({
-        issue: issue.number,
-        priority: index + 1,
-        dependencies: [],
-        parallelSafe: true,
-        reason: "Queue order: lowest issue number first.",
-      })),
-  });
+// Estimates are not needed: with none it still plans, and blockers alone decide what may go first.
+export const defaultPlanner: Planner = async (input) => {
+  const queued = new Set(input.issues.map((i) => i.number));
+  const left = [...input.issues].sort((a, b) => a.number - b.number);
+  const done = new Set<number>();
+  const order: PlanEntry[] = [];
+  const estimates = new Map(
+    (input.estimates?.estimates ?? []).map((e) => [e.issue, e]),
+  );
+  while (left.length) {
+    const at = left.findIndex((i) =>
+      i.blockers.every((b) => !queued.has(b) || done.has(b)),
+    );
+    // A blocker cycle has no valid order; planOnce turns this into no plan and the queue stays as it is.
+    if (at < 0) throw new Error("blocker cycle");
+    const [issue] = left.splice(at, 1);
+    done.add(issue.number);
+    const est = estimates.get(issue.number);
+    order.push({
+      issue: issue.number,
+      priority: order.length + 1,
+      dependencies: issue.blockers.filter((b) => queued.has(b)),
+      parallelSafe: true,
+      ...(est
+        ? {
+            estimate: `~${est.p50Minutes} min (estimate, 85th percentile ~${est.p85Minutes} min)`,
+            estimateBasis: est.basis,
+          }
+        : {}),
+      reason: "Queue order: lowest issue number first, after its blockers.",
+    });
+  }
+  return JSON.stringify({ order });
+};
 
 // One planning call, given at most `timeoutMs`. A failed or late call or invalid output yields no plan, so the queue is left as it is.
 export async function planOnce(
@@ -128,6 +181,7 @@ export async function planOnce(
     return checkPlan(
       text,
       input.issues.map((i) => i.number),
+      Object.fromEntries(input.issues.map((i) => [i.number, i.blockers])),
     );
   } catch {
     return undefined;

@@ -102,3 +102,134 @@ test("the built-in planner returns a valid plan", async () => {
     [1, 2],
   );
 });
+
+test("a plan never puts an issue before its open blocker, by priority not array order", () => {
+  const blockers = { 1: [2] };
+  const text = (order: [number, number][]) =>
+    JSON.stringify({
+      order: order.map(([n, priority]) => entry(n, { priority })),
+    });
+  const q = [1, 2];
+  // Blocker ranked after its dependent: rejected, whatever the array order.
+  assert.equal(
+    checkPlan(
+      text([
+        [2, 2],
+        [1, 1],
+      ]),
+      q,
+      blockers,
+    ),
+    undefined,
+  );
+  assert.equal(
+    checkPlan(
+      text([
+        [1, 1],
+        [2, 2],
+      ]),
+      q,
+      blockers,
+    ),
+    undefined,
+  );
+  // Blocker ranked first: accepted even when listed second.
+  assert.ok(
+    checkPlan(
+      text([
+        [1, 2],
+        [2, 1],
+      ]),
+      q,
+      blockers,
+    ),
+  );
+  assert.ok(
+    checkPlan(
+      text([
+        [2, 1],
+        [1, 2],
+      ]),
+      q,
+      blockers,
+    ),
+  );
+  // A queued blocker missing from the plan is rejected.
+  assert.equal(checkPlan(text([[1, 1]]), q, blockers), undefined);
+});
+
+test("the built-in planner puts blockers first and plans without estimates", async () => {
+  const input = planInput(
+    [
+      { number: 1, title: "a", body: "", labels: [] },
+      { number: 2, title: "b", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+    undefined,
+    { 1: [2] },
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.deepEqual(
+    plan?.order.map((e) => e.issue),
+    [2, 1],
+  );
+});
+
+test("estimate basis is kept when given", () => {
+  const plan = checkPlan(
+    JSON.stringify({
+      order: [
+        entry(1, { estimate: "~20 min (estimate)", estimateBasis: "similar" }),
+      ],
+    }),
+    [1],
+  );
+  assert.equal(plan?.order[0].estimateBasis, "similar");
+});
+
+const timing = {
+  estimates: [
+    {
+      issue: 1,
+      p50Minutes: 20,
+      p85Minutes: 35,
+      basis: "similar" as const,
+      lowConfidence: false,
+      neighbours: [],
+      scorer: "s",
+      rubricVersion: "v",
+    },
+  ],
+  tonight: { queued: [1], p50: null, p85: null },
+};
+
+test("the built-in planner marks estimates as estimates with their basis", async () => {
+  const input = planInput(
+    [
+      { number: 1, title: "a", body: "", labels: [] },
+      { number: 2, title: "b", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+    timing,
+  );
+  const plan = await planOnce(defaultPlanner, input);
+  assert.match(plan?.order[0].estimate ?? "", /~20 min \(estimate/);
+  assert.equal(plan?.order[0].estimateBasis, "similar");
+  assert.equal(plan?.order[1].estimate, undefined);
+});
+
+test("a blocker cycle yields no plan", async () => {
+  const input = planInput(
+    [
+      { number: 1, title: "a", body: "", labels: [] },
+      { number: 2, title: "b", body: "", labels: [] },
+    ] as never,
+    {},
+    settings,
+    undefined,
+    { 1: [2], 2: [1] },
+  );
+  assert.equal(await planOnce(defaultPlanner, input), undefined);
+});
