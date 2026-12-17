@@ -312,6 +312,52 @@ Optional host settings go in ignored `.sandcastle/.env`; see `.env.example`.
 Never paste tokens into a tracked file or a chat. Logs, state, local environment,
 and worktrees are ignored by Git.
 
+## Loops, findings and caps
+
+A **loop** is a repeating cycle of roles that a run keeps going. There are two:
+
+- `implement-review`: the queue described below (implement, review, land).
+- `testing`: a finder loop. Its finder stage runs the testing role against the landed
+  base and reports **findings**: problems it can show, each with steps, the expected
+  quote, the actual result and a failing repro command.
+
+`toddler run` starts the loops in `loops` in the config (default `["implement-review"]`).
+`--loop <name>` (or `--loop=<name>`, repeatable) picks loops for that run instead of the
+config; an unknown name is refused.
+
+```sh
+toddler run                                          # the loops the config enables
+toddler run --loop implement-review --loop testing   # every loop
+toddler run --loop implement-review                  # only implement-review: no finder stage, no new issues
+```
+
+Each finding that passes the gate becomes an issue, labelled:
+
+- `toddler`: toddler may build it. The label is `issueLabel` in the config.
+- `adult`: a person must do or decide it (`adultLabel`).
+- `found-by-<role>`: which finder role wrote it, e.g. `found-by-testing`. It never
+  decides who builds the issue.
+
+The labelling rule: a finding marked adult or hands-on is `adult`. Otherwise, if its
+quoted expected line is found in the base, it is `toddler`. Otherwise, if it has an
+`askBefore` reason or touches a path in `askPaths`, toddler cannot settle it alone: it
+files an `adult` decision issue (Question, Options, Recommendation, Decision) and a
+`toddler` follow-up blocked on it. Any other finding is `toddler` and its issue has a
+"Decision toddler made" section recording the choice. To answer a decision issue, write
+your chosen option under `## Decision` and close the issue; the follow-up then unblocks
+and builds that option.
+
+Two caps keep a finder from flooding the tracker, each counted per role:
+
+- New-issue cap `issueCap`: a count and a window, `{ "count": 10, "per": "day" }` by
+  default. `per` is `day` (local day), `hour` (rolling) or `run`.
+- Open-issue limit `openIssueLimit` (default 10): once that many `toddler` issues from
+  the role are open, it files no more.
+
+Adult issues use the same two settings as `adultIssueCap` (default 2 per day) and
+`adultOpenLimit` (default 3): the adult cap. A finding over a cap is held, not lost, and
+is offered again on the next call.
+
 ## Queue and roles
 
 1. Add **toddler** (`issueLabel`) to an actionable issue, or write it as a local issue

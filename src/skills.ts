@@ -20,9 +20,12 @@ export function skillLinks(names: string[], index = indexSkills()): string {
     const folder = index.get(name);
     if (!folder || name === "." || name === ".." || name.includes("/"))
       throw new Error(`Invalid skill name: ${name}`);
+    // -n: where the link already exists (these commands ran before in this
+    // home), plain ln would follow it and write a link inside the skill
+    // folder, which is toddler's own checkout; with -n it fails instead.
     for (const provider of [".claude", ".agents"]) {
       commands.push(
-        `ln -s ${quote(folder)} "$HOME/${provider}/skills/"${quote(name)}`,
+        `ln -sn ${quote(folder)} "$HOME/${provider}/skills/"${quote(name)}`,
       );
     }
   }

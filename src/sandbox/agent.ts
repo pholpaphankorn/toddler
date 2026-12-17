@@ -45,6 +45,12 @@ export const blankedSandboxEnv = (root?: string) =>
     ]),
   );
 
+// Tokens of the agents this process started; stopAgent signals no other. A
+// sandbox whose exec runs on the host, like a test's fake sandbox run by an
+// agent inside its own sandbox, reads that agent's pid file from the shared
+// TMPDIR, and signalling it would stop the agent that ran the test.
+const startedTokens = new Set<string>();
+
 // Sandcastle supplies HOME and TMPDIR for each private Seatbelt sandbox.
 export function privateHomeAgent(
   baseAgent: AgentProvider,
@@ -65,6 +71,7 @@ export function privateHomeAgent(
       // the file also holds a token this shell's command line carries, which
       // lets stopAgent find the host's PID for it.
       const token = randomBytes(8).toString("hex");
+      startedTokens.add(token);
       const shell = `trap : TERM INT; : toddler-${token}; echo "$$ ${token}" > ${pid}; ${clear}${temp}${print.command}; status=$?; rm -f ${pid}; exit $status`;
       return {
         ...print,
@@ -111,9 +118,9 @@ export async function stopAgent(
     .exec('cat "$TMPDIR/toddler-agent.pid" 2>/dev/null')
     .catch(() => undefined);
   const [inside, token] = (read?.stdout.trim() ?? "").split(/\s+/);
-  const group = hostPid(
-    Number(inside),
-    (cmd) => !!token && cmd.includes(`toddler-${token}`),
+  if (!token || !startedTokens.has(token)) return;
+  const group = hostPid(Number(inside), (cmd) =>
+    cmd.includes(`toddler-${token}`),
   );
   if (group === undefined || group <= 1) return;
   const signal = (name: NodeJS.Signals | 0) => {
