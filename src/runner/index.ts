@@ -68,6 +68,7 @@ import { landFinding } from "../landing/index.ts";
 import {
   proposal,
   substantiveChanges,
+  planChanges,
   verdict,
   type QueueEntry,
 } from "../planning/index.ts";
@@ -1401,6 +1402,13 @@ export class Runner {
     if (approved?.key === key) return approved.plan;
     const seen = verdict((await this.tracker.knownIssues?.()) ?? [], key);
     if (seen === "accepted") {
+      // The host, not the planner, writes the approved changes; a rejected set changes nothing and the queue stays as it is.
+      try {
+        await this.tracker.applyPlan?.(planChanges(current, plan));
+      } catch (error) {
+        console.error(`[planning] not applied: ${(error as Error).message}`);
+        return undefined;
+      }
       this.state.approvedPlan = { key, plan };
       this.store.save();
       return plan;

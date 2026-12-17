@@ -29,6 +29,9 @@ import {
   LocalInputError,
   type AdultHistory,
   type Finding,
+  type PlanChange,
+  checkChanges,
+  withFrontmatter,
   type WrittenFinding,
   type Spec,
   type Tracker,
@@ -355,6 +358,39 @@ export class FilesTracker implements Tracker {
         body,
         labels,
       }));
+  }
+  // Writes `priority` and `blocked_by` frontmatter in the working tree's issue files; all files are checked and rewritten in memory before the first is written.
+  async applyPlan(changes: PlanChange[]): Promise<void> {
+    const dir = join(this.root, ".sandcastle/specs");
+    const names = existsSync(dir)
+      ? await readdir(dir, { recursive: true })
+      : [];
+    const found = new Map<
+      number,
+      { path: string; text: string; closed: boolean }
+    >();
+    for (const name of names) {
+      if (!/^[^/]+\/issues\/[^/]+\.md$/.test(name)) continue;
+      const path = join(dir, name);
+      const text = await readFile(path, "utf8");
+      const issue = localIssue(name, text);
+      found.set(issue.number, { path, text, closed: issue.closed });
+    }
+    checkChanges(changes, (n) => found.has(n) && !found.get(n)!.closed);
+    const writes = changes.map((c) => {
+      const file = found.get(c.issue)!;
+      let text = file.text;
+      if (c.dependencies)
+        text = withFrontmatter(
+          text,
+          "blocked_by",
+          `[${[...new Set(c.dependencies)].join(", ")}]`,
+        );
+      if (c.priority !== undefined)
+        text = withFrontmatter(text, "priority", String(c.priority));
+      return [file.path, text] as const;
+    });
+    for (const [path, text] of writes) await writeFile(path, text);
   }
   async knownIssues(): Promise<KnownIssue[]> {
     const head = this.ref ?? "HEAD";
