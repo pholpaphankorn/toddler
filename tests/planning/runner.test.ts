@@ -340,3 +340,43 @@ test("a refresh replans only when the queue changed, and a new accepted finding 
   assert.equal(calls, 2);
   assert.ok(seen.includes(3));
 });
+
+test("a failed tracker read during a refresh recovers the saved plan on the next one", async () => {
+  const { runner } = setup(() => [
+    { number: 9, title: "t", state: "closed", key: planKey() },
+  ]);
+  await runner.planFirst();
+  assert.ok(runner.plan);
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  const read = t.issues;
+  t.issues = async () => {
+    throw new Error("transient");
+  };
+  await runner.planFirst();
+  assert.equal(runner.plan, undefined);
+  t.issues = read;
+  await runner.planFirst();
+  assert.ok(runner.plan);
+});
+
+test("a tracker change while an issue is running does not replan until the work finishes", async () => {
+  const { runner } = fixture();
+  const t = runner.tracker as unknown as Record<string, unknown>;
+  t.issues = async () => [issue(1)];
+  let calls = 0;
+  (runner as unknown as Hooks).planner = async () => {
+    calls++;
+    return JSON.stringify({ order: [] });
+  };
+  let during: number | undefined;
+  const stages = runner.stages as unknown as { impl: Function };
+  const impl = stages.impl;
+  stages.impl = async (...args: unknown[]) => {
+    t.issues = async () => [issue(1), issue(2)];
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    during ??= calls;
+    return impl(...args);
+  };
+  await runner.run("main");
+  assert.equal(during, 1);
+});

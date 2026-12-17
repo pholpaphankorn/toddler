@@ -1497,6 +1497,8 @@ export class Runner {
   // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
     if (!this.planner) return;
+    // Set once the view is recorded: a planner failure after that is not retried, but a failed read is.
+    let viewed = false;
     try {
       const issues = await this.candidates();
       // A refresh with nothing left to select has nothing to plan.
@@ -1525,6 +1527,7 @@ export class Runner {
       const view = `${fingerprint}:${orphans.join(",")}`;
       if (view === this.planned) return;
       this.planned = view;
+      viewed = true;
       if (orphans.length) {
         // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.
         this.unresolved = orphans;
@@ -1553,6 +1556,7 @@ export class Runner {
         this.plan ? parallelWork(this.plan) : [],
       );
     } catch {
+      if (!viewed) this.planned = undefined;
       this.plan = undefined;
       this.scheduler.planParallel = new Set();
     }
