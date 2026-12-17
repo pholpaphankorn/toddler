@@ -3,7 +3,7 @@ title: Add a security finder role with private disclosure
 labels: [toddler]
 blocked_by: [229, 260, 265, 267, 276, 277]
 parent: 20
-status: open
+status: closed
 ---
 
 ## Parent
