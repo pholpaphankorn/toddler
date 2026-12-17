@@ -46,7 +46,7 @@ import { liveTest } from "./live-test.ts";
 import { execFileSync } from "node:child_process";
 import { deliverLiveFinding } from "../landing/index.ts";
 import { fence } from "../logtail.ts";
-import { failed, renew, type Renewals } from "./logins.ts";
+import { failed, renew, renewBeforeStage, type Renewals } from "./logins.ts";
 import { Timing } from "../timing.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
@@ -188,6 +188,16 @@ export class Runner {
   plan?: Plan;
   // Unfinished jobs a resumed run found outside the queue; surfaced, never completed or dropped.
   unresolved: number[] = [];
+  // What the last planning attempt looked at; a refresh with the same view does nothing, even after a failed plan.
+  private planned?: string;
+  private plannedBasis?: {
+    issues: Map<
+      number,
+      { title: string; body: string; labels: string[]; blockers: number[] }
+    >;
+    settings: string;
+    orphans: string;
+  };
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
@@ -677,28 +687,21 @@ export class Runner {
     finder = false,
   ): Promise<StageResult> {
     let renewed = false;
-    // A login with under 2 h left (Codex: under the stage timeout) is renewed first. A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
-    const need =
-      provider === "codex"
-        ? this.config.stageTimeoutMinutes * 60_000
-        : 2 * 3_600_000;
-    const left = await providerAdapters[provider]
-      .loginLeft()
-      .catch(() => undefined);
-    if (left !== undefined && left < need) {
-      const ok = await this.renew(
+    // A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
+    if (
+      !(await renewBeforeStage(
+        this.renewals,
         provider,
-        this.renewals.get(provider)?.generation ?? 0,
-        need,
+        this.config.stageTimeoutMinutes,
+      )) &&
+      provider === "codex"
+    ) {
+      this.scheduler.quotas.loginStop(provider, "login renewal failed");
+      throw await this.failed(
+        new StageFailure("Codex login renewal failed"),
+        provider,
+        reservation,
       );
-      if (!ok && provider === "codex") {
-        this.scheduler.quotas.loginStop(provider, "login renewal failed");
-        throw await this.failed(
-          new StageFailure("Codex login renewal failed"),
-          provider,
-          reservation,
-        );
-      }
     }
     while (true) {
       const seen = this.renewals.get(provider)?.generation ?? 0;
@@ -978,6 +981,7 @@ export class Runner {
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
     this.tracker.readFrom?.(baseSha);
+    if (!this.planner) await this.checkFormat(undefined);
     await this.scheduler.refresh();
     this.heldByQuota = false;
     const land = (issue: Issue) => track(this.land(issue).then(() => {}));
@@ -1599,72 +1603,118 @@ export class Runner {
       await tracker.discardFinding?.(written.branch);
     }
   }
-  // Planning runs once, before any loop selects work. It only reads; a failure or invalid plan leaves the queue as it is.
+  // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
-    let proposed: Plan | undefined;
-    let fingerprint: string | undefined;
-    let resumed = false;
-    try {
-      if (this.planner) {
-        const issues = await this.candidates();
-        const open = new Set(
-          (await this.tracker.issues()).map((i) => i.number),
-        );
-        const orphans = orphanedWork(open, this.state.jobs);
-        if (orphans.length) {
-          this.unresolved = orphans;
-          console.error(
-            `[planning] unfinished work no longer queued: ${orphans.map((n) => `#${n}`).join(", ")}; needs a person's judgment, not replanning. To resume planning, finish the work (status landed) or delete those jobs from .sandcastle/state.json`,
-          );
-          this.plan = undefined;
-          this.scheduler.planParallel = new Set();
-          await this.checkFormat(undefined, true);
-          return;
-        }
-        this.unresolved = [];
-        const blockers: Record<number, number[]> = {};
-        for (const issue of issues)
-          blockers[issue.number] = (
-            (await this.lineage(issue)).blockers ?? []
-          ).filter((b) => open.has(b));
-        const timing = await this.planTiming?.().catch(() => undefined);
-        const input = planInput(
-          issues,
-          this.state.jobs,
-          {
-            loops: this.loops,
-            stageTimeoutMinutes: this.config.stageTimeoutMinutes,
-            parallelLabel: this.config.parallelLabel,
-          },
-          timing,
-          blockers,
-        );
-        fingerprint = inputsKey(input);
-        const saved = this.state.approvedPlan;
-        if (saved?.inputs === fingerprint) {
-          proposed = saved.plan;
-          resumed = true;
-        } else {
-          const limit = Math.min(
-            this.config.stageTimeoutMinutes * 60_000,
-            (this.deadline ?? Infinity) - this.clock.now(),
-          );
-          proposed = await planOnce(this.planner, input, limit);
-        }
+    if (!this.planner) {
+      try {
+        await this.checkFormat(undefined);
+      } catch (error) {
+        console.error(`[format] ${(error as Error).message}`);
       }
-      await this.checkFormat(proposed);
-    } catch (error) {
-      console.error(`[format] ${(error as Error).message}`);
+      return;
     }
-    if (!this.planner) return;
+    // Set once the view is recorded: a planner failure after that is not retried, but a failed read is.
+    let viewed = false;
     try {
-      this.plan = resumed
-        ? proposed
-        : await this.approve(proposed, fingerprint);
+      const issues = await this.candidates();
+      // A refresh with nothing left to select has nothing to plan.
+      if (this.planned !== undefined && !issues.length) return;
+      const open = new Set((await this.tracker.issues()).map((i) => i.number));
+      const blockers: Record<number, number[]> = {};
+      for (const issue of issues)
+        blockers[issue.number] = (
+          (await this.lineage(issue)).blockers ?? []
+        ).filter((b) => open.has(b));
+      // Estimates are evidence only; without them the plan still holds.
+      const timing = await this.planTiming?.().catch(() => undefined);
+      const input = planInput(
+        issues,
+        this.state.jobs,
+        {
+          loops: this.loops,
+          stageTimeoutMinutes: this.config.stageTimeoutMinutes,
+          parallelLabel: this.config.parallelLabel,
+        },
+        timing,
+        blockers,
+      );
+      const fingerprint = inputsKey(input);
+      const orphans = orphanedWork(open, this.state.jobs);
+      const view = `${fingerprint}:${orphans.join(",")}`;
+      if (view === this.planned) return;
+      // Toddler's own progress (an issue finished or landing, a blocker closed) only shrinks the queue: keep the plan, filtered, without calling the planner.
+      const basis = this.plannedBasis;
+      if (
+        this.planned !== undefined &&
+        basis &&
+        basis.orphans === orphans.join(",") &&
+        basis.settings === JSON.stringify(input.settings) &&
+        input.issues.every((i) => {
+          const old = basis.issues.get(i.number);
+          return (
+            old &&
+            old.title === i.title &&
+            old.body === i.body &&
+            JSON.stringify(old.labels) === JSON.stringify(i.labels) &&
+            JSON.stringify(old.blockers.filter((b) => open.has(b))) ===
+              JSON.stringify(i.blockers)
+          );
+        })
+      ) {
+        const left = new Set(input.issues.map((i) => i.number));
+        if (this.plan)
+          this.plan = {
+            order: this.plan.order.filter((e) => left.has(e.issue)),
+          };
+        this.scheduler.planParallel = new Set(
+          this.plan ? parallelWork(this.plan) : [],
+        );
+        return;
+      }
+      this.planned = view;
+      this.plannedBasis = {
+        issues: new Map(input.issues.map((i) => [i.number, i])),
+        settings: JSON.stringify(input.settings),
+        orphans: orphans.join(","),
+      };
+      viewed = true;
+      if (orphans.length) {
+        // Ambiguous: no plan, no tracker or state writes; the queue stays as it is.
+        this.unresolved = orphans;
+        console.error(
+          `[planning] unfinished work no longer queued: ${orphans.map((n) => `#${n}`).join(", ")}; needs a person's judgment, not replanning. To resume planning, finish the work (status landed) or delete those jobs from .sandcastle/state.json`,
+        );
+        this.plan = undefined;
+        this.scheduler.planParallel = new Set();
+        await this.checkFormat(undefined, true);
+        return;
+      }
+      this.unresolved = [];
+      const saved = this.state.approvedPlan;
+      let proposed: Plan | undefined;
+      if (saved?.inputs === fingerprint) {
+        proposed = saved.plan;
+      } else {
+        const limit = Math.min(
+          this.config.stageTimeoutMinutes * 60_000,
+          (this.deadline ?? Infinity) - this.clock.now(),
+        );
+        proposed = await planOnce(this.planner, input, limit);
+      }
+      try {
+        await this.checkFormat(proposed);
+      } catch (error) {
+        console.error(`[format] ${(error as Error).message}`);
+      }
+      this.plan =
+        saved?.inputs === fingerprint
+          ? proposed
+          : await this.approve(proposed, fingerprint);
       this.scheduler.planParallel = new Set(
         this.plan ? parallelWork(this.plan) : [],
       );
     } catch {
+      if (!viewed) this.planned = undefined;
       this.plan = undefined;
       this.scheduler.planParallel = new Set();
     }
@@ -1704,6 +1754,23 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
+          // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
+          if (
+            !this.working.size &&
+            !this.finding &&
+            !this.interrupted &&
+            !!this.planner &&
+            !fillWaits &&
+            !failure
+          ) {
+            // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
+            if (this.tracker.readFrom)
+              try {
+                const base = await this.forge.base(baseBranch);
+                this.tracker.readFrom(await this.git(["rev-parse", base.ref]));
+              } catch {}
+            await this.planFirst();
+          }
           if (
             !this.interrupted &&
             !failure &&

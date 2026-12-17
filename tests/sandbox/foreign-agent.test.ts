@@ -66,6 +66,7 @@ async function start(
     const group = /^(\d+) \w+$/.exec(
       existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim() : "",
     )?.[1];
+    // Ready only once the agent's trap is installed, or a stop could kill it untrapped.
     if (group && existsSync(join(temp, "ready")))
       return { agent, group: Number(group) };
     if (agent.exitCode !== null) assert.fail("agent exited before starting");
