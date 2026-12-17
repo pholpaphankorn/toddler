@@ -43,6 +43,7 @@ import {
 } from "./prompts.ts";
 import { checkFindings, type Finding } from "../findings/index.ts";
 import { liveTest } from "./live-test.ts";
+import { execFileSync } from "node:child_process";
 import { deliverLiveFinding } from "../landing/index.ts";
 import { fence } from "../logtail.ts";
 import { failed, renew, type Renewals } from "./logins.ts";
@@ -76,6 +77,7 @@ import {
   type CleanupReport,
 } from "../leftovers.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
+import { markSession, testingDue, type TestingDue } from "./testing-cadence.ts";
 import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
@@ -983,21 +985,38 @@ export class Runner {
       !this.working.size &&
       !this.landingJobs.size
     )
-      this.startFinder(base.branch, baseSha, track);
+      await this.startDueFinder(base.branch, baseSha, track);
   }
   // A run holding only the testing loop: one finder stage on the landed base, no issues started.
   async fillFinder(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
-    if (this.finderRan || this.finding) return;
+    if (this.finding) return;
     if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
     await this.scheduler.refresh();
-    this.startFinder(base.branch, baseSha, track);
+    await this.startDueFinder(base.branch, baseSha, track);
+  }
+  // Starts a testing session only when the cadence says one is due: a spec just finished, or no baseline yet today.
+  private async startDueFinder(
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): Promise<void> {
+    if (this.finding || !this.loops.includes("testing")) return;
+    const open = await this.forgeRead("fill testing", () =>
+      this.tracker.issues(),
+    );
+    const due = await this.forgeRead("fill testing", () =>
+      testingDue(this.state, this.tracker, open, this.clock.now()),
+    );
+    if (!due) return;
+    this.finderRan = false;
+    this.startFinder(baseBranch, baseSha, track, due);
   }
   finderRan = false;
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
@@ -1012,6 +1031,7 @@ export class Runner {
     baseBranch: string,
     baseSha: string,
     track: (promise: Promise<void>) => void,
+    due?: TestingDue,
   ): void {
     // One finder stage per run, so an idle run still ends.
     if (
@@ -1024,6 +1044,10 @@ export class Runner {
     const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
     if (!reservation) return;
     this.finderRan = true;
+    if (due) {
+      markSession(this.state, due, this.clock.now());
+      this.store.save();
+    }
     // A throwaway branch on the landed base, never an issue branch.
     const job = {
       number: 0,
@@ -1127,6 +1151,45 @@ export class Runner {
           this.charter,
           checkFindings(result.stdout, this.state),
         );
+        const replayed =
+          (await this.stages.replay?.(
+            checked.kept,
+            this.state,
+            liveBranch,
+            signal,
+          )) ?? checked.kept;
+        if (replayed.length)
+          await deliverLiveFinding(
+            {
+              state: this.state,
+              tracker: this.tracker,
+              config: this.config,
+              forge: this.forge,
+              now: () => this.clock.now(),
+              runId: this.findingRunId,
+              save: () => this.store.save(),
+              agent: replayed,
+              read: (path) => {
+                try {
+                  return execFileSync(
+                    "git",
+                    ["show", `${job.baseSha}:${path}`],
+                    {
+                      cwd: this.root,
+                      encoding: "utf8",
+                      stdio: ["ignore", "pipe", "ignore"],
+                    },
+                  );
+                } catch {
+                  return undefined;
+                }
+              },
+            },
+            undefined,
+            liveBase,
+            liveBranch,
+            signal,
+          );
         this.found = [...liveFindings, ...checked.kept];
         this.state.droppedFindings =
           (this.state.droppedFindings ?? 0) + checked.dropped;

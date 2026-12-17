@@ -3,6 +3,7 @@ import {
   candidateFor,
   dedupeFinding,
   labelFinding,
+  type ReadBase,
   type Finding,
 } from "../findings/index.ts";
 import { fence } from "../logtail.ts";
@@ -21,6 +22,10 @@ export async function deliverLiveFinding(
     now: () => number;
     runId: string;
     save: () => void;
+    // Findings a testing session returned, already shape-checked and replayed.
+    agent?: Finding[];
+    // Reads a file as it is on the base commit, for the labelling rule.
+    read?: ReadBase;
   },
   live: { passed: boolean; tail: string } | undefined,
   liveBase: string,
@@ -80,20 +85,34 @@ export async function deliverLiveFinding(
       `[finder] closing won't-fix follow-ups failed: ${(error as Error).message}`,
     );
   }
-  if (liveFindings.length || deps.state.heldFindings?.length)
+  const all = [...liveFindings, ...(deps.agent ?? [])];
+  if (all.length || deps.state.heldFindings?.length)
     try {
       const known = (await deps.tracker.knownIssues?.()) ?? [];
-      const finding = liveFindings[0] ?? deps.state.heldFindings![0]!.finding;
-      const duplicate = dedupeFinding(finding, known, deps.state, deps.now());
-      const label = labelFinding(
-        finding,
-        () => undefined,
-        deps.config.askPaths,
-      );
-      const fresh =
-        duplicate.action === "skip" || !liveFindings.length
-          ? []
-          : [candidateFor(finding, label)];
+      const fresh = [];
+      for (const finding of all) {
+        if (
+          dedupeFinding(finding, known, deps.state, deps.now()).action ===
+          "skip"
+        )
+          continue;
+        try {
+          fresh.push(
+            candidateFor(
+              finding,
+              labelFinding(
+                finding,
+                deps.read ?? (() => undefined),
+                deps.config.askPaths,
+              ),
+            ),
+          );
+        } catch (error) {
+          console.error(
+            `[finder] dropped a finding: ${(error as Error).message}`,
+          );
+        }
+      }
       const admitted = applyCaps(
         deps.state,
         fresh,
@@ -103,6 +122,12 @@ export async function deliverLiveFinding(
         deps.runId,
       );
       for (const candidate of admitted) {
+        const duplicate = dedupeFinding(
+          candidate.finding,
+          known,
+          deps.state,
+          deps.now(),
+        );
         const item = {
           ...candidate.finding,
           expected: candidate.finding.expected.quote,

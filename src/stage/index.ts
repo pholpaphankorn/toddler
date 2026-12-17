@@ -45,7 +45,8 @@ import {
 import type { Command } from "../process.ts";
 import type { Clock } from "../scheduler.ts";
 import { skillLinks } from "../skills.ts";
-import type { Job } from "../jobs.ts";
+import type { Job, State } from "../jobs.ts";
+import type { Finding } from "../findings/index.ts";
 import {
   CommandTimedOut,
   HostError,
@@ -105,6 +106,13 @@ export interface StageRunner {
     signal: AbortSignal,
   ): Promise<string>;
   run(request: StageRequest): Promise<StageResult>;
+  // Replays findings' repro commands on the base in sandboxes with no agent; absent: all kept.
+  replay?(
+    findings: Finding[],
+    state: State,
+    baseBranch: string,
+    signal: AbortSignal,
+  ): Promise<Finding[]>;
   verify(
     job: { number: number },
     sha: string,
@@ -678,6 +686,16 @@ export class Stage implements StageRunner {
     }
   }
   // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
+  async replay(
+    findings: Finding[],
+    state: State,
+    baseBranch: string,
+    signal: AbortSignal,
+  ): Promise<Finding[]> {
+    // Loaded on use: replay.ts imports this file.
+    const { replayFindings } = await import("../findings/index.ts");
+    return replayFindings(this.host, findings, state, baseBranch, signal);
+  }
   async verify(
     job: { number: number },
     sha: string,

@@ -70,6 +70,10 @@ export interface State {
   droppedFindings?: number;
   // ISO time the last finder session ended, so the next one can tell which specs landed since.
   lastFinderSession?: string;
+  // ISO time the last baseline testing session started, for one a night.
+  lastBaselineSession?: string;
+  // Landed jobs a testing session has already looked at.
+  testedLanded?: number[];
   // Dropped by the replay gate: no repro command, or a repro that passed on a replay.
   droppedNoRepro?: number;
   droppedFlaky?: number;

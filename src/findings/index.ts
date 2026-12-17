@@ -125,3 +125,4 @@ export * from "./dedupe.ts";
 export * from "./caps.ts";
 export * from "./label.ts";
 export * from "./decision.ts";
+export * from "./replay.ts";
