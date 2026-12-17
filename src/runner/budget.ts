@@ -1,5 +1,5 @@
 // Owns the one forge request budget every loop shares: a forge or tracker wrapped so each call waits out the run's cooldown and rate-limit sleep. Leaves the sleep itself to outage.ts.
-import { classifyForgeError } from "../forge/index.ts";
+import { classifyForgeError, type Cost } from "../forge/index.ts";
 import { gate, rateLimitSleep, type OutageDeps } from "./outage.ts";
 
 // The methods that reach the forge (or the tracker) and always return a promise. The synchronous ones stay as they are.
@@ -40,6 +40,14 @@ const writes = new Set([
   "closeIssue",
 ]);
 
+// Estimated cost of a call by bucket; any call not listed is one REST request.
+const forgeCosts: Record<string, Cost> = {
+  poll: { rest: 2, graphql: 1 },
+  deliver: { rest: 3, graphql: 1 },
+  openRequests: { graphql: 1 },
+  setupLabels: { rest: 10 },
+};
+
 // Runs one call after the cooldown. A read refused for a rate limit sleeps to the reset, shared by every loop, and asks again.
 // Any other failure, and every failure of a write, is passed on untouched.
 async function budgetedCall<T>(
@@ -50,9 +58,14 @@ async function budgetedCall<T>(
   if (!deps.retrying) return await call();
   for (;;) {
     await gate(deps);
+    // The account's shared budget sits in front of this run's own.
+    await deps.account?.charge(forgeCosts[key] ?? { rest: 1 });
     try {
       return await call();
     } catch (error) {
+      if (classifyForgeError(error) === "rate-limit")
+        // Every run on the account waits, not just this one; the run's own sleep reads the real reset.
+        await deps.account?.cooldown(deps.clock.now() + 15 * 60_000);
       if (writes.has(key) || classifyForgeError(error) !== "rate-limit")
         throw error;
       await rateLimitSleep(deps, String((error as Error)?.message ?? error));

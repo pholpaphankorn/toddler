@@ -1,0 +1,114 @@
+// Owns the forge request budget shared by every run on one GitHub account: a REST and a GraphQL bucket, a shared cooldown and the live remaining count. Leaves the per-run budget to runner/budget.ts.
+import { setTimeout as sleepFor } from "node:timers/promises";
+import { MachineStore } from "../machine.ts";
+
+export type Bucket = "rest" | "graphql";
+export type Cost = Partial<Record<Bucket, number>>;
+// GitHub's rate-limit endpoint: what is left in each bucket, and when it refills (ms since epoch).
+export type Live = Record<Bucket, { remaining: number; reset: number }>;
+
+interface Saved {
+  windowStart: number;
+  used: Record<Bucket, number>;
+  cooldownUntil: number;
+  // The last live reading, and what the local count was when it was taken.
+  live?: { at: number; usedAt: Record<Bucket, number> } & Live;
+}
+
+export interface AccountBudgetOptions {
+  store: MachineStore;
+  account: string;
+  caps: Record<Bucket, number>;
+  live?: () => Promise<Live>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
+  /** One quota interval: GitHub's hour. */
+  intervalMs?: number;
+}
+
+const buckets: Bucket[] = ["rest", "graphql"];
+
+export class AccountBudget {
+  private o: Required<Omit<AccountBudgetOptions, "live">> &
+    Pick<AccountBudgetOptions, "live">;
+  constructor(o: AccountBudgetOptions) {
+    this.o = {
+      now: Date.now,
+      sleep: (ms) => sleepFor(ms),
+      intervalMs: 3_600_000,
+      ...o,
+    };
+  }
+
+  private get file() {
+    return `forge-budget-${this.o.account.replace(/[^\w.-]/g, "_")}.json`;
+  }
+
+  // Waits until every bucket in `cost` can pay for it, then charges it.
+  async charge(cost: Cost): Promise<void> {
+    for (;;) {
+      const wait = await this.o.store.withLock(() => this.tryCharge(cost));
+      if (wait <= 0) return;
+      await this.o.sleep(wait);
+    }
+  }
+
+  // A rate-limit reply from the forge holds every run's calls until `until`.
+  async cooldown(until: number): Promise<void> {
+    await this.o.store.update<Saved>(this.file, (s) => {
+      const saved = this.fresh(s);
+      return { ...saved, cooldownUntil: Math.max(saved.cooldownUntil, until) };
+    });
+  }
+
+  private fresh(s: Saved | undefined): Saved {
+    const now = this.o.now();
+    if (s && now < s.windowStart + this.o.intervalMs) return s;
+    return {
+      windowStart: now,
+      used: { rest: 0, graphql: 0 },
+      cooldownUntil: s?.cooldownUntil ?? 0,
+    };
+  }
+
+  // Under the lock: 0 when charged, else how long to wait.
+  private async tryCharge(cost: Cost): Promise<number> {
+    const { store, caps, intervalMs } = this.o;
+    const now = this.o.now();
+    const saved = this.fresh(store.readLocked<Saved>(this.file));
+    if (saved.cooldownUntil > now) {
+      store.writeLocked(this.file, saved);
+      return saved.cooldownUntil - now;
+    }
+    // The live count is read at most once per quota interval.
+    if (this.o.live && (!saved.live || now - saved.live.at >= intervalMs)) {
+      const usedAt = { ...saved.used };
+      try {
+        saved.live = { at: now, usedAt, ...(await this.o.live()) };
+      } catch {
+        // An unreadable endpoint leaves the local count in charge until the next interval.
+        const open = { remaining: Infinity, reset: 0 };
+        saved.live = { at: now, usedAt, rest: open, graphql: open };
+      }
+    }
+    let wait = 0;
+    for (const b of buckets) {
+      const need = cost[b] ?? 0;
+      if (!need) continue;
+      if (caps[b] - saved.used[b] < need)
+        wait = Math.max(wait, saved.windowStart + intervalMs - now);
+      const live = saved.live;
+      // Calls made since the reading come off what GitHub said was left.
+      // A reading is spent once its bucket has refilled.
+      if (
+        live &&
+        now < live[b].reset &&
+        live[b].remaining - (saved.used[b] - live.usedAt[b]) < need
+      )
+        wait = Math.max(wait, live[b].reset - now, 1_000);
+    }
+    if (wait <= 0) for (const b of buckets) saved.used[b] += cost[b] ?? 0;
+    store.writeLocked(this.file, saved);
+    return wait;
+  }
+}
