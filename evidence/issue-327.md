@@ -21,3 +21,17 @@ This sandbox has no Docker daemon, network or GitHub/GitLab account, so two crit
   Bubblewrap rows): not run. `docker info` here: "Cannot connect to the Docker daemon".
 - **GitLab Bubblewrap on hosted runners**: not run, so there is no result. Untested prediction:
   fails without the `--security-opt` flags.
+
+## Re-attempt (review round 2)
+
+Checked again on 2026-12-17; both criteria still cannot be met from this environment:
+
+- `docker info`: client present, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock".
+- `gh auth status`: "You are not logged into any GitHub hosts" (no scratch repository, no `workflow_dispatch`).
+- `glab auth status`: gitlab.com API returns 401 Unauthorized (no pipeline can be run).
+- Pushing and opening pull/merge requests are forbidden in this stage, so no hosted run can be started.
+
+No `toddler doctor` output and no GitLab Sandbox-row result exist; none is claimed. To close
+both: run `docs/ci/github-actions.yml` by `workflow_dispatch` on a scratch repository, and
+`docs/ci/gitlab-ci.yml` on a gitlab.com hosted runner, then paste the doctor `Server login`,
+`Sandbox` (Bubblewrap) and git rows here.
