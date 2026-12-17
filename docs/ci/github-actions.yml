@@ -57,7 +57,7 @@ jobs:
             "$IMAGE" run --for 55
       - name: Show the run summary
         if: always()
-        run: cat .sandcastle/logs/summary-*.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat .sandcastle/logs/summary-*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "No run summary written." >> "$GITHUB_STEP_SUMMARY"
       # Only the run log and summary; stage transcripts stay out.
       - name: Keep the run log and summary
         if: always()
