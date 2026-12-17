@@ -1017,7 +1017,9 @@ export class Runner {
     if (!due) return;
     // A failed session leaves its trigger unspent for the next run, but is not retried within this one.
     const key =
-      due.reason === "baseline" ? "baseline" : `spec:${due.landed.join(",")}`;
+      due.reason === "baseline"
+        ? `baseline:${new Date(this.clock.now()).toDateString()}`
+        : `spec:${due.landed.join(",")}`;
     if (this.attemptedTriggers.has(key)) return;
     this.startFinder(baseBranch, baseSha, track, due, key);
   }
