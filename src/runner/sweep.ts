@@ -17,6 +17,9 @@ export interface SweepDeps {
   state: State;
   working: Map<number, { issue: Issue; provider: Provider }>;
   landingJobs: Set<number>;
+  // When this runner started, by its clock. A scratch sandbox's branch carries its creation time, so one created
+  // earlier belongs to a process that died before discarding it (a kill -9 during a scoring or planning call).
+  startedAt: number;
   finding?: Promise<void>;
   sweepPending: boolean;
   sweeping?: Promise<void>;
@@ -159,14 +162,19 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
       const verify = /^toddler\/verify-(\d+)-/.exec(branch);
       const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
       const finder = /^toddler\/finder-\d+$/.test(branch);
+      // Stage's throwaway sandboxes: toddler/init-<ms>-<8 hex>. This run's own are newer than startedAt and in use.
+      const scratch = /^toddler\/init-(\d+)-[0-9a-f]{8}$/.exec(branch);
+      const deadScratch = !!scratch && Number(scratch[1]) < deps.startedAt;
       const number = Number((verify ?? issue)?.[1]);
       const job = deps.state.jobs[number];
       if (
-        verify || finder || job?.status === "landed" ? phase !== 0 : phase !== 1
+        verify || finder || scratch || job?.status === "landed"
+          ? phase !== 0
+          : phase !== 1
       )
         continue;
       if (
-        (!verify && !issue && !finder) ||
+        (!verify && !issue && !finder && !deadScratch) ||
         (finder && deps.finding) ||
         deps.working.has(number) ||
         deps.landingJobs.has(number)

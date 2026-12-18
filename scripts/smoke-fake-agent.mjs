@@ -75,6 +75,15 @@ if (kind === "usage") {
       } catch {}
     }
   });
+} else if (
+  kind === "codex" &&
+  args[args.indexOf("--sandbox") + 1] === "read-only"
+) {
+  // toddler's read-only calls (issue scoring, planning) are not agent runs: their prompts carry every issue's marker,
+  // so treating them as runs would use up the one misbehaviour each issue's implementation must meet. The answer
+  // holds no score or plan, so toddler goes on with its own estimate and queue order.
+  await event(`read-only ${kind}`);
+  process.stdout.write(fixture("codex-read-only.jsonl"));
 } else {
   await runAgent(kind, readStdin());
 }

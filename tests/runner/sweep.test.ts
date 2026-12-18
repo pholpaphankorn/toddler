@@ -49,6 +49,45 @@ test("sweep removes both moved and detached verify worktrees", async () => {
   }
 });
 
+// Spec 12: after a kill -9 and a rerun, no toddler worktrees or toddler/* branches are left. A run killed during a
+// read-only scoring or planning call leaves that call's scratch sandbox behind.
+test("sweep removes a scratch sandbox an earlier run left and keeps this run's own", async () => {
+  const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "initial",
+    );
+    const managed = join(root, ".sandcastle", "worktrees");
+    mkdirSync(managed, { recursive: true });
+    const { runner } = fixture({}, root);
+    const dead = `toddler/init-${runner.startedAt - 60_000}-0a1b2c3d`;
+    const live = `toddler/init-${runner.startedAt + 1}-4e5f6a7b`;
+    const path = (branch: string) => join(managed, branch.replace("/", "-"));
+    for (const branch of [dead, live]) {
+      git("branch", branch);
+      git("worktree", "add", "-q", path(branch), branch);
+    }
+    runner.gitCommand = async (_file, args = []) => git(...args);
+    await runner.sweep();
+    assert.equal(existsSync(path(dead)), false);
+    assert.equal(git("branch", "--list", dead), "");
+    assert.equal(existsSync(path(live)), true);
+    assert.equal(git("branch", "--list", live), `+ ${live}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("sweep rejects a symlink alias to an outside worktree", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
   const git = (...args: string[]) =>

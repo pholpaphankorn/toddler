@@ -51,7 +51,11 @@ const codexDir = join(root, "codex-home");
 const origin = join(root, "origin.git");
 const repo = join(root, "repo");
 for (const dir of [bin, state, home, claudeDir, codexDir]) mkdirSync(dir);
-const realGit = (await run("/usr/bin/which", ["git"])).stdout.trim();
+// macOS's own git, not the first one on PATH: the sandbox reads only system folders and PATH
+// folders, and a git that is itself a wrapper (an app's or a version manager's) can need a binary
+// outside them. Such a wrapper then searches PATH, finds the smoke's wrapper below, and gives up
+// with "git: not found" (exit 127).
+const realGit = "/usr/bin/git";
 const git = async (cwd: string, ...args: string[]) =>
   (await run(realGit, args, { cwd })).stdout.trim();
 
@@ -176,7 +180,7 @@ writeFileSync(
 markers.forEach((marker, i) =>
   writeFileSync(
     join(repo, issueFiles[i]),
-    `---\ntitle: Smoke ${marker}\nlabels: [toddler, parallel-safe]\nblocked_by: []\nparent: 1\nstatus: open\n---\n## What to build\n\nSMOKE-ISSUE-${i + 1}\n\nMARKER: ${marker}\n`,
+    `---\ntitle: Smoke ${marker}\nlabels: [toddler, parallel-safe]\nblocked_by: []\nparent: 1\nstatus: open\n---\n## What to build\n\nSMOKE-ISSUE-${i + 1}\n\nMARKER: ${marker}\n\n## Acceptance criteria\n\n- [ ] smoke-${i + 1}.txt is committed on main\n`,
   ),
 );
 writeFileSync(join(repo, "README.md"), "smoke repository\n");
@@ -368,7 +372,8 @@ try {
   const c = start("run-3-finish");
   const finished = await Promise.race([
     c.exited,
-    sleep(240_000).then(() => undefined),
+    // Unreferenced, so a finished smoke exits at once instead of waiting out the four minutes.
+    sleep(240_000, undefined, { ref: false }).then(() => undefined),
   ]);
   if (!finished) {
     c.child.kill("SIGINT");
