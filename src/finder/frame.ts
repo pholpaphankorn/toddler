@@ -43,6 +43,7 @@ export function openSession(
     } finally {
       reservation.release();
       slot.running = undefined;
+      deps.sessionEnded();
     }
   })();
   track(slot.running);
