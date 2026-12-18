@@ -22,5 +22,5 @@ Two templates a project copies to run toddler headless. GitHub Actions: runs on 
 - [ ] The GitLab template parses as a valid pipeline and has schedule rules, a `resource_group`, masked variables and a project access token.
 - [ ] The GitLab template starts toddler with a credential-free `origin`, so doctor's git row passes in a pipeline whose clone put the job token in the URL, shown with a fixture of that clone's configuration.
 - [ ] Both templates set `--for` below their job limit (six hours on GitHub, the pipeline timeout on GitLab).
-- [ ] A dry run of the GitHub template against a scratch repository starts toddler and reaches `toddler doctor` with the server login and Bubblewrap rows passing; the output is kept in the evidence folder.
-- [ ] The GitLab Bubblewrap result on hosted runners is recorded as evidence for the round-2 question, whether or not it passes.
+- [ ] (Moved to [issue 334](334-hosted-runs-of-ci-templates.md), which a person must do.) A dry run of the GitHub template against a scratch repository starts toddler and reaches `toddler doctor` with the server login and Bubblewrap rows passing; the output is kept in the evidence folder.
+- [ ] (Moved to [issue 334](334-hosted-runs-of-ci-templates.md), which a person must do.) The GitLab Bubblewrap result on hosted runners is recorded as evidence for the round-2 question, whether or not it passes.

@@ -64,3 +64,7 @@ Re-checked 2026-12-17: `gh auth status` not logged in, `bwrap` absent, pushing a
 ## Review round 8
 
 Re-checked 2026-12-18: `gh auth status` not logged in; `glab` on gitlab.com returns 401; Docker daemon unreachable; pushing and starting hosted runs are forbidden in this stage. The GitHub dry run and GitLab hosted Sandbox row were not run; no `toddler doctor` output exists and none is claimed. Both criteria stay open until a person with forge access runs the steps in the round-2 section.
+
+## Review round 9
+
+The GitHub dry run and the GitLab hosted Sandbox row need a person with forge and Docker access; toddler has none and may not push. Both criteria moved to `adult` ticket 334 (`.sandcastle/specs/22-run-on-a-linux-server/issues/334-hosted-runs-of-ci-templates.md`), which will paste the doctor output into this file. No doctor output exists and none is claimed.
