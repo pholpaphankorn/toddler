@@ -9,6 +9,7 @@ import type { Command } from "../process.ts";
 import type { Clock } from "../scheduler.ts";
 import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
 import { HostError } from "../host-error.ts";
+import { pastWorktreeAdds } from "../worktree-race.ts";
 import { stripSignalListeners } from "../sandbox/index.ts";
 import type { sweepSandbox } from "../sandbox/index.ts";
 import type { SandboxProvider, SandcastleApi } from "./index.ts";
@@ -278,18 +279,23 @@ export async function ontoBase(
     `[issue #${job.number}] ${job.branch} predated base ${job.baseSha} and did not rebase onto it: started over from the base; its earlier head was ${head}`,
   );
 }
-// A sandbox on `branch`, a new worktree at `baseBranch`.
+// A sandbox on `branch`, a new worktree at `baseBranch`. Issues start together, so sandcastle's worktree add can meet another still half added.
 export async function createSandbox(
   host: SandboxHost,
   branch: string,
   baseBranch: string,
 ): Promise<Sandbox> {
-  const sandbox = await host.sandcastle.createSandbox({
-    cwd: host.root,
-    branch,
-    baseBranch,
-    sandbox: host.sandboxProvider,
-  });
+  const sandbox = await pastWorktreeAdds(
+    `creating the sandbox for ${branch}`,
+    () =>
+      host.sandcastle.createSandbox({
+        cwd: host.root,
+        branch,
+        baseBranch,
+        sandbox: host.sandboxProvider,
+      }),
+    (ms) => host.clock.wait(ms),
+  );
   stripSignalListeners();
   return sandbox;
 }

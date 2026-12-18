@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { logTail } from "../logtail.ts";
 import { command as runCommand, type Command } from "../process.ts";
+import { realClock } from "../scheduler.ts";
+import { pastWorktreeAdds } from "../worktree-race.ts";
 
 const execFile = promisify(execFileCallback);
 
@@ -45,9 +47,14 @@ export async function liveTest(
     if (!command.trim()) return undefined;
     signal.throwIfAborted();
     directory = await mkdtemp(join(tmpdir(), "toddler-merge-"));
-    await execFile("git", ["worktree", "add", "--detach", directory, sha], {
-      cwd: root,
-    });
+    await pastWorktreeAdds(
+      "the live test's worktree add",
+      () =>
+        execFile("git", ["worktree", "add", "--detach", directory, sha], {
+          cwd: root,
+        }),
+      realClock.wait,
+    );
     added = true;
     const result = await new Promise<{ passed: boolean; tail: string }>(
       (resolve, reject) => {
