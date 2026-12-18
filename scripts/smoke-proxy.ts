@@ -26,7 +26,7 @@ import {
 } from "../src/config/index.ts";
 import { machineRulesFile } from "../src/config/parent-control.ts";
 import { sandboxedStage, startSiteControl } from "../src/cli/run.ts";
-import { modelHosts, type ProxyDecision } from "../src/proxy.ts";
+import type { ProxyDecision } from "../src/proxy.ts";
 import { realClock } from "../src/scheduler.ts";
 import { renewBeforeStage, type Renewals } from "../src/runner/logins.ts";
 import { StageFailure } from "../src/stage/index.ts";
@@ -214,7 +214,9 @@ try {
       current = undefined;
     }
     outcome.modelHost = seen[provider].find(
-      (d) => d.outcome === "connected" && modelHosts[provider].includes(d.host),
+      (d) =>
+        d.outcome === "connected" &&
+        providerAdapters[provider].hosts.includes(d.host),
     )?.host;
     outcome.refused = seen[provider].some(
       (d) => d.host === blockedSite && d.outcome === "refused",

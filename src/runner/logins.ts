@@ -39,8 +39,7 @@ export async function renewBeforeStage(
   provider: Provider,
   stageTimeoutMinutes: number,
 ): Promise<boolean> {
-  const need =
-    provider === "codex" ? stageTimeoutMinutes * 60_000 : 2 * 3_600_000;
+  const need = providerAdapters[provider].loginNeedMs(stageTimeoutMinutes);
   const left = await providerAdapters[provider]
     .loginLeft()
     .catch(() => undefined);

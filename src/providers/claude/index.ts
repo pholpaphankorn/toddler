@@ -6,6 +6,8 @@ import type { Reading } from "../../usage.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";
 import { command, adapter } from "../../process.ts";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { privateHomeAgent } from "../../sandbox/index.ts";
 import {
   LoginError,
@@ -15,7 +17,7 @@ import {
   type AgentRequest,
   type BuiltAgent,
 } from "../shared.ts";
-import type { LimitSignal } from "../adapter.ts";
+import type { LimitSignal, ProviderAdapter } from "../adapter.ts";
 import { claudeUsage, claudeStreamLimit, type ClaudeUsage } from "./usage.ts";
 import {
   claudeToken,
@@ -56,9 +58,30 @@ export const claudeAdapter = (
   // Stored login dates; only dates are read from it.
   readCredentials: () => Promise<ClaudeCredentials | undefined> = () =>
     claudeCredentials(),
-) => ({
+): ProviderAdapter => ({
+  label: "Claude",
   // Claude has no read-only session the planning agent can use, so the planning agent never runs on it.
   readOnly: false,
+  // Claude's scoring would run project hooks before its tool restrictions take effect, so scoring is refused.
+  readOnlyScoring: false,
+  readOnlyFlags: {
+    bypass: "--dangerously-skip-permissions",
+    readOnly: "--tools= ",
+  },
+  // Claude renews nothing it cannot: a failed renewal lets its stage start with the stored login.
+  failedRenewalStops: false,
+  loginNeedMs: () => 2 * 3_600_000,
+  timingFeature: 0,
+  hosts: ["api.anthropic.com", "platform.claude.com"],
+  sessionRoot: () => join(homedir(), ".claude/projects"),
+  hostVariables: [
+    "CLAUDE_CONFIG_DIR",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_USAGE_COMMAND",
+    "CLAUDE_USAGE_TOKEN_COMMAND",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE",
+  ],
   async readUsage(config: Defaults, renewed = false): Promise<Reading> {
     const token = await claudeUsageToken(readLogin);
     const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
@@ -174,6 +197,11 @@ export const claudeAdapter = (
         ? "set CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN_FILE"
         : undefined,
   },
+  signInWith(host) {
+    host(this.signIn);
+  },
+  // Server mode names the operator's setup token instead of a command, so its note says the fix without "run".
+  signInVerb: () => (loginMode() === "server" ? "" : "run "),
   modelMatches: (label: string, model: string) =>
     !!label.trim() &&
     model.toLowerCase().includes(label.trim().split(/\s+/)[0].toLowerCase()),

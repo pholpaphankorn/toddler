@@ -4,13 +4,8 @@ import { lookup, type LookupAddress } from "node:dns";
 import { createServer, request, type Server } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { BlockList, connect, isIP, type Socket } from "node:net";
-import type { ParentControl } from "./config/index.ts";
-
-// Hosts a provider's model calls need; always reachable, whatever the rules say.
-export const modelHosts: Record<string, string[]> = {
-  claude: ["api.anthropic.com", "platform.claude.com"],
-  codex: ["chatgpt.com", "auth.openai.com"],
-};
+import type { ParentControl, Provider } from "./config/index.ts";
+import { providerAdapters } from "./providers/index.ts";
 
 const matches = (pattern: string, host: string) =>
   pattern.startsWith("*.")
@@ -20,11 +15,13 @@ const matches = (pattern: string, host: string) =>
 // Whether the rules let a request to `host` through. Model hosts of `providers` always pass.
 export function allowed(
   rules: ParentControl | undefined,
-  providers: readonly string[],
+  providers: readonly Provider[],
   host: string,
 ): boolean {
   host = host.toLowerCase().replace(/\.$/, "");
-  if (providers.some((p) => modelHosts[p]?.includes(host))) return true;
+  // Model hosts of the providers come from their adapters and always pass.
+  if (providers.some((p) => providerAdapters[p].hosts.includes(host)))
+    return true;
   if (!rules) return true;
   if (rules.internet === "off")
     return (
@@ -78,7 +75,7 @@ const blocked =
 // Listens on 127.0.0.1 only. Rules are read on every request, so a re-read of the base branch applies at once. The proxy sees host names, never page paths of https, and does not decrypt.
 export async function startSiteProxy(
   rules: () => ParentControl | undefined,
-  providers: () => readonly string[],
+  providers: () => readonly Provider[],
   observe: (decision: ProxyDecision) => void = () => {},
 ): Promise<SiteProxy> {
   const sockets = new Set<Socket>();

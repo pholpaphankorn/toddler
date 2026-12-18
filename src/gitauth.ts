@@ -3,31 +3,25 @@ import { readFileSync } from "node:fs";
 import { machineDir, settingsFile } from "./machine.ts";
 import { command, type Command } from "./process.ts";
 import { HostError } from "./host-error.ts";
+import { forgeFacts, forgeTokenNames, type ForgeKind } from "./forge/index.ts";
 
 // Server mode: the forge token comes from the environment (or a *_FILE path) and reaches git only
 // through a credential helper, in the environment of the one git process that talks to the remote.
-const tokenVariables = {
-  github: ["GH_TOKEN", "GITHUB_TOKEN"],
-  gitlab: ["GITLAB_TOKEN"],
-} as const;
 const helperVariable = "TODDLER_PUSH_TOKEN";
 
-// Every variable that can hold the forge token; blanked in each sandbox environment.
-export const forgeTokenVariables = [
-  ...Object.values(tokenVariables).flat(),
-  ...Object.values(tokenVariables)
-    .flat()
-    .map((name) => `${name}_FILE`),
-  helperVariable,
-];
+// Every variable that can hold the forge token; blanked in each sandbox environment. A function, since the forge facts load after this file when a forge imports it.
+export const forgeTokenVariables = () => {
+  const names = forgeTokenNames();
+  return [...names, ...names.map((name) => `${name}_FILE`), helperVariable];
+};
 
-type ForgeName = "github" | "gitlab";
+type ForgeName = ForgeKind;
 
 export function readForgeToken(
   forge: ForgeName,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  for (const name of tokenVariables[forge]) {
+  for (const name of forgeFacts[forge].tokenVariables) {
     if (env[name]) return env[name];
     const file = env[`${name}_FILE`];
     if (file) return readFileSync(file, "utf8").trim() || undefined;
@@ -46,7 +40,7 @@ export function withCredentialHelper(
     const token = file === "git" ? readForgeToken(forge, env) : undefined;
     if (!token || !networkGit.has(args[0] ?? ""))
       return run(file, args, options);
-    const user = forge === "gitlab" ? "oauth2" : "x-access-token";
+    const user = forgeFacts[forge].tokenUser;
     const helper = `!f() { echo username=${user}; echo "password=$${helperVariable}"; }; f`;
     return run(file, args, {
       ...options,
@@ -70,8 +64,9 @@ export function withForgeCli(
   forge: ForgeName,
   env: NodeJS.ProcessEnv = process.env,
 ): Command {
-  const cli = forge === "gitlab" ? "glab" : "gh";
-  const variable = forge === "gitlab" ? "GITLAB_TOKEN" : "GH_TOKEN";
+  // The forge CLI reads the first of its token variables.
+  const { cli, tokenVariables } = forgeFacts[forge];
+  const variable = tokenVariables[0];
   return (file, args = [], options = {}) => {
     const token = file === cli ? readForgeToken(forge, env) : undefined;
     if (!token) return run(file, args, options);
@@ -215,20 +210,21 @@ export async function serverGitCheck(o: {
     report.failures.push(
       `Git's configuration holds a credential: ${found}. ${botFix}`,
     );
-  if (o.forge === "none") return report;
+  const facts = forgeFacts[o.forge];
+  if (facts.local) return report;
   let token: string | undefined;
   try {
     token = readForgeToken(o.forge, env);
     if (!token)
       report.failures.push(
-        `No forge token: set ${tokenVariables[o.forge].join(" or ")} (or the same name with _FILE) in the environment`,
+        `No forge token: set ${facts.tokenVariables.join(" or ")} (or the same name with _FILE) in the environment`,
       );
   } catch (error) {
     report.failures.push(
       `Cannot read the token file: ${(error as Error).message}`,
     );
   }
-  if (token && o.forge === "github") {
+  if (token && facts.tokenLogin) {
     const login = await tokenLogin(token, env, o.fetcher);
     if (login === undefined) {
       report.identityKnown = false;
@@ -246,7 +242,7 @@ export async function serverGitCheck(o: {
 
 // The environment overlay that blanks every forge token variable in a sandbox.
 export const blankedTokenEnv = () =>
-  Object.fromEntries(forgeTokenVariables.map((name) => [name, ""]));
+  Object.fromEntries(forgeTokenVariables().map((name) => [name, ""]));
 
 // The env overlay every sandbox gets in server mode: no forge token, and the commit identity a fresh container lacks.
 export const sandboxEnv = (id?: { name: string; email: string }) => ({
@@ -267,7 +263,7 @@ export async function serverStartup(o: {
   const report = await serverGitCheck(o);
   if (report.failures.length) throw new Error(report.failures.join("\n"));
   for (const warning of report.warnings) o.warn?.(`WARN Git: ${warning}`);
-  if (o.forge === "none") return undefined;
+  if (forgeFacts[o.forge].local) return undefined;
   const cli = withForgeCli(o.run, o.forge, o.env);
   return report.identityKnown ? cli : checkFirstAuthor(cli, o.root);
 }

@@ -1,5 +1,10 @@
 // Owns the forge outage handling: failures and backoff, the rate-limit sleep, the polling waits and the offline waits. Leaves the run loop, the fill pass and what a failure ends to index.ts.
-import { classifyForgeError, type Cost } from "../forge/index.ts";
+import {
+  classifyForgeError,
+  forgeFacts,
+  type Cost,
+  type ForgeKind,
+} from "../forge/index.ts";
 import { HostError } from "../host-error.ts";
 import { RankingError } from "../rankers/index.ts";
 import { LocalInputError } from "../tracker/index.ts";
@@ -24,7 +29,7 @@ export class ForgeAuthError extends HostError {}
 // Live views of what the outage handling uses, so a collaborator replaced on the Runner (a test double) is the one used.
 export interface OutageDeps {
   root: string;
-  config: { forge: string };
+  config: { forge: ForgeKind };
   clock: Clock;
   stopping: AbortController;
   /** Aborted only by a forced stop; waits on writes that must finish a graceful stop end here. */
@@ -150,7 +155,7 @@ export async function gate(deps: OutageDeps): Promise<void> {
 // Every run on the account is held until then too.
 export async function rateLimitReset(deps: OutageDeps): Promise<number> {
   let reset = deps.clock.now() + 15 * 60_000;
-  if (deps.config.forge === "github")
+  if (forgeFacts[deps.config.forge].rateLimitApi)
     try {
       const { resources } = JSON.parse(
         await deps.ghCommand("gh", ["api", "rate_limit"], { cwd: deps.root }),

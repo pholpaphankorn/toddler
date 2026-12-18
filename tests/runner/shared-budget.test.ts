@@ -179,12 +179,12 @@ test("a write that fails ambiguously is not asked again", async () => {
 
 test("no stage environment, a finder's included, carries a forge token", () => {
   const saved = Object.fromEntries(
-    forgeTokenVariables.map((name) => [name, process.env[name]]),
+    forgeTokenVariables().map((name) => [name, process.env[name]]),
   );
-  for (const name of forgeTokenVariables) process.env[name] = "secret";
+  for (const name of forgeTokenVariables()) process.env[name] = "secret";
   try {
     const env: Record<string, string | undefined> = stageEnvironment(undefined);
-    for (const name of forgeTokenVariables) assert.equal(env[name], "");
+    for (const name of forgeTokenVariables()) assert.equal(env[name], "");
   } finally {
     for (const [name, value] of Object.entries(saved))
       if (value === undefined) delete process.env[name];

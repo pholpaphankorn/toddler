@@ -116,14 +116,14 @@ test("the token reaches the agent only via setup stdin and a 0600 file, even whe
       "CLAUDE_CODE_OAUTH_TOKEN",
       "CLAUDE_CODE_OAUTH_TOKEN_FILE",
     ])
-      assert.ok(hostOnlyVariables.includes(name));
+      assert.ok(hostOnlyVariables().includes(name));
     assert.ok(!built.setupCommand.includes(token));
     // What Sandcastle gives every exec: a .sandcastle/.env key, blanked by the provider's env.
     const env = {
       PATH: process.env.PATH,
       HOME: home,
       TMPDIR: home,
-      ...Object.fromEntries(hostOnlyVariables.map((n) => [n, ""])),
+      ...Object.fromEntries(hostOnlyVariables().map((n) => [n, ""])),
     };
     assert.ok(!JSON.stringify(env).includes(token));
     const setup = spawnSync(

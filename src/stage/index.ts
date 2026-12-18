@@ -154,11 +154,10 @@ export class Stage implements StageRunner {
     prompt: string,
     signal: AbortSignal,
   ): Promise<string> {
-    // Claude can run project hooks before its tool restrictions take effect.
-    if (provider === "claude")
-      throw new Error("Read-only scoring is unavailable for Claude");
+    const adapter = this.providers[provider];
+    if (!adapter.readOnlyScoring)
+      throw new Error(`Read-only scoring is unavailable for ${adapter.label}`);
     return this.inSandbox(sha, async (sandbox) => {
-      const adapter = this.providers[provider];
       const built = await adapter.buildAgent({
         sandcastle: this.sandcastle,
         model,
@@ -180,18 +179,12 @@ export class Stage implements StageRunner {
           options: Parameters<typeof built.agent.buildPrintCommand>[0],
         ) => {
           const command = built.agent.buildPrintCommand(options);
-          const bypass =
-            provider === "codex"
-              ? "--dangerously-bypass-approvals-and-sandbox"
-              : "--dangerously-skip-permissions";
+          const { bypass, readOnly } = adapter.readOnlyFlags;
           if (!command.command.includes(bypass))
             throw new Error("Cannot enforce read-only scoring");
           return {
             ...command,
-            command:
-              provider === "codex"
-                ? command.command.replace(bypass, "--sandbox read-only")
-                : command.command.replace(bypass, "--tools= "),
+            command: command.command.replace(bypass, readOnly),
           };
         },
       };

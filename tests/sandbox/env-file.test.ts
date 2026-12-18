@@ -16,7 +16,7 @@ test("every key in the env file is blank in the sandbox env, with the host-only 
   const env = blankedSandboxEnv(root);
   assert.equal(env.FAKE_KEY, "");
   assert.ok(!Object.values(env).includes("secret-value"));
-  for (const name of hostOnlyVariables) assert.equal(env[name], "");
+  for (const name of hostOnlyVariables()) assert.equal(env[name], "");
   assert.deepEqual(envFileKeys(root), ["FAKE_KEY"]);
 });
 

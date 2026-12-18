@@ -7,7 +7,6 @@ import {
   RateLimitedError,
   ScopeError,
 } from "../providers/index.ts";
-import { loginMode } from "../machine.ts";
 import {
   allowedCondition,
   thresholdCondition,
@@ -135,18 +134,15 @@ export class Quotas {
   // Stops the provider until a host login check passes; `why` says what was seen ("login expired", "no login").
   loginStop(provider: Provider, why: string, askSignIn = true): void {
     if (this.loginStopped.has(provider)) return;
-    const entry = providerAdapters[provider].signIn;
-    // Server-mode Claude has no sign-in command: the fix is the operator's setup token.
-    const server = provider === "claude" && loginMode() === "server";
+    const adapter = providerAdapters[provider];
+    const entry = adapter.signIn;
     const command =
-      entry.stopCommand?.() ?? [entry.command, ...entry.login].join(" ");
+      entry.stopCommand() ?? [entry.command, ...entry.login].join(" ");
     this.loginStopped.set(provider, command);
     this.loginCheckedAt.set(provider, this.now());
     const reason = !askSignIn
       ? why
-      : server
-        ? `${why}; ${command}`
-        : `${why}; run ${command}`;
+      : `${why}; ${adapter.signInVerb()}${command}`;
     console.log(`[login] ${provider} stopped: ${reason}`);
     // Replaces any earlier stop (a quota hold, a failed read): the login is what matters now.
     this.disabled.delete(provider);

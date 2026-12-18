@@ -116,3 +116,4 @@ export class LocalInputError extends Error {
 export * from "./plan-apply.ts";
 export * from "./files.ts";
 export * from "./forge-finding.ts";
+export { trackerFacts, type IssueSource } from "./facts.ts";

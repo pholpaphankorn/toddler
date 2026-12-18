@@ -54,7 +54,13 @@ import { command, type Command } from "../process.ts";
 import type { Quotas } from "../quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler.ts";
 import { BudgetStopped, budgetedForge, budgetedTracker } from "./budget.ts";
-import { classifyForgeError, connect, type Forge } from "../forge/index.ts";
+import {
+  classifyForgeError,
+  connect,
+  forgeFacts,
+  type Forge,
+} from "../forge/index.ts";
+import { trackerFacts } from "../tracker/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { failStage, workOnce } from "./issue.ts";
@@ -508,7 +514,7 @@ export class Runner {
       },
       // Forge none has no network to retry: its local errors surface at once.
       get failed() {
-        return runner.config.forge === "none"
+        return forgeFacts[runner.config.forge].local
           ? undefined
           : (key: string, error: unknown) => runner.forgeFailed(key, error);
       },
@@ -723,7 +729,7 @@ export class Runner {
     });
     const label = this.config.adultLabel;
     try {
-      const files = this.config.issues === "files";
+      const files = !trackerFacts[this.config.issues].onForge;
       // A forge answers with real times, and the files tracker reads git for them: not more than every five minutes.
       if (this.tracker.adultHistory) {
         if (
@@ -807,7 +813,7 @@ export class Runner {
         provider,
         this.config.stageTimeoutMinutes,
       )) &&
-      provider === "codex"
+      providerAdapters[provider].failedRenewalStops
     ) {
       this.scheduler.quotas.loginStop(provider, "login renewal failed");
       throw await this.failed(
@@ -891,10 +897,9 @@ export class Runner {
             renewed = true;
             continue;
           }
-          const why =
-            provider === "claude"
-              ? await providerAdapters.claude.stopCase().catch(() => undefined)
-              : undefined;
+          const why = await providerAdapters[provider]
+            .stopCase()
+            .catch(() => undefined);
           this.scheduler.quotas.loginStop(
             provider,
             why?.why ?? "login expired",
@@ -940,7 +945,7 @@ export class Runner {
   }
   // The default branch a run starts from, found under the same retry policy as the run itself.
   async defaultBranch(plan = false): Promise<string> {
-    this.retrying = !plan && this.config.forge !== "none";
+    this.retrying = !plan && !forgeFacts[this.config.forge].local;
     const base = await rulesForBase(() => this.base("base"), this.readRules);
     this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
     // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
@@ -1332,7 +1337,7 @@ export class Runner {
     let slept = 0;
     this.started = new Date().toISOString();
     this.retried.clear();
-    this.retrying = this.config.forge !== "none";
+    this.retrying = !forgeFacts[this.config.forge].local;
     let failure: { error: unknown } | undefined;
     const inflight = new Set<Promise<void>>();
     const track = (promise: Promise<void>) => {
