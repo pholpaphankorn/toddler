@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, usage, stub } from "./runner-fixture.ts";
+import { config, fixture, issue, usage } from "./runner-fixture.ts";
+import { fakeClock } from "./fakes.ts";
 import { Quotas } from "../src/quota/index.ts";
 import { StageFailure } from "../src/runner/index.ts";
 import { renewBeforeStage } from "../src/runner/logins.ts";
 import { providerAdapters } from "../src/providers/index.ts";
-import type { Provider } from "../src/config/index.ts";
+import type { Config, Provider } from "../src/config/index.ts";
+import { withConsole } from "./capture-console.ts";
 
 const { claude, codex } = providerAdapters;
 
@@ -49,29 +51,35 @@ function loginRun(options: {
   healthy?: (waits: number) => Provider[];
   noLogin?: Provider[];
   onFailure?: () => void;
+  overrides?: Partial<Config>;
 }) {
-  const { runner, state, events } = fixture(
-    options.providers ? { providers: options.providers } : {},
-  );
-  runner.tracker.issues = async () => [issue(1)];
-  const waits: number[] = [];
-  const wait = runner.clock.wait;
-  runner.clock.wait = async (ms, signal) => {
-    waits.push(ms);
-    return wait(ms, signal);
+  const overrides: Partial<Config> = {
+    ...(options.providers ? { providers: options.providers } : {}),
+    ...options.overrides,
   };
-  const quotas = new Quotas(runner.config, async () => usage(50));
-  quotas.now = () => runner.clock.now();
+  const clock = fakeClock();
+  const quotas = new Quotas({ ...config, ...overrides }, async () => usage(50));
+  quotas.now = () => clock.now();
+  const waits: number[] = [];
   quotas.checkLogin = async (provider) => {
     if (!(options.healthy?.(waits.length) ?? []).includes(provider))
       throw new Error("not signed in");
   };
-  runner.scheduler.quotas = quotas;
+  const { runner, state, events, tracker, fakeStage, interrupt } = fixture(
+    overrides,
+    { quotas, clock },
+  );
+  tracker.issues = async () => [issue(1)];
+  const wait = clock.wait;
+  clock.wait = async (ms, signal) => {
+    waits.push(ms);
+    return wait(ms, signal);
+  };
   const failing = { ...options.failing };
   const ran: string[] = [];
   const renewed: string[] = [];
-  const impl = stub(runner).impl;
-  stub(runner).impl = async (job, provider, role, prompt) => {
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (job, provider, role, prompt) => {
     ran.push(`${provider} ${role}`);
     if (failing[provider]) {
       failing[provider]!--;
@@ -89,18 +97,22 @@ function loginRun(options: {
     providerAdapters[provider].loginLeft = async () => undefined;
   for (const provider of options.noLogin ?? [])
     quotas.loginStop(provider, "no login");
-  return { runner, state, events, ran, renewed, waits, quotas };
+  return {
+    runner,
+    state,
+    events,
+    ran,
+    renewed,
+    waits,
+    quotas,
+    tracker,
+    clock,
+    interrupt,
+  };
 }
 
-async function logged<T>(run: () => Promise<T>) {
-  const lines: string[] = [];
-  const log = console.log;
-  console.log = (...args: unknown[]) => void lines.push(args.join(" "));
-  try {
-    return { result: await run(), lines };
-  } finally {
-    console.log = log;
-  }
+function logged<T>(run: () => Promise<T>) {
+  return withConsole("log", run);
 }
 const originals = {
   codex: codex.renewLogin,
@@ -168,14 +180,14 @@ test("two parallel stages failing on login together share one renewal and both r
   let failures = 0;
   let release!: () => void;
   const bothFailed = new Promise<void>((resolve) => (release = resolve));
-  const { runner, state, ran, renewed } = loginRun({
+  const { runner, state, ran, renewed, tracker } = loginRun({
     providers: ["codex"],
     failing: { codex: 2 },
     onFailure: () => {
       if (++failures === 2) release();
     },
   });
-  runner.tracker.issues = async () => [
+  tracker.issues = async () => [
     issue(1, [runner.config.issueLabel, runner.config.parallelLabel]),
     issue(2, [runner.config.issueLabel, runner.config.parallelLabel]),
   ];
@@ -242,8 +254,9 @@ test("Codex renews when it has less than the stage timeout left, not the 2 h Cla
     [2.5 * hour, 180, true],
     [1.5 * hour, 60, false],
   ] as const) {
-    const { runner, ran, renewed } = loginRun({});
-    runner.config.stageTimeoutMinutes = minutes;
+    const { runner, ran, renewed } = loginRun({
+      overrides: { stageTimeoutMinutes: minutes },
+    });
     providerAdapters.codex.loginLeft = async () => left;
     await runner.run("main");
     assert.equal(ran[0], "codex implementation");
@@ -348,7 +361,7 @@ test("an expired login found by a usage read is renewed by the host login check,
       },
     }),
   );
-  const { runner, state, ran, quotas, waits } = loginRun({
+  const { runner, state, ran, quotas, waits, clock, interrupt } = loginRun({
     providers: ["claude"],
   });
   // A host login check that renews the expired access token, as a working renewal does.
@@ -375,9 +388,9 @@ test("an expired login found by a usage read is renewed by the host login check,
       : new Response("", { status: 401 });
   process.env.CLAUDE_CONFIG_DIR = home;
   // Without a host login check every read fails and the run would sleep forever; end it instead.
-  const wait = runner.clock.wait;
-  runner.clock.wait = async (ms, signal) => {
-    if (waits.length > 5 && !renewedOnHost) runner.interrupted = true;
+  const wait = clock.wait;
+  clock.wait = async (ms, signal) => {
+    if (waits.length > 5 && !renewedOnHost) interrupt();
     return wait(ms, signal);
   };
   try {

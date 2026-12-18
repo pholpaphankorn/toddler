@@ -4,11 +4,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, realStage } from "../runner-fixture.ts";
+import { fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import type { Finding } from "../../src/findings/index.ts";
+import { captureConsole } from "../capture-console.ts";
 
 const finding = (title: string): Finding => ({
   title,
@@ -55,46 +56,50 @@ async function session(
   decide: (found: Finding[]) => Finding[],
 ) {
   const root = repo();
-  const runner = fixture({ loops }, root).runner;
-  runner.gitCommand = command;
-  runner.tracker = new FilesTracker(root);
-  runner.forge = new NoneForge(root);
   const cli = (model: string) => ({
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
   let sessions = 0;
-  realStage(runner, {
-    codex: cli,
-    claudeCode: cli,
-    createSandbox: async () => ({
-      worktreePath: root,
-      close: async () => ({}),
-      exec: async (cmd: string) => ({
-        exitCode: cmd.startsWith("umask") ? 0 : 1,
-        stdout: "",
-        stderr: "",
-      }),
-      run: async () => {
-        sessions++;
-        return {
-          stdout: `<sandcastle-findings>${JSON.stringify({ findings: [finding("Split the parser")] })}</sandcastle-findings>`,
-        };
+  const { runner, stage, tracker } = fixture(
+    { loops },
+    {
+      root,
+      git: () => command,
+      tracker: new FilesTracker(root),
+      forge: new NoneForge(root),
+      sandcastle: {
+        codex: cli,
+        claudeCode: cli,
+        createSandbox: async () => ({
+          worktreePath: root,
+          close: async () => ({}),
+          exec: async (cmd: string) => ({
+            exitCode: cmd.startsWith("umask") ? 0 : 1,
+            stdout: "",
+            stderr: "",
+          }),
+          run: async () => {
+            sessions++;
+            return {
+              stdout: `<sandcastle-findings>${JSON.stringify({ findings: [finding("Split the parser")] })}</sandcastle-findings>`,
+            };
+          },
+        }),
       },
-    }),
-  });
+    },
+  );
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   let asked!: () => void;
   const reached = new Promise<void>((r) => (asked = r));
-  runner.stages.replay = async (found: Finding[]) => {
+  stage.replay = async (found: Finding[]) => {
     asked();
     await gate;
     return decide(found);
   };
-  const { log, error } = console;
-  console.log = () => {};
-  console.error = () => {};
+  const quietLog = captureConsole();
+  const quietError = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
     await runner.fillFinder("main", (p) => tracked.push(p));
@@ -105,12 +110,12 @@ async function session(
     return {
       before,
       after: runner.finding !== undefined,
-      issues: await runner.tracker.issues(),
+      issues: await tracker.issues(),
       sessions,
     };
   } finally {
-    console.log = log;
-    console.error = error;
+    quietLog.restore();
+    quietError.restore();
   }
 }
 

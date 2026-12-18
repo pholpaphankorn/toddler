@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Runner, type Job } from "../src/runner/index.ts";
+import { Runner, type Job, type RunnerOptions } from "../src/runner/index.ts";
 import {
   Stage,
   type StageRequest,
@@ -16,11 +16,16 @@ import {
   type Role,
 } from "../src/config/index.ts";
 import type { Reading } from "../src/quota/reading.ts";
-import type { Polled } from "../src/forge/index.ts";
+import { Quotas } from "../src/quota/index.ts";
+import type { Command } from "../src/process.ts";
+import type { Delivery, Forge } from "../src/forge/index.ts";
+import type { Tracker } from "../src/tracker/index.ts";
+import type { Clock } from "../src/scheduler.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";
 import { prompt } from "../src/runner/prompts.ts";
+import { fakeClock, fakeForge, fakeTracker, report } from "./fakes.ts";
 
 // Test doubles implement only what each test exercises.
 export const fake = <T>(value: unknown) => value as T;
@@ -81,13 +86,7 @@ export const issue = (number: number, labels: string[] = ["toddler"]) => ({
   title: `Issue ${number}`,
   body: "## What to build\n\nFix the behavior\n\n## Acceptance criteria\n\n- [ ] The behavior is fixed",
 });
-export const report = (verdict = "approved") =>
-  `<sandcastle-review>${JSON.stringify({
-    verdict,
-    findings: verdict === "approved" ? [] : ["Fix incorrect handling"],
-    summary: "Corrected the handling",
-    validation: "Checks passed",
-  })}</sandcastle-review>`;
+export { report };
 
 // First ask keeps configured order, the next reverses it: implementation on one provider, review on the other.
 export const alternating = () => {
@@ -125,7 +124,6 @@ export class FakeStage implements StageRunner {
     return this.verified;
   }
 }
-export const stub = (runner: Runner) => runner.stages as FakeStage;
 const limits = new Set<{ ms: number; resolve: () => void }>();
 // The fake clock passes `minutes` for the stage: every command or stage limit that short is hit.
 export const elapse = (minutes: number) => {
@@ -136,71 +134,8 @@ export const elapse = (minutes: number) => {
     }
 };
 // Stage setup commands (skill links, a provider's login file) write under $HOME, and a fake sandbox may run them on
-// the host. Stage tests therefore run with HOME in a scratch folder, so no test can touch the developer's real
-// ~/.codex, ~/.claude or ~/.agents. Set once per process: the scratch folder goes with the fixture root.
-let home: string | undefined;
-function scratchHome(): void {
-  if (home) return;
-  home = join(scratchRoot(), "home");
-  mkdirSync(home, { recursive: true });
-  process.env.HOME = home;
-}
-
-// The real Stage over a fake sandcastle, on whatever git the runner has now.
-export function realStage(
-  runner: Runner,
-  sandcastle: unknown = {
-    codex: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    claudeCode: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    createSandbox: async ({ branch }: { branch: string }) => ({
-      worktreePath: `/fixture/${branch}`,
-      close: async () => ({}),
-      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-      run: async ({ name }: { name: string }) => ({
-        stdout: name.endsWith("review") ? report() : "done",
-      }),
-    }),
-  },
-  providers = {
-    codex: codexAdapter(async () => ""),
-    claude: claudeAdapter(async () => ""),
-  },
-) {
-  limits.clear();
-  scratchHome();
-  const stage = new Stage({
-    sandcastle: bareExec(sandcastle),
-    sandboxProvider: fake({}),
-    config: runner.config,
-    root: runner.root,
-    git: (file, args, options) => runner.gitCommand(file, args, options),
-    providers,
-    sweep: async () => [],
-    clock: {
-      now: () => runner.clock.now(),
-      // A command or stage limit only passes when a test says so, with elapse().
-      wait: (ms, signal) =>
-        ms >= runner.config.commandTimeoutMinutes * 60_000
-          ? new Promise<void>((resolve) => {
-              const due = { ms, resolve };
-              limits.add(due);
-              signal?.addEventListener("abort", () => {
-                limits.delete(due);
-                resolve();
-              });
-            })
-          : runner.clock.wait(ms, signal),
-    },
-  });
-  runner.stages = stage;
-  return stage;
-}
+// the host. The suite's HOME is a scratch folder set once for the whole run (tests/test-env.ts), so no test can touch
+// the developer's real ~/.codex, ~/.claude or ~/.agents.
 
 // A stage writes its logs under the runner root, and an over-cap verify writes 50 MiB there. The default root is a
 // folder of this test process's own, removed when the process exits, so a test run leaves no log behind. It sits in the
@@ -220,112 +155,133 @@ function scratchRoot(): string {
   return scratch;
 }
 
-export function fixture(overrides: Partial<Config> = {}, root = scratchRoot()) {
-  const none = overrides.forge === "none",
-    events: string[][] = [],
-    delivered = new Set<string>(),
-    state = { repository: config.repository, jobs: {} as Record<number, Job> };
-  const quotas = {
+// What a test hands the fixture: fakes and Runner options. A seam given as an object is merged into its default fake,
+// so a test scripts only the methods it needs. `sandcastle` (with `providers`) makes the run use a real Stage over
+// that sandbox module; `stage` replaces the stage outright.
+export interface Seams extends Partial<
+  Omit<
+    RunnerOptions,
+    | "root"
+    | "config"
+    | "quotas"
+    | "state"
+    | "save"
+    | "stage"
+    | "git"
+    | "tracker"
+    | "forge"
+    | "clock"
+  >
+> {
+  root?: string;
+  state?: { repository: string; jobs: Record<number, Job> };
+  // A real Quotas is used as it is; a plain object is merged into the default fake.
+  quotas?: Record<string, unknown> | Quotas;
+  // Fields the build sets on the Runner and its scheduler before the run starts; no test assigns them afterwards.
+  retrying?: boolean;
+  readRules?: Runner["readRules"];
+  securityScan?: Runner["securityScan"];
+  scheduler?: {
+    nextPollAt?: () => number | undefined;
+    poll?: () => Promise<void>;
+    // Wraps the scheduler's run: receives the original and returns the replacement.
+    run?: (run: Runner["scheduler"]["run"]) => Runner["scheduler"]["run"];
+  };
+  // Wraps the Runner's landing.land the same way.
+  landing?: {
+    land?: (land: Runner["landing"]["land"]) => Runner["landing"]["land"];
+  };
+  // The state save the Runner calls after each change; a test checks or fails it.
+  save?: () => void;
+  stage?: StageRunner;
+  sandcastle?: unknown;
+  providers?: Record<string, unknown>;
+  // A whole fake or real seam object; each default is the shared fake for its seam.
+  tracker?: Tracker;
+  forge?: Forge;
+  clock?: Clock;
+  // Wraps the default git fake: a test answers some commands and hands the rest to `next`.
+  git?: (next: Command) => Command;
+}
+
+// The handles a test reads and scripts after the fixture is built: each fake is the object the runner calls.
+export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
+  const { root = scratchRoot(), ...rest } = seams;
+  const cfg: Config = { ...config, ...overrides };
+  const none = cfg.forge === "none";
+  const local = cfg.issues === "files";
+  const events: string[][] = [];
+  const state = seams.state ?? { repository: config.repository, jobs: {} };
+  const fakeQuotas = {
     available: (_name: Provider) => true,
     refresh: async () => {},
     stop: () => {},
     reading: (_name: Provider) => usage(50),
-    stops: (_name: Provider) => [],
-    retryAt: (_name: Provider) => undefined,
+    stops: (_name: Provider): ReturnType<Quotas["stops"]> => [],
+    retryAt: (_name: Provider): number | undefined => undefined,
     loginStops: () => [],
     now: () => Date.now(),
   };
+  // A real Quotas keeps its methods; a plain object is merged into the fake.
+  const quotas: typeof fakeQuotas =
+    seams.quotas instanceof Quotas
+      ? (seams.quotas as unknown as typeof fakeQuotas)
+      : { ...fakeQuotas, ...seams.quotas };
   // Runner scenarios never read the host's real login.
   for (const adapter of Object.values(providerAdapters))
     adapter.loginLeft = async () => undefined;
-  let skew = 0;
+  const clock = seams.clock ?? fakeClock();
+  const tracker = seams.tracker ?? fakeTracker(local);
+  const forge =
+    seams.forge ?? fakeForge(events, { none, landing: cfg.landing });
+  const defaultGit: Command = async (_file, args = [], options) => {
+    events.push(["git", ...args]);
+    if (args[0] === "branch" && args[1] === "--show-current")
+      return options?.cwd?.startsWith("/fixture/")
+        ? options.cwd.slice("/fixture/".length)
+        : "";
+    if (args[0] === "rev-parse")
+      return args[1] === "origin/main" ||
+        args[1] === "main" ||
+        args[1] === "base"
+        ? "base"
+        : "reviewed";
+    return "";
+  };
+  const git = seams.git ? seams.git(defaultGit) : defaultGit;
+  const fakeStage = new FakeStage();
+  const stage: StageRunner =
+    seams.stage ??
+    (seams.sandcastle !== undefined
+      ? realStageOver({
+          sandcastle: seams.sandcastle,
+          providers: seams.providers,
+          config: cfg,
+          root,
+          git,
+          clock,
+        })
+      : fakeStage);
   const runner = new Runner({
+    ...rest,
     root,
-    config: { ...config, ...overrides },
-    stage: new FakeStage(),
-    freeSpace: async () => 10_000_000_000,
+    config: cfg,
+    stage,
+    freeSpace: rest.freeSpace ?? (async () => 10_000_000_000),
     quotas: fake(quotas),
     state,
-    save: () => {},
-    git: async (_file, args = [], options) => {
-      events.push(["git", ...args]);
-      if (args[0] === "branch" && args[1] === "--show-current")
-        return options?.cwd?.startsWith("/fixture/")
-          ? options.cwd.slice("/fixture/".length)
-          : "";
-      if (args[0] === "rev-parse")
-        return args[1] === "origin/main" ||
-          args[1] === "main" ||
-          args[1] === "base"
-          ? "base"
-          : "reviewed";
-      return "";
-    },
-    tracker: {
-      issues: async () => [],
-      blocked: async () => false,
-      comments: async () => [],
-      spec: async () => {
-        throw new Error("unused");
-      },
-      requestReference: (item) =>
-        overrides.issues === "files"
-          ? { ref: `local issue ${item.number}`, closes: "" }
-          : { ref: `#${item.number}`, closes: `Closes #${item.number}\n\n` },
-      branch: (number) =>
-        `toddler/${overrides.issues === "files" ? "local" : "issue"}-${number}`,
-      close: async () => undefined,
-    },
-    // Waiting moves time on and yields a turn, so a due poll never starves the stage.
-    clock: {
-      now: () => Date.now() + skew,
-      // A cancelled wait (the signal fired meanwhile) leaves the time alone.
-      wait: async (ms, signal) => {
-        await new Promise((resolve) => setImmediate(resolve));
-        if (!signal?.aborted) skew += ms;
-      },
-    },
-    forge: {
-      ...(none ? {} : { request: { name: "pull request" } }),
-      hasRequest: async (branch: string) => !none && delivered.has(branch),
-      base: async (branch = "main") => {
-        events.push(["base", branch]);
-        return { branch, ref: none ? branch : `origin/${branch}` };
-      },
-      // NoneForge lands at once; a forge request waits, then auto-merge lands it.
-      poll: async ({ branch }) => {
-        events.push(["poll", branch]);
-        return {
-          state: !delivered.has(branch)
-            ? "none"
-            : overrides.landing === "request"
-              ? "landed"
-              : "waiting",
-        };
-      },
-      deliver: async (input) => {
-        events.push([
-          "open",
-          input.branch,
-          input.sha,
-          input.base,
-          input.title,
-          input.body,
-        ]);
-        delivered.add(input.branch);
-        return none
-          ? { state: "landed" }
-          : { state: "waiting", url: "https://github.com/example/repo/pull/1" };
-      },
-      doctorChecks: () => [],
-    },
+    save: seams.save ?? (() => {}),
+    git,
+    tracker,
+    forge,
+    clock,
   });
   const read = runner.prompt.bind(runner);
   runner.prompt = async (role) =>
     runner.config.roles[role].prompt
       ? read(role)
       : (shipped[role] ?? read(role));
-  stub(runner).impl = async (_job, provider, role) => {
+  fakeStage.impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
       sha: "reviewed",
@@ -333,21 +289,104 @@ export function fixture(overrides: Partial<Config> = {}, root = scratchRoot()) {
       verification: "",
     };
   };
-  runner.readRules = () => runner.config.parentControl;
-  return { runner, events, state, quotas };
+  runner.readRules = seams.readRules ?? (() => runner.config.parentControl);
+  if (seams.retrying !== undefined) runner.retrying = seams.retrying;
+  if (seams.securityScan) runner.securityScan = seams.securityScan;
+  if (seams.scheduler?.nextPollAt)
+    runner.scheduler.nextPollAt = seams.scheduler.nextPollAt;
+  if (seams.scheduler?.poll) runner.scheduler.poll = seams.scheduler.poll;
+  if (seams.scheduler?.run) {
+    const run = runner.scheduler.run.bind(runner.scheduler);
+    runner.scheduler.run = seams.scheduler.run(run);
+  }
+  if (seams.landing?.land) {
+    const land = runner.landing.land.bind(runner.landing);
+    runner.landing.land = seams.landing.land(land);
+  }
+  return {
+    runner,
+    events,
+    state,
+    quotas,
+    tracker,
+    forge,
+    clock,
+    stage,
+    fakeStage,
+    root,
+    // Stops the run as an interrupt does: waits end at once.
+    interrupt: () => {
+      runner.interrupted = true;
+    },
+  };
 }
+
+// A real Stage over a fake sandcastle, on the run's own config, root, git and clock.
+function realStageOver({
+  sandcastle,
+  providers,
+  config: cfg,
+  root,
+  git,
+  clock,
+}: {
+  sandcastle: unknown;
+  providers?: Record<string, unknown>;
+  config: Config;
+  root: string;
+  git: Command;
+  clock: Clock;
+}): StageRunner {
+  limits.clear();
+  return new Stage({
+    sandcastle: bareExec(sandcastle),
+    sandboxProvider: fake({}),
+    config: cfg,
+    root,
+    git,
+    providers: (providers ?? {
+      codex: codexAdapter(async () => ""),
+      claude: claudeAdapter(async () => ""),
+    }) as never,
+    sweep: async () => [],
+    clock: {
+      now: () => clock.now(),
+      // A command or stage limit only passes when a test says so, with elapse().
+      wait: (ms, signal) =>
+        ms >= cfg.commandTimeoutMinutes * 60_000
+          ? new Promise<void>((resolve) => {
+              const due = { ms, resolve };
+              limits.add(due);
+              signal?.addEventListener("abort", () => {
+                limits.delete(due);
+                resolve();
+              });
+            })
+          : clock.wait(ms, signal),
+    },
+  });
+}
+
 // A fake forge: only deliver and poll are scripted, per job, in order.
 export function scripted(
-  runner: Runner,
-  polls: Record<string, Polled["state"][]>,
+  forge: {
+    poll: (job: {
+      branch: string;
+      sha: string;
+      base: string;
+      pr?: string;
+    }) => Promise<unknown>;
+    deliver: (input: Delivery) => Promise<unknown>;
+  },
+  polls: Record<string, string[]>,
   delivered: string[],
 ) {
-  runner.forge.poll = async ({ branch, sha }) => {
+  forge.poll = async ({ branch }) => {
     const state = polls[branch]?.shift();
     if (!state) throw new Error(`poll script for ${branch} ran out`);
-    return { state } as Polled;
+    return { state };
   };
-  runner.forge.deliver = async (input) => {
+  forge.deliver = async (input) => {
     delivered.push(input.sha);
     return { state: "waiting", url: "https://github.com/example/repo/pull/1" };
   };

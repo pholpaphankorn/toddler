@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, realStage } from "../runner-fixture.ts";
+import { fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
@@ -63,42 +63,47 @@ function scratch() {
 function sessions(repo: ReturnType<typeof scratch>) {
   let answer: object[] = [];
   let agentRuns = 0;
-  const runner = fixture({ loops: ["testing"] }, repo.root).runner;
-  runner.gitCommand = command;
-  runner.tracker = new FilesTracker(repo.root);
-  runner.forge = new NoneForge(repo.root);
   const cli = (model: string) => ({
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  realStage(runner, {
-    codex: cli,
-    claudeCode: cli,
-    createSandbox: async () => ({
-      worktreePath: repo.root,
-      close: async () => ({}),
-      exec: async (cmd: string) => {
-        // Skill and login setup touches the host; only the repro runs for real.
-        if (cmd.startsWith("umask"))
-          return { exitCode: 0, stdout: "", stderr: "" };
-        const run = spawnSync("sh", ["-c", cmd], {
-          cwd: repo.root,
-          encoding: "utf8",
-        });
-        return {
-          exitCode: run.status ?? 1,
-          stdout: run.stdout,
-          stderr: run.stderr,
-        };
+  const { runner } = fixture(
+    { loops: ["testing"] },
+    {
+      root: repo.root,
+      git: () => command,
+      tracker: new FilesTracker(repo.root),
+      forge: new NoneForge(repo.root),
+      sandcastle: {
+        codex: cli,
+        claudeCode: cli,
+        createSandbox: async () => ({
+          worktreePath: repo.root,
+          close: async () => ({}),
+          exec: async (cmd: string) => {
+            // Skill and login setup touches the host; only the repro runs for real.
+            if (cmd.startsWith("umask"))
+              return { exitCode: 0, stdout: "", stderr: "" };
+            const run = spawnSync("sh", ["-c", cmd], {
+              cwd: repo.root,
+              encoding: "utf8",
+            });
+            return {
+              exitCode: run.status ?? 1,
+              stdout: run.stdout,
+              stderr: run.stderr,
+            };
+          },
+          run: async () => {
+            agentRuns++;
+            return {
+              stdout: `Charter: ${charters[0]}\n<sandcastle-findings>${JSON.stringify({ findings: answer })}</sandcastle-findings>`,
+            };
+          },
+        }),
       },
-      run: async () => {
-        agentRuns++;
-        return {
-          stdout: `Charter: ${charters[0]}\n<sandcastle-findings>${JSON.stringify({ findings: answer })}</sandcastle-findings>`,
-        };
-      },
-    }),
-  });
+    },
+  );
   const run = async (findings: object[]) => {
     answer = findings;
     const tracked: Promise<void>[] = [];

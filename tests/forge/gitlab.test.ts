@@ -6,6 +6,7 @@ import { FilesTracker } from "../../src/tracker/files.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import { Runner, type Job } from "../../src/runner/index.ts";
 import type { Quotas } from "../../src/quota/index.ts";
+import { captureConsole, withConsole } from "../capture-console.ts";
 
 const config = {
   ...defaults,
@@ -348,21 +349,15 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
       tracker: forge.tracker,
       clock: { now: () => Date.now(), wait: async () => {} },
     });
-    const original = console.error;
-    console.error = () => {};
-    try {
-      assert.equal(
-        await runner.land({
-          number: 3,
-          title: "Example",
-          labels: [],
-          body: "",
-        }),
-        refused ? "attention" : "landed",
-      );
-    } finally {
-      console.error = original;
-    }
+    const { result } = await withConsole("error", () =>
+      runner.land({
+        number: 3,
+        title: "Example",
+        labels: [],
+        body: "",
+      }),
+    );
+    assert.equal(result, refused ? "attention" : "landed");
     if (refused) {
       assert.equal(job.attention?.reason, "refused");
       assert.match(
@@ -398,9 +393,7 @@ test("GitLab blockers fail closed and log unresolvable lines", async () => {
   native = true;
   assert.equal(await tracker.blocked(issue), true);
   native = false;
-  const messages: string[] = [];
-  const original = console.error;
-  console.error = (...args) => messages.push(args.join(" "));
+  const { lines: messages, restore } = captureConsole("error");
   try {
     assert.equal(
       await tracker.blocked({ ...issue, body: "Blocked by: #99" }),
@@ -413,7 +406,7 @@ test("GitLab blockers fail closed and log unresolvable lines", async () => {
     assert.equal(messages.length, 2);
     assert.match(messages.join("\n"), /#99.*group\/other#4/s);
   } finally {
-    console.error = original;
+    restore();
   }
 });
 

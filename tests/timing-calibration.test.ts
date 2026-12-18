@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Timing } from "../src/timing.ts";
 import { calibration, calibrationText } from "../src/timing-calibration.ts";
-import { fixture, issue, stub } from "./runner-fixture.ts";
+import { fixture, issue } from "./runner-fixture.ts";
 
 const read = (path: string) =>
   readFileSync(path, "utf8")
@@ -16,20 +16,26 @@ const temp = () => mkdtempSync(join(tmpdir(), "toddler-calibration-"));
 
 test("a picked issue gets one estimated line that calibration reads back", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(path);
+  const { runner, tracker, fakeStage } = fixture(
+    {
+      forge: "none",
+      landing: "request",
+    },
+    { timingPath: path },
+  );
+  const timing = runner.timing!;
   // Two finished issues, so a similar estimate exists.
   for (const [n, text] of [
     [8, "Fix the behavior of parsing"],
     [9, "Add unrelated widgets"],
   ] as const) {
-    runner.timing.record("picked", n, { issueText: text });
-    runner.timing.record("stage-start", n, { at: 0 });
-    runner.timing.record("stage-end", n, { at: 600_000 });
-    runner.timing.record("landed", n);
+    timing.record("picked", n, { issueText: text });
+    timing.record("stage-start", n, { at: 0 });
+    timing.record("stage-end", n, { at: 600_000 });
+    timing.record("landed", n);
   }
-  runner.tracker.issues = async () => [issue(1, ["toddler"])];
-  stub(runner).score = async (_sha, _provider, _model, prompt) =>
+  tracker.issues = async () => [issue(1, ["toddler"])];
+  fakeStage.score = async (_sha, _provider, _model, prompt) =>
     prompt.startsWith("Search GitHub")
       ? "[]"
       : JSON.stringify({

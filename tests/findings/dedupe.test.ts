@@ -59,11 +59,14 @@ test("won't fix stays suppressed, even after 90 days", () => {
   assert.deepEqual(run(finding("wontfix2")), { action: "skip" });
 });
 test("the key has no line number, and round-trips through a body", () => {
-  const f = { ...finding("open"), line: 99 } as unknown as Finding;
+  const f = {
+    ...finding("open", "Unrelated title words"),
+    line: 99,
+  } as unknown as Finding;
   assert.deepEqual(run(f), { action: "skip" });
   assert.equal(
     readKey(`x\n${keyMarker(print("open"))}`),
-    findingKey(print("open")),
+    "qa|r1|src/a.ts|open",
   );
 });
 

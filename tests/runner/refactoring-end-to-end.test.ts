@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, realStage } from "../runner-fixture.ts";
+import { fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
@@ -15,6 +15,7 @@ import {
 } from "../../src/refactoring/index.ts";
 import type { State } from "../../src/jobs.ts";
 import type { Finding } from "../../src/findings/index.ts";
+import { captureConsole } from "../capture-console.ts";
 
 const finding = (title: string, over: Partial<Finding> = {}) => ({
   title,
@@ -123,10 +124,6 @@ function repo() {
 test("through the runner, a refactoring session writes linked issues and leaves the checkout unchanged", async () => {
   const r = repo();
   const prompts: string[] = [];
-  const runner = fixture({ loops: ["refactoring"] }, r.root).runner;
-  runner.gitCommand = command;
-  runner.tracker = new FilesTracker(r.root);
-  runner.forge = new NoneForge(r.root);
   const found = [
     finding("Split the parser"),
     finding("Rename parser helpers", { blockedBy: ["Split the parser"] }),
@@ -135,37 +132,45 @@ test("through the runner, a refactoring session writes linked issues and leaves 
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  realStage(runner, {
-    codex: cli,
-    claudeCode: cli,
-    createSandbox: async () => ({
-      worktreePath: r.root,
-      close: async () => ({}),
-      exec: async (cmd: string) => ({
-        exitCode: cmd.startsWith("umask") ? 0 : 1,
-        stdout: "",
-        stderr: "",
-      }),
-      run: async ({ prompt }: { prompt: string }) => {
-        prompts.push(prompt);
-        return {
-          stdout: `<sandcastle-findings>${JSON.stringify({ findings: found })}</sandcastle-findings>`,
-        };
+  const { runner } = fixture(
+    { loops: ["refactoring"] },
+    {
+      root: r.root,
+      git: () => command,
+      tracker: new FilesTracker(r.root),
+      forge: new NoneForge(r.root),
+      sandcastle: {
+        codex: cli,
+        claudeCode: cli,
+        createSandbox: async () => ({
+          worktreePath: r.root,
+          close: async () => ({}),
+          exec: async (cmd: string) => ({
+            exitCode: cmd.startsWith("umask") ? 0 : 1,
+            stdout: "",
+            stderr: "",
+          }),
+          run: async ({ prompt }: { prompt: string }) => {
+            prompts.push(prompt);
+            return {
+              stdout: `<sandcastle-findings>${JSON.stringify({ findings: found })}</sandcastle-findings>`,
+            };
+          },
+        }),
       },
-    }),
-  });
+    },
+  );
   const before = r.git("status", "--porcelain");
   const head = r.git("rev-parse", "HEAD");
-  const { log, error } = console;
-  console.log = () => {};
-  console.error = () => {};
+  const quietLog = captureConsole();
+  const quietError = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
     await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
-    console.log = log;
-    console.error = error;
+    quietLog.restore();
+    quietError.restore();
   }
   assert.equal(prompts.length, 1);
   assert.match(prompts[0]!, /read-only finder|Never edit files/);

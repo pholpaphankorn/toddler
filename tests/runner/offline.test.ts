@@ -1,39 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, stub } from "../runner-fixture.ts";
+import { fixture, issue } from "../runner-fixture.ts";
+import { fakeClock } from "../fakes.ts";
 import { StageFailure } from "../../src/runner/index.ts";
 import { summarize } from "../../src/outcome.ts";
+import { captureConsole } from "../capture-console.ts";
 
 // Captures the run log; `online` is flipped by the test, `probes` counts the checks.
 const setup = (overrides = {}) => {
-  const f = fixture({ landing: "request", ...overrides });
-  const log: string[] = [];
-  const state = { online: true, probes: 0, probeAt: [] as number[] };
-  f.runner.probe = async () => {
-    state.probes++;
-    state.probeAt.push(f.runner.clock.now());
-    return state.online;
-  };
-  f.runner.tracker.issues = async () => [issue(1)];
-  const original = console.log;
-  console.log = (...args) => void log.push(args.join(" "));
-  return { ...f, log, net: state, restore: () => (console.log = original) };
+  const clock = fakeClock();
+  const net = { online: true, probes: 0, probeAt: [] as number[] };
+  const f = fixture(
+    { landing: "request", ...overrides },
+    {
+      clock,
+      probe: async () => {
+        net.probes++;
+        net.probeAt.push(clock.now());
+        return net.online;
+      },
+    },
+  );
+  f.tracker.issues = async () => [issue(1)];
+  const { lines: log, restore } = captureConsole();
+  return { ...f, log, net, restore };
 };
 
 test("a failed fetch goes offline: no stage starts, the probe repeats every 5 min, and everything lands once back", async () => {
-  const { runner, events, state, log, net, restore } = setup();
-  const base = runner.forge.base;
+  const { runner, events, state, log, net, restore, forge, clock } = setup();
+  const base = forge.base;
   let fetches = 0;
-  runner.forge.base = async (branch) => {
+  forge.base = async (branch) => {
     if (fetches++ === 0) {
       net.online = false;
       throw new Error("fetch failed: Could not resolve host");
     }
     return base(branch);
   };
-  const wait = runner.scheduler.clock.wait;
+  const wait = clock.wait;
   let waits = 0;
-  runner.scheduler.clock.wait = async (ms, signal) => {
+  clock.wait = async (ms, signal) => {
     await wait(ms, signal);
     if (ms === 5 * 60_000 && ++waits === 14) net.online = true;
   };
@@ -55,14 +61,14 @@ test("a failed fetch goes offline: no stage starts, the probe repeats every 5 mi
 });
 
 test("a stage failing while offline leaves failedStages unchanged and re-runs", async () => {
-  const { runner, state, net, restore } = setup();
+  const { runner, state, net, restore, fakeStage, clock } = setup();
   let runs = 0;
-  const impl = stub(runner).impl;
-  stub(runner).impl = async (job, provider, role, prompt) => {
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (job, provider, role, prompt) => {
     if (role === "implementation" && runs++ === 0) {
       net.online = false;
-      const wait = runner.scheduler.clock.wait;
-      runner.scheduler.clock.wait = async (ms, signal) => {
+      const wait = clock.wait;
+      clock.wait = async (ms, signal) => {
         await wait(ms, signal);
         net.online = true;
       };
@@ -77,8 +83,8 @@ test("a stage failing while offline leaves failedStages unchanged and re-runs", 
 });
 
 test("a forge call failing while the probe answers is not offline", async () => {
-  const { runner, restore } = setup();
-  runner.forge.base = async () => {
+  const { runner, restore, forge } = setup();
+  forge.base = async () => {
     throw new Error("gh: HTTP 500");
   };
   const outcome = await runner.run("main").finally(restore);
@@ -87,14 +93,14 @@ test("a forge call failing while the probe answers is not offline", async () => 
 });
 
 test("an offline failure escaping a stage pauses the run instead of parking the issue", async () => {
-  const { runner, state, net, restore } = setup();
-  const comments = runner.tracker.comments;
+  const { runner, state, net, restore, tracker, clock } = setup();
+  const comments = tracker.comments;
   let calls = 0;
-  runner.tracker.comments = async (...args) => {
+  tracker.comments = async (...args) => {
     if (calls++ === 0) {
       net.online = false;
-      const wait = runner.scheduler.clock.wait;
-      runner.scheduler.clock.wait = async (ms, signal) => {
+      const wait = clock.wait;
+      clock.wait = async (ms, signal) => {
         await wait(ms, signal);
         net.online = true;
       };

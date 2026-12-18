@@ -10,6 +10,7 @@ import {
 } from "../src/quota/reading.ts";
 import type { Ranker } from "../src/rankers/index.ts";
 import { Scheduler, type Clock } from "../src/scheduler.ts";
+import { captureConsole } from "./capture-console.ts";
 
 const reading = ({
   fiveHour = 50,
@@ -327,9 +328,8 @@ test("per-model and provider-wide stops lift independently; a changed reason is 
   const model = defaults.roles.implementation.models.codex;
   let stops: { reason: string; model?: string }[] = [];
   const quotas = new Quotas(defaults, scripted({}), [() => stops]);
-  const all: string[] = [];
-  const log = console.log;
-  console.log = (line: string) => void all.push(line);
+  const capture = captureConsole();
+  const all = capture.lines;
   try {
     stops = [{ reason: "wide 4%" }, { model, reason: "model" }];
     await quotas.refresh();
@@ -351,7 +351,7 @@ test("per-model and provider-wide stops lift independently; a changed reason is 
     await quotas.refresh();
     assert.equal(quotas.available("codex", model), true);
   } finally {
-    console.log = log;
+    capture.restore();
   }
   const logs = all.filter((line) => line.includes("codex"));
   assert.deepEqual(logs.slice(2), [
@@ -691,8 +691,7 @@ test("quotas.stops reports provider-wide, per-model, unverified and permanent st
           : [],
     ],
   );
-  const log = console.log;
-  console.log = () => {};
+  const capture = captureConsole();
   try {
     await quotas.refresh();
     assert.deepEqual(quotas.stops("codex"), [
@@ -705,7 +704,7 @@ test("quotas.stops reports provider-wide, per-model, unverified and permanent st
     assert.equal(quotas.reading("claude"), undefined);
     quotas.loginStop("claude", "no login");
   } finally {
-    console.log = log;
+    capture.restore();
   }
   assert.equal(quotas.stops("claude")[0].kind, "login");
 });
@@ -718,15 +717,14 @@ test("a lock during a pending refresh survives a read that only stops a model", 
     () => new Promise<Reading>((resolve) => (release = resolve)),
     [() => [{ model, reason: "only model" }]],
   );
-  const log = console.log;
-  console.log = () => {};
+  const capture = captureConsole();
   try {
     const pending = quotas.refresh();
     quotas.loginStop("codex", "no login");
     release(reading());
     await pending;
   } finally {
-    console.log = log;
+    capture.restore();
   }
   assert.deepEqual(
     quotas.stops("codex").map((s) => [s.model, s.kind]),

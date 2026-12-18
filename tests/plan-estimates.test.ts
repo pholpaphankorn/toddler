@@ -12,7 +12,6 @@ import { estimateAdults } from "../src/adult-estimate.ts";
 import { backtest, modelScorer } from "../src/timing-backtest.ts";
 import { finishedIssues } from "../src/timing-similar.ts";
 
-process.env.TZ = "UTC";
 const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const MIN = 60_000;
 

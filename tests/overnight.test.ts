@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
+import { fixture, issue, report } from "./runner-fixture.ts";
+import { fakeSandbox } from "./fakes.ts";
 import { GitHubForge, PushFailed } from "../src/forge/index.ts";
 import { StageFailure, type Job } from "../src/runner/index.ts";
 import { defaults, type Config } from "../src/config/index.ts";
@@ -34,14 +35,16 @@ const realDeliver = (push: (n: number) => void) => {
 };
 
 test("a push failing with ECONNREFUSED does not park the issue and lands once it succeeds", async () => {
-  const { runner, state } = fixture({ landing: "request" });
-  realStage(runner);
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, stage, tracker, forge } = fixture(
+    { landing: "request" },
+    { sandcastle: fakeSandbox() },
+  );
+  tracker.issues = async () => [issue(1)];
   const real = realDeliver((n) => {
     if (n < 2) throw new Error("connect ECONNREFUSED 127.0.0.1:443");
   });
-  const deliver = runner.forge.deliver;
-  runner.forge.deliver = async (input) => {
+  const deliver = forge.deliver;
+  forge.deliver = async (input) => {
     const delivered = await real.deliver(input);
     await deliver(input);
     return delivered;
@@ -53,24 +56,28 @@ test("a push failing with ECONNREFUSED does not park the issue and lands once it
 });
 
 test("a real remote rejection of the push still needs attention as refused", async () => {
-  const { runner, state } = fixture({ landing: "request" });
-  realStage(runner);
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, stage, tracker, forge } = fixture(
+    { landing: "request" },
+    { sandcastle: fakeSandbox() },
+  );
+  tracker.issues = async () => [issue(1)];
   const real = realDeliver(() => {
     throw new Error(
       "! [remote rejected] abc -> main (protected branch hook declined)",
     );
   });
-  runner.forge.deliver = real.deliver;
+  forge.deliver = real.deliver;
   await runner.run("main");
   assert.equal(state.jobs[1].attention?.reason, "refused");
 });
 
 test("a 403 outside a push or merge is not refused", async () => {
-  const { runner, state } = fixture({ landing: "request" });
-  realStage(runner);
-  runner.tracker.issues = async () => [issue(1)];
-  runner.forge.deliver = async () => {
+  const { runner, state, stage, tracker, forge } = fixture(
+    { landing: "request" },
+    { sandcastle: fakeSandbox() },
+  );
+  tracker.issues = async () => [issue(1)];
+  forge.deliver = async () => {
     throw new Error("gh: HTTP 403 secondary rate limit");
   };
   await runner.run("main");
@@ -78,12 +85,14 @@ test("a 403 outside a push or merge is not refused", async () => {
 });
 
 test("a landing poll that fails twice then succeeds lands the request", async () => {
-  const { runner, state } = fixture({ landing: "request" });
-  realStage(runner);
-  runner.tracker.issues = async () => [issue(1)];
-  const poll = runner.forge.poll;
+  const { runner, state, stage, tracker, forge } = fixture(
+    { landing: "request" },
+    { sandcastle: fakeSandbox() },
+  );
+  tracker.issues = async () => [issue(1)];
+  const poll = forge.poll;
   let failures = 0;
-  runner.forge.poll = async (input) => {
+  forge.poll = async (input) => {
     const polled = await poll(input);
     if (polled.state === "none" || failures >= 2) return polled;
     failures++;
@@ -96,14 +105,16 @@ test("a landing poll that fails twice then succeeds lands the request", async ()
 });
 
 test("a network error enabling auto-merge retries the enable instead of parking", async () => {
-  const { runner, state } = fixture({ landing: "request" });
-  realStage(runner);
-  runner.tracker.issues = async () => [issue(1)];
-  const deliver = runner.forge.deliver;
-  const poll = runner.forge.poll;
+  const { runner, state, stage, tracker, forge } = fixture(
+    { landing: "request" },
+    { sandcastle: fakeSandbox() },
+  );
+  tracker.issues = async () => [issue(1)];
+  const deliver = forge.deliver;
+  const poll = forge.poll;
   let failed = false;
   let retried = false;
-  runner.forge.deliver = async (input) => {
+  forge.deliver = async (input) => {
     if (!failed) {
       failed = true;
       throw new PushFailed(new Error("connect ETIMEDOUT"), true);
@@ -111,7 +122,7 @@ test("a network error enabling auto-merge retries the enable instead of parking"
     retried = true;
     return deliver(input);
   };
-  runner.forge.poll = async (input) =>
+  forge.poll = async (input) =>
     failed && !retried ? { state: "auto-merge-off" } : poll(input);
   await runner.run("main");
   assert.equal(state.jobs[1].attention, undefined);
@@ -119,10 +130,12 @@ test("a network error enabling auto-merge retries the enable instead of parking"
 });
 
 test("a push that fails on authentication ends the run at once with the reason", async () => {
-  const { runner } = fixture({ landing: "request" });
-  realStage(runner);
-  runner.tracker.issues = async () => [issue(1)];
-  runner.forge.deliver = async () => {
+  const { runner, stage, tracker, forge } = fixture(
+    { landing: "request" },
+    { sandcastle: fakeSandbox() },
+  );
+  tracker.issues = async () => [issue(1)];
+  forge.deliver = async () => {
     throw new PushFailed(new Error("fatal: Authentication failed"));
   };
   const outcome = await runner.run("main");
@@ -173,8 +186,10 @@ const kinds: [string, Partial<Config>, (s: Sandbox) => void][] = [
 
 for (const [kind, overrides, arrange] of kinds)
   test(`a real stage ${kind} re-runs the stage and the issue lands`, async () => {
-    const { runner, state } = fixture(overrides);
-    runner.tracker.issues = async () => [issue(1)];
+    const agent = (model: string) => ({
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    });
     const sandbox: Sandbox = {
       close: async () => ({}),
       exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
@@ -183,18 +198,17 @@ for (const [kind, overrides, arrange] of kinds)
       }),
     };
     arrange(sandbox);
-    const agent = (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    const { runner, state, tracker } = fixture(overrides, {
+      sandcastle: {
+        codex: agent,
+        claudeCode: agent,
+        createSandbox: async ({ branch }: { branch: string }) => ({
+          ...sandbox,
+          worktreePath: `/fixture/${branch}`,
+        }),
+      },
     });
-    realStage(runner, {
-      codex: agent,
-      claudeCode: agent,
-      createSandbox: async ({ branch }: { branch: string }) => ({
-        ...sandbox,
-        worktreePath: `/fixture/${branch}`,
-      }),
-    });
+    tracker.issues = async () => [issue(1)];
     const outcome = await runner.run("main");
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(state.jobs[1].attention, undefined);
@@ -204,10 +218,10 @@ for (const [kind, overrides, arrange] of kinds)
   });
 
 test("6 failures in a row need attention as stage-failed with the last failure", async () => {
-  const { runner, state } = fixture();
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, tracker, fakeStage } = fixture();
+  tracker.issues = async () => [issue(1)];
   let calls = 0;
-  stub(runner).impl = async () => {
+  fakeStage.impl = async () => {
     throw new StageFailure(`failure ${++calls}`, "stage.log", undefined, true);
   };
   await runner.run("main");
@@ -222,10 +236,10 @@ test("6 failures in a row need attention as stage-failed with the last failure",
 });
 
 test("a non-plain failure such as a failed verify pauses at once with its log", async () => {
-  const { runner, state } = fixture();
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, tracker, fakeStage } = fixture();
+  tracker.issues = async () => [issue(1)];
   let calls = 0;
-  stub(runner).impl = async () => {
+  fakeStage.impl = async () => {
     calls++;
     throw new StageFailure("Verification failed", "test log");
   };
@@ -237,15 +251,15 @@ test("a non-plain failure such as a failed verify pauses at once with its log", 
 });
 
 test("5 failures, a pass, then 5 more do not need attention", async () => {
-  const { runner, state } = fixture();
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, stage, tracker, fakeStage } = fixture();
+  tracker.issues = async () => [issue(1)];
   const impl = failing([
     ...Array(5).fill("boom"),
     undefined,
     ...Array(5).fill("boom"),
   ]);
   let reviews = 0;
-  stub(runner).impl = async (_job, _provider, role) => {
+  fakeStage.impl = async (_job, _provider, role) => {
     if (role === "implementation") return impl();
     // First review rejects so implementation runs again, then approves.
     return {
@@ -266,42 +280,44 @@ const misbehaving = (
   on: (args: string[], cwd: string, n: number) => string | undefined,
   answer: (role: string, n: number, prompt: string) => string,
 ) => {
-  const harness = fixture(overrides);
-  const { runner, state } = harness;
-  runner.tracker.issues = async () => [issue(1)];
-  const base = runner.gitCommand;
   const calls: string[] = [];
   const counts: Record<string, number> = {};
   const runs: Record<string, number> = {};
   const prompts: string[] = [];
   const failed: number[] = [];
-  runner.gitCommand = async (file, args = [], options) => {
-    const cwd = options?.cwd ?? "";
-    calls.push(`${cwd} ${args.join(" ")}`);
-    const key = `${cwd} ${args.join(" ")}`;
-    counts[key] = (counts[key] ?? 0) + 1;
-    return on(args, cwd, counts[key]) ?? base(file, args, options);
-  };
   const agent = (model: string) => ({
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  realStage(runner, {
-    codex: agent,
-    claudeCode: agent,
-    createSandbox: async ({ branch }: { branch: string }) => ({
-      worktreePath: `/fixture/${branch}`,
-      close: async () => ({}),
-      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-      run: async ({ name, prompt }: { name: string; prompt: string }) => {
-        const role = name.endsWith("review") ? "review" : "implementation";
-        runs[role] = (runs[role] ?? 0) + 1;
-        prompts.push(prompt);
-        failed.push(state.jobs[1].failedStages ?? 0);
-        return { stdout: answer(role, runs[role], prompt) };
+  const harness = fixture(overrides, {
+    git:
+      (next) =>
+      async (file, args = [], options) => {
+        const cwd = options?.cwd ?? "";
+        calls.push(`${cwd} ${args.join(" ")}`);
+        const key = `${cwd} ${args.join(" ")}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+        return on(args, cwd, counts[key]) ?? next(file, args, options);
       },
-    }),
+    sandcastle: {
+      codex: agent,
+      claudeCode: agent,
+      createSandbox: async ({ branch }: { branch: string }) => ({
+        worktreePath: `/fixture/${branch}`,
+        close: async () => ({}),
+        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+        run: async ({ name, prompt }: { name: string; prompt: string }) => {
+          const role = name.endsWith("review") ? "review" : "implementation";
+          runs[role] = (runs[role] ?? 0) + 1;
+          prompts.push(prompt);
+          failed.push(harness.state.jobs[1].failedStages ?? 0);
+          return { stdout: answer(role, runs[role], prompt) };
+        },
+      }),
+    },
   });
+  const { runner, state, tracker } = harness;
+  tracker.issues = async () => [issue(1)];
   return { ...harness, calls, runs, prompts, failed };
 };
 const clean = (role: string) => (role === "review" ? report() : "done");
@@ -413,23 +429,31 @@ test("git broken in a worktree costs one stage failure; the worktree is recreate
 });
 
 test("a failing merge fix check starts another merge fix round with the check as the note", async () => {
-  const { runner, state } = fixture({ forge: "none", landing: "request" });
-  runner.tracker.issues = async () => [issue(1)];
   let behind = 2;
-  const base = runner.gitCommand;
-  runner.gitCommand = async (file, args = [], options) => {
-    if (args[0] === "merge-base" && args[2] === "base" && behind-- > 0)
-      throw Object.assign(new Error("not ancestor"), { code: 1 });
-    return base(file, args, options);
-  };
+  const { runner, state, tracker, fakeStage } = fixture(
+    {
+      forge: "none",
+      landing: "request",
+    },
+    {
+      git:
+        (next) =>
+        async (file, args = [], options) => {
+          if (args[0] === "merge-base" && args[2] === "base" && behind-- > 0)
+            throw Object.assign(new Error("not ancestor"), { code: 1 });
+          return next(file, args, options);
+        },
+    },
+  );
+  tracker.issues = async () => [issue(1)];
   const prompts: string[] = [];
-  const impl = stub(runner).impl;
-  stub(runner).impl = async (job, provider, role, prompt) => {
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (job, provider, role, prompt) => {
     if (role === "implementation") prompts.push(prompt);
     return impl(job, provider, role, prompt);
   };
   let verifies = 0;
-  stub(runner).verify = async () =>
+  fakeStage.verify = async () =>
     verifies++ ? { passed: true } : { passed: false, output: "check exploded" };
   await runner.run("main");
   assert.equal(prompts.length, 2);
@@ -439,9 +463,9 @@ test("a failing merge fix check starts another merge fix round with the check as
 });
 
 test("re-entering a job within one run keeps its failedStages", async () => {
-  const { runner, state } = fixture();
+  const { runner, state, tracker } = fixture();
   const target = issue(1);
-  runner.tracker.issues = async () => [target];
+  tracker.issues = async () => [target];
   await runner.run("main");
   const job = state.jobs[1];
   job.failedStages = 2;
@@ -455,9 +479,11 @@ test("re-entering a job within one run keeps its failedStages", async () => {
 
 for (const forge of ["github", "none"] as const)
   test(`a runner fixture completes a trivial ${forge} run`, async () => {
-    const { runner, state } = fixture({ forge });
-    realStage(runner);
-    runner.tracker.issues = async () => [issue(1)];
+    const { runner, state, tracker } = fixture(
+      { forge },
+      { sandcastle: fakeSandbox() },
+    );
+    tracker.issues = async () => [issue(1)];
     const outcome = await runner.run("main");
     assert.equal(state.jobs[1].status, "approved");
     assert.deepEqual(outcome.stop, { kind: "no-available-issues" });

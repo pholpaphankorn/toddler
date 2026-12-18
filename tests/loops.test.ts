@@ -5,8 +5,10 @@ import { fixture } from "./runner-fixture.ts";
 
 // A fake run with the loops the arguments select; reads back which loops started.
 async function started(argv: string[], enabled = ["implement-review"]) {
-  const { runner } = fixture({ loops: enabled });
-  Object.assign(runner, { loops: selectLoops(enabled, loopFlags(argv)) });
+  const { runner } = fixture(
+    { loops: enabled },
+    { loops: selectLoops(enabled, loopFlags(argv)) },
+  );
   return (await runner.run("main")).loops;
 }
 
@@ -37,9 +39,8 @@ test("an unknown loop name is refused with the valid names", () => {
 });
 
 test("a run holding no implement-review loop starts no issue", async () => {
-  const { runner, state } = fixture();
-  Object.assign(runner, { loops: [] });
-  runner.tracker.issues = async () => {
+  const { runner, state, tracker } = fixture({}, { loops: [] });
+  tracker.issues = async () => {
     throw new Error("tracker read");
   };
   const outcome = await runner.run("main");

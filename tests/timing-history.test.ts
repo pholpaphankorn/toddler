@@ -10,7 +10,7 @@ import { Timing } from "../src/timing.ts";
 import { FilesTracker } from "../src/tracker/files.ts";
 import { command } from "../src/process.ts";
 import { StageFailure } from "../src/stage/errors.ts";
-import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
+import { fixture, issue, report } from "./runner-fixture.ts";
 
 const read = (path: string) =>
   readFileSync(path, "utf8")
@@ -21,9 +21,42 @@ const temp = () => mkdtempSync(join(tmpdir(), "toddler-history-"));
 
 test("runner scores a picked issue once and stores the rubric", async () => {
   const path = join(temp(), "scores.jsonl");
-  const { runner } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(path);
-  runner.tracker.issues = async () => [issue(1, ["toddler"])];
+  const { runner, tracker, forge } = fixture(
+    { forge: "none", landing: "request" },
+    {
+      timingPath: path,
+      sandcastle: {
+        codex: () => ({
+          buildPrintCommand: () => ({
+            command: "codex --dangerously-bypass-approvals-and-sandbox",
+          }),
+        }),
+        claudeCode: () => ({
+          buildPrintCommand: () => ({
+            command: "claude --dangerously-skip-permissions",
+          }),
+        }),
+        createSandbox: async () => ({
+          worktreePath: "/fixture/score",
+          exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+          close: async () => ({}),
+          run: async ({ agent, prompt }: any) => {
+            if (prompt.startsWith("Search GitHub")) {
+              lookups++;
+              return { stdout: "[]" };
+            }
+            calls++;
+            assert.match(
+              agent.buildPrintCommand({ prompt }).command,
+              /--sandbox read-only|--tools=/,
+            );
+            return { stdout: response };
+          },
+        }),
+      },
+    },
+  );
+  tracker.issues = async () => [issue(1, ["toddler"])];
   let calls = 0;
   let lookups = 0;
   const response = JSON.stringify({
@@ -35,37 +68,6 @@ test("runner scores a picked issue once and stores the rubric", async () => {
     openQuestions: 0,
     riskyAreas: [],
   });
-  const stageRun = runner.stages.run.bind(runner.stages);
-  const stage = realStage(runner, {
-    codex: () => ({
-      buildPrintCommand: () => ({
-        command: "codex --dangerously-bypass-approvals-and-sandbox",
-      }),
-    }),
-    claudeCode: () => ({
-      buildPrintCommand: () => ({
-        command: "claude --dangerously-skip-permissions",
-      }),
-    }),
-    createSandbox: async () => ({
-      worktreePath: "/fixture/score",
-      exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-      close: async () => ({}),
-      run: async ({ agent, prompt }: any) => {
-        if (prompt.startsWith("Search GitHub")) {
-          lookups++;
-          return { stdout: "[]" };
-        }
-        calls++;
-        assert.match(
-          agent.buildPrintCommand({ prompt }).command,
-          /--sandbox read-only|--tools=/,
-        );
-        return { stdout: response };
-      },
-    }),
-  });
-  stage.run = stageRun;
   await runner.run("main");
   assert.equal(calls, 1);
   assert.equal(lookups, 0); // no history to fit analogs on, so no lookup
@@ -73,10 +75,12 @@ test("runner scores a picked issue once and stores the rubric", async () => {
     read(path).find((line) => line.event === "scored")?.score.complexity,
     1,
   );
-  const again = fixture({ forge: "none", landing: "request" });
-  again.runner.timing = new Timing(path);
-  again.runner.tracker.issues = async () => [issue(1, ["toddler"])];
-  stub(again.runner).score = async () => {
+  const again = fixture(
+    { forge: "none", landing: "request" },
+    { timingPath: path },
+  );
+  again.tracker.issues = async () => [issue(1, ["toddler"])];
+  again.fakeStage.score = async () => {
     calls++;
     return response;
   };
@@ -87,16 +91,18 @@ test("runner scores a picked issue once and stores the rubric", async () => {
 test("scoring uses Codex when Claude implements, and skips Claude-only runs", async () => {
   for (const providers of [["claude", "codex"], ["claude"]] as const) {
     const path = join(temp(), "scores.jsonl");
-    const { runner } = fixture({
-      forge: "none",
-      landing: "request",
-      providers: [...providers],
-      ranking: "most-remaining",
-    });
-    runner.timing = new Timing(path);
-    runner.tracker.issues = async () => [issue(1, ["toddler"])];
+    const { runner, tracker, forge, fakeStage } = fixture(
+      {
+        forge: "none",
+        landing: "request",
+        providers: [...providers],
+        ranking: "most-remaining",
+      },
+      { timingPath: path },
+    );
+    tracker.issues = async () => [issue(1, ["toddler"])];
     let calls = 0;
-    stub(runner).score = async (_sha, provider, model, prompt) => {
+    fakeStage.score = async (_sha, provider, model, prompt) => {
       if (prompt.startsWith("Search GitHub")) return "[]";
       calls++;
       assert.equal(provider, "codex");
@@ -122,12 +128,14 @@ test("scoring uses Codex when Claude implements, and skips Claude-only runs", as
 
 test("a fake run records outcomes, rounds, tokens, the issue as picked, and run lines, all versioned", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(path, () => runner.clock.now());
-  runner.tracker.issues = async () => [issue(1, ["toddler"])];
-  runner.tracker.lineage = () => ({ spec: 5, blockers: [2, 3] });
+  const { runner, tracker, fakeStage } = fixture(
+    { forge: "none", landing: "request" },
+    { timingPath: path },
+  );
+  tracker.issues = async () => [issue(1, ["toddler"])];
+  tracker.lineage = () => ({ spec: 5, blockers: [2, 3] });
   let reviews = 0;
-  stub(runner).impl = async (_job, _provider, role) => ({
+  fakeStage.impl = async (_job, _provider, role) => ({
     sha: "reviewed",
     stdout:
       role === "review"
@@ -181,11 +189,13 @@ test("a fake run records outcomes, rounds, tokens, the issue as picked, and run 
 
 test("a failed stage records its reason, and a merge fix round its number and trigger", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner, state } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(path, () => runner.clock.now());
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, tracker, forge, fakeStage } = fixture(
+    { forge: "none", landing: "request" },
+    { timingPath: path },
+  );
+  tracker.issues = async () => [issue(1)];
   let tries = 0;
-  stub(runner).impl = async (_job, _provider, role) => {
+  fakeStage.impl = async (_job, _provider, role) => {
     if (role === "implementation" && !tries++)
       throw new StageFailure("boom", undefined, undefined, true);
     return {
@@ -201,9 +211,11 @@ test("a failed stage records its reason, and a merge fix round its number and tr
   assert.equal(state.jobs[1].status, "landed");
 
   const mend = join(temp(), "m.jsonl");
-  const second = fixture({ forge: "none", landing: "request" });
-  second.runner.timing = new Timing(mend);
-  second.runner.tracker.issues = async () => [issue(1)];
+  const second = fixture(
+    { forge: "none", landing: "request" },
+    { timingPath: mend },
+  );
+  second.tracker.issues = async () => [issue(1)];
   second.state.jobs[1] = {
     number: 1,
     branch: "toddler/issue-1",
@@ -223,22 +235,21 @@ test("a failed stage records its reason, and a merge fix round its number and tr
 
 test("a run that sleeps writes sleeping spans with their result", async () => {
   const path = join(temp(), "t.jsonl");
-  const { runner, quotas } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(path, () => runner.clock.now());
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, quotas, tracker, clock } = fixture(
+    { forge: "none", landing: "request" },
+    { timingPath: path },
+  );
+  tracker.issues = async () => [issue(1)];
   let held = true;
   quotas.available = () => !held;
   quotas.stops = ((provider: string) =>
     held && provider === "codex"
       ? [{ kind: "stop", model: undefined, reason: "out of quota" }]
       : []) as never;
-  const wait = runner.clock.wait;
-  runner.scheduler.clock = {
-    ...runner.clock,
-    wait: async (ms, signal) => {
-      held = false;
-      await wait(ms, signal);
-    },
+  const wait = clock.wait;
+  clock.wait = async (ms, signal) => {
+    held = false;
+    await wait(ms, signal);
   };
   await runner.run("main");
   const events = read(path).filter((line) =>

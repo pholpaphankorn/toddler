@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "../runner-fixture.ts";
+import { fakeClock } from "../fakes.ts";
 import { forgeTokenVariables } from "../../src/gitauth.ts";
 import { stageEnvironment } from "../../src/cli/sandbox-env.ts";
 import { budgetedForge, budgetedTracker } from "../../src/runner/budget.ts";
+import { captureConsole } from "../capture-console.ts";
 
 const WINDOW = 15 * 60_000;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -12,21 +14,31 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 // `served` is what it answered, `attempts` every call that reached it. The cooldown ends only when `reset()` runs.
 function setup(initial: number) {
   let limit = initial;
-  const { runner } = fixture({ landing: "request" });
-  const quiet = console.log;
-  console.log = () => {};
+  const clock = fakeClock();
+  const { runner, forge } = fixture(
+    { landing: "request" },
+    {
+      clock,
+      gh: async () => {
+        throw new Error("gh: down");
+      },
+      scheduler: { nextPollAt: () => undefined },
+      retrying: true,
+    },
+  );
+  const { restore } = captureConsole();
   const t = { served: [] as number[], attempts: [] as string[] };
   let skew = 0;
-  runner.clock.now = () => Date.now() + skew;
+  clock.now = () => Date.now() + skew;
   let reset!: () => void;
   const held = new Promise<void>((resolve) => (reset = resolve));
-  runner.clock.wait = async (ms) => {
+  clock.wait = async (ms) => {
     await held;
     skew += ms;
   };
-  runner.forge.hasRequest = async (branch) => {
+  forge.hasRequest = async (branch) => {
     t.attempts.push(branch);
-    const now = runner.clock.now();
+    const now = clock.now();
     const window = Math.floor(now / WINDOW);
     if (
       t.served.filter((s) => Math.floor(s / WINDOW) === window).length >= limit
@@ -35,17 +47,12 @@ function setup(initial: number) {
     t.served.push(now);
     return false;
   };
-  runner.ghCommand = async () => {
-    throw new Error("gh: down");
-  };
-  runner.scheduler.nextPollAt = () => undefined;
-  runner.retrying = true;
   return {
     runner,
     t,
     reset: () => reset(),
     lift: () => (limit = Infinity),
-    restore: () => (console.log = quiet),
+    restore,
   };
 }
 

@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -23,6 +23,7 @@ import { Landing, type LandingDeps } from "../../src/landing/index.ts";
 import { command } from "../../src/process.ts";
 import { rebuild } from "../../src/landing/host-merge.ts";
 import { MergeFixNeeded } from "../../src/landing/merge-fix.ts";
+import { verifyTail } from "../../src/logtail.ts";
 import { HostError } from "../../src/host-error.ts";
 import type { Verified } from "../../src/stage/index.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
@@ -34,9 +35,14 @@ import {
   withIssue,
   type LandingRepo,
 } from "../landing-repo.ts";
+import { captureConsole } from "../capture-console.ts";
 
-// Landing prints its progress lines.
-console.log = () => {};
+// Landing prints its progress lines; each test silences them and puts the console back when it ends.
+let silenced: { restore(): void };
+beforeEach(() => {
+  silenced = captureConsole();
+});
+afterEach(() => silenced.restore());
 
 const config: Config = {
   ...defaults,
@@ -837,10 +843,11 @@ test("a long verify failure keeps its last lines in the merge fix output", async
       (_, i) => `  ok ${i + 1} some test name here`,
     ).join("\n") +
     "\nnot ok 61 - the actual failure\nAssertionError: expected 1 to equal 2";
-  const { h } = await behind("verify fails", output);
+  const { h } = await behind("verify fails", verifyTail(output));
   const kept = h.job.mergeFix!.output!;
   assert.ok(kept.length > 1000);
-  assert.match(kept, /some test name here\nnot ok 61/);
+  assert.equal(kept.split("\n").length, output.split("\n").length);
+  assert.match(kept, /  ok 60 some test name here\nAssertionError/);
   assert.ok(kept.endsWith("AssertionError: expected 1 to equal 2"));
 });
 
@@ -853,11 +860,12 @@ test("a merge fix keeps an early verify failure and the summary", async () => {
     ...Array.from({ length: 3000 }, (_, i) => `ok ${i + 2} - passed`),
     "# fail 1",
   ].join("\n");
-  const { h } = await behind("verify fails", output);
-  assert.match(
-    h.job.mergeFix!.output!,
-    /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
+  const { h } = await behind("verify fails", verifyTail(output));
+  const kept = h.job.mergeFix!.output!;
+  assert.ok(
+    kept.startsWith("not ok 1 - early failure\n  ---\n  error: boom\n  ...\n"),
   );
+  assert.ok(kept.endsWith("ok 3001 - passed\n# fail 1"));
 });
 
 test("merge fix caps: past maxMergeFixRounds landing throws merge-fix-cap and delivers nothing more", async () => {

@@ -7,7 +7,6 @@ import { Scheduler, type Clock } from "../src/scheduler.ts";
 import { planJson, planText, previewFill } from "../src/plan.ts";
 import type { Job } from "../src/jobs.ts";
 
-process.env.TZ = "UTC";
 // Top of the current hour: real enough for reading validation, round enough to print.
 const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);

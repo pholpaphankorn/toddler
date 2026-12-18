@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withConsole } from "./capture-console.ts";
 
 export type LandingRepo = ReturnType<typeof landingRepo>;
 
@@ -72,12 +73,5 @@ export function hostMerge(repo: LandingRepo) {
 }
 
 export const pass = () => ({ exitCode: 0, stdout: "" });
-export const quiet = async <T>(action: () => Promise<T>) => {
-  const original = console.error;
-  console.error = () => {};
-  try {
-    return await action();
-  } finally {
-    console.error = original;
-  }
-};
+export const quiet = async <T>(action: () => Promise<T>) =>
+  (await withConsole("error", action)).result;

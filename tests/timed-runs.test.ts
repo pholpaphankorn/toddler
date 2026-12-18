@@ -4,7 +4,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, issue, report, stub } from "./runner-fixture.ts";
+import { fixture, issue, report, type Seams } from "./runner-fixture.ts";
+import type { Job } from "../src/runner/index.ts";
+import { fakeClock } from "./fakes.ts";
 import { renderSummary, writeSummary } from "../src/summary.ts";
 import { summarize, type RunOutcome } from "../src/outcome.ts";
 
@@ -12,11 +14,13 @@ const MIN = 60_000;
 const stageMinutes = 180;
 
 // A run whose deadline is `minutes` from the fake clock's now.
-function timed(minutes: number, extra: object = {}) {
-  const h = fixture();
-  h.runner.tracker.issues = async () => [issue(1)];
-  h.runner.deadline = h.runner.clock.now() + minutes * MIN;
-  Object.assign(h.runner, extra);
+function timed(minutes: number, seams: Seams = {}) {
+  const clock = fakeClock();
+  const h = fixture(
+    {},
+    { clock, deadline: clock.now() + minutes * MIN, ...seams },
+  );
+  h.tracker.issues = async () => [issue(1)];
   return h;
 }
 
@@ -41,9 +45,9 @@ test("a stage whose timeout fits before the deadline is started", async () => {
 test("at the deadline a running stage finishes and the run exits without error", async () => {
   const h = timed(stageMinutes + 600);
   let finished = false;
-  stub(h.runner).impl = async (_job, _provider, role) => {
+  h.fakeStage.impl = async (_job, _provider, role) => {
     // The stage outlasts the deadline; the clock passes it while the stage runs.
-    await h.runner.clock.wait((stageMinutes + 700) * MIN);
+    await h.clock.wait((stageMinutes + 700) * MIN);
     finished = true;
     return {
       sha: "reviewed",
@@ -59,21 +63,24 @@ test("at the deadline a running stage finishes and the run exits without error",
 });
 
 test("a landing still waiting when the deadline passes ends the run instead of holding it open", async () => {
-  const h = timed(stageMinutes + 60);
+  let stoppedWaiting = false;
+  const h = timed(stageMinutes + 60, {
+    landing: {
+      land: () => (_issue, signal) =>
+        new Promise((resolve) =>
+          signal.addEventListener("abort", () => {
+            stoppedWaiting = true;
+            resolve(undefined);
+          }),
+        ),
+    },
+  });
   h.state.jobs[1] = {
     number: 1,
     status: "landing",
     reviewRounds: 0,
     mergeFixRounds: 0,
-  } as never;
-  let stoppedWaiting = false;
-  h.runner.landing.land = (_issue, signal) =>
-    new Promise((resolve) =>
-      signal.addEventListener("abort", () => {
-        stoppedWaiting = true;
-        resolve(undefined as never);
-      }),
-    );
+  } as Job;
   const outcome = await h.runner.run("main");
   assert.ok(stoppedWaiting, "the landing wait was aborted at the deadline");
   assert.deepEqual(outcome.stop, { kind: "deadline" });
@@ -90,13 +97,12 @@ const quotaStopped = (h: ReturnType<typeof fixture>) => {
 };
 
 test("in server mode stopped quota ends the run without sleeping", async () => {
-  const h = fixture();
-  h.runner.tracker.issues = async () => [issue(1)];
+  const h = fixture({}, { server: true });
+  h.tracker.issues = async () => [issue(1)];
   quotaStopped(h);
-  h.runner.server = true;
   const waits: number[] = [];
-  const wait = h.runner.clock.wait;
-  h.runner.clock.wait = async (ms, signal) => {
+  const wait = h.clock.wait;
+  h.clock.wait = async (ms, signal) => {
     waits.push(ms);
     await wait(ms, signal);
   };
@@ -110,8 +116,8 @@ test("a host sleep that would pass the last stage start ends the run", async () 
   const h = timed(stageMinutes + 60);
   quotaStopped(h);
   const waits: number[] = [];
-  const wait = h.runner.clock.wait;
-  h.runner.clock.wait = async (ms, signal) => {
+  const wait = h.clock.wait;
+  h.clock.wait = async (ms, signal) => {
     waits.push(ms);
     await wait(ms, signal);
   };
@@ -122,11 +128,11 @@ test("a host sleep that would pass the last stage start ends the run", async () 
 
 test("in host mode stopped quota still sleeps", async () => {
   const h = fixture();
-  h.runner.tracker.issues = async () => [issue(1)];
+  h.tracker.issues = async () => [issue(1)];
   quotaStopped(h);
   let slept = 0;
-  const wait = h.runner.clock.wait;
-  h.runner.clock.wait = async (ms, signal) => {
+  const wait = h.clock.wait;
+  h.clock.wait = async (ms, signal) => {
     slept++;
     // Quota returns once the run has slept.
     Object.assign(h.quotas, { available: () => true, stops: () => [] });
@@ -249,14 +255,13 @@ test("a token on the first line of an attention detail is redacted, and a cut-of
 });
 
 test("in server mode a pending forge backoff does not make a quota-stopped run sleep", async () => {
-  const h = fixture();
-  h.runner.tracker.issues = async () => [issue(1)];
+  const h = fixture({}, { server: true });
+  h.tracker.issues = async () => [issue(1)];
   quotaStopped(h);
-  h.runner.server = true;
   void h.runner.forgeFailed("poll #9", new Error("HTTP 500"));
   const waits: number[] = [];
-  const wait = h.runner.clock.wait;
-  h.runner.clock.wait = async (ms, signal) => {
+  const wait = h.clock.wait;
+  h.clock.wait = async (ms, signal) => {
     waits.push(ms);
     await wait(ms, signal);
   };

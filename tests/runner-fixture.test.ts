@@ -9,9 +9,11 @@ test("a stage log written under the fixture's default runner root is gone once t
   const script = `
     import { readdirSync } from "node:fs";
     import { join } from "node:path";
-    import { fixture, realStage } from ${JSON.stringify(new URL("./runner-fixture.ts", import.meta.url).href)};
-    const { runner } = fixture();
-    const stage = realStage(runner, {
+    import { fixture } from ${JSON.stringify(new URL("./runner-fixture.ts", import.meta.url).href)};
+    const { runner, stage } = fixture(
+      {},
+      {
+        sandcastle: {
       createSandbox: async ({ branch }) => ({
         worktreePath: "/fixture/" + branch,
         close: async () => ({}),
@@ -20,7 +22,9 @@ test("a stage log written under the fixture's default runner root is gone once t
           return { exitCode: 0, stdout: "", stderr: "" };
         },
       }),
-    });
+        },
+      },
+    );
     await stage.verify({ number: 1 }, "reviewed");
     const logs = readdirSync(join(runner.root, ".sandcastle/logs"));
     console.log(JSON.stringify({ root: runner.root, logs }));`;

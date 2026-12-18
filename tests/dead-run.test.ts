@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture, issue, realStage, report, stub } from "./runner-fixture.ts";
+import { fixture, issue, report } from "./runner-fixture.ts";
 import { landingRepo } from "./landing-repo.ts";
 import { command } from "../src/process.ts";
 import type { Job } from "../src/runner/index.ts";
 
 test("a job saved mid-stage resumes with failedStages unchanged and lands", async () => {
-  const { runner, state } = fixture();
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, tracker, fakeStage } = fixture();
+  tracker.issues = async () => [issue(1)];
   state.jobs[1] = {
     number: 1,
     branch: "toddler/issue-1",
@@ -22,7 +22,7 @@ test("a job saved mid-stage resumes with failedStages unchanged and lands", asyn
     mergeFixRounds: 0,
   };
   const roles: string[] = [];
-  stub(runner).impl = async (_job, _provider, role) => {
+  fakeStage.impl = async (_job, _provider, role) => {
     roles.push(role);
     return {
       stdout: role === "review" ? report() : "done",
@@ -73,9 +73,45 @@ for (const kind of ["merge", "rebase"] as const)
         ? join(gitDir, "MERGE_HEAD")
         : join(gitDir, "rebase-merge");
     assert.ok(existsSync(marker), "setup");
-    const { runner, state } = fixture({ issues: "files" }, repo.root);
-    runner.gitCommand = command;
-    runner.tracker.issues = async () => [issue(1)];
+    const { runner, state, stage, tracker } = fixture(
+      { issues: "files" },
+      {
+        root: repo.root,
+        git: () => command,
+        sandcastle: {
+          codex: (model: string) => ({
+            model,
+            buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+          }),
+          claudeCode: (model: string) => ({
+            model,
+            buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+          }),
+          createSandbox: async () => ({
+            worktreePath: worktree,
+            close: async () => ({}),
+            exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+            run: async ({ name }: { name: string }) => {
+              if (name.endsWith("review")) return { stdout: report() };
+              // The host redid the merge: it is in progress again, not the old one.
+              sawMerge =
+                inWorktree(
+                  "rev-parse",
+                  "-q",
+                  "--verify",
+                  "MERGE_HEAD",
+                ).stdout.trim().length > 0;
+              leftover = existsSync(join(worktree, "partial"));
+              writeFileSync(join(worktree, "clash"), "resolved");
+              inWorktree("add", ".");
+              inWorktree("commit", "-qm", "resolve");
+              return { stdout: "done" };
+            },
+          }),
+        },
+      },
+    );
+    tracker.issues = async () => [issue(1)];
     const first = repo.git("rev-parse", "toddler/local-1~1");
     state.jobs[1] = {
       number: 1,
@@ -91,37 +127,6 @@ for (const kind of ["merge", "rebase"] as const)
     } as Job;
     let sawMerge = false;
     let leftover = kind === "merge";
-    realStage(runner, {
-      codex: (model: string) => ({
-        model,
-        buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-      }),
-      claudeCode: (model: string) => ({
-        model,
-        buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-      }),
-      createSandbox: async () => ({
-        worktreePath: worktree,
-        close: async () => ({}),
-        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-        run: async ({ name }: { name: string }) => {
-          if (name.endsWith("review")) return { stdout: report() };
-          // The host redid the merge: it is in progress again, not the old one.
-          sawMerge =
-            inWorktree(
-              "rev-parse",
-              "-q",
-              "--verify",
-              "MERGE_HEAD",
-            ).stdout.trim().length > 0;
-          leftover = existsSync(join(worktree, "partial"));
-          writeFileSync(join(worktree, "clash"), "resolved");
-          inWorktree("add", ".");
-          inWorktree("commit", "-qm", "resolve");
-          return { stdout: "done" };
-        },
-      }),
-    });
     const outcome = await runner.run("main");
     assert.equal(
       outcome.stop.kind === "host-error",

@@ -18,7 +18,8 @@ import { realClock } from "../src/scheduler.ts";
 import { Stage } from "../src/stage/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
-import { fixture, issue, report } from "./runner-fixture.ts";
+import { config, fixture, issue, report } from "./runner-fixture.ts";
+import type { Config } from "../src/config/index.ts";
 
 test(
   "Runner keeps a hanging agent's commit and verdict, but rejects silence before a marker",
@@ -43,25 +44,18 @@ test(
         const check = `! kill -0 $(cat '${pidfile}') 2>/dev/null`;
         let checkedHeads = 0;
         const service = join(temp, "service.pid");
-        const { runner, state } = fixture(
-          {
-            install: `sleep 120 >/dev/null 2>&1 & echo $! > '${service}'`,
-            verify: `${check} && kill -0 $(cat '${service}')`,
-            format: check,
-            maxFailedStages: 1,
+        const overrides = {
+          install: `sleep 120 >/dev/null 2>&1 & echo $! > '${service}'`,
+          verify: `${check} && kill -0 $(cat '${service}')`,
+          format: check,
+          maxFailedStages: 1,
+          roles: {
+            ...config.roles,
+            implementation: { ...config.roles.implementation, skills: [] },
+            review: { ...config.roles.review, skills: [] },
           },
-          root,
-        );
-        runner.config.roles = {
-          ...runner.config.roles,
-          implementation: { ...runner.config.roles.implementation, skills: [] },
-          review: { ...runner.config.roles.review, skills: [] },
         };
-        runner.scheduler.clock = realClock;
-        runner.gitCommand = command;
-        runner.forge.base = async () => ({ branch: "main", ref: "main" });
-
-        runner.tracker.issues = async () => [issue(1)];
+        const cfg: Config = { ...config, ...overrides };
         const adapter = <T extends object>(original: T) => ({
           ...original,
           stopSignal: "SIGTERM" as NodeJS.Signals,
@@ -113,10 +107,10 @@ test(
             };
           },
         };
-        runner.stages = new Stage({
+        const stage = new Stage({
           sandcastle: api,
           sandboxProvider: noSandbox({ env: { TMPDIR: temp, HOME: temp } }),
-          config: runner.config,
+          config: cfg,
           root,
           git: async (file, args, options) => {
             if (
@@ -136,6 +130,14 @@ test(
           clock: realClock,
           completionGraceMs: 200,
         });
+        const { runner, state, tracker, forge } = fixture(overrides, {
+          root,
+          clock: realClock,
+          git: () => command,
+          stage,
+        });
+        forge.base = async () => ({ branch: "main", ref: "main" });
+        tracker.issues = async () => [issue(1)];
         await runner.run("main");
         if (silent) {
           assert.match(

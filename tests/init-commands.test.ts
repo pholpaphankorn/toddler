@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import "../src/providers/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
-import { elapse, fixture, realStage } from "./runner-fixture.ts";
+import { elapse, fixture } from "./runner-fixture.ts";
+import type { Stage } from "../src/stage/index.ts";
 
 const none = { install: "", format: "", verify: "" };
 const answer = (commands: object) =>
@@ -16,7 +17,6 @@ function setup(
   signedIn = true,
 ) {
   const ran: string[] = [];
-  const { runner } = fixture();
   const sandcastle = {
     codex: (model: string) => ({ model }),
     claudeCode: (model: string) => ({ model }),
@@ -35,11 +35,17 @@ function setup(
   const login = async () => {
     if (!signedIn) throw new Error("not signed in");
   };
-  const stage = realStage(runner, sandcastle, {
-    codex: { ...codexAdapter(async () => ""), checkLogin: login },
-    claude: { ...claudeAdapter(async () => ""), checkLogin: login },
-  });
-  return { stage, ran };
+  const { stage } = fixture(
+    {},
+    {
+      sandcastle,
+      providers: {
+        codex: { ...codexAdapter(async () => ""), checkLogin: login },
+        claude: { ...claudeAdapter(async () => ""), checkLogin: login },
+      },
+    },
+  );
+  return { stage: stage as Stage, ran };
 }
 
 test("init commands: only the passing ones are kept", async () => {
