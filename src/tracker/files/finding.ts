@@ -258,12 +258,7 @@ export function isPending(host: Repo, number: number): Promise<boolean> {
   );
 }
 
-// Whether `sha` is in the history of `ref`: a finding committed there has landed on that base.
-export function landedOn(
-  host: Repo,
-  sha: string,
-  ref: string,
-): Promise<boolean> {
+function inHistory(host: Repo, sha: string, ref: string): Promise<boolean> {
   return gitIn(host.git, host.root)(
     "merge-base",
     "--is-ancestor",
@@ -275,9 +270,50 @@ export function landedOn(
   );
 }
 
-// Deletes the branch of each finding `ref` holds that no pending mark keeps. The base then gives the finding's number
-// and issue, and knownIssues already leaves such a branch out, so the branch holds nothing more. A branch that moved
-// since it was listed is left alone. A failure is logged and leaves the branch for the next base read.
+// Whether the finding a branch holds has landed on `ref`. A push, a merge commit or a fast-forward puts the finding's
+// commit in the ref's history. A request merged by squash or rebase commits the same files anew, so the finding has
+// also landed once a commit on `ref`, since the base the finding was written on, adds its issue file at the same path.
+// Only that path counts: an issue given the same number by hand while the request is open is not the finding. The
+// ref's history is read, not its tree, so an issue file moved or deleted after it landed still counts.
+export async function findingLanded(
+  host: Repo,
+  held: { number: number; sha: string },
+  ref: string,
+): Promise<boolean> {
+  if (await inHistory(host, held.sha, ref)) return true;
+  const run = gitIn(host.git, host.root);
+  const issue = new RegExp(`^[^/]+/issues/${held.number}-[^/]+\\.md$`);
+  const file = (
+    await run(
+      "diff-tree",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      "-z",
+      "--diff-filter=A",
+      held.sha,
+    )
+  )
+    .split("\0")
+    .find(
+      (path) => path.startsWith(SPECS) && issue.test(path.slice(SPECS.length)),
+    );
+  if (!file) return false;
+  return (
+    (await run(
+      "log",
+      "-1",
+      "--format=%H",
+      `${held.sha}^..${ref}`,
+      "--",
+      file,
+    )) !== ""
+  );
+}
+
+// Deletes the branch of each finding that has landed on `ref` and that no pending mark keeps. The base then gives the
+// finding's number and issue, and knownIssues already leaves such a branch out, so the branch holds nothing more. A
+// branch that moved since it was listed is left alone. A failure is logged and leaves the branch for the next base read.
 export async function dropLandedFindings(
   host: Repo,
   ref: string,
@@ -285,7 +321,7 @@ export async function dropLandedFindings(
   try {
     for (const held of await findingBranches(host)) {
       if (await isPending(host, held.number)) continue;
-      if (!(await landedOn(host, held.sha, ref))) continue;
+      if (!(await findingLanded(host, held, ref))) continue;
       await gitIn(host.git, host.root)(
         "update-ref",
         "-d",

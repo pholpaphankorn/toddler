@@ -2,7 +2,7 @@
 import type { KnownIssue } from "../../findings/index.ts";
 import { readFollowUp, readKey } from "../../findings/index.ts";
 import { gitIn } from "./commit.ts";
-import { findingBranches, isPending, landedOn } from "./finding.ts";
+import { findingBranches, findingLanded, isPending } from "./finding.ts";
 import { localIssue } from "./issue-file.ts";
 import {
   ISSUE_FILE,
@@ -13,7 +13,7 @@ import {
 } from "./source.ts";
 
 // Known issues from the files at `at` and from the held finding branches; a finding branch is left out while it is
-// pending, and once it is an ancestor of the ref.
+// pending, and once its finding has landed on the ref, which then gives its issue as it is there.
 export async function knownIssues(at: SpecsAt): Promise<KnownIssue[]> {
   const { root, git } = at;
   const run = gitIn(git, root);
@@ -23,7 +23,7 @@ export async function knownIssues(at: SpecsAt): Promise<KnownIssue[]> {
   );
   for (const { number, sha } of await findingBranches(at)) {
     if (await isPending(at, number)) continue;
-    if (await landedOn(at, sha, head)) continue;
+    if (await findingLanded(at, { number, sha }, head)) continue;
     const tree = await run(
       "ls-tree",
       "-r",
