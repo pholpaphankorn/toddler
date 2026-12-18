@@ -3,7 +3,7 @@ title: GitHub Actions and GitLab CI templates
 labels: [toddler]
 blocked_by: [312, 322, 323, 325]
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent
