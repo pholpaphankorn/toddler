@@ -38,7 +38,7 @@ import { planJson, planText, previewFill } from "../plan.ts";
 import { pooledHistory, registerProject } from "../timing-model.ts";
 import { planTiming } from "../plan-estimates.ts";
 import { cachedBacktest } from "../timing-backtest.ts";
-import { defaultPlanner } from "../planning/index.ts";
+import { agentPlanner, skillText } from "../planning/index.ts";
 import { finishedIssues } from "../timing-similar.ts";
 import { calibration, calibrationText } from "../timing-calibration.ts";
 import {
@@ -250,7 +250,17 @@ export async function run(mode: string, root: string, config: Config) {
       deadline,
       server,
       loops,
-      planner: mode === "run" ? defaultPlanner : undefined,
+      planner:
+        mode === "run"
+          ? agentPlanner(
+              (prompt) =>
+                runner.planAgent(
+                  prompt,
+                  AbortSignal.timeout(config.stageTimeoutMinutes * 60_000),
+                ),
+              skillText(config.roles.planning.skills),
+            )
+          : undefined,
       planTiming: async () => (await timingFor(runner, root, config)).timing,
       save: () => saveState(statePath, state),
     });

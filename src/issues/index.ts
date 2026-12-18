@@ -20,3 +20,20 @@ export function ready(issue: Issue, config: Defaults): boolean {
       config.blockedLabels.includes(label) || label === config.adultLabel,
   );
 }
+
+// Planned issues first, by recorded queue position; the rest by number. Trackers return issues in this order so selection follows an approved plan.
+export function byPriority(a: Issue, b: Issue): number {
+  const rank = (i: Issue) => i.priority ?? Infinity;
+  return (
+    (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1) ||
+    a.number - b.number
+  );
+}
+
+// The queue position a forge records as a `priority:<n>` label, when there is one.
+export function priorityOf(labels: string[]): number | undefined {
+  const found = labels
+    .map((l) => /^priority:(\d+)$/.exec(l)?.[1])
+    .find((n) => n !== undefined);
+  return found === undefined ? undefined : Number(found);
+}
