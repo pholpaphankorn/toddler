@@ -1,7 +1,6 @@
-// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the disk checks, the prompts, the login renewal, the forge outage handling and the startup sweep to issue.ts, disk.ts, prompts.ts, logins.ts, outage.ts and sweep.ts.
+// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the stage call, the idle decision, the disk checks, the prompts, the forge outage handling and the startup sweep to issue.ts, stage-call.ts, idle.ts, disk.ts, prompts.ts, outage.ts and sweep.ts.
 import { resolveParentControl, rulesForBase } from "../config/index.ts";
 import { changesParentControl, holdReason } from "../landing/index.ts";
-import { providerAdapters } from "../providers/index.ts";
 import { psPids, type Pids } from "../machine.ts";
 import {
   diskFailure,
@@ -32,7 +31,7 @@ import {
   type SweepDeps,
 } from "./sweep.ts";
 import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
-import { failed, renew, renewBeforeStage, type Renewals } from "./logins.ts";
+import { StageCalls } from "./stage-call.ts";
 import { Timing } from "../timing.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
@@ -68,9 +67,11 @@ import { fillPass } from "../fill-pass.ts";
 import { PlanningGate, type Planner } from "../planning/index.ts";
 import {
   attentionSummary,
+  runOutcome,
   type RunOutcome,
   type StopReason,
 } from "../outcome.ts";
+import { idleDecision, type IdleFacts } from "./idle.ts";
 import {
   cleanLeftovers,
   findLeftovers,
@@ -81,11 +82,7 @@ import {
 import { Landing, type LandingEvent } from "../landing/index.ts";
 import type { SlotWait } from "../session-cap.ts";
 import type { NightLog } from "../night-summary.ts";
-import {
-  FINDER_MINUTES,
-  StageCancelled,
-  StageFailure,
-} from "../stage/index.ts";
+import { StageFailure } from "../stage/index.ts";
 import {
   Finders,
   FINDER_ISSUE,
@@ -185,14 +182,10 @@ export class Runner {
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
   private heldIssues: number[] = [];
-  // Per job, what ends the stage span last run once its outcome is known.
-  private stageEnds = new Map<
-    number,
-    (outcome: string, reason?: string) => void
-  >();
+  // The stage calls under a reservation, with their login renewals and timing records.
+  private readonly stageCalls: StageCalls;
   endStage(job: Job, outcome: string, reason?: string) {
-    this.stageEnds.get(job.number)?.(outcome, reason);
-    this.stageEnds.delete(job.number);
+    this.stageCalls.end(job, outcome, reason);
   }
   // Open quota-wait spans, one per issue held back for quota.
   private quotaSpans = new Map<number, () => void>();
@@ -202,10 +195,6 @@ export class Runner {
   stages: StageRunner = unavailable;
   private slotWaits?: () => SlotWait[];
   private night?: NightLog;
-  private acquireSlot?: (
-    what: string,
-    signal?: AbortSignal,
-  ) => Promise<() => void>;
   store: JobStore;
   pids: Pids;
   private sweepLeftovers: boolean;
@@ -397,7 +386,6 @@ export class Runner {
     this.startedAt = this.clock.now();
     if (stage) this.stages = stage;
     this.slotWaits = slotWaits;
-    this.acquireSlot = acquireSlot;
     this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
@@ -416,6 +404,26 @@ export class Runner {
     this.forge = shared.forge;
     // Live views, so a collaborator replaced on the Runner (a test double) is the one Landing uses.
     const runner = this;
+    this.stageCalls = new StageCalls({
+      get stageTimeoutMinutes() {
+        return runner.config.stageTimeoutMinutes;
+      },
+      get scheduler() {
+        return runner.scheduler;
+      },
+      get stages() {
+        return runner.stages;
+      },
+      get timing() {
+        return runner.timing;
+      },
+      get stopping() {
+        return runner.stopping.signal;
+      },
+      acquireSlot,
+      waitUntilReady: (signal) => runner.waitUntilReady(signal),
+      pastDeadlineIn: (minutes) => runner.pastDeadlineIn(minutes),
+    });
     this.finders = new Finders(
       {
         get root() {
@@ -765,163 +773,8 @@ export class Runner {
     );
   }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
-  async stage(
-    job: Job,
-    provider: Provider,
-    role: Role,
-    prompt: string,
-    reservation: Reservation,
-    resumed = false,
-    finder = false,
-    repo?: string,
-  ): Promise<StageResult> {
-    // The machine slot comes first, so the wait is outside the timing span, the deadline check and the login renewal.
-    const release = await this.acquireSlot?.(
-      finder ? `finder ${role}` : `#${job.number} ${role}`,
-      this.stopping.signal,
-    );
-    try {
-      return await this.stageInSlot(
-        job,
-        provider,
-        role,
-        prompt,
-        reservation,
-        resumed,
-        finder,
-        repo,
-      );
-    } finally {
-      release?.();
-    }
-  }
-  private async stageInSlot(
-    job: Job,
-    provider: Provider,
-    role: Role,
-    prompt: string,
-    reservation: Reservation,
-    resumed: boolean,
-    finder: boolean,
-    repo?: string,
-  ): Promise<StageResult> {
-    let renewed = false;
-    // A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
-    if (
-      !(await renewBeforeStage(
-        this.renewals,
-        provider,
-        this.config.stageTimeoutMinutes,
-      )) &&
-      providerAdapters[provider].failedRenewalStops
-    ) {
-      this.scheduler.quotas.loginStop(provider, "login renewal failed");
-      throw await this.failed(
-        new StageFailure("Codex login renewal failed"),
-        provider,
-        reservation,
-      );
-    }
-    while (true) {
-      const seen = this.renewals.get(provider)?.generation ?? 0;
-      // On the quota readers' clock, which is not this.clock.
-      let started: number | undefined;
-      try {
-        return await this.scheduler.run(reservation, async (signal) => {
-          if (!(await this.waitUntilReady(signal))) throw new StageCancelled();
-          if (
-            this.stopping.signal.aborted ||
-            this.pastDeadlineIn(
-              finder ? FINDER_MINUTES : this.config.stageTimeoutMinutes,
-            )
-          )
-            throw new StageCancelled();
-          signal.throwIfAborted();
-          const end = this.timing?.span("stage", job.number, {
-            role,
-            provider,
-            model: reservation.model,
-            reviewRound: job.reviewRounds + (role === "review" ? 1 : 0),
-            ...(job.mergeFix && {
-              mergeFixRound: job.mergeFixRounds,
-              trigger: job.mergeFix.trigger,
-            }),
-          });
-          try {
-            started = this.scheduler.quotas.now();
-            const result = await this.stages.run({
-              job,
-              provider,
-              model: reservation.model,
-              role,
-              prompt,
-              signal,
-              resumed,
-              timing: this.timing,
-              ...(finder && { finder }),
-              ...(repo && { repo }),
-            });
-            // The outcome is known once the caller has read the result.
-            if (end)
-              this.stageEnds.set(job.number, (outcome, reason) =>
-                end({ outcome, reason, ...result.usage }),
-              );
-            return result;
-          } catch (error) {
-            const reason = (error as Error).message.slice(0, 300);
-            const usage = (error as StageFailure).usage;
-            // A cancel, a refusal or a failed login is known here; no attention is set for them.
-            const known =
-              error instanceof StageCancelled
-                ? "cancelled"
-                : error instanceof StageFailure && error.limit
-                  ? "limited"
-                  : error instanceof StageFailure && error.login
-                    ? "login-failed"
-                    : undefined;
-            if (known) end?.({ outcome: known, reason, ...usage });
-            // Any other failure is ended by the caller, who knows whether it retries, goes offline, hands over or needs attention.
-            else if (end)
-              this.stageEnds.set(job.number, (outcome, why) =>
-                end({ outcome, reason: why ?? reason, ...usage }),
-              );
-            throw error;
-          }
-        });
-      } catch (error) {
-        if (error instanceof StageCancelled || error instanceof HostError)
-          throw error;
-        // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure stops the provider.
-        if ((error as StageFailure).login && !reservation.signal.aborted) {
-          if (!renewed && (await this.renew(provider, seen))) {
-            renewed = true;
-            continue;
-          }
-          const why = await providerAdapters[provider]
-            .stopCase()
-            .catch(() => undefined);
-          this.scheduler.quotas.loginStop(
-            provider,
-            why?.why ?? "login expired",
-            why?.signIn ?? true,
-          );
-        }
-        throw await this.failed(error, provider, reservation, started);
-      }
-    }
-  }
-  // Per provider: the renewal in flight and how many have succeeded, so parallel stages share one renewal.
-  private renewals: Renewals = new Map();
-  private renew(provider: Provider, seen: number, minLeftMs?: number) {
-    return renew(this.renewals, provider, seen, minLeftMs);
-  }
-  private failed(
-    error: unknown,
-    provider: Provider,
-    reservation: Reservation,
-    started?: number,
-  ) {
-    return failed(this.scheduler, error, provider, reservation, started);
+  stage(...args: Parameters<StageCalls["run"]>): Promise<StageResult> {
+    return this.stageCalls.run(...args);
   }
   prompt(role: Role): Promise<string> {
     return prompt({ root: this.root, config: this.config }, role);
@@ -1191,8 +1044,6 @@ export class Runner {
         end();
         this.quotaSpans.delete(number);
       }
-    const busy =
-      this.working.size + this.landingJobs.size + (this.finders.busy ? 1 : 0);
     for (const number of held)
       if (!this.quotaSpans.has(number))
         this.quotaSpans.set(
@@ -1200,7 +1051,7 @@ export class Runner {
           this.timing.span("wait", number, {
             kind: "quota",
             reason:
-              this.scheduler.sleepPlan(busy, true)?.detail ?? "quota hold",
+              this.scheduler.sleepPlan(this.busy, true)?.detail ?? "quota hold",
           }),
         );
   }
@@ -1356,6 +1207,7 @@ export class Runner {
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         try {
+          const wasBusy = this.busy;
           await this.waitOnline();
           this.passStart = this.clock.now();
           // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
@@ -1364,168 +1216,39 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
-          // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
-          if (
-            !this.working.size &&
-            !this.finders.busy &&
-            !this.interrupted &&
-            this.planning.enabled &&
-            !fillWaits &&
-            !failure
-          ) {
-            // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
-            if (this.tracker.readFrom)
-              try {
-                const base = await this.forge.base(baseBranch);
-                this.tracker.readFrom(await this.git(["rev-parse", base.ref]));
-              } catch {}
-            await this.planning.planFirst();
-          }
+          if (!this.interrupted && !fillWaits && !failure)
+            await this.planNextBatch(baseBranch);
           if (
             !this.interrupted &&
             !failure &&
             !fillWaits &&
-            !this.pastDeadlineIn(
-              fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
-            ) &&
-            this.loops.length
-          ) {
-            try {
-              if (this.loops.includes("implement-review"))
-                await this.fill(baseBranch, track);
-              else await this.fillFinder(baseBranch, track);
-            } catch (error) {
-              if (!(error instanceof FillReadFailed)) throw error;
-              if (await this.offlineAfter(error.cause)) continue;
-              // The backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
-              if (!(await this.forgeFailed(error.key, error.cause))) continue;
-            }
-          }
+            !(await this.startWork(baseBranch, track))
+          )
+            continue;
           if (failure) throw failure.error;
-          const busy =
-            this.working.size +
-            this.landingJobs.size +
-            (this.finders.busy ? 1 : 0);
-          if (!busy) {
-            if (this.interrupted) break;
-            if (this.pastDeadline) {
-              stop = {
-                kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
-              };
-              break;
-            }
-            // A skipped issue or poll is waiting out its backoff: the run is not done.
-            const retry = this.retryAt();
-            if (retry !== undefined) {
-              // Wake at the earlier of the forge retry and a quota hold's end.
-              const quotaAt = this.scheduler.sleepPlan(
-                busy,
-                this.heldByQuota,
-              )?.at;
-              // A server run ends rather than spend hosted minutes asleep, backoff or not.
-              if (this.server && quotaAt !== undefined) {
-                stop = { kind: "waiting-on-quota" };
-                break;
-              }
-              const wake = Math.min(retry, quotaAt ?? retry);
-              // Never sleep past the last moment a stage could start.
-              if (wake > this.lastStart) {
-                stop = {
-                  kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
-                };
-                break;
-              }
-              await this.clock.wait(
-                Math.max(0, wake - this.clock.now()),
-                this.stopping.signal,
-              );
-              continue;
-            }
-            const plan = this.scheduler.sleepPlan(busy, this.heldByQuota);
-            if (!plan) {
-              stop = {
-                kind: this.scheduler.anyAvailable()
-                  ? "no-available-issues"
-                  : this.server
-                    ? "waiting-on-quota"
-                    : "no-provider-quota",
-              };
-              break;
-            }
-            // A server run ends rather than spend hosted minutes asleep.
-            if (this.server) {
-              console.log(
-                `[run] ${plan.detail.replace(/^sleeping/, "not sleeping (server mode); would wake")}`,
-              );
-              stop = { kind: "waiting-on-quota" };
-              break;
-            }
-            if (plan.at > this.lastStart) {
-              stop = {
-                kind: this.heldByQuota ? "waiting-on-quota" : "deadline",
-              };
-              break;
-            }
-            console.log(
-              `[run] ${slept ? "still stopped, " : ""}${plan.detail}`,
-            );
-            const from = this.clock.now();
-            const asleep = this.timing?.span("sleeping", undefined, {
-              reason: plan.detail,
-            });
-            await this.clock.wait(
-              Math.max(0, plan.at - from),
-              this.stopping.signal,
-            );
-            asleep?.({
-              result: this.stopping.signal.aborted ? "interrupted" : "woke",
-            });
-            slept += this.clock.now() - from;
-            console.log("[run] woke");
-            if (this.interrupted) {
-              stop = { kind: "interrupted-while-sleeping" };
-              break;
-            }
+          if (this.busy) {
+            await this.waitForWork(inflight);
             continue;
           }
-          // Idle except for a role session: the run waits for role work, then checks the backlog again.
-          const roleWaitFrom =
-            this.finders.busy && !this.working.size && !this.landingJobs.size
-              ? this.clock.now()
-              : undefined;
-          // The one wait: a slot or landing finishing, or the quota poll falling due.
-          const due = this.scheduler.nextPollAt();
-          const cancel = new AbortController();
-          const waits: Promise<unknown>[] = [...inflight];
-          // Re-armed every pass for the time left, so a wait that ends early still polls.
-          // After an interrupt only in-flight work is awaited; an aborted wait would return at once and spin.
-          if (due !== undefined && !this.interrupted)
-            waits.push(
-              this.clock
-                .wait(
-                  Math.max(0, due - this.clock.now()),
-                  AbortSignal.any([this.stopping.signal, cancel.signal]),
-                )
-                .then(() => "poll"),
+          // Work that ended while this pass read the backlog may have freed an issue the fill saw as blocked: read it again before calling the run idle.
+          if (wasBusy && !this.interrupted) continue;
+          const next = idleDecision(this.idleFacts());
+          if (next.do === "stop") {
+            if (next.say) console.log(next.say);
+            stop = next.stop;
+            break;
+          }
+          if (next.do === "wait") {
+            await this.clock.wait(
+              Math.max(0, next.until - this.clock.now()),
+              this.stopping.signal,
             );
-          // A backed-off issue or poll is retried on time, whatever else is running.
-          const retry = this.retryAt();
-          if (retry !== undefined && !this.interrupted)
-            waits.push(
-              this.clock
-                .wait(
-                  Math.max(0, retry - this.clock.now()),
-                  AbortSignal.any([this.stopping.signal, cancel.signal]),
-                )
-                .then(() => "retry"),
-            );
-          const woke = await Promise.race(waits);
-          cancel.abort();
-          if (roleWaitFrom !== undefined)
-            this.waitedMs += this.clock.now() - roleWaitFrom;
-          if (woke === "poll") {
-            if (this.interrupted) continue;
-            if (this.clock.now() >= due!) await this.scheduler.poll();
+            continue;
+          }
+          slept += await this.sleep(next.until, next.detail, slept > 0);
+          if (this.interrupted) {
+            stop = { kind: "interrupted-while-sleeping" };
+            break;
           }
         } catch (error) {
           if (!(await this.diskFailure(error))) throw error;
@@ -1553,72 +1276,135 @@ export class Runner {
       stop: stop.kind,
       sleptMs: slept,
     });
-    const jobs = Object.values(this.state.jobs);
+    return this.outcome(stop, slept);
+  }
+  // Issues working or landing, and a running finder.
+  private get busy(): number {
+    return (
+      this.working.size + this.landingJobs.size + (this.finders.busy ? 1 : 0)
+    );
+  }
+  // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
+  private async planNextBatch(baseBranch: string): Promise<void> {
+    if (this.working.size || this.finders.busy || !this.planning.enabled)
+      return;
+    // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
+    if (this.tracker.readFrom)
+      try {
+        const base = await this.forge.base(baseBranch);
+        this.tracker.readFrom(await this.git(["rev-parse", base.ref]));
+      } catch {}
+    await this.planning.planFirst();
+  }
+  // Fills the free slots while the shortest session this run could start still fits before the deadline. False when a forge read failed and the pass starts over.
+  private async startWork(
+    baseBranch: string,
+    track: (promise: Promise<void>) => void,
+  ): Promise<boolean> {
+    if (
+      this.pastDeadlineIn(
+        fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
+      ) ||
+      !this.loops.length
+    )
+      return true;
+    try {
+      if (this.loops.includes("implement-review"))
+        await this.fill(baseBranch, track);
+      else await this.fillFinder(baseBranch, track);
+    } catch (error) {
+      if (!(error instanceof FillReadFailed)) throw error;
+      if (await this.offlineAfter(error.cause)) return false;
+      // The backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
+      if (!(await this.forgeFailed(error.key, error.cause))) return false;
+    }
+    return true;
+  }
+  // The one wait while something is busy: a slot or landing finishing, a backed-off call's retry, or the quota poll falling due.
+  private async waitForWork(inflight: Set<Promise<void>>): Promise<void> {
+    // Idle except for a role session: the run waits for role work, then checks the backlog again.
+    const roleWaitFrom =
+      this.finders.busy && !this.working.size && !this.landingJobs.size
+        ? this.clock.now()
+        : undefined;
+    const cancel = new AbortController();
+    const timer = (at: number, name: string) =>
+      this.clock
+        .wait(
+          Math.max(0, at - this.clock.now()),
+          AbortSignal.any([this.stopping.signal, cancel.signal]),
+        )
+        .then(() => name);
+    const waits: Promise<unknown>[] = [...inflight];
+    // Re-armed every pass for the time left, so a wait that ends early still polls.
+    // After an interrupt only in-flight work is awaited; an aborted wait would return at once and spin.
+    const due = this.scheduler.nextPollAt();
+    if (due !== undefined && !this.interrupted) waits.push(timer(due, "poll"));
+    // A backed-off issue or poll is retried on time, whatever else is running.
+    const retry = this.retryAt();
+    if (retry !== undefined && !this.interrupted)
+      waits.push(timer(retry, "retry"));
+    const woke = await Promise.race(waits);
+    cancel.abort();
+    if (roleWaitFrom !== undefined)
+      this.waitedMs += this.clock.now() - roleWaitFrom;
+    if (woke === "poll" && !this.interrupted && this.clock.now() >= due!)
+      await this.scheduler.poll();
+  }
+  private idleFacts(): IdleFacts {
     return {
+      interrupted: this.interrupted,
+      pastDeadline: this.pastDeadline,
+      lastStart: this.lastStart,
+      heldByQuota: this.heldByQuota,
+      server: this.server,
+      // A skipped issue or poll is waiting out its backoff: the run is not done.
+      retryAt: this.retryAt(),
+      quotaSleep: this.scheduler.sleepPlan(this.busy, this.heldByQuota),
+      anyAvailable: this.scheduler.anyAvailable(),
+    };
+  }
+  // Sleeps until quota is due back or an interrupt; answers the time slept.
+  private async sleep(
+    until: number,
+    detail: string,
+    again: boolean,
+  ): Promise<number> {
+    console.log(`[run] ${again ? "still stopped, " : ""}${detail}`);
+    const from = this.clock.now();
+    const asleep = this.timing?.span("sleeping", undefined, { reason: detail });
+    await this.clock.wait(Math.max(0, until - from), this.stopping.signal);
+    asleep?.({
+      result: this.stopping.signal.aborted ? "interrupted" : "woke",
+    });
+    const ms = this.clock.now() - from;
+    console.log("[run] woke");
+    return ms;
+  }
+  private outcome(stop: StopReason, sleptMs: number): RunOutcome {
+    return runOutcome({
       stop,
-      loops: [...this.loops],
-      ...(this.leftovers && {
-        leftovers: {
-          removed: this.leftovers.removed.map((l) => l.path),
-          needsDecision: this.leftovers.needsDecision.map((l) => l.path),
-        },
-      }),
-      ...(this.resumed && { resumed: this.resumed }),
-      sleptMs: slept,
-      ...(this.waitedMs > 0 && {
-        roleWait: {
-          ms: this.waitedMs,
-          wrote: Object.fromEntries(this.roleIssues),
-        },
-      }),
-      ...(this.diskLow && { diskLow: true }),
+      loops: this.loops,
+      sleptMs,
+      roleWaitMs: this.waitedMs,
+      roleIssues: this.roleIssues,
       offlineMs:
         this.offlineMs +
         (this.offlineSince === undefined
           ? 0
           : this.clock.now() - this.offlineSince),
       rateLimitedMs: this.rateLimitedMs,
-      landed: [...this.landedThisRun],
-      quotaHeld: [...this.heldIssues],
-      ...(this.slotWaits?.().length && {
-        slotWaits: this.slotWaits().map((w) => ({ ...w })),
-      }),
-      loginStopped: this.scheduler.quotas.loginStops(),
-      quotaBackoff: this.config.providers.filter(
-        (provider) => this.scheduler.quotas.retryAt(provider) !== undefined,
-      ),
-      quotaUnverified: this.config.providers.filter((provider) =>
-        this.scheduler.quotas
-          .stops(provider)
-          .some((stop) => stop.kind === "unverified"),
-      ),
-      waiting: jobs
-        .filter(
-          (job) =>
-            job.status === "approved" &&
-            !job.attention &&
-            (job.pr || !this.forge.request),
-        )
-        .map((job) => ({
-          number: job.number,
-          ref: job.pr ?? job.branch,
-          ...(job.holdReason && { reason: job.holdReason }),
-        })),
-      cutOff: jobs
-        .filter((job) => job.status === "landing" && !job.attention)
-        .map((job) => job.number),
-      uncommitted: [...this.landing.uncommitted].map(([number, paths]) => ({
-        number,
-        paths,
-      })),
-      attention: jobs
-        .filter((job) => job.attention)
-        .map((job) => ({
-          number: job.number,
-          reason: job.attention!.reason,
-          detail: job.attention!.detail,
-          ...(job.attention!.log && { log: job.attention!.log }),
-        })),
-    };
+      diskLow: this.diskLow,
+      landed: this.landedThisRun,
+      quotaHeld: this.heldIssues,
+      slotWaits: this.slotWaits?.() ?? [],
+      providers: this.config.providers,
+      quotas: this.scheduler.quotas,
+      leftovers: this.leftovers,
+      resumed: this.resumed,
+      jobs: Object.values(this.state.jobs),
+      opensRequests: Boolean(this.forge.request),
+      uncommitted: this.landing.uncommitted,
+    });
   }
 }

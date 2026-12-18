@@ -1,4 +1,8 @@
-// What a run hands back: why it stopped and where every job stands. summarize turns it into the end-of-run lines.
+// What a run hands back: why it stopped and where every job stands. runOutcome builds it from what the run loop knows at the end; summarize turns it into the end-of-run lines.
+import type { Provider } from "./config/index.ts";
+import type { Job } from "./jobs.ts";
+import type { Quotas } from "./quota/index.ts";
+
 export type StopReason =
   | { kind: "no-available-issues" }
   | { kind: "no-provider-quota" }
@@ -55,6 +59,97 @@ export interface RunOutcome {
   quotaHeld?: number[];
   // Leftovers older than a week: paths removed, and preserved worktrees with uncommitted edits kept for a person to decide.
   leftovers?: { removed: string[]; needsDecision: string[] };
+}
+
+// What the run loop knows when a run ends.
+export interface RunEnd {
+  stop: StopReason;
+  loops: readonly string[];
+  sleptMs: number;
+  // Time the run sat idle waiting for role loops, and the issues each role wrote.
+  roleWaitMs: number;
+  roleIssues: ReadonlyMap<string, number>;
+  // Time offline, an outage still open included.
+  offlineMs: number;
+  rateLimitedMs: number;
+  diskLow: boolean;
+  landed: Iterable<number>;
+  quotaHeld: readonly number[];
+  slotWaits: readonly { what: string; ms?: number; reason?: string }[];
+  providers: readonly Provider[];
+  quotas: Pick<Quotas, "loginStops" | "retryAt" | "stops">;
+  leftovers?: {
+    removed: { path: string }[];
+    needsDecision: { path: string }[];
+  };
+  resumed?: RunOutcome["resumed"];
+  jobs: readonly Job[];
+  // The forge opens a request per job; without one an approved job waits on its branch.
+  opensRequests: boolean;
+  uncommitted: ReadonlyMap<number, string[]>;
+}
+
+export function runOutcome(end: RunEnd): RunOutcome {
+  return {
+    stop: end.stop,
+    loops: [...end.loops],
+    ...(end.leftovers && {
+      leftovers: {
+        removed: end.leftovers.removed.map((l) => l.path),
+        needsDecision: end.leftovers.needsDecision.map((l) => l.path),
+      },
+    }),
+    ...(end.resumed && { resumed: end.resumed }),
+    sleptMs: end.sleptMs,
+    ...(end.roleWaitMs > 0 && {
+      roleWait: {
+        ms: end.roleWaitMs,
+        wrote: Object.fromEntries(end.roleIssues),
+      },
+    }),
+    ...(end.diskLow && { diskLow: true }),
+    offlineMs: end.offlineMs,
+    rateLimitedMs: end.rateLimitedMs,
+    landed: [...end.landed],
+    quotaHeld: [...end.quotaHeld],
+    ...(end.slotWaits.length && {
+      slotWaits: end.slotWaits.map((w) => ({ ...w })),
+    }),
+    loginStopped: end.quotas.loginStops(),
+    quotaBackoff: end.providers.filter(
+      (provider) => end.quotas.retryAt(provider) !== undefined,
+    ),
+    quotaUnverified: end.providers.filter((provider) =>
+      end.quotas.stops(provider).some((stop) => stop.kind === "unverified"),
+    ),
+    waiting: end.jobs
+      .filter(
+        (job) =>
+          job.status === "approved" &&
+          !job.attention &&
+          (job.pr || !end.opensRequests),
+      )
+      .map((job) => ({
+        number: job.number,
+        ref: job.pr ?? job.branch,
+        ...(job.holdReason && { reason: job.holdReason }),
+      })),
+    cutOff: end.jobs
+      .filter((job) => job.status === "landing" && !job.attention)
+      .map((job) => job.number),
+    uncommitted: [...end.uncommitted].map(([number, paths]) => ({
+      number,
+      paths,
+    })),
+    attention: end.jobs
+      .filter((job) => job.attention)
+      .map((job) => ({
+        number: job.number,
+        reason: job.attention!.reason,
+        detail: job.attention!.detail,
+        ...(job.attention!.log && { log: job.attention!.log }),
+      })),
+  };
 }
 
 // The short reason a run's log ends with.
