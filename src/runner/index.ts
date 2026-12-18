@@ -1236,7 +1236,6 @@ export class Runner {
       // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
       while (true) {
         try {
-          const wasBusy = this.busy;
           await this.waitOnline();
           this.passStart = this.clock.now();
           // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
@@ -1245,22 +1244,21 @@ export class Runner {
           const fillWaits = [...this.failing]
             .filter(([key]) => key.startsWith("fill "))
             .some(([, entry]) => this.passStart < entry.until);
-          if (!this.interrupted && !fillWaits && !failure)
+          const mayStart = () => !this.interrupted && !fillWaits && !failure;
+          if (mayStart() && this.betweenBatches)
             await this.planNextBatch(baseBranch);
-          if (
-            !this.interrupted &&
-            !failure &&
-            !fillWaits &&
-            !(await this.startWork(baseBranch, track))
-          )
-            continue;
+          if (mayStart() && this.fillFits)
+            try {
+              await this.fillSlots(baseBranch, track);
+            } catch (error) {
+              if (!(error instanceof FillReadFailed)) throw error;
+              if (!(await this.fillReadFailed(error))) continue;
+            }
           if (failure) throw failure.error;
           if (this.busy) {
             await this.waitForWork(inflight);
             continue;
           }
-          // Work that ended while this pass read the backlog may have freed an issue the fill saw as blocked: read it again before calling the run idle.
-          if (wasBusy && !this.interrupted) continue;
           const next = idleDecision(this.idleFacts());
           if (next.do === "stop") {
             if (next.say) console.log(next.say);
@@ -1314,9 +1312,10 @@ export class Runner {
     );
   }
   // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
+  private get betweenBatches(): boolean {
+    return !this.working.size && !this.finders.busy && this.planning.enabled;
+  }
   private async planNextBatch(baseBranch: string): Promise<void> {
-    if (this.working.size || this.finders.busy || !this.planning.enabled)
-      return;
     // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
     if (this.tracker.readFrom)
       try {
@@ -1325,29 +1324,27 @@ export class Runner {
       } catch {}
     await this.planning.planFirst();
   }
-  // Fills the free slots while the shortest session this run could start still fits before the deadline. False when a forge read failed and the pass starts over.
-  private async startWork(
+  // The slots are filled only while the shortest session this run could start still fits before the deadline.
+  private get fillFits(): boolean {
+    return (
+      !this.pastDeadlineIn(
+        fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
+      ) && this.loops.length > 0
+    );
+  }
+  // Not async, so the loop awaits the fill itself and checks what is busy in the turn the fill ends: a turn later, work that ended in between reads as an idle run whose backlog read is already old.
+  private fillSlots(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
-  ): Promise<boolean> {
-    if (
-      this.pastDeadlineIn(
-        fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
-      ) ||
-      !this.loops.length
-    )
-      return true;
-    try {
-      if (this.loops.includes("implement-review"))
-        await this.fill(baseBranch, track);
-      else await this.fillFinder(baseBranch, track);
-    } catch (error) {
-      if (!(error instanceof FillReadFailed)) throw error;
-      if (await this.offlineAfter(error.cause)) return false;
-      // The backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
-      if (!(await this.forgeFailed(error.key, error.cause))) return false;
-    }
-    return true;
+  ): Promise<void> {
+    return this.loops.includes("implement-review")
+      ? this.fill(baseBranch, track)
+      : this.fillFinder(baseBranch, track);
+  }
+  // False when the pass starts over. Otherwise the backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
+  private async fillReadFailed(error: FillReadFailed): Promise<boolean> {
+    if (await this.offlineAfter(error.cause)) return false;
+    return Boolean(await this.forgeFailed(error.key, error.cause));
   }
   // The one wait while something is busy: a slot or landing finishing, a backed-off call's retry, or the quota poll falling due.
   private async waitForWork(inflight: Set<Promise<void>>): Promise<void> {
