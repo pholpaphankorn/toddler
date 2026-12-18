@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { baseAt, writeFindingFile } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { landingRepo } from "../landing-repo.ts";
@@ -226,6 +226,80 @@ test("reading a base that holds a finding deletes its branch; a finding off that
     "main",
   );
   assert.equal(next.number, 45);
+});
+
+const findingBranchNames = (repo: { git: (...args: string[]) => string }) =>
+  repo
+    .git("for-each-ref", "--format=%(refname:short)", "refs/heads/toddler/")
+    .split("\n")
+    .filter((branch) => branch.startsWith("toddler/finding-"));
+
+// A GitHub or GitLab request merged by squash or rebase lands a finding's issue file in new commits, never in the
+// finding's own commit, so the base's history never holds that commit.
+test("reading a base that squash- or rebase-merged a finding's request deletes its branch; an open request keeps its own", async () => {
+  const { repo, base, tracker } = findingRepo();
+  const squashed = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  const rebased = await writeFindingFile(
+    tracker,
+    finding("Doctor hangs"),
+    "testing",
+    "toddler",
+    base,
+  );
+  const open = await writeFindingFile(
+    tracker,
+    finding("Doctor leaks"),
+    "testing",
+    "toddler",
+    base,
+  );
+  repo.git("merge", "-q", "--squash", squashed.branch);
+  repo.git("commit", "-qm", "Add testing finding 42 (#7)");
+  // A rebase merge commits the request's one commit again on the moved base.
+  repo.git("cherry-pick", rebased.sha);
+  // A person's own issue 44 at another path is not the open request's file.
+  writeFileSync(
+    join(repo.root, ".sandcastle/specs/3-other/issues/44-by-hand.md"),
+    "---\ntitle: By hand\n---\n",
+  );
+  repo.git("add", ".");
+  repo.git("commit", "-qm", "Add issue 44 by hand");
+  await tracker.readFrom(baseAt("main"));
+  assert.deepEqual(findingBranchNames(repo), [open.branch]);
+});
+
+// The dedupe reads a merged finding from the base, so a person closing it there makes a repeat a regression, not a skip.
+test("a finding whose request was squash-merged is known as the base holds it, while its branch is still held", async () => {
+  const { repo, base, tracker } = findingRepo();
+  const written = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes", crash),
+    "testing",
+    "toddler",
+    base,
+  );
+  repo.git("merge", "-q", "--squash", written.branch);
+  repo.git("commit", "-qm", "Add testing finding 42 (#7)");
+  const file = join(repo.root, written.file);
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace("status: open", "status: closed"),
+  );
+  repo.git("commit", "-qam", "Close issue 42");
+  // With no base read yet, the tracker reads the checkout, and no base read has deleted the branch.
+  assert.deepEqual(findingBranchNames(repo), [written.branch]);
+  assert.deepEqual(
+    (await tracker.knownIssues())
+      .filter((k) => k.number === 42)
+      .map((k) => [k.number, k.state, k.title]),
+    [[42, "closed", "Doctor crashes"]],
+  );
 });
 
 // Reading a base deletes landed finding branches while another caller may be listing them for the dedupe.
