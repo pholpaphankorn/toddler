@@ -108,10 +108,10 @@ test("an issue a finder writes while the fill pass reads the backlog still start
   let wrote!: () => void;
   const sessionReleased = new Promise<void>((resolve) => (release = resolve));
   const findingWritten = new Promise<void>((resolve) => (wrote = resolve));
-  const createFinding = h.tracker.createFinding!;
-  h.tracker.createFinding = async (...args) => {
+  const writeFinding = h.tracker.writeFinding;
+  h.tracker.writeFinding = async (...args) => {
     try {
-      return await createFinding(...args);
+      return await writeFinding(...args);
     } finally {
       wrote();
     }
