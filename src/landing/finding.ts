@@ -59,7 +59,8 @@ export async function landFinding(
 }
 
 // The host commits an approved plan on the forge's base and lands it as a finding is landed; anything but landed or waiting is an error, so the caller does not treat the plan as applied.
-// A forge that applied the plan itself has nothing to land.
+// A forge that applied the plan itself has nothing to land. The plan's branch only carries its commit to the delivery,
+// so it is deleted once the delivery ends, however it ended: a plan written again is a new commit on a new branch.
 export async function landPlan(
   deps: { tracker: Tracker; forge: Forge },
   changes: PlanChange[],
@@ -70,17 +71,20 @@ export async function landPlan(
   const base = once(() => forge.base(baseBranch));
   const landed = await tracker.writePlan(changes, base);
   if (landed === "applied") return;
-  const delivered = await forge.deliver({
-    signal,
-    branch: landed.branch,
-    sha: landed.sha,
-    base: (await base()).branch,
-    issue: changes[0].issue,
-    title: "Apply approved planning changes",
-    body: "## Summary\n\ntoddler's host applied the approved planning changes (priority and dependencies only).\n",
-  });
-  if (delivered.state !== "landed" && delivered.state !== "waiting") {
+  let delivered: Delivered;
+  try {
+    delivered = await forge.deliver({
+      signal,
+      branch: landed.branch,
+      sha: landed.sha,
+      base: (await base()).branch,
+      issue: changes[0].issue,
+      title: "Apply approved planning changes",
+      body: "## Summary\n\ntoddler's host applied the approved planning changes (priority and dependencies only).\n",
+    });
+  } finally {
     await tracker.discardFinding(landed.branch);
-    throw new Error(`plan not landed: ${delivered.state}`);
   }
+  if (delivered.state !== "landed" && delivered.state !== "waiting")
+    throw new Error(`plan not landed: ${delivered.state}`);
 }

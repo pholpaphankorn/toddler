@@ -8,7 +8,7 @@ import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { readKey, findingKey } from "../../src/findings/dedupe.ts";
-import { landFinding } from "../../src/landing/finding.ts";
+import { landFinding, landPlan } from "../../src/landing/finding.ts";
 import type { Delivery } from "../../src/forge/index.ts";
 import type { Forge } from "../../src/forge/index.ts";
 
@@ -318,4 +318,30 @@ test("an uncertain delivery retries the exact held commit", async () => {
   assert.equal(seen[1].sha, seen[0].sha);
   assert.equal(seen[1].branch, seen[0].branch);
   assert.equal(repo.git("rev-parse", seen[0].branch), seen[0].sha);
+});
+
+// Spec 12: a run leaves no toddler/* branch. An approved plan's branch only carries its commit to the delivery.
+test("an approved plan leaves no branch behind, whether its delivery landed or threw", async () => {
+  const { repo, tracker } = fixture();
+  const changes = [{ issue: 41, priority: 2 }];
+  await landPlan(
+    { tracker, forge: new NoneForge(repo.root, command) },
+    changes,
+    "main",
+  );
+  assert.match(
+    repo.git("show", "main:.sandcastle/specs/3-other/issues/41-x.md"),
+    /priority: 2/,
+  );
+  const failing = {
+    base: async () => ({ branch: "main", ref: "main" }),
+    deliver: async () => {
+      throw new Error("push failed");
+    },
+  } as unknown as Forge;
+  await assert.rejects(
+    landPlan({ tracker, forge: failing }, [{ issue: 41, priority: 3 }], "main"),
+    /push failed/,
+  );
+  assert.equal(repo.git("branch", "--list", "toddler/plan-*"), "");
 });
