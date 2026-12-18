@@ -1,0 +1,76 @@
+# Copy to .github/workflows/toddler.yml. Runs toddler headless on a schedule or by hand.
+# Set up once: secret CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), a GitHub App
+# installed on this repository with its id in the variable TODDLER_APP_ID and its private key
+# in the secret TODDLER_APP_PRIVATE_KEY. Replace OWNER/REPOSITORY and pin a version tag.
+# Each run is capped at 55 minutes: the App token expires after an hour and cannot be renewed.
+# Set stageTimeoutMinutes in .sandcastle/config.json below 55 (for example 30): the default
+# 180 does not fit, and toddler would end the run at once. The check step fails early if not.
+name: toddler
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per project at a time; a second waits instead of sharing the checkout.
+concurrency:
+  group: toddler-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Mint a GitHub App token
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.TODDLER_APP_ID }}
+          private-key: ${{ secrets.TODDLER_APP_PRIVATE_KEY }}
+      # Ubuntu 24.04 blocks unprivileged user namespaces, which Bubblewrap needs.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Check the stage timeout fits before --for
+        run: |
+          node -e 'const c=JSON.parse(require("fs").readFileSync(".sandcastle/config.json","utf8"));const s=c.stageTimeoutMinutes??180;if(!(s<55)){console.error("Set stageTimeoutMinutes in .sandcastle/config.json below 55 (now "+s+"): toddler ends the run at once when no stage fits before --for.");process.exit(1)}'
+      - name: Run toddler
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TODDLER_LOGIN: server
+          TODDLER_GIT_NAME: toddler
+          TODDLER_GIT_EMAIL: toddler@users.noreply.github.com
+          IMAGE: ghcr.io/OWNER/REPOSITORY:v0.1.0
+        run: |
+          # Secrets are passed by name only. The App token lasts one hour and toddler
+          # cannot renew it, so --for stays under that (55 minutes).
+          docker run --rm \
+            --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined \
+            --security-opt systempaths=unconfined \
+            --user "$(stat -c %u:%g .)" \
+            -v "$PWD":/work \
+            -e CLAUDE_CODE_OAUTH_TOKEN -e GH_TOKEN -e TODDLER_LOGIN -e TODDLER_GIT_NAME -e TODDLER_GIT_EMAIL \
+            "$IMAGE" run --for 55
+      - name: Show the run summary
+        if: always()
+        run: cat .sandcastle/logs/summary-*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "No run summary written." >> "$GITHUB_STEP_SUMMARY"
+      # Only the run log and summary; stage transcripts stay out.
+      - name: Keep the run log and summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toddler-run
+          path: |
+            .sandcastle/logs/run-*.log
+            .sandcastle/logs/summary-*.md
+          if-no-files-found: ignore
+          retention-days: 7

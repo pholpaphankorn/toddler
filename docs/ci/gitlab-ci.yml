@@ -1,0 +1,46 @@
+# Copy into .gitlab-ci.yml. Runs toddler headless from a pipeline schedule (CI/CD > Schedules).
+# Set up once, as masked CI/CD variables: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`)
+# and GITLAB_TOKEN (a project access token with api and write_repository; a CI job token
+# cannot open merge requests). Replace OWNER/REPOSITORY and pin a version tag.
+# Fits gitlab.com hosted runners, which end any job after 3 hours: --for is 170 minutes.
+# On self-hosted runners with a longer limit, raise `timeout` and --for together.
+# Set stageTimeoutMinutes in .sandcastle/config.json below 170 (for example 60): the default
+# 180 does not fit, and toddler would end the run at once. The check line fails early if not.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+toddler:
+  image:
+    name: ghcr.io/OWNER/REPOSITORY:v0.1.0
+    entrypoint: [""]
+  # One run per project at a time.
+  resource_group: toddler
+  timeout: 3h
+  variables:
+    TODDLER_LOGIN: server
+    TODDLER_GIT_NAME: toddler
+    TODDLER_GIT_EMAIL: toddler@users.noreply.gitlab.com
+    GIT_DEPTH: "0"
+    # Keeps the runner from writing the job token into origin or url.*.insteadOf rewrites.
+    FF_GIT_URLS_WITHOUT_TOKENS: "true"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    # The runner clones as root; the image runs as another user.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    # The clone leaves the job token in origin's URL, which toddler refuses.
+    - git remote set-url origin "${CI_SERVER_URL}/${CI_PROJECT_PATH}.git"
+    - |
+      node -e 'const c=JSON.parse(require("fs").readFileSync(".sandcastle/config.json","utf8"));const s=c.stageTimeoutMinutes??180;if(!(s<170)){console.error("Set stageTimeoutMinutes in .sandcastle/config.json below 170 (now "+s+"): toddler ends the run at once when no stage fits before --for.");process.exit(1)}'
+    - toddler run --for 170
+  after_script:
+    - cat .sandcastle/logs/summary-*.md || true
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - .sandcastle/logs/run-*.log
+      - .sandcastle/logs/summary-*.md
