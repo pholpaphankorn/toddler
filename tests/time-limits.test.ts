@@ -25,10 +25,17 @@ function setup(
   },
   root?: string,
 ) {
+  // The failure count each stage failure leaves on issue 1, read from the state as it is saved.
+  const counted: number[] = [];
+  let jobs: () => Record<number, { failedStages?: number }> = () => ({});
   const { runner, state, quotas, tracker, interrupt } = fixture(
     {},
     {
       root: root,
+      save: () => {
+        const failed = jobs()[1]?.failedStages;
+        if (failed && failed !== counted.at(-1)) counted.push(failed);
+      },
       sandcastle: {
         codex: agent,
         claudeCode: agent,
@@ -56,6 +63,7 @@ function setup(
       },
     },
   );
+  jobs = () => state.jobs;
   tracker.issues = async () => [issue(1)];
   // As the real quotas do: an interrupt aborts every held reservation.
   Object.assign(quotas, {
@@ -66,7 +74,15 @@ function setup(
   });
   const prompts: string[] = [];
   let closed = 0;
-  return { runner, state, quotas, interrupt, prompts, closed: () => closed };
+  return {
+    runner,
+    state,
+    quotas,
+    interrupt,
+    prompts,
+    counted,
+    closed: () => closed,
+  };
 }
 
 test("a hung verify is killed at 1 h and goes back with `ran past 1 h`", async () => {
@@ -88,7 +104,7 @@ test("a hung verify is killed at 1 h and goes back with `ran past 1 h`", async (
 
 test("a stage past 3 h is stopped, counts one failure and re-runs with the smaller-steps note", async () => {
   let hung = true;
-  const { runner, state, prompts } = setup({
+  const { runner, state, prompts, counted } = setup({
     run: (signal) => {
       if (!hung) return;
       hung = false;
@@ -98,12 +114,6 @@ test("a stage past 3 h is stopped, counts one failure and re-runs with the small
       );
     },
   });
-  const counted: number[] = [];
-  const failStage = runner.failStage.bind(runner);
-  runner.failStage = (job, error) => {
-    failStage(job, error);
-    counted.push(job.failedStages!);
-  };
   await runner.run("main");
   assert.deepEqual(counted, [1]);
   assert.equal(prompts.length, 2);
@@ -258,7 +268,7 @@ test("the limits default to 60 and 180 minutes", () => {
 test("a verify that prints without end is stopped at 50 MB and goes back with the tail", async () => {
   let flooding = true;
   const root = mkdtempSync(join(tmpdir(), "toddler-flood-"));
-  const { runner, state, prompts } = setup(
+  const { runner, state, prompts, counted } = setup(
     {
       exec: (command, options) => {
         if (command !== "make check" || !flooding) return;
@@ -268,12 +278,6 @@ test("a verify that prints without end is stopped at 50 MB and goes back with th
     },
     root,
   );
-  const counted: number[] = [];
-  const failStage = runner.failStage.bind(runner);
-  runner.failStage = (job, error) => {
-    failStage(job, error);
-    counted.push(job.failedStages!);
-  };
   const started = Date.now();
   await runner.run("main");
   assert.deepEqual(counted, [1]);

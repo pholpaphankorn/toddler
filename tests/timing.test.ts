@@ -133,23 +133,55 @@ test("forge adult issues write opened and closed; files issues write none withou
   }
 });
 
-test("an issue held for quota while other work runs still gets a wait span", () => {
+test("an issue held for quota while other work runs still gets a wait span", async () => {
   const path = history();
-  const { runner } = fixture({ forge: "none" }, { timingPath: path });
-  const inner = runner as unknown as {
-    heldIssues: number[];
-    working: Map<number, unknown>;
-    syncQuotaSpans(): void;
+  let held = false;
+  let working = () => 0;
+  const { runner, quotas, tracker, clock, fakeStage } = fixture(
+    { forge: "none", landing: "request" },
+    {
+      timingPath: path,
+      // While a stage runs, the quota poll is always due, so each wait is followed by a fill pass.
+      scheduler: { nextPollAt: () => (working() ? Date.now() : undefined) },
+    },
+  );
+  working = () => runner.working.size;
+  // Both issues may run side by side, so only quota can hold the second.
+  const parallel = (number: number) =>
+    issue(number, ["toddler", "parallel-safe"]);
+  tracker.issues = async () => [parallel(1)];
+  const reading = quotas.reading;
+  let polled = false;
+  let release = () => {};
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (...args) => {
+    if (args[0].number === 1 && !held) {
+      // Issue 1 is running; issue 2 appears and finds no provider with quota.
+      held = true;
+      tracker.issues = async () => [parallel(1), parallel(2)];
+      await new Promise<void>((resolve) => (release = resolve));
+    }
+    return impl(...args);
   };
-  // Issue 1 is running, issue 2 is held for quota.
-  inner.working.set(1, { issue: issue(1), provider: "codex" });
-  inner.heldIssues = [2];
-  inner.syncQuotaSpans();
-  inner.syncQuotaSpans();
-  // A later fill hands issue 2 a reservation: the span ends.
-  inner.heldIssues = [];
-  inner.syncQuotaSpans();
-  const got = lines(path);
+  // A provider with no reading has no quota to hand out.
+  quotas.reading = (provider) =>
+    held ? (undefined as never) : reading(provider);
+  const wait = clock.wait;
+  clock.wait = async (ms, signal) => {
+    if (held && runner.working.size) {
+      // The second wait follows a fill pass that ran while issue 1 was still running: quota returns and issue 1 finishes.
+      if (polled) {
+        held = false;
+        release();
+      }
+      polled = true;
+    }
+    await wait(ms, signal);
+  };
+  await runner.run("main");
+  const got = lines(path).filter((line) =>
+    String(line.event).startsWith("wait"),
+  );
   assert.deepEqual(
     got.map((line) => [line.event, line.issue, line.kind]),
     [

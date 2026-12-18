@@ -1488,10 +1488,16 @@ function landing(
   {
     agents,
     sandcastle,
-  }: { agents?: FakeStage; sandcastle?: Record<string, unknown> } = {},
+    scheduler,
+  }: {
+    agents?: FakeStage;
+    sandcastle?: Record<string, unknown>;
+    scheduler?: Seams["scheduler"];
+  } = {},
 ) {
   const sandboxes: string[] = [];
   const seams = (): Seams => ({
+    scheduler,
     root: repo.root,
     git: () => command,
     forge: new NoneForge(repo.root),
@@ -1823,6 +1829,11 @@ function mergeFixRun(
     pass,
     { forge: "github", ...overrides },
     {
+      // The rounds run on the scripted sandbox with no quota reservation to wait for.
+      scheduler: {
+        run: () => (_reservation, action) =>
+          action(new AbortController().signal),
+      },
       sandcastle: {
         codex: agent,
         claudeCode: agent,

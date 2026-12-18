@@ -288,26 +288,39 @@ test("a stage waits for connectivity lost during a disk wait", async () => {
   const { runner, state, tracker, clock, fakeStage } = fixture(
     {},
     {
+      // A leftover issue branch makes the disk wait's sweep read the backlog.
+      git:
+        (next) =>
+        async (file, args = [], options) =>
+          args[0] === "for-each-ref"
+            ? "refs/heads/toddler/issue-9"
+            : next(file, args, options),
       freeSpace: async () => free,
       probe: async () => online,
       scheduler: { run: dropDiskOnRun(() => (free = 0)) },
     },
   );
-  tracker.issues = async () => [issue(1)];
+  // The forge goes away while the disk is full: the sweep's backlog read fails and the probe finds no connection.
+  tracker.issues = async () => {
+    if (free === 0 && !online) throw new Error("offline");
+    return [issue(1)];
+  };
   const wait = clock.wait;
   clock.wait = async (ms, signal) => {
-    if (ms === 300_000 && free === 0) {
-      runner.offlineSince = clock.now();
-      free = 6_000_000_000;
-    } else if (ms === 300_000) online = true;
+    if (ms === 300_000 && free === 0) free = 6_000_000_000;
+    else if (ms === 300_000) online = true;
     await wait(ms, signal);
   };
   const impl = fakeStage.impl;
+  const startedOffline: (number | undefined)[] = [];
   fakeStage.impl = async (...args) => {
-    assert.equal(runner.offlineSince, undefined);
+    startedOffline.push(runner.offlineSince);
     return impl(...args);
   };
-  await runner.run("main");
+  const outcome = await runner.run("main");
+  assert.ok(outcome.offlineMs >= 300_000, "the run waited for the connection");
+  assert.ok(startedOffline.length > 0);
+  assert.ok(startedOffline.every((since) => since === undefined));
   assert.equal(state.jobs[1].status, "approved");
 });
 
@@ -626,24 +639,31 @@ test("the disk floor comes from the option: below it a stage waits with disk low
 
 test("the night cleanup runs before the disk gate decides, and its report survives later passes", async () => {
   let free = 12_000_000_000;
-  const { runner, state, tracker, clock } = fixture(
+  let passes = 0;
+  const { runner, state, tracker, clock, fakeStage } = fixture(
     { landing: "request" },
     {
       cleanLeftovers: true,
       diskFloor: 20_000_000_000,
       freeSpace: async () => free,
+      cleanOld: async () => {
+        passes++;
+        free = 25_000_000_000;
+        return passes > 1
+          ? { removed: [], needsDecision: [] }
+          : {
+              removed: [{ kind: "preserved-worktree", path: "/old" }],
+              needsDecision: [],
+            };
+      },
     },
   );
   tracker.issues = async () => [issue(1)];
-  let passes = 0;
-  runner.cleanOld = async () => {
-    passes++;
-    if (passes > 1) return { removed: [], needsDecision: [] };
-    free = 25_000_000_000;
-    return {
-      removed: [{ kind: "preserved-worktree", path: "/old" }],
-      needsDecision: [],
-    };
+  // The disk fills again while the stage runs, so the gate before landing runs the cleanup a second time.
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (...args) => {
+    free = 12_000_000_000;
+    return impl(...args);
   };
   let waited = false;
   const wait = clock.wait;
@@ -654,9 +674,7 @@ test("the night cleanup runs before the disk gate decides, and its report surviv
   await runner.run("main");
   assert.equal(waited, false);
   assert.equal(state.jobs[1].status, "landed");
-  await (
-    runner as unknown as { removeLeftovers(): Promise<void> }
-  ).removeLeftovers();
+  assert.ok(passes >= 2, "a later pass ran");
   assert.deepEqual(
     runner.leftovers?.removed.map((l) => l.path),
     ["/old"],

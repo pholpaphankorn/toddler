@@ -24,7 +24,7 @@ import { loadStopConditions } from "../quota/index.ts";
 import { sharedUsage } from "../quota/index.ts";
 import { RunLog } from "./run-log.ts";
 import { runSession } from "./run-session.ts";
-import { loopFlags, selectLoops } from "../loops.ts";
+import { loopsFor } from "../loops.ts";
 import { Runner, httpsProbe } from "../runner/index.ts";
 import { githubAccountBudget } from "../forge/index.ts";
 import { writeSummary } from "../summary.ts";
@@ -162,7 +162,7 @@ export async function run(mode: string, root: string, config: Config) {
     const id = gitIdentity();
     if (id) Object.assign(process.env, identityEnv(id));
   }
-  const loops = selectLoops(config.loops, loopFlags(process.argv.slice(3)));
+  const loops = loopsFor(config.loops, process.argv.slice(3));
   const ranker = await loadRanker(root, config);
   const stopConditions = await loadStopConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");

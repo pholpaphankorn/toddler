@@ -215,6 +215,8 @@ export interface RunnerOptions {
   planner?: Planner;
   // Estimates and the night forecast handed to the planner as evidence; may fail or be absent.
   planTiming?: () => Promise<PlanTiming>;
+  // The week-old leftovers cleanup itself; given, it replaces the one that scans the disk and the live processes.
+  cleanOld?: () => Promise<CleanupReport>;
 }
 
 export class Runner {
@@ -431,6 +433,7 @@ export class Runner {
     account,
     planner,
     planTiming,
+    cleanOld,
     freeSpace = async (path) => {
       const disk = await statfs(path);
       return disk.bavail * disk.bsize;
@@ -444,6 +447,7 @@ export class Runner {
     this.loops = loops;
     this.planner = planner;
     this.planTiming = planTiming;
+    if (cleanOld) this.cleanOld = cleanOld;
     if (timingPath)
       this.timing = new Timing(timingPath, () => this.clock.now());
     this.probe = probe;
@@ -1765,7 +1769,7 @@ export class Runner {
       console.error(`[cleanup] leftovers: ${(error as Error).message}`);
     }
   }
-  // The cleanup itself; tests replace it.
+  // The cleanup itself; the constructor's cleanOld option replaces it.
   cleanOld = async (): Promise<CleanupReport> => {
     const busy = new Set([...this.working.keys(), ...this.landingJobs]);
     const held = heldBy(await liveCwds(), (l) => {
