@@ -49,7 +49,7 @@ import type { Job, State } from "../jobs.ts";
 import type { Finding } from "../findings/index.ts";
 import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
 import { HostError } from "../host-error.ts";
-import type { Timing } from "../timing.ts";
+import type { Timing } from "../timing/index.ts";
 
 export type SandcastleApi = Pick<
   typeof SandcastleModule,

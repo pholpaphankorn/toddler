@@ -11,7 +11,7 @@ import {
   type StageResult,
   type StageRunner,
 } from "../stage/index.ts";
-import type { Timing } from "../timing.ts";
+import type { Timing } from "../timing/index.ts";
 import { failed, renew, renewBeforeStage, type Renewals } from "./logins.ts";
 
 // What a stage call uses of the run.

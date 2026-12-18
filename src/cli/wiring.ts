@@ -14,10 +14,10 @@ import { forgeFacts } from "../forge/index.ts";
 import { loadState, saveState } from "../jobs.ts";
 import { realClock } from "../scheduler.ts";
 import { loadRanker } from "../rankers/index.ts";
-import { pooledHistory } from "../timing-model.ts";
-import { planTiming } from "../plan-estimates.ts";
-import { cachedBacktest } from "../timing-backtest.ts";
-import { finishedIssues } from "../timing-similar.ts";
+import { pooledHistory } from "../timing/index.ts";
+import { planTiming } from "../timing/index.ts";
+import { cachedBacktest } from "../timing/index.ts";
+import { finishedIssues } from "../timing/index.ts";
 import { withCredentialHelper } from "../gitauth.ts";
 import { readFlags } from "./flags.ts";
 

@@ -4,7 +4,7 @@ import type { State } from "../jobs.ts";
 import type { Issue } from "../issues/index.ts";
 import type { Forge } from "../forge/index.ts";
 import type { Plan } from "../plan-record.ts";
-import type { PlanTiming } from "../plan-estimates.ts";
+import type { PlanTiming } from "../timing/index.ts";
 import type { StageRunner } from "../stage/index.ts";
 import type { Scheduler } from "../scheduler.ts";
 import { once, type Tracker } from "../tracker/index.ts";

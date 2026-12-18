@@ -9,7 +9,7 @@ import { providerAdapters } from "../../src/providers/index.ts";
 import type { ProviderAdapter } from "../../src/providers/adapter.ts";
 import { readOnlyProvider } from "../../src/planning/gate.ts";
 import { hostOnlyVariables } from "../../src/sandbox/agent.ts";
-import { features, type Inputs } from "../../src/timing-model.ts";
+import { features, type Inputs } from "../../src/timing/model.ts";
 
 const codex = codexAdapter(async () => "fake-auth");
 const claude = claudeAdapter(async () => "fake-token");

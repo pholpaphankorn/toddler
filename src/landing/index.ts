@@ -8,7 +8,7 @@ import type { Tracker } from "../tracker/index.ts";
 import type { Command } from "../process.ts";
 import type { Verified } from "../stage/index.ts";
 import type { Clock } from "../scheduler.ts";
-import type { Timing } from "../timing.ts";
+import type { Timing } from "../timing/index.ts";
 export { changesParentControl, holdReason } from "./parent-control.ts";
 export { landFinding, landPlan } from "./finding.ts";
 
