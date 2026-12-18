@@ -10,6 +10,7 @@ import { StageFailure } from "../../src/stage/errors.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
 import { HostError } from "../../src/host-error.ts";
 import { captureConsole } from "../capture-console.ts";
+import { charters } from "../../src/finder/testing-prompt.ts";
 import { defaultRoles, securityDecide } from "../../src/finder/index.ts";
 
 // The same nine cases for each finder session, driven through the Runner's fill for finders. Each case reads only what a
@@ -390,4 +391,110 @@ test("security: a saved threat model keeps the threat model not due after a relo
     now,
   );
   assert.equal(next?.session.reason, "red-team");
+});
+
+// Runs one fill against a state file on disk and reads the saved state back, as a later run would.
+async function savedAfterRun(
+  role: (typeof roles)[number],
+  seams: Parameters<typeof session>[1] = {},
+  {
+    stdout = EMPTY,
+    prepare,
+  }: {
+    stdout?: string;
+    prepare?: (made: ReturnType<typeof session>) => void;
+  } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "finder-saved-"));
+  disposable.push(dir);
+  const path = join(dir, "state.json");
+  const made = session(role, seams, path);
+  prepare?.(made);
+  made.fakeStage.run = async () => ({
+    log: "",
+    sha: "base",
+    stdout,
+    verification: "",
+  });
+  const quiet = captureConsole("error");
+  try {
+    await made.fill();
+    await Promise.all(made.tracked);
+  } finally {
+    quiet.restore();
+  }
+  return loadState(path, config.repository);
+}
+
+const testingRole = roles.find((role) => role.loop === "testing")!;
+const securityRole = roles.find((role) => role.loop === "security")!;
+
+test("testing: a session with a charter saves lastFinderSession to disk", async () => {
+  const saved = await savedAfterRun(
+    testingRole,
+    {},
+    {
+      stdout: `Charter: ${charters[0]}`,
+    },
+  );
+  assert.notEqual(markOf(saved, "lastFinderSession"), undefined);
+});
+
+test("testing: a landed spec's session saves testedLanded to disk", async () => {
+  const saved = await savedAfterRun(
+    testingRole,
+    {
+      state: {
+        repository: config.repository,
+        jobs: {
+          1: {
+            number: 1,
+            branch: "toddler/issue-1",
+            baseBranch: "main",
+            baseSha: "base",
+            status: "landed",
+            reviewRounds: 0,
+            mergeFixRounds: 0,
+            spec: 7,
+          },
+        },
+      } as never,
+    },
+    {
+      prepare: (made) => {
+        made.tracker.lineage = async () => ({ spec: 7, blockers: [] });
+      },
+    },
+  );
+  assert.deepEqual(markOf(saved, "testedLanded"), [1]);
+});
+
+test("security: a fresh alert's session saves securitySeen to disk", async () => {
+  const alert = {
+    scanner: "semgrep",
+    rule: "unsafe-deserialize",
+    file: "src/blob.ts",
+    symbol: "parseBlob",
+    message: "unsafe deserialize",
+    published: false,
+  };
+  const saved = await savedAfterRun(securityRole, {
+    finderRoles: (host) =>
+      defaultRoles(host, {
+        securityScan: async () => ({ alerts: [alert], failed: [] }),
+      }),
+  });
+  assert.equal((markOf(saved, "securitySeen") as unknown[]).length, 1);
+});
+
+test("security: the weekly red team saves lastRedTeam to disk", async () => {
+  const saved = await savedAfterRun(securityRole, {
+    state: {
+      repository: config.repository,
+      jobs: {},
+      lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+      securityCommit: "x",
+    } as never,
+  });
+  assert.notEqual(markOf(saved, "lastRedTeam"), undefined);
 });

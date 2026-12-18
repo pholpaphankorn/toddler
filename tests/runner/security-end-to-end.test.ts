@@ -22,6 +22,7 @@ import type { State } from "../../src/jobs.ts";
 import { captureConsole } from "../capture-console.ts";
 import { defaultRoles } from "../../src/finder/index.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
+import { HostError } from "../../src/host-error.ts";
 
 const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
 const private_ = {
@@ -80,11 +81,13 @@ function session(
     state = {},
     stuckScratch = false,
     interrupt = false,
+    hostFailure = false,
   }: {
     changed?: string[];
     state?: Partial<State>;
     stuckScratch?: boolean;
     interrupt?: boolean;
+    hostFailure?: boolean;
   } = {},
 ) {
   let agentRuns = 0;
@@ -119,6 +122,12 @@ function session(
         claudeCode: cli,
         createSandbox: async (options: { cwd: string; baseBranch: string }) => {
           sandboxes.push(options);
+          // A host failure while the run stops, after the scratch repository is made stuck.
+          if (hostFailure && options.cwd !== r.root) {
+            chmodSync(join(options.cwd, ".git"), 0o555);
+            runner.stopping.abort();
+            throw new HostError("host failed while stopping");
+          }
           return {
             worktreePath: r.root,
             close: async () => ({}),
@@ -389,6 +398,28 @@ test("an interruption with a stuck scratch repository keeps the removal failure 
     await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
       removalErrors.includes(error.code ?? ""),
     );
+    assert.equal(s.runner.finders.busy, false);
+  } finally {
+    s.unstick();
+  }
+});
+
+test("an interruption with a host failure and a stuck scratch repository keeps the host failure and releases the slot", async () => {
+  const r = repo();
+  const s = session(
+    r,
+    {},
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+      stuckScratch: true,
+      hostFailure: true,
+    },
+  );
+  try {
+    await assert.rejects(s.run(), HostError);
     assert.equal(s.runner.finders.busy, false);
   } finally {
     s.unstick();

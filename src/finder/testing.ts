@@ -68,7 +68,7 @@ function startTesting(
     mergeFixRounds: 0,
   } satisfies Job;
   const startedAt = new Date(now).toISOString();
-  // The run's deadline cancels this session's live test and finding delivery; the agent stage is not given it, as on main, so a stage that runs past it finishes on its own timeout.
+  // The run's deadline cancels this session's live test and finding delivery; the agent stage is not given it, as on main, so an agent still running past the deadline either completes normally or hits its own timeout.
   const deadline = new AbortController();
   return host.session(
     {

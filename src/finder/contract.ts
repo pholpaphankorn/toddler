@@ -69,7 +69,7 @@ export interface SessionSpec {
   failed(error: unknown, signal: AbortSignal): void;
 }
 
-// The contract every finder role meets. The run loop reaches a role only through its loop name and its startIfDue call.
+// The contract every finder role meets. The registry in finders.ts reaches a role only through its loop name and its startIfDue call.
 export interface FinderRole {
   // The loop a run holds to start this role; a run not holding it never asks.
   readonly loop: string;

@@ -120,21 +120,9 @@ export async function securityPass(deps: PassDeps): Promise<PassResult> {
 // The host's scans of a run: alerts and the scanners that failed. No agent runs them.
 export type SecurityScan = () => Promise<{ alerts: Alert[]; failed: string[] }>;
 
-// A scratch folder that will not go is a failure of the run, as on main: the filesystem error itself, so the run classifies it
-// as it would any other. It replaces nothing already ending the session when that is a host failure.
-function removeScratch(dir: string | undefined, original: unknown) {
-  if (!dir) return;
-  try {
-    rmSync(dir, { recursive: true, force: true });
-  } catch (error) {
-    if (original instanceof HostError) {
-      console.error(
-        `[security] scratch removal failed: ${(error as Error).message}`,
-      );
-      return;
-    }
-    throw error;
-  }
+// A scratch folder that will not go throws its filesystem error, so the run classifies it as it would any other.
+function removeScratch(dir: string | undefined) {
+  if (dir) rmSync(dir, { recursive: true, force: true });
 }
 
 // The security role. Scans run once per run on the host, with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. A session that failed is not retried in the run, and a stop holds until the run ends.
@@ -313,16 +301,21 @@ export function securityRole(
               throw error;
             } finally {
               try {
-                removeScratch(scratch, original);
+                removeScratch(scratch);
               } catch (error) {
                 removal = error;
-                throw error;
+                // A session already ending on a host failure keeps that error; the removal failure is logged beside it.
+                if (!(original instanceof HostError)) throw error;
+                console.error(
+                  `[security] scratch removal failed: ${(error as Error).message}`,
+                );
               }
             }
           },
           failed(error, signal) {
             scrub(log ?? (error as StageFailure).log);
-            if (removal !== undefined) throw removal;
+            if (removal !== undefined)
+              throw error instanceof HostError ? error : removal;
             if (signal.aborted) return;
             if (error instanceof HostError) throw error;
             console.error(
