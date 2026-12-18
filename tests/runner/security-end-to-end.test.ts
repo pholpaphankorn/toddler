@@ -294,13 +294,18 @@ test("a security session links the security role's skills and runs on its model 
   assert.deepEqual(linked, config.roles.security.skills);
 });
 
-// What the vault masks of the private finding: its title, steps, actual behaviour and evidence.
+// What the vault masks of the private finding: its title, steps, actual behaviour, evidence, acceptance, file and symbol.
 const details = [
   SECRET,
   "send a crafted blob to parseBlob",
   "parseBlob executes attacker input",
   "payload: __proto__ pollution",
+  "parseBlob rejects crafted input",
+  "src/blob.ts",
+  "parseBlob",
 ];
+// What the log keeps: the sort of flaw, not where it is or how to reach it.
+const kept = [`"kind":"vulnerability"`, `"severity":"high"`, `"rule":"deser"`];
 
 // Spec 20, security role: an unpublished vulnerability's details never appear in logs, so a session's own log is masked through the vault before it is kept.
 test("a security session's own log keeps no private finding's details", async () => {
@@ -312,6 +317,8 @@ test("a security session's own log keeps no private finding's details", async ()
   assert.match(log, /<sandcastle-findings>/);
   for (const detail of details)
     assert.ok(!log.includes(detail), `the log kept ${detail}`);
+  for (const sort of kept)
+    assert.ok(log.includes(sort), `the log lost ${sort}`);
 });
 
 test("a failed security session's log is masked of the private details an earlier run stored", async () => {

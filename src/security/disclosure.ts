@@ -2,10 +2,17 @@
 import { createHash } from "node:crypto";
 import type { Finding } from "../findings/index.ts";
 
-// Details of private findings. Anything registered here is refused as model input and masked in logs.
-// Only free-text details count: a rule, file or symbol name is generic and often public, so blocking it would stop ordinary prompts.
+// How a detail can appear in a log: as written, and inside the JSON of the session's findings block.
+const forms = (text: string) => [text, JSON.stringify(text).slice(1, -1)];
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// What the vault holds of each private finding, and where it applies:
+// - Free text (title, behaviour, evidence, repro, expected quote, steps, acceptance, decision), a line at a time: refused as model input and masked in logs. Lines under 12 characters are too generic to refuse.
+// - File and symbol: masked in logs only, as whole names. Later prompts carry changed paths and scanner alerts that may name them, so refusing them would stop those prompts.
+// - Kind, severity and rule name: not held. They say what sort of flaw it is, not where it is or how to reach it.
 export class PrivateVault {
   private pieces = new Set<string>();
+  private names = new Set<string>();
   add(finding: Finding) {
     for (const part of [
       finding.title,
@@ -14,9 +21,16 @@ export class PrivateVault {
       finding.repro,
       finding.expected.quote,
       ...finding.steps,
+      ...(finding.acceptance ?? []),
+      finding.decision?.question,
+      ...(finding.decision?.options ?? []),
+      finding.decision?.recommendation,
     ])
       for (const line of (part ?? "").split(/\r?\n/))
         if (line.trim().length >= 12) this.pieces.add(line.trim());
+    // A one- or two-letter name says nothing about the flaw, but masking it would blank ordinary words all through the log.
+    for (const name of [finding.fingerprint.file, finding.fingerprint.symbol])
+      if (name.trim().length >= 3) this.names.add(name.trim());
   }
   // Learns what earlier runs stored in the local file (one JSON finding per line), so a later run guards it too.
   load(text: string) {
@@ -32,9 +46,20 @@ export class PrivateVault {
     return text;
   }
   redact(text: string): string {
-    let out = text;
-    for (const p of this.pieces) out = out.split(p).join("[private]");
-    return out;
+    const masks = [
+      ...[...this.pieces].flatMap(forms).map((p) => ({ p, re: literal(p) })),
+      // Whole names only: parseBlob masks parseBlob( and src/blob.ts masks ./src/blob.ts:12, but not parseBlobs or src/blob.tsx.
+      ...[...this.names]
+        .flatMap(forms)
+        .map((p) => ({ p, re: `(?<![\\w$])${literal(p)}(?![\\w$])` })),
+    ];
+    if (!masks.length) return text;
+    // One pass, longest first: a line is masked whole before a shorter detail inside it could split it and leave the rest.
+    masks.sort((a, b) => b.p.length - a.p.length);
+    return text.replace(
+      new RegExp(masks.map((m) => m.re).join("|"), "g"),
+      "[private]",
+    );
   }
 }
 

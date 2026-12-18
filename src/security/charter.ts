@@ -59,7 +59,8 @@ export const CHARTER: Record<DataClass, ClassRule> = {
   },
   "vulnerability-details": {
     source: "Unpublished security findings",
-    storage: "Gitignored .sandcastle/security/private.jsonl on the Mac",
+    storage:
+      "Gitignored .sandcastle/security/private.jsonl on the Mac. Run logs are masked of a finding's text, file and symbol; only its kind, severity and rule name stay",
     retention: "Until a person clears the file after disclosure",
     purpose: "Let a person prepare a private disclosure",
     toProvider: false,
