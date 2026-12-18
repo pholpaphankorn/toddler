@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"smoke-codex"}
+{"type":"item.completed","item":{"type":"agent_message","text":"I have no estimate or plan to give."}}
+{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}
