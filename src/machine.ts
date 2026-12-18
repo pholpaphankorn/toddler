@@ -12,17 +12,49 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { execFile } from "node:child_process";
 
-// Process liveness: the start time of a pid, or undefined when no such process runs.
+// Process liveness: the start time of a pid, "" when it runs but its start time cannot be read, or undefined when no such process runs.
 export type Pids = { startTime(pid: number): Promise<string | undefined> };
 
-export const psPids: Pids = {
-  startTime: (pid) =>
-    new Promise((resolve) =>
-      execFile("ps", ["-o", "lstart=", "-p", String(pid)], (error, out) =>
-        resolve(error || !out.trim() ? undefined : out.trim()),
-      ),
-    ),
-};
+// Whether a recorded pid is still the process that recorded it: it runs, and its start time is the recorded one.
+// When either start time is unknown a reused pid cannot be told apart, so the record is kept: a live holder is
+// never cleared, at the cost of waiting on a reused pid until it ends.
+export const sameProcess = (
+  now: string | undefined,
+  recorded: string | undefined,
+) => now !== undefined && (!now || !recorded || now === recorded);
+
+// Liveness alone, for when `ps` cannot start. EPERM means the pid runs but this process may not signal it.
+function livenessAlone(pid: number): string | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  try {
+    process.kill(pid, 0);
+    return "";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM" ? "" : undefined;
+  }
+}
+
+// Start times read with `ps`, the program named. Only a `ps` that ran and exited says a pid is gone. One that could
+// not start says nothing: macOS refuses to start the setuid `ps` inside any sandbox, which throws at once (EPERM),
+// and a missing `ps` fails later (ENOENT). Those fall back to liveness alone.
+export function processPids(ps = "ps"): Pids {
+  return {
+    startTime: (pid) =>
+      new Promise((resolve) => {
+        try {
+          execFile(ps, ["-o", "lstart=", "-p", String(pid)], (error, out) => {
+            if (error && typeof error.code !== "number")
+              resolve(livenessAlone(pid));
+            else resolve(error || !out.trim() ? undefined : out.trim());
+          });
+        } catch {
+          resolve(livenessAlone(pid));
+        }
+      }),
+  };
+}
+
+export const psPids: Pids = processPids();
 
 // Limits shared by every run on this machine. They live in the machine settings file, never in a project's config.
 export const machineDefaults = {
@@ -190,8 +222,7 @@ export class MachineStore {
     const [first = "", started] = text.split("\n");
     const pid = Number(first);
     if (!Number.isInteger(pid) || pid <= 0) return;
-    const now = await this.pids.startTime(pid);
-    if (now !== undefined && (!started || now === started)) return;
+    if (sameProcess(await this.pids.startTime(pid), started)) return;
     try {
       if (readFileSync(this.lockPath, "utf8") === text)
         rmSync(this.lockPath, { force: true });

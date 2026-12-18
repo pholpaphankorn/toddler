@@ -40,11 +40,13 @@ for (const name of ["claude", "codex"])
     name,
     `if [ "$1" = --version ]; then echo "stand-in ${name} 0.0.0"; else echo "signed in"; fi`,
   );
-// A usage read with 90% left in every window.
-tool(
-  "usage",
-  `printf '{"observedAt":%s000,"allowed":null,"fiveHour":{"remainingPercent":90,"resetsAt":null},"weekly":{"remainingPercent":90,"resetsAt":null},"weeklyByModel":{}}\\n' "$(date +%s)"`,
-);
+// A usage read with `left`% left in every window.
+const usageTool = (name: string, left: number) =>
+  tool(
+    name,
+    `printf '{"observedAt":%s000,"allowed":null,"fiveHour":{"remainingPercent":${left},"resetsAt":null},"weekly":{"remainingPercent":${left},"resetsAt":null},"weeklyByModel":{}}\\n' "$(date +%s)"`,
+  );
+usageTool("usage", 90);
 // Stand-in logins in their own folders, so no command reads a real login.
 writeFileSync(
   join(claudeDir, ".credentials.json"),
@@ -66,7 +68,9 @@ writeFileSync(
   }),
 );
 // A usage command is handed to a shell, and the temp folder's path may hold a space or a quote.
-const usage = `'${join(bin, "usage").replaceAll("'", `'\\''`)}'`;
+const inShell = (name: string) =>
+  `'${join(bin, name).replaceAll("'", `'\\''`)}'`;
+const usage = inShell("usage");
 const env = {
   PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
   HOME: home,
@@ -77,27 +81,15 @@ const env = {
   CLAUDE_USAGE_COMMAND: usage,
   CODEX_USAGE_COMMAND: usage,
 };
-// Where the stand-in home keeps what toddler shares across this computer's projects.
-const machine = join(home, ".config/toddler");
-// No disk floor, so a run here does the same however little space this computer has free.
-mkdirSync(machine, { recursive: true });
-writeFileSync(
-  join(machine, "settings.json"),
-  JSON.stringify({ diskFloorGb: 0 }),
-);
-
-// Every command that finishes its wiring takes toddler's machine lock, which reads a start time from `ps`. Inside a
-// sandbox, such as toddler's own verify, macOS refuses to run `ps`, so the commands that get that far are skipped there.
-const psSkip: string | false = (() => {
-  try {
-    execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], {
-      stdio: "pipe",
-    });
-    return false;
-  } catch (error) {
-    return `ps cannot run here: ${(error as Error).message}`;
-  }
-})();
+// A folder for what toddler shares across this computer's projects. No disk floor, so a run here does the same however
+// little space this computer has free.
+const machineAt = (dir: string) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ diskFloorGb: 0 }));
+  return dir;
+};
+// Where the stand-in home keeps it.
+const machine = machineAt(join(home, ".config/toddler"));
 
 let projects = 0;
 // A project with no forge and file issues: one open issue per title given.
@@ -142,15 +134,21 @@ function project(issues: string[] = []) {
   return repo;
 }
 
-// Runs `toddler <args>` in the project and resolves once it exits. Its own session has no terminal, so the end-of-run
-// bell reaches nobody. That session is also its own process group: when the test is cut short (its time limit), the
-// whole group is ended, and the wait for it to close goes on, so no command outlives the suite.
-function toddler(cut: AbortSignal, repo: string, ...args: string[]) {
+// Runs a command line in the project, with `more` added to the environment, and resolves once it exits. Its own
+// session has no terminal, so the end-of-run bell reaches nobody. That session is also its own process group: when the
+// test is cut short (its time limit), the whole group is ended, and the wait for it to close goes on, so no command
+// outlives the suite.
+function inProject(
+  cut: AbortSignal,
+  repo: string,
+  more: Record<string, string>,
+  [program, ...args]: string[],
+) {
   return new Promise<{ code: number | null; out: string; err: string }>(
     (resolve, reject) => {
-      const child = spawn(process.execPath, [main, ...args], {
+      const child = spawn(program, args, {
         cwd: repo,
-        env,
+        env: { ...env, ...more },
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -175,6 +173,8 @@ function toddler(cut: AbortSignal, repo: string, ...args: string[]) {
     },
   );
 }
+const toddler = (cut: AbortSignal, repo: string, ...args: string[]) =>
+  inProject(cut, repo, {}, [process.execPath, main, ...args]);
 const logs = (repo: string) => {
   try {
     return readdirSync(join(repo, ".sandcastle/logs"));
@@ -194,52 +194,75 @@ const shared = (): string[] => {
   }
 };
 
+test("toddler plan prints the next stage of a ready issue and starts nothing", async (t) => {
+  const repo = project(["Ready work"]);
+  const { code, out, err } = await toddler(t.signal, repo, "plan");
+  assert.equal(code, 0, err);
+  assert.match(
+    out,
+    /^Next stages \(ranking: balanced\)\n  #1 Ready work: implementation → /m,
+  );
+  assert.deepEqual(logs(repo), [], "no run log and no timing history");
+  assert.equal(existsSync(lockOf(repo)), false);
+  assert.equal(existsSync(stateOf(repo)), false);
+  assert.ok(
+    !shared().some((path) => path.startsWith(repo)),
+    "a plan does not offer the project's history to other projects",
+  );
+});
+
+test("toddler plan --json prints the plan as data", async (t) => {
+  const repo = project(["Ready work"]);
+  const { code, out, err } = await toddler(t.signal, repo, "plan", "--json");
+  assert.equal(code, 0, err);
+  const plan = JSON.parse(out);
+  assert.deepEqual(
+    plan.next.map((next: { issue: number; title: string; stage: string }) => [
+      next.issue,
+      next.title,
+      next.stage,
+    ]),
+    [[1, "Ready work", "implementation"]],
+  );
+  assert.deepEqual(Object.keys(plan.quotas).sort(), ["claude", "codex"]);
+});
+
+// Intent: toddler plan works where `ps` cannot start. macOS refuses to start the setuid `ps` inside any sandbox, even
+// one that allows everything; such a sandbox cannot start inside another, so this runs only on a Mac's host.
 test(
-  "toddler plan prints the next stage of a ready issue and starts nothing",
-  { skip: psSkip },
+  "toddler plan inside a macOS sandbox, where ps cannot start, prints what it prints outside",
+  {
+    skip:
+      process.platform !== "darwin" ? "sandbox-exec is macOS's" : sandboxSkip,
+  },
   async (t) => {
     const repo = project(["Ready work"]);
-    const { code, out, err } = await toddler(t.signal, repo, "plan");
-    assert.equal(code, 0, err);
-    assert.match(
-      out,
-      /^Next stages \(ranking: balanced\)\n  #1 Ready work: implementation → /m,
-    );
-    assert.deepEqual(logs(repo), [], "no run log and no timing history");
-    assert.equal(existsSync(lockOf(repo)), false);
-    assert.equal(existsSync(stateOf(repo)), false);
-    assert.ok(
-      !shared().some((path) => path.startsWith(repo)),
-      "a plan does not offer the project's history to other projects",
-    );
+    // Providers with equal quota are picked at random, so codex has more here, and its own machine folder holds this
+    // reading instead of the 90% one the other tests share.
+    usageTool("usage-codex-ahead", 95);
+    const more = {
+      TODDLER_HOME: machineAt(join(scratch, "machine-codex-ahead")),
+      CODEX_USAGE_COMMAND: inShell("usage-codex-ahead"),
+    };
+    const plan = [process.execPath, main, "plan"];
+    const outside = await inProject(t.signal, repo, more, plan);
+    assert.equal(outside.code, 0, outside.err);
+    assert.match(outside.out, /#1 Ready work: implementation → codex /);
+    const inside = await inProject(t.signal, repo, more, [
+      "sandbox-exec",
+      "-p",
+      "(version 1)(allow default)",
+      ...plan,
+    ]);
+    assert.deepEqual(inside, outside);
   },
 );
 
-test(
-  "toddler plan --json prints the plan as data",
-  { skip: psSkip },
-  async (t) => {
-    const repo = project(["Ready work"]);
-    const { code, out, err } = await toddler(t.signal, repo, "plan", "--json");
-    assert.equal(code, 0, err);
-    const plan = JSON.parse(out);
-    assert.deepEqual(
-      plan.next.map((next: { issue: number; title: string; stage: string }) => [
-        next.issue,
-        next.title,
-        next.stage,
-      ]),
-      [[1, "Ready work", "implementation"]],
-    );
-    assert.deepEqual(Object.keys(plan.quotas).sort(), ["claude", "codex"]);
-  },
-);
-
-// A `toddler run` also starts its real sandbox before the loop looks for work, so the two runs that reach the loop are
-// skipped where a sandbox cannot start either.
+// A `toddler run` also starts its real sandbox before the loop looks for work, so the runs that reach the loop are
+// skipped where a sandbox cannot start.
 test(
   "toddler run with no open issue ends at once: exit 0, a finished run log, the timing history, no lock",
-  { skip: sandboxSkip || psSkip },
+  { skip: sandboxSkip },
   async (t) => {
     const repo = project();
     const { code, out, err } = await toddler(t.signal, repo, "run");
@@ -282,7 +305,7 @@ test(
 
 test(
   "toddler run --for ends at the deadline without starting a stage that cannot fit, and writes the summary",
-  { skip: sandboxSkip || psSkip },
+  { skip: sandboxSkip },
   async (t) => {
     const repo = project(["Ready work"]);
     const { code, out, err } = await toddler(
@@ -304,6 +327,31 @@ test(
       false,
       "the ready issue was not started",
     );
+  },
+);
+
+// Intent: toddler run always stops its site proxy and exits, even when giving back its machine slots fails; the proxy
+// alone would keep the process alive. Here the machine folder's session file is not JSON.
+test(
+  "toddler run exits when giving back its machine slots fails: exit 1 with the reason, no lock",
+  { skip: sandboxSkip },
+  async (t) => {
+    const repo = project();
+    const own = machineAt(join(scratch, "machine-with-unreadable-sessions"));
+    writeFileSync(join(own, "sessions.json"), '[{"id":"');
+    const { code, out, err } = await inProject(
+      t.signal,
+      repo,
+      { TODDLER_HOME: own },
+      [process.execPath, main, "run"],
+    );
+    assert.equal(code, 1, err);
+    assert.equal(
+      out,
+      "Stopped: no available issues.\nLanded this run: none\nWaiting on you: none\nNeeds attention: none\n",
+    );
+    assert.match(err, /JSON/);
+    assert.equal(existsSync(lockOf(repo)), false);
   },
 );
 

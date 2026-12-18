@@ -8,12 +8,15 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MachineStore,
   loadMachineSettings,
   machineDefaults,
+  processPids,
   writeMachineDefaults,
 } from "../src/machine.ts";
 import { loadConfig } from "../src/config/index.ts";
@@ -70,6 +73,40 @@ test("a dead holder's lock is cleared; a live holder with the same start time is
     live.withLock(() => 1),
     /held too long/,
   );
+});
+
+// Intent: toddler plan and run work where `ps` cannot start; macOS refuses to start the setuid `ps` inside any sandbox.
+// Two programs that cannot start stand in for it: one under a plain file, whose start throws at once as the sandbox's
+// EPERM does, and one that does not exist, whose start fails later.
+test("where ps cannot start, a running pid has no start time and a pid that ended has none either", async () => {
+  const dir = tmp();
+  writeFileSync(join(dir, "file"), "");
+  const child = spawn(process.execPath, ["-e", ""]);
+  await once(child, "exit");
+  for (const ps of [join(dir, "file/ps"), join(dir, "missing-ps")]) {
+    const pids = processPids(ps);
+    assert.equal(await pids.startTime(process.pid), "", ps);
+    assert.equal(await pids.startTime(child.pid!), undefined, ps);
+  }
+});
+
+// Intent: spec 21's lock rule holds where start times cannot be read (a pid that runs reads as ""): a live holder's
+// lock is respected and a dead holder's is cleared.
+test("a run that cannot read start times respects a live holder's lock and clears a dead one's", async () => {
+  const dir = tmp();
+  writeFileSync(join(dir, "machine.lock"), "99\nMon Jan  1 00:00:00 2026\n");
+  const live = new MachineStore({
+    dir,
+    pids: pids({ 1: "", 99: "" }),
+    pid: 1,
+    timeoutMs: 100,
+  });
+  await assert.rejects(
+    live.withLock(() => 1),
+    /held too long/,
+  );
+  const dead = new MachineStore({ dir, pids: pids({ 1: "" }), pid: 1 });
+  assert.equal(await dead.withLock(() => "ok"), "ok");
 });
 
 test("a project config refuses a shared limit and names the machine settings file", () => {

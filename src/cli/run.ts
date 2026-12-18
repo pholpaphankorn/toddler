@@ -188,7 +188,11 @@ export async function run(
     if (wired.server || deadline !== undefined)
       console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
   } finally {
-    await sessions.releaseAll();
-    await control.stop();
+    // The proxy keeps the process alive, so it stops even when giving back the machine slots fails.
+    try {
+      await sessions.releaseAll();
+    } finally {
+      await control.stop();
+    }
   }
 }
