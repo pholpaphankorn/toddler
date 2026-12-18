@@ -1,17 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue } from "../runner-fixture.ts";
-import { defaults } from "../../src/config/index.ts";
+import { config, fixture, issue } from "../runner-fixture.ts";
+import { fakeClock } from "../fakes.ts";
+import { defaults, type Config } from "../../src/config/index.ts";
 import { Quotas } from "../../src/quota/index.ts";
 import type { Reading } from "../../src/quota/reading.ts";
 import { rateLimited } from "../../src/providers/shared.ts";
 import { summarize } from "../../src/outcome.ts";
+import { captureConsole } from "../capture-console.ts";
 
 const capture = () => {
-  const log: string[] = [];
-  const original = console.log;
-  console.log = (...args) => void log.push(args.join(" "));
-  return { log, restore: () => (console.log = original) };
+  const { lines: log, restore } = captureConsole();
+  return { log, restore };
 };
 const good = (): Reading => ({
   observedAt: Date.now(),
@@ -22,10 +22,10 @@ const good = (): Reading => ({
 });
 
 test("hasRequest is asked once per issue across fill passes", async () => {
-  const { runner } = fixture();
-  runner.tracker.issues = async () => [issue(1), issue(2)];
+  const { runner, tracker, forge } = fixture();
+  tracker.issues = async () => [issue(1), issue(2)];
   const asked: string[] = [];
-  runner.forge.hasRequest = async (branch: string) => {
+  forge.hasRequest = async (branch: string) => {
     asked.push(branch);
     return branch.endsWith("-2");
   };
@@ -97,23 +97,22 @@ test("a 429 waits for Retry-After (else 300 s), says rate limited and logs heade
 });
 
 test("failing quota reads log `unverified since` hourly and the summary names the provider", async () => {
-  const { runner } = fixture();
-  runner.tracker.issues = async () => [issue(1)];
-  const quotas = new Quotas(
-    { ...defaults, providers: ["claude"] },
-    async () => {
-      throw new Error("down");
-    },
-  );
-  quotas.now = () => runner.clock.now();
-  runner.config.providers = ["claude"];
-  runner.scheduler.quotas = quotas;
-  const started = runner.clock.now();
-  const wait = runner.clock.wait;
-  runner.clock.wait = async (ms, signal) => {
+  const clock = fakeClock();
+  const overrides: Partial<Config> = { providers: ["claude"] };
+  const quotas = new Quotas({ ...config, ...overrides }, async () => {
+    throw new Error("down");
+  });
+  quotas.now = () => clock.now();
+  const { runner, tracker, interrupt } = fixture(overrides, {
+    clock,
+    quotas,
+  });
+  tracker.issues = async () => [issue(1)];
+  const started = clock.now();
+  const wait = clock.wait;
+  clock.wait = async (ms, signal) => {
     await wait(ms, signal);
-    if (runner.clock.now() - started > 3.5 * 3_600_000)
-      runner.interrupted = true;
+    if (clock.now() - started > 3.5 * 3_600_000) interrupt();
   };
   const { log, restore } = capture();
   const outcome = await runner.run("main").finally(restore);

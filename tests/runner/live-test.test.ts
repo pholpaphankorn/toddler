@@ -4,7 +4,8 @@ import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { liveTest } from "../../src/runner/live-test.ts";
-import { fixture, stub } from "../runner-fixture.ts";
+import { fixture } from "../runner-fixture.ts";
+import { fakeClock } from "../fakes.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
@@ -171,11 +172,12 @@ test("an offline custom base runs even while an issue branch is checked out", as
       JSON.stringify({ liveTest: "echo issue-tail" }),
     );
     git("commit", "-qam", "issue");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.forge = new NoneForge(root);
+    const { runner, fakeStage } = fixture(
+      { loops: ["testing"] },
+      { root, git: () => command, forge: new NoneForge(root) },
+    );
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -272,10 +274,12 @@ test("an issue branch without a recorded base does not run its live command", as
     git("add", ".");
     git("commit", "-qm", "base");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
+    const { runner, fakeStage } = fixture(
+      { loops: ["testing"] },
+      { root, git: () => command },
+    );
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -312,18 +316,23 @@ test("a hosted finding request is submitted and the testing session starts", asy
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.tracker = new FilesTracker(root);
     const forge = new NoneForge(root);
     let submitted = "";
     forge.deliver = async (delivery) => {
       submitted = delivery.sha;
       return { state: "waiting", url: "https://example.test/request" };
     };
-    runner.forge = forge;
+    const { runner, tracker, fakeStage } = fixture(
+      { loops: ["testing"] },
+      {
+        root,
+        git: () => command,
+        tracker: new FilesTracker(root),
+        forge,
+      },
+    );
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -346,8 +355,8 @@ test("a hosted finding request is submitted and the testing session starts", asy
         .filter(Boolean).length,
       1,
     );
-    runner.tracker.readFrom?.(submitted);
-    const filed = await runner.tracker.issues();
+    tracker.readFrom?.(submitted);
+    const filed = await tracker.issues();
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.body ?? "", /hosted-tail/);
   } finally {
@@ -372,18 +381,27 @@ test("a limited run reserves time for the testing session after a live timeout",
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.deadline = Date.now() + 90 * 60_000 + 2000;
-    runner.forge = new NoneForge(root);
-    runner.scheduler.clock.wait = async (_ms, signal) => {
-      await new Promise<void>((resolve) =>
-        signal?.addEventListener("abort", () => resolve(), { once: true }),
-      );
-    };
-    runner.tracker.createFinding = async () => ({ number: 1 });
+    const { runner, tracker, fakeStage } = fixture(
+      { loops: ["testing"] },
+      {
+        root,
+        git: () => command,
+        deadline: Date.now() + 90 * 60_000 + 2000,
+        forge: new NoneForge(root),
+        clock: fakeClock({
+          wait: async (_ms, signal) => {
+            await new Promise<void>((resolve) =>
+              signal?.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          },
+        }),
+      },
+    );
+    tracker.createFinding = async () => ({ number: 1 });
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -418,15 +436,22 @@ test("the run deadline cancels a hung live test without starting a session", asy
     git("add", ".");
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.forge = new NoneForge(root);
-    runner.deadline = Date.now() + 91 * 60_000;
-    runner.scheduler.clock.wait = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    };
+    const { runner, fakeStage } = fixture(
+      { loops: ["testing"] },
+      {
+        root,
+        git: () => command,
+        forge: new NoneForge(root),
+        deadline: Date.now() + 91 * 60_000,
+        clock: fakeClock({
+          wait: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          },
+        }),
+      },
+    );
     let started = false;
-    stub(runner).run = async () => {
+    fakeStage.run = async () => {
       started = true;
       throw new Error("unexpected stage");
     };
@@ -465,18 +490,20 @@ test("a failed live test reaches the testing session and yields one finding", as
     git("commit", "-qm", "base");
     const sha = git("rev-parse", "HEAD");
     git("branch", "-M", "main");
-    const { runner } = fixture(
+    const { runner, tracker, fakeStage } = fixture(
       {
         loops: ["testing"],
         liveTest: "cat version; echo failure-tail; exit 1",
       },
-      root,
+      {
+        root,
+        git: () => command,
+        tracker: new FilesTracker(root),
+        forge: new NoneForge(root),
+      },
     );
-    runner.gitCommand = command;
-    runner.tracker = new FilesTracker(root);
-    runner.forge = new NoneForge(root);
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -490,7 +517,7 @@ test("a failed live test reaches the testing session and yields one finding", as
     await Promise.all(tracked);
     assert.match(prompt, /landed/);
     assert.match(prompt, /failure-tail/);
-    const filed = await runner.tracker.issues();
+    const filed = await tracker.issues();
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.body ?? "", /failure-tail/);
   } finally {
@@ -512,12 +539,17 @@ test("invalid landed config files a finding and still starts testing", async () 
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.tracker = new FilesTracker(root);
-    runner.forge = new NoneForge(root);
+    const { runner, tracker, fakeStage } = fixture(
+      { loops: ["testing"] },
+      {
+        root,
+        git: () => command,
+        tracker: new FilesTracker(root),
+        forge: new NoneForge(root),
+      },
+    );
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -530,7 +562,7 @@ test("invalid landed config files a finding and still starts testing", async () 
     runner.startFinder("main", sha, (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /SyntaxError/);
-    const filed = await runner.tracker.issues();
+    const filed = await tracker.issues();
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.body ?? "", /SyntaxError/);
   } finally {
@@ -554,16 +586,17 @@ test("a failed live test with blank output still files a finding", async () => {
     git("add", ".");
     git("commit", "-qm", "base");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
     git("branch", "-M", "main");
-    runner.forge = new NoneForge(root);
+    const { runner, tracker, fakeStage } = fixture(
+      { loops: ["testing"] },
+      { root, git: () => command, forge: new NoneForge(root) },
+    );
     const filed: { actual: string }[] = [];
-    runner.tracker.createFinding = async (finding) => {
+    tracker.createFinding = async (finding) => {
       filed.push(finding);
       return { number: 1 };
     };
-    stub(runner).run = async () => ({
+    fakeStage.run = async () => ({
       log: "",
       sha,
       stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
@@ -596,14 +629,19 @@ test("refused finding delivery preserves the finding and starts testing", async 
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.tracker = new FilesTracker(root);
     const forge = new NoneForge(root);
     forge.deliver = async () => ({ state: "refused", reason: "test" });
-    runner.forge = forge;
+    const { runner, fakeStage } = fixture(
+      { loops: ["testing"] },
+      {
+        root,
+        git: () => command,
+        tracker: new FilesTracker(root),
+        forge,
+      },
+    );
     let prompt = "";
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",
@@ -639,16 +677,17 @@ test("a tracker error keeps the finding for a later run", async () => {
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
     const sha = git("rev-parse", "HEAD");
-    const { runner } = fixture({ loops: ["testing"] }, root);
-    runner.gitCommand = command;
-    runner.forge = new NoneForge(root);
+    const { runner, tracker, fakeStage } = fixture(
+      { loops: ["testing"] },
+      { root, git: () => command, forge: new NoneForge(root) },
+    );
     let attempts = 0,
       prompt = "";
-    runner.tracker.createFinding = async () => {
+    tracker.createFinding = async () => {
       if (++attempts === 1) throw new Error("refused");
       return { number: 1 };
     };
-    stub(runner).run = async (request) => {
+    fakeStage.run = async (request) => {
       prompt = request.prompt;
       return {
         log: "",

@@ -7,7 +7,7 @@ import {
   safeRepair,
   checkPlan,
 } from "../../src/planning/index.ts";
-import { fixture, issue } from "../runner-fixture.ts";
+import { fixture, issue, type Seams } from "../runner-fixture.ts";
 import { findingBody } from "../../src/tracker/forge-finding.ts";
 import { followUpMarker, followUpText } from "../../src/findings/index.ts";
 
@@ -128,9 +128,9 @@ test("the question names the problems and is keyed per issue and problem set", (
   );
 });
 
-const setup = () => {
-  const { runner } = fixture();
-  const t = runner.tracker as unknown as Record<string, unknown>;
+const setup = (seams: Seams = {}) => {
+  const { runner, tracker } = fixture({}, seams);
+  const t = tracker as unknown as Record<string, unknown>;
   const filed: unknown[][] = [];
   const repairs: unknown[][] = [];
   t.issues = async () => [
@@ -143,7 +143,7 @@ const setup = () => {
     return { number: 9 };
   };
   t.repairIssue = async (...args: unknown[]) => void repairs.push(args);
-  return { runner, t, filed, repairs };
+  return { runner, t, tracker, filed, repairs };
 };
 
 test("missing intent is asked in an adult issue that blocks the malformed one", async () => {
@@ -197,14 +197,9 @@ test("closed clarification is asked again and blocks an issue still missing inte
 });
 
 test("a safe proposed repair is written instead of asking", async () => {
-  const { runner, t, filed, repairs } = setup();
   const original = "Fix the behavior\n\n- [ ] Done";
   const body = `## What to build\n\nFix the behavior\n\n- [ ] Done\n\n## Acceptance criteria\n`;
-  t.issues = async () => [
-    { ...issue(1, ["toddler"]), body: original },
-    { ...issue(2, ["toddler"]), body: good },
-  ];
-  (runner as unknown as { planner: unknown }).planner = async () =>
+  const planner = async () =>
     JSON.stringify({
       order: [
         {
@@ -224,6 +219,11 @@ test("a safe proposed repair is written instead of asking", async () => {
       ],
       repairs: [{ issue: 1, body }],
     });
+  const { runner, t, filed, repairs } = setup({ planner: planner as never });
+  t.issues = async () => [
+    { ...issue(1, ["toddler"]), body: original },
+    { ...issue(2, ["toddler"]), body: good },
+  ];
   await runner.planFirst();
   assert.equal(filed.length, 0);
   assert.deepEqual(repairs, [[1, { body }]]);
@@ -251,7 +251,7 @@ test("a malformed draft is only reported; a malformed queued issue is held from 
 });
 
 test("a tracker failure during a fill is reported without stopping selection", async (test) => {
-  const { runner, t } = setup();
+  const { runner, t, tracker } = setup();
   t.issues = async () => [{ ...issue(1), body: "vague" }];
   t.createFinding = async () => {
     throw new Error("tracker unavailable");

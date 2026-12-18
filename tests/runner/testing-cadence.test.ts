@@ -1,6 +1,6 @@
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { fixture, stub } from "../runner-fixture.ts";
+import { fixture } from "../runner-fixture.ts";
 
 const REPRODUCE =
   "a test reproduces this and fails on the base branch, then passes";
@@ -29,21 +29,21 @@ const DAY = 24 * 3_600_000;
 // A fake night: the clock is fixed and moved by hand; each session and each issue written is read back.
 function night(reply: () => string = () => answer()) {
   const made = fixture({ loops: ["testing"] });
-  const { runner } = made;
+  const { runner, tracker, fakeStage } = made;
   let now = NIGHT;
   mock.method(Date, "now", () => now);
   const sessions: { role: string; model?: string }[] = [];
   const written: { title: string; role: string; label: string }[] = [];
   let running = 0;
   let overlap = 0;
-  stub(runner).run = async (request) => {
+  fakeStage.run = async (request) => {
     sessions.push({ role: request.role, model: request.model });
     overlap = Math.max(overlap, ++running);
     await new Promise((resolve) => setImmediate(resolve));
     running--;
     return { log: "", sha: "base", stdout: reply(), verification: "" };
   };
-  runner.tracker.createFinding = async (item, role, label) => {
+  tracker.createFinding = async (item, role, label) => {
     written.push({ title: item.title, role, label });
     return { number: written.length };
   };
@@ -79,7 +79,7 @@ test("the last issue of a spec landing starts a session, an unfinished spec does
   const n = night();
   await n.fill();
   assert.equal(n.sessions.length, 1);
-  const { runner } = n;
+  const { runner, tracker } = n;
   const job = (number: number) =>
     ({
       number,
@@ -92,13 +92,13 @@ test("the last issue of a spec landing starts a session, an unfinished spec does
       mergeFixRounds: 0,
     }) as never;
   runner.state.jobs[5] = job(5);
-  runner.tracker.lineage = async () => ({ spec: 1, blockers: [] });
-  runner.tracker.issues = async () => [
+  tracker.lineage = async () => ({ spec: 1, blockers: [] });
+  tracker.issues = async () => [
     { number: 6, title: "next", labels: ["blocked"] },
   ];
   await n.fill();
   assert.equal(n.sessions.length, 1, "issue 6 of spec 1 is still open");
-  runner.tracker.issues = async () => [];
+  tracker.issues = async () => [];
   await n.fill();
   assert.equal(n.sessions.length, 2);
   await n.fill();

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Timing } from "../src/timing.ts";
 import { fixture, issue, scripted } from "./runner-fixture.ts";
+import type { Config } from "../src/config/index.ts";
+import { withConsole } from "./capture-console.ts";
 
 const lines = (path: string) =>
   readFileSync(path, "utf8")
@@ -16,10 +17,15 @@ const history = () =>
 
 test("a run writes picked, stages, a landing wait and landed in order", async () => {
   const path = history();
-  const { runner } = fixture({ forge: "github", landing: "request" });
-  runner.timing = new Timing(path, () => runner.clock.now());
-  runner.tracker.issues = async () => [issue(1)];
-  scripted(runner, { "toddler/issue-1": ["none", "waiting", "landed"] }, []);
+  const { runner, tracker, forge } = fixture(
+    {
+      forge: "github",
+      landing: "request",
+    },
+    { timingPath: path },
+  );
+  tracker.issues = async () => [issue(1)];
+  scripted(forge, { "toddler/issue-1": ["none", "waiting", "landed"] }, []);
   await runner.run("main");
   const all = lines(path);
   assert.deepEqual([all[0].event, all.at(-1)!.event], ["run-start", "run-end"]);
@@ -62,22 +68,24 @@ test("a run writes picked, stages, a landing wait and landed in order", async ()
 
 test("a quota wait names its reason and brackets the sleep", async () => {
   const path = history();
-  const { runner, quotas } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(path, () => runner.clock.now());
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, quotas, tracker, clock } = fixture(
+    {
+      forge: "none",
+      landing: "request",
+    },
+    { timingPath: path },
+  );
+  tracker.issues = async () => [issue(1)];
   let held = true;
   quotas.available = () => !held;
-  quotas.stops = ((provider: string) =>
+  quotas.stops = (provider) =>
     held && provider === "codex"
       ? [{ kind: "stop", model: undefined, reason: "out of quota" }]
-      : []) as never;
-  const wait = runner.clock.wait;
-  runner.scheduler.clock = {
-    ...runner.clock,
-    wait: async (ms, signal) => {
-      held = false;
-      await wait(ms, signal);
-    },
+      : [];
+  const wait = clock.wait;
+  clock.wait = async (ms, signal) => {
+    held = false;
+    await wait(ms, signal);
   };
   await runner.run("main");
   const got = lines(path).filter((line) =>
@@ -95,12 +103,13 @@ test("a quota wait names its reason and brackets the sleep", async () => {
 test("forge adult issues write opened and closed; files issues write none without a history", async () => {
   for (const issues of ["forge", "files"] as const) {
     const path = history();
-    const { runner } = fixture(
-      issues === "forge" ? { forge: "github" } : { forge: "none", issues },
-    );
-    runner.timing = new Timing(path, () => runner.clock.now());
+    const overrides: Partial<Config> =
+      issues === "forge" ? { forge: "github" } : { forge: "none", issues };
+    const { runner, tracker, clock } = fixture(overrides, {
+      timingPath: path,
+    });
     let open = [issue(7, ["toddler", "adult"])];
-    runner.tracker.issues = async () => open;
+    tracker.issues = async () => open;
     await runner.candidates();
     await runner.candidates();
     open = [];
@@ -118,17 +127,15 @@ test("forge adult issues write opened and closed; files issues write none withou
     );
     // A later run reads the history: a closed adult issue is not opened again.
     open = [issue(7, ["toddler", "adult"])];
-    runner.timing = new Timing(path);
-    (runner as unknown as { adults?: unknown }).adults = undefined;
-    await runner.candidates();
+    const later = fixture(overrides, { timingPath: path, tracker, clock });
+    await later.runner.candidates();
     assert.equal(lines(path).length, 2);
   }
 });
 
 test("an issue held for quota while other work runs still gets a wait span", () => {
   const path = history();
-  const { runner } = fixture({ forge: "none" });
-  runner.timing = new Timing(path, () => runner.clock.now());
+  const { runner } = fixture({ forge: "none" }, { timingPath: path });
   const inner = runner as unknown as {
     heldIssues: number[];
     working: Map<number, unknown>;
@@ -157,17 +164,17 @@ test("a write failure is logged and the run carries on", async () => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-timing-"));
   const blocked = join(dir, "file");
   writeFileSync(blocked, "");
-  const { runner, state } = fixture({ forge: "none", landing: "request" });
-  runner.timing = new Timing(join(blocked, "t.jsonl"));
-  runner.tracker.issues = async () => [issue(1)];
-  const errors: string[] = [];
-  const original = console.error;
-  console.error = (...args) => errors.push(args.join(" "));
-  try {
-    await runner.run("main");
-  } finally {
-    console.error = original;
-  }
+  const { runner, state, tracker } = fixture(
+    {
+      forge: "none",
+      landing: "request",
+    },
+    { timingPath: join(blocked, "t.jsonl") },
+  );
+  tracker.issues = async () => [issue(1)];
+  const { lines: errors } = await withConsole("error", () =>
+    runner.run("main"),
+  );
   assert.equal(state.jobs[1].status, "landed");
   assert.ok(errors.some((line) => line.startsWith("[timing] could not write")));
 });

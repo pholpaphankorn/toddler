@@ -79,6 +79,20 @@ test("the login reaches the sandbox only through setup stdin into a 0600 file", 
   assert.equal(built.setupCommand, codexSetupCommand);
   assert.ok(!JSON.stringify(built.setupCommand).includes("TOKEN-BODY"));
   assert.ok(!JSON.stringify(built.agent).includes("TOKEN-BODY"));
+  const home = tmp();
+  const setup = spawnSync(
+    "/bin/sh",
+    ["-c", `umask 022; ${built.setupCommand}`],
+    {
+      input: built.setupStdin,
+      env: { ...process.env, HOME: home },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(setup.status, 0, setup.stderr);
+  const file = join(home, ".codex", "auth.json");
+  assert.equal(readFileSync(file, "utf8"), "TOKEN-BODY");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
 test("renewal runs the app-server against the login's own home and writes no second copy", async () => {

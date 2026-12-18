@@ -1,7 +1,10 @@
 import test from "node:test";
 import { summarize } from "../../src/outcome.ts";
 import assert from "node:assert/strict";
-import { fixture, issue, parked, realStage, stub } from "../runner-fixture.ts";
+import { fixture, issue, parked, usage } from "../runner-fixture.ts";
+import { fakeClock } from "../fakes.ts";
+import type { Config } from "../../src/config/index.ts";
+import type { Seams } from "../runner-fixture.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
 import type { Job } from "../../src/runner/index.ts";
 
@@ -29,18 +32,21 @@ const block = (title = "Broken thing") =>
     ],
   })}</sandcastle-findings>`;
 
-const finderRunner = () => {
-  const made = fixture({ loops: ["implement-review", "testing"] });
+const finderRunner = (overrides: Partial<Config> = {}, seams: Seams = {}) => {
+  const made = fixture(
+    { loops: ["implement-review", "testing"], ...overrides },
+    seams,
+  );
   const tracked: Promise<void>[] = [];
   const track = (promise: Promise<void>) => void tracked.push(promise);
   return { ...made, tracked, track };
 };
 
 test("a finder stage runs on the landed base branch with the review role's models, and its findings pass the shape check", async () => {
-  const { runner, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracked, track } = finderRunner();
   const seen: { job: Job; role: string; model?: string; finder?: boolean }[] =
     [];
-  stub(runner).run = async (request) => {
+  fakeStage.run = async (request) => {
     seen.push(request as never);
     return {
       log: "",
@@ -65,8 +71,8 @@ test("a finder stage runs on the landed base branch with the review role's model
 });
 
 test("a malformed findings block is dropped by the shape check", async () => {
-  const { runner, tracked, track } = finderRunner();
-  stub(runner).run = async () => ({
+  const { runner, fakeStage, tracked, track } = finderRunner();
+  fakeStage.run = async () => ({
     log: "",
     sha: "base",
     stdout: "<sandcastle-findings>{nope",
@@ -79,25 +85,25 @@ test("a malformed findings block is dropped by the shape check", async () => {
 });
 
 test("a finder stage starts only when no issue is ready and nothing waits to land", async () => {
-  const { runner, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracker, tracked, track } = finderRunner();
   let finders = 0;
-  stub(runner).impl = async () => ({
+  fakeStage.impl = async () => ({
     sha: "reviewed",
     stdout: "Implementation done",
     verification: "",
   });
-  const original = stub(runner).run.bind(stub(runner));
-  stub(runner).run = async (request) => {
+  const original = fakeStage.run.bind(fakeStage);
+  fakeStage.run = async (request) => {
     if (!request.finder) return original(request);
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  runner.tracker.issues = async () => [issue(1)];
+  tracker.issues = async () => [issue(1)];
   await runner.fill("main", track);
   assert.equal(finders, 0, "an issue is ready");
   await Promise.all(tracked);
 
-  runner.tracker.issues = async () => [];
+  tracker.issues = async () => [];
   runner.landingJobs.add(9);
   await runner.fill("main", track);
   assert.equal(finders, 0, "a job is landing");
@@ -109,13 +115,13 @@ test("a finder stage starts only when no issue is ready and nothing waits to lan
 });
 
 test("a run without the testing loop starts no finder", async () => {
-  const { runner, tracked, track } = {
+  const { runner, fakeStage, tracked, track } = {
     ...fixture(),
     tracked: [] as Promise<void>[],
     track: (_p: Promise<void>) => {},
   };
   let finders = 0;
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
@@ -125,10 +131,10 @@ test("a run without the testing loop starts no finder", async () => {
 });
 
 test("a second finder stage waits while one is running", async () => {
-  const { runner, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracked, track } = finderRunner();
   let finders = 0;
   const release = new AbortController();
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     finders++;
     await parked(release.signal);
     return { log: "", sha: "base", stdout: block(), verification: "" };
@@ -146,20 +152,20 @@ test("a second finder stage waits while one is running", async () => {
 });
 
 test("a running finder holds a slot, so a ready issue waits for it", async () => {
-  const { runner, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracker, tracked, track } = finderRunner();
   const release = new AbortController();
   let impls = 0;
-  stub(runner).impl = async () => {
+  fakeStage.impl = async () => {
     impls++;
     return { sha: "x", stdout: "", verification: "" };
   };
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     await parked(release.signal);
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   await runner.fill("main", track);
   assert.ok(runner.finding);
-  runner.tracker.issues = async () => [issue(1)];
+  tracker.issues = async () => [issue(1)];
   await runner.fill("main", track);
   assert.equal(impls, 0);
   release.abort();
@@ -167,31 +173,35 @@ test("a running finder holds a slot, so a ready issue waits for it", async () =>
 });
 
 test("a finder does not start when its provider has no spare quota", async () => {
-  const { runner, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracked, track } = finderRunner(
+    {},
+    {
+      quotas: {
+        reading: () => ({
+          ...usage(50),
+          fiveHour: { remainingPercent: 12 },
+        }),
+      },
+    },
+  );
   let finders = 0;
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  const quotas = runner.scheduler.quotas as unknown as {
-    reading: (p: string) => unknown;
-  };
-  const real = quotas.reading.bind(quotas);
-  quotas.reading = (p) => ({
-    ...(real(p) as object),
-    fiveHour: { remainingPercent: 12 },
-  });
   await runner.fill("main", track);
   await Promise.all(tracked);
   assert.equal(finders, 0);
 });
 
 test("a finder stops at a deadline it cannot fit, whatever the stage timeout", async () => {
-  const { runner, tracked, track } = finderRunner();
-  runner.config.stageTimeoutMinutes = 30;
-  runner.deadline = runner.clock.now() + 60 * 60_000;
+  const clock = fakeClock();
+  const { runner, fakeStage, tracked, track } = finderRunner(
+    { stageTimeoutMinutes: 30 },
+    { clock, deadline: clock.now() + 60 * 60_000 },
+  );
   let finders = 0;
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
@@ -201,39 +211,47 @@ test("a finder stops at a deadline it cannot fit, whatever the stage timeout", a
 });
 
 test("a finder session that edits and commits leaves the base branch unchanged", async () => {
-  const { runner, events, tracked, track } = finderRunner();
   const created: { branch: string; baseBranch: string }[] = [];
   const commands: string[] = [];
-  realStage(runner, {
-    codex: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    claudeCode: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    createSandbox: async (options: { branch: string; baseBranch: string }) => {
-      if (options.branch.startsWith("toddler/finder-")) created.push(options);
-      return {
-        worktreePath: `/fixture/${options.branch}`,
-        close: async () => ({}),
-        exec: async (command: string) => {
-          commands.push(command);
+  const { runner, events, tracked, track } = finderRunner(
+    {},
+    {
+      sandcastle: {
+        codex: (model: string) => ({
+          model,
+          buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+        }),
+        claudeCode: (model: string) => ({
+          model,
+          buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+        }),
+        createSandbox: async (options: {
+          branch: string;
+          baseBranch: string;
+        }) => {
+          if (options.branch.startsWith("toddler/finder-"))
+            created.push(options);
           return {
-            exitCode: command === "false" ? 1 : 0,
-            stdout: "",
-            stderr: "",
+            worktreePath: `/fixture/${options.branch}`,
+            close: async () => ({}),
+            exec: async (command: string) => {
+              commands.push(command);
+              return {
+                exitCode: command === "false" ? 1 : 0,
+                stdout: "",
+                stderr: "",
+              };
+            },
+            // The agent edits a file and commits on whatever branch it is on.
+            run: async () => {
+              commands.push("git commit -am edit");
+              return { stdout: block() };
+            },
           };
         },
-        // The agent edits a file and commits on whatever branch it is on.
-        run: async () => {
-          commands.push("git commit -am edit");
-          return { stdout: block() };
-        },
-      };
+      },
     },
-  });
+  );
   await runner.fill("main", track);
   await Promise.all(tracked);
   assert.equal(created.length, 1);
@@ -259,18 +277,18 @@ test("a finder session that edits and commits leaves the base branch unchanged",
 });
 
 test("a run holding only the testing loop starts one finder and no issues", async () => {
-  const { runner } = fixture({ loops: ["testing"] });
+  const { runner, fakeStage, tracker } = fixture({ loops: ["testing"] });
   let finders = 0;
   let impls = 0;
-  stub(runner).impl = async () => {
+  fakeStage.impl = async () => {
     impls++;
     return { sha: "x", stdout: "", verification: "" };
   };
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  runner.tracker.issues = async () => [issue(1)];
+  tracker.issues = async () => [issue(1)];
   await runner.run("main");
   assert.equal(finders, 1);
   assert.equal(impls, 0);
@@ -281,29 +299,31 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
 });
 
 test("a testing session that keeps failing is tried once per trigger in a run, not back to back", async () => {
-  const { runner } = fixture({ loops: ["testing"] });
+  const { runner, fakeStage, tracker } = fixture({ loops: ["testing"] });
   let finders = 0;
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     finders++;
     throw new StageFailure("agent failed");
   };
-  runner.tracker.issues = async () => [];
+  tracker.issues = async () => [];
   await runner.run("main");
   assert.equal(finders, 1);
 });
 
 const idleRun = (lastBaseline?: (now: number) => number) => {
-  const { runner } = fixture({ loops: ["implement-review", "testing"] });
+  const { runner, fakeStage, clock, tracker } = fixture({
+    loops: ["implement-review", "testing"],
+  });
   const counted = { finders: 0 };
-  stub(runner).run = async () => {
+  fakeStage.run = async () => {
     counted.finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   if (lastBaseline)
     runner.state.lastBaselineSession = new Date(
-      lastBaseline(runner.clock.now()),
+      lastBaseline(clock.now()),
     ).toISOString();
-  runner.tracker.issues = async () => [];
+  tracker.issues = async () => [];
   return { runner, counted };
 };
 
@@ -326,25 +346,27 @@ test("an idle run starts the testing session whose baseline is due", async () =>
 });
 
 const waitingRun = (writes: boolean) => {
-  const { runner } = fixture({ loops: ["implement-review", "testing"] });
+  const { runner, fakeStage, tracker, clock } = fixture({
+    loops: ["implement-review", "testing"],
+  });
   const built: number[] = [];
   let written = false;
-  stub(runner).impl = async (job) => {
+  fakeStage.impl = async (job) => {
     built.push(job.number);
     return { sha: "x", stdout: "", verification: "" };
   };
-  runner.tracker.createFinding = async () => {
+  tracker.createFinding = async () => {
     written = true;
     return { number: 1 };
   };
-  runner.tracker.issues = async () => (written ? [issue(1)] : []);
-  const original = stub(runner).run.bind(stub(runner));
+  tracker.issues = async () => (written ? [issue(1)] : []);
+  const original = fakeStage.run.bind(fakeStage);
   let finders = 0;
-  stub(runner).run = async (request) => {
+  fakeStage.run = async (request) => {
     if (!request.finder) return original(request);
     finders++;
     // The session takes six minutes before it answers.
-    await runner.clock.wait(6 * 60_000);
+    await clock.wait(6 * 60_000);
     return {
       log: "",
       sha: "base",
@@ -384,8 +406,8 @@ test("a role that writes nothing lets the run stop once with no available issues
 });
 
 test("a run that did not wait prints no role wait line", async () => {
-  const { runner } = fixture();
-  runner.tracker.issues = async () => [];
+  const { runner, tracker } = fixture();
+  tracker.issues = async () => [];
   const outcome = await runner.run("main");
   assert.equal(outcome.roleWait, undefined);
   assert.ok(!summarize(outcome).lines.some((l) => l.startsWith("Waited")));

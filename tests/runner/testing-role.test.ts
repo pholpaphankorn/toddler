@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, realStage } from "../runner-fixture.ts";
+import { fixture } from "../runner-fixture.ts";
 import {
   charters,
   checkTestingRules,
@@ -29,40 +29,38 @@ const report = (charter: string, ...findings: object[]) =>
   `Charter: ${charter}\n<sandcastle-findings>${JSON.stringify({ findings })}</sandcastle-findings>`;
 
 // Runs one finder session through the real stage; the fake agent edits and commits, and answers with `answer`.
-async function session(answer: string, setup?: (runner: never) => void) {
-  const { runner, events, tracked, track } = {
-    ...fixture({ loops: ["testing"] }),
-    tracked: [] as Promise<void>[],
-    track: (_: Promise<void>) => {},
-  };
+async function session(answer: string, state?: object) {
   const promises: Promise<void>[] = [];
   const prompts: string[] = [];
-  setup?.(runner as never);
-  realStage(runner, {
-    codex: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    claudeCode: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    createSandbox: async (options: { branch: string }) => ({
-      worktreePath: `/fixture/${options.branch}`,
-      close: async () => ({}),
-      exec: async (command: string) => ({
-        exitCode: command.includes("false") ? 1 : 0,
-        stdout: "",
-        stderr: "",
-      }),
-      run: async (run: { prompt: string }) => {
-        prompts.push(run.prompt);
-        return { stdout: answer };
+  const { runner, events } = fixture(
+    { loops: ["testing"] },
+    {
+      state: state as never,
+      sandcastle: {
+        codex: (model: string) => ({
+          model,
+          buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+        }),
+        claudeCode: (model: string) => ({
+          model,
+          buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+        }),
+        createSandbox: async (options: { branch: string }) => ({
+          worktreePath: `/fixture/${options.branch}`,
+          close: async () => ({}),
+          exec: async (command: string) => ({
+            exitCode: command.includes("false") ? 1 : 0,
+            stdout: "",
+            stderr: "",
+          }),
+          run: async (run: { prompt: string }) => {
+            prompts.push(run.prompt);
+            return { stdout: answer };
+          },
+        }),
       },
-    }),
-  });
-  void tracked;
-  void track;
+    },
+  );
   await runner.fill("main", (p) => void promises.push(p));
   await Promise.all(promises);
   return { runner, events, prompts };
@@ -150,10 +148,10 @@ test("a charter line after prose is still read, so the session time is saved and
 });
 
 test("the next session's prompt carries the saved time of the last one", async () => {
-  const { prompts } = await session(report(charters[2]), (runner) => {
-    (
-      runner as { state: { lastFinderSession?: string } }
-    ).state.lastFinderSession = "2026-12-16T00:00:00.000Z";
+  const { prompts } = await session(report(charters[2]), {
+    repository: "example/repo",
+    jobs: {},
+    lastFinderSession: "2026-12-16T00:00:00.000Z",
   });
   assert.match(prompts[0], /last session ran at 2026-12-16T00:00:00.000Z/);
   assert.doesNotMatch(prompts[0], /No earlier session/);

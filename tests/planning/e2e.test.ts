@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { proposal, substantiveChanges } from "../../src/planning/approval.ts";
 import type { PlanInput } from "../../src/planning/index.ts";
 import type { State } from "../../src/jobs.ts";
-import { fixture, issue, stub } from "../runner-fixture.ts";
+import { fixture, issue } from "../runner-fixture.ts";
 
 type Rec = Record<string, unknown>;
 const body = (what: string) =>
@@ -34,12 +34,36 @@ function scenario(
   // false: the tracker does not report priority back (the case the saved plan exists for).
   readBack = true,
 ) {
-  const { runner, events, state } = fixture({ landing: "request" });
-  const t = runner.tracker as unknown as Rec;
-  const writes: unknown[] = [];
-  const filed: unknown[][] = [];
   let planCalls = 0;
   const inputs: PlanInput[] = [];
+  const { runner, events, state, tracker, fakeStage } = fixture(
+    { landing: "request" },
+    {
+      // Estimates are evidence for the planner; they must reach it.
+      planTiming: (async () => ({
+        estimates: [10, 11, 12].map((issue) => ({
+          issue,
+          p50Minutes: 10 * (issue - 9),
+          p85Minutes: 20 * (issue - 9),
+          basis: "median",
+          lowConfidence: false,
+          neighbours: [],
+          scorer: "fake",
+          rubricVersion: "1",
+        })),
+        tonight: { queued: [10, 11, 12], p50: null, p85: null },
+      })) as never,
+      planner: (async (input: PlanInput) => {
+        inputs.push(input);
+        planCalls++;
+        events.push(["plan"]);
+        return JSON.stringify(proposed);
+      }) as never,
+    },
+  );
+  const t = tracker as unknown as Rec;
+  const writes: unknown[] = [];
+  const filed: unknown[][] = [];
   // The fake tracker keeps priorities: issues() follows them, and applyPlan rewrites them.
   t.issues = async () =>
     issues
@@ -55,25 +79,10 @@ function scenario(
   // #11 stays blocked until its blocker #10 has landed.
   t.blocked = async (i: { number: number }, done?: (n: number) => boolean) =>
     i.number === 11 && !done?.(10);
-  // Estimates are evidence for the planner; they must reach it.
-  (runner as unknown as Rec).planTiming = async () => ({
-    estimates: [10, 11, 12].map((issue) => ({
-      issue,
-      p50Minutes: 10 * (issue - 9),
-      p85Minutes: 20 * (issue - 9),
-      basis: "median",
-      lowConfidence: false,
-      neighbours: [],
-      scorer: "fake",
-      rubricVersion: "1",
-    })),
-    tonight: { queued: [10, 11, 12], p50: null, p85: null },
-  });
   // Issues in the order the loop implemented them.
   const implemented: number[] = [];
-  const stage = stub(runner);
-  const impl = stage.impl;
-  stage.impl = async (job, provider, role, prompt) => {
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (job, provider, role, prompt) => {
     if (role === "implementation") implemented.push(job.number);
     return impl(job, provider, role, prompt);
   };
@@ -102,14 +111,6 @@ function scenario(
     for (const w of c)
       if (w.priority !== undefined) priority.set(w.issue, w.priority);
   };
-  Object.assign(runner, {
-    planner: async (input: PlanInput) => {
-      inputs.push(input);
-      planCalls++;
-      events.push(["plan"]);
-      return JSON.stringify(proposed);
-    },
-  });
   return {
     runner,
     events,

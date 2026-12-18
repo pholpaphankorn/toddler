@@ -127,7 +127,14 @@ test("verify output keeps the first failure blocks within its limits and counts 
 
 test("verify output without failures keeps the existing tail unchanged", () => {
   const input = `${lines(3000)}\n${secrets[0]}`;
-  assert.equal(verifyTail(input), logTail(input));
+  assert.equal(
+    verifyTail(input),
+    [
+      "[… 2801 earlier lines cut]",
+      ...Array.from({ length: 199 }, (_, i) => `line ${i + 2802}`),
+      "[redacted]",
+    ].join("\n"),
+  );
 });
 
 test("verify keeps multiline diagnostics containing an indented YAML marker", () => {

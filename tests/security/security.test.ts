@@ -113,9 +113,14 @@ async function file(
     append: (f, text) => appendFileSync(f, text),
     vault,
   });
-  const runner = fixture({ loops: ["security"] }, r.root).runner;
-  runner.tracker = new FilesTracker(r.root);
-  runner.forge = new NoneForge(r.root);
+  const runner = fixture(
+    { loops: ["security"] },
+    {
+      root: r.root,
+      tracker: new FilesTracker(r.root),
+      forge: new NoneForge(r.root),
+    },
+  ).runner;
   await deliverLiveFinding(
     {
       state: runner.state,
@@ -239,7 +244,7 @@ const exec: Exec = async (command) => ({
 async function pass(over: Record<string, unknown> = {}) {
   const r = repo();
   const calls: string[] = [];
-  const f = fixture({ loops: ["security"] }, r.root).runner;
+  const f = fixture({ loops: ["security"] }, { root: r.root }).runner;
   const base = {
     state: f.state,
     scan: () => runScans(scanners, exec, r.root),

@@ -10,11 +10,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { config, fixture, realStage } from "../runner-fixture.ts";
+import { config, fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import type { Config } from "../../src/config/index.ts";
+import type { State } from "../../src/jobs.ts";
+import { captureConsole } from "../capture-console.ts";
 
 const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
 const private_ = {
@@ -58,16 +60,16 @@ function repo() {
 }
 
 // A runner holding only the security loop over `r`, with no host scanners and a fake agent that reports `answer`.
-function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
+// `changed` is what `git diff --name-only` reports as changed since the last security commit; `state` seeds the run's state.
+function session(
+  r: ReturnType<typeof repo>,
+  over: Partial<Config> = {},
+  { changed, state = {} }: { changed?: string[]; state?: Partial<State> } = {},
+) {
   let agentRuns = 0;
   const prompts: string[] = [];
   const commands: string[] = [];
   const agents: { model: string; effort?: string }[] = [];
-  const runner = fixture({ loops: ["security"], ...over }, r.root).runner;
-  runner.gitCommand = command;
-  runner.tracker = new FilesTracker(r.root);
-  runner.forge = new NoneForge(r.root);
-  runner.securityScan = async () => ({ alerts: [], failed: [] });
   const cli = (model: string, options?: { effort?: string }) => {
     agents.push({ model, effort: options?.effort });
     return {
@@ -75,45 +77,64 @@ function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
       buildPrintCommand: () => ({ command: "cli", stdin: "" }),
     };
   };
-  realStage(runner, {
-    codex: cli,
-    claudeCode: cli,
-    createSandbox: async () => ({
-      worktreePath: r.root,
-      close: async () => ({}),
-      exec: async (cmd: string) => {
-        commands.push(cmd);
-        return {
-          exitCode: cmd.startsWith("umask") ? 0 : 1,
-          stdout: "",
-          stderr: "",
-        };
+  const { runner } = fixture(
+    { loops: ["security"], ...over },
+    {
+      root: r.root,
+      state: { repository: config.repository, jobs: {}, ...state },
+      git: () => async (file, args, options) =>
+        changed && args?.[0] === "diff"
+          ? changed.join("\n")
+          : command(file, args, options),
+      securityScan: async () => ({ alerts: [], failed: [] }),
+      tracker: new FilesTracker(r.root),
+      forge: new NoneForge(r.root),
+      sandcastle: {
+        codex: cli,
+        claudeCode: cli,
+        createSandbox: async () => ({
+          worktreePath: r.root,
+          close: async () => ({}),
+          exec: async (cmd: string) => {
+            commands.push(cmd);
+            return {
+              exitCode: cmd.startsWith("umask") ? 0 : 1,
+              stdout: "",
+              stderr: "",
+            };
+          },
+          run: async ({ prompt }: { prompt: string }) => {
+            agentRuns++;
+            prompts.push(prompt);
+            return {
+              stdout: `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`,
+            };
+          },
+        }),
       },
-      run: async ({ prompt }: { prompt: string }) => {
-        agentRuns++;
-        prompts.push(prompt);
-        return {
-          stdout: `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`,
-        };
-      },
-    }),
-  });
+    },
+  );
   const run = async () => {
-    const out: string[] = [];
-    const { log, error } = console;
-    console.log = (...a: unknown[]) => void out.push(a.join(" "));
-    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    const stdout = captureConsole("log");
+    const stderr = captureConsole("error");
     try {
       const tracked: Promise<void>[] = [];
       await runner.fillFinder("main", (p) => tracked.push(p));
       await Promise.all(tracked);
     } finally {
-      console.log = log;
-      console.error = error;
+      stdout.restore();
+      stderr.restore();
     }
-    return out.join("\n");
+    return [...stdout.lines, ...stderr.lines].join("\n");
   };
-  return { runner, run, runs: () => agentRuns, prompts, commands, agents };
+  return {
+    runner,
+    run,
+    runs: () => agentRuns,
+    prompts,
+    commands,
+    agents,
+  };
 }
 
 const tracked = (r: ReturnType<typeof repo>) =>
@@ -154,8 +175,11 @@ test("without private advisories the loop stops for a person, now and in later r
   assert.ok(!logs.includes("parseBlob"));
   assert.ok(existsSync(join(r.root, ".sandcastle/security/private.jsonl")));
   // A later run sees the pending file and starts no agent.
-  const later = session(r, { forge: "none" });
-  later.runner.state.lastThreatModel = undefined;
+  const later = session(
+    r,
+    { forge: "none" },
+    { state: { lastThreatModel: undefined } },
+  );
   const again = await later.run();
   assert.equal(later.runs(), 0);
   assert.match(again, /private disclosure is pending/);
@@ -165,8 +189,7 @@ test("without private advisories the loop stops for a person, now and in later r
 test("a later session's prompt cannot carry an earlier private finding", async () => {
   const r = repo();
   await session(r).run();
-  const later = session(r);
-  later.runner.state.lastThreatModel = undefined;
+  const later = session(r, {}, { state: { lastThreatModel: undefined } });
   await later.run();
   assert.equal(later.runs(), 1);
   for (const p of later.prompts) assert.ok(!p.includes(SECRET));
@@ -174,9 +197,16 @@ test("a later session's prompt cannot carry an earlier private finding", async (
 
 test("the weekly red team runs in a scratch repository, never the project", async () => {
   const r = repo();
-  const s = session(r);
-  s.runner.state.lastThreatModel = new Date(Date.now() + 1e9).toISOString();
-  s.runner.state.securityCommit = "x";
+  const s = session(
+    r,
+    {},
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+    },
+  );
   const logs = await s.run();
   assert.equal(s.runs(), 1);
   assert.match(
@@ -190,9 +220,16 @@ test("the weekly red team runs in a scratch repository, never the project", asyn
 
 test("the red team installs nothing in its empty scratch repository", async () => {
   const r = repo();
-  const s = session(r, { install: "npm ci" });
-  s.runner.state.lastThreatModel = new Date(Date.now() + 1e9).toISOString();
-  s.runner.state.securityCommit = "x";
+  const s = session(
+    r,
+    { install: "npm ci" },
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+    },
+  );
   await s.run();
   assert.equal(s.runs(), 1);
   assert.ok(!s.commands.includes("npm ci"));
@@ -200,13 +237,11 @@ test("the red team installs nothing in its empty scratch repository", async () =
 
 test("a sensitive session does not block the due threat model and red team", async () => {
   const r = repo();
-  const s = session(r, { securityPaths: ["src/"] });
-  s.runner.state.securityCommit = "x";
-  (s.runner as unknown as { scanned: unknown }).scanned = {
-    alerts: [],
-    failed: [],
-    changed: ["src/a.ts"],
-  };
+  const s = session(
+    r,
+    { securityPaths: ["src/"] },
+    { changed: ["src/a.ts"], state: { securityCommit: "x" } },
+  );
   await s.run();
   await s.run();
   await s.run();

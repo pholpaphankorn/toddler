@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture, issue, realStage, report } from "./runner-fixture.ts";
+import { fixture, issue, report } from "./runner-fixture.ts";
 import { landingRepo, type LandingRepo } from "./landing-repo.ts";
 import { command } from "../src/process.ts";
+import { withConsole } from "./capture-console.ts";
 
 // What the agent found when its implementation stage started.
 interface Seen {
@@ -19,67 +20,65 @@ interface Seen {
 
 // Issue 1 on a fresh state: no job, so the run pins today's main, while toddler/local-1 is whatever the repo holds.
 async function freshRun(repo: LandingRepo, read: string[]) {
-  const { runner, state } = fixture({ issues: "files" }, repo.root);
-  runner.gitCommand = command;
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, stage, tracker } = fixture(
+    { issues: "files" },
+    {
+      root: repo.root,
+      git: () => command,
+      sandcastle: {
+        codex: (model: string) => ({
+          model,
+          buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+        }),
+        claudeCode: (model: string) => ({
+          model,
+          buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+        }),
+        // As Sandcastle does: an existing branch is checked out as it is, and a worktree already there is reused.
+        createSandbox: async ({ branch }: { branch: string }) => {
+          const worktree = join(repo.top, branch.replaceAll("/", "-"));
+          if (!existsSync(worktree))
+            repo.git("worktree", "add", "-q", worktree, branch);
+          const inWorktree = (...args: string[]) =>
+            spawnSync("git", args, { cwd: worktree, encoding: "utf8" });
+          return {
+            worktreePath: worktree,
+            close: async () => ({}),
+            exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+            run: async ({ name }: { name: string }) => {
+              agents++;
+              if (name.endsWith("review")) return { stdout: report() };
+              const head = inWorktree("rev-parse", "HEAD").stdout.trim();
+              const base = repo.git("rev-parse", "main");
+              seen.push({
+                head,
+                holdsBase:
+                  inWorktree("merge-base", "--is-ancestor", base, head)
+                    .status === 0,
+                files: Object.fromEntries(
+                  read.map((file) => {
+                    const path = join(worktree, file);
+                    return [
+                      file,
+                      existsSync(path) ? readFileSync(path, "utf8") : undefined,
+                    ];
+                  }),
+                ),
+              });
+              writeFileSync(join(worktree, "implemented"), "done");
+              inWorktree("add", ".");
+              inWorktree("commit", "-qm", "implement");
+              return { stdout: "done" };
+            },
+          };
+        },
+      },
+    },
+  );
+  tracker.issues = async () => [issue(1)];
   const seen: Seen[] = [];
   let agents = 0;
-  realStage(runner, {
-    codex: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    claudeCode: (model: string) => ({
-      model,
-      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-    }),
-    // As Sandcastle does: an existing branch is checked out as it is, and a worktree already there is reused.
-    createSandbox: async ({ branch }: { branch: string }) => {
-      const worktree = join(repo.top, branch.replaceAll("/", "-"));
-      if (!existsSync(worktree))
-        repo.git("worktree", "add", "-q", worktree, branch);
-      const inWorktree = (...args: string[]) =>
-        spawnSync("git", args, { cwd: worktree, encoding: "utf8" });
-      return {
-        worktreePath: worktree,
-        close: async () => ({}),
-        exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-        run: async ({ name }: { name: string }) => {
-          agents++;
-          if (name.endsWith("review")) return { stdout: report() };
-          const head = inWorktree("rev-parse", "HEAD").stdout.trim();
-          const base = repo.git("rev-parse", "main");
-          seen.push({
-            head,
-            holdsBase:
-              inWorktree("merge-base", "--is-ancestor", base, head).status ===
-              0,
-            files: Object.fromEntries(
-              read.map((file) => {
-                const path = join(worktree, file);
-                return [
-                  file,
-                  existsSync(path) ? readFileSync(path, "utf8") : undefined,
-                ];
-              }),
-            ),
-          });
-          writeFileSync(join(worktree, "implemented"), "done");
-          inWorktree("add", ".");
-          inWorktree("commit", "-qm", "implement");
-          return { stdout: "done" };
-        },
-      };
-    },
-  });
-  const lines: string[] = [];
-  const log = console.log;
-  console.log = (...args: unknown[]) => void lines.push(args.join(" "));
-  try {
-    await runner.run("main");
-  } finally {
-    console.log = log;
-  }
+  const { lines } = await withConsole("log", () => runner.run("main"));
   return { job: state.jobs[1], seen, agents, lines };
 }
 // main moves on after the earlier run cut toddler/local-1, and the move is pushed, so the run's base is the new head.

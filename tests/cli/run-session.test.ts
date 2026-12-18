@@ -13,20 +13,32 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Quotas } from "../../src/quota/index.ts";
-import { config, usage, fixture, issue, stub } from "../runner-fixture.ts";
+import {
+  config,
+  usage,
+  fixture,
+  issue,
+  type Seams,
+} from "../runner-fixture.ts";
+import type { Config } from "../../src/config/index.ts";
 import { runSession, type Proc } from "../../src/cli/run-session.ts";
 import { RunLog } from "../../src/cli/run-log.ts";
 import { notifyTerminal } from "../../src/terminal-notify.ts";
 import { GitHubForge, GitLabForge, NoneForge } from "../../src/forge/index.ts";
+import type { Job } from "../../src/runner/index.ts";
+import { captureConsole, withConsole } from "../capture-console.ts";
 
 test("failed lock initialization releases the lock before waiting and allows restart", async () => {
-  const h = setup();
   let calls = 0;
-  h.runner.pids.startTime = async () => {
-    if (++calls === 1)
-      throw Object.assign(new Error("full"), { code: "ENOSPC" });
-    return undefined;
-  };
+  const h = setup(undefined, undefined, {
+    pids: {
+      startTime: async () => {
+        if (++calls === 1)
+          throw Object.assign(new Error("full"), { code: "ENOSPC" });
+        return undefined;
+      },
+    },
+  });
   h.runner.waitForLockDisk = async () => {
     assert.equal(existsSync(h.lockPath), false);
     return true;
@@ -55,13 +67,16 @@ test("a normal session sweeps once before looking up the base", async () => {
 
 test("startup waits for disk before looking up the base", async () => {
   let free = 0;
-  const h = setup(async () => {
-    assert.ok(free >= 5_000_000_000, "base lookup started with low disk");
-    return "main";
-  });
-  h.runner.freeSpace = async () => free;
-  const wait = h.runner.clock.wait;
-  h.runner.clock.wait = async (ms, signal) => {
+  const h = setup(
+    async () => {
+      assert.ok(free >= 5_000_000_000, "base lookup started with low disk");
+      return "main";
+    },
+    undefined,
+    { freeSpace: async () => free },
+  );
+  const wait = h.clock.wait;
+  h.clock.wait = async (ms, signal) => {
     if (ms === 300_000) free = 6_000_000_000;
     await wait(ms, signal);
   };
@@ -72,18 +87,21 @@ test("startup waits for disk before looking up the base", async () => {
 test("startup retries a disk-full base lookup after space returns", async () => {
   let free = 6_000_000_000;
   let calls = 0;
-  const h = setup(async () => {
-    if (++calls === 1) {
-      free = 0;
-      throw Object.assign(new Error("no space left on device"), {
-        code: "ENOSPC",
-      });
-    }
-    return "main";
-  });
-  h.runner.freeSpace = async () => free;
-  const wait = h.runner.clock.wait;
-  h.runner.clock.wait = async (ms, signal) => {
+  const h = setup(
+    async () => {
+      if (++calls === 1) {
+        free = 0;
+        throw Object.assign(new Error("no space left on device"), {
+          code: "ENOSPC",
+        });
+      }
+      return "main";
+    },
+    undefined,
+    { freeSpace: async () => free },
+  );
+  const wait = h.clock.wait;
+  h.clock.wait = async (ms, signal) => {
     free = 6_000_000_000;
     await wait(ms, signal);
   };
@@ -96,6 +114,8 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 function setup(
   baseBranch: () => Promise<string> = async () => "main",
   notify: () => void | Promise<void> = () => {},
+  seams: Seams = {},
+  overrides: Partial<Config> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
   const proc = Object.assign(new EventEmitter(), {
@@ -113,9 +133,11 @@ function setup(
     },
   });
   const spawned: { args: string[] }[] = [];
-  const f = fixture();
-  f.runner.tracker.issues = async () => [issue(1)];
-  f.runner.pids = { startTime: async () => undefined }; // no process is alive
+  const f = fixture(overrides, {
+    pids: { startTime: async () => undefined }, // no process is alive
+    ...seams,
+  });
+  f.tracker.issues = async () => [issue(1)];
   const lockPath = join(dir, "runner.lock");
   const logPath = join(dir, "run.log");
   const start = () =>
@@ -144,11 +166,12 @@ test("a run ending and a newly attentive issue each notify once", async () => {
     () => {
       notifications++;
     },
+    {},
+    { maxFailedStages: 1 },
   );
-  stub(h.runner).impl = async () => {
+  h.fakeStage.impl = async () => {
     throw new Error("needs help");
   };
-  h.runner.config.maxFailedStages = 1;
   await h.start();
   assert.equal(h.state.jobs[1].attention?.reason, "stage-failed");
   assert.equal(notifications, 2);
@@ -205,8 +228,9 @@ test("startup sweeps after locking even when the base lookup fails", async () =>
 });
 
 test("a run logs its start line and ends with run ended, holding caffeinate -is -w <pid> only while it runs", async () => {
-  const { start, logPath, spawned, caffeinate, lockPath, runner } = setup();
-  stub(runner).impl = async () => {
+  const { start, logPath, spawned, caffeinate, lockPath, runner, fakeStage } =
+    setup();
+  fakeStage.impl = async () => {
     assert.ok(existsSync(lockPath));
     assert.equal(caffeinate.killed, false);
     return { sha: "reviewed", stdout: "done", verification: "" };
@@ -224,9 +248,18 @@ test("a run logs its start line and ends with run ended, holding caffeinate -is 
 });
 
 test("SIGHUP stops the run like the first Ctrl+C: state kept, lock gone", async () => {
-  const { start, proc, runner, state, lockPath, logPath, caffeinate } = setup();
-  const impl = stub(runner).impl;
-  stub(runner).impl = async (job, provider, role, prompt) => {
+  const {
+    start,
+    proc,
+    runner,
+    state,
+    lockPath,
+    logPath,
+    caffeinate,
+    fakeStage,
+  } = setup();
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (job, provider, role, prompt) => {
     proc.emit("SIGHUP", "SIGHUP");
     return impl(job, provider, role, prompt);
   };
@@ -244,12 +277,12 @@ test("SIGHUP stops the run like the first Ctrl+C: state kept, lock gone", async 
 });
 
 test("SIGHUP during a quota sleep still logs terminal closed", async () => {
-  const { start, proc, runner, logPath, lockPath } = setup();
-  runner.scheduler.quotas = new Quotas(config, async () => usage(0));
-  runner.scheduler.clock = {
-    now: () => Date.now(),
-    wait: async () => void proc.emit("SIGHUP", "SIGHUP"),
-  };
+  const { start, proc, logPath, lockPath, clock } = setup(
+    undefined,
+    undefined,
+    { quotas: new Quotas(config, async () => usage(0)) },
+  );
+  clock.wait = async () => void proc.emit("SIGHUP", "SIGHUP");
   const outcome = await start();
   assert.deepEqual(outcome.stop, { kind: "interrupted-while-sleeping" });
   assert.equal(existsSync(lockPath), false);
@@ -266,8 +299,8 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
       notifications++;
     },
   );
-  const { start, proc, runner, logPath } = h;
-  stub(runner).impl = async () => {
+  const { start, proc, runner, logPath, fakeStage } = h;
+  fakeStage.impl = async () => {
     proc.emit("SIGINT", "SIGINT");
     proc.emit("SIGINT", "SIGINT");
     return { sha: "reviewed", stdout: "done", verification: "" };
@@ -305,7 +338,7 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
       }),
   );
   let exitsBeforeRelease: number[] = [];
-  stub(h.runner).impl = async () => {
+  h.fakeStage.impl = async () => {
     h.runner.notifyAttention!();
     for (let i = 0; i < 100 && !existsSync(started); i++)
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -332,11 +365,10 @@ test("Ctrl+C forces exit while crash notification is blocked", async () => {
     () => notification,
   );
   let exits: number[] = [];
-  stub(h.runner).impl = async () => {
-    const quiet = console.error;
-    console.error = () => {};
+  h.fakeStage.impl = async () => {
+    const quiet = captureConsole("error");
     h.proc.emit("uncaughtException", new Error("boom"));
-    console.error = quiet;
+    quiet.restore();
     h.proc.emit("SIGINT", "SIGINT");
     h.proc.emit("SIGINT", "SIGINT");
     await new Promise((resolve) => setTimeout(resolve, 800));
@@ -379,14 +411,13 @@ test("a crash during push prevents request creation while notification waits", a
       return "[]";
     },
   );
-  h.runner.forge.deliver = (input) => forge.deliver(input);
+  h.forge.deliver = (input) => forge.deliver(input);
   const running = h.start();
   try {
     await pushing;
-    const quiet = console.error;
-    console.error = () => {};
+    const quiet = captureConsole("error");
     h.proc.emit("uncaughtException", new Error("boom"));
-    console.error = quiet;
+    quiet.restore();
     releasePush();
     for (let i = 0; i < 10; i++)
       await new Promise((resolve) => setImmediate(resolve));
@@ -453,15 +484,14 @@ for (const mode of ["crash", "forced"] as const) {
               }
               return "";
             });
-      h.runner.forge.deliver = (input) => forge.deliver(input);
+      h.forge.deliver = (input) => forge.deliver(input);
       const running = h.start();
       try {
         await startedOperation;
         if (mode === "crash") {
-          const quiet = console.error;
-          console.error = () => {};
+          const quiet = captureConsole("error");
           h.proc.emit("uncaughtException", new Error("boom"));
-          console.error = quiet;
+          quiet.restore();
         } else {
           h.proc.emit("SIGINT", "SIGINT");
           h.proc.emit("SIGINT", "SIGINT");
@@ -525,7 +555,7 @@ test("GitLab push interrupted gracefully restores auto-merge before restart", as
     },
   );
   const h = setup();
-  h.runner.forge.deliver = (input) => forge.deliver(input);
+  h.forge.deliver = (input) => forge.deliver(input);
   const running = h.start();
   try {
     await pushing;
@@ -552,13 +582,12 @@ test("a crash prevents an in-flight review from starting landing while notificat
     async () => "main",
     () => notification,
   );
-  const original = stub(h.runner).impl;
-  stub(h.runner).impl = async (job, provider, role, prompt) => {
+  const original = h.fakeStage.impl;
+  h.fakeStage.impl = async (job, provider, role, prompt) => {
     if (role === "review") {
-      const quiet = console.error;
-      console.error = () => {};
+      const quiet = captureConsole("error");
       h.proc.emit("uncaughtException", new Error("boom"));
-      console.error = quiet;
+      quiet.restore();
     }
     return original(job, provider, role, prompt);
   };
@@ -604,8 +633,8 @@ test("a crash leaves an in-flight manual-merge recheck unchanged", async () => {
     baseBranch: "main",
     reviewedSha: "reviewed",
     attention: { reason: "refused", detail: "needs attention" },
-  } as never;
-  h.runner.forge.poll = async () => {
+  } as Job;
+  h.forge.poll = async () => {
     pollStarted();
     await blocked;
     return { state: "landed" };
@@ -613,10 +642,9 @@ test("a crash leaves an in-flight manual-merge recheck unchanged", async () => {
   const running = h.start();
   try {
     await polling;
-    const quiet = console.error;
-    console.error = () => {};
+    const quiet = captureConsole("error");
     h.proc.emit("uncaughtException", new Error("boom"));
-    console.error = quiet;
+    quiet.restore();
     releasePoll();
     for (let i = 0; i < 10; i++)
       await new Promise((resolve) => setImmediate(resolve));
@@ -636,14 +664,13 @@ for (const event of ["uncaughtException", "unhandledRejection"])
       async () => "main",
       () => new RunLog(h.logPath).line("terminal notification: refused"),
     );
-    const { start, proc, runner, lockPath, logPath, caffeinate } = h;
+    const { start, proc, runner, lockPath, logPath, caffeinate, fakeStage } = h;
     const seen: unknown[] = [];
-    const impl = stub(runner).impl;
-    stub(runner).impl = async (job, provider, role, prompt) => {
-      const quiet = console.error;
-      console.error = () => {};
+    const impl = fakeStage.impl;
+    fakeStage.impl = async (job, provider, role, prompt) => {
+      const quiet = captureConsole("error");
       proc.emit(event, new Error("boom"));
-      console.error = quiet;
+      quiet.restore();
       for (let i = 0; i < 100 && !proc.exits.length; i++)
         await new Promise((resolve) => setTimeout(resolve, 10));
       assert.ok(proc.exits.length, "crash did not exit within one second");
@@ -750,23 +777,25 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
   assert.equal(readFileSync(device, "utf8"), "\x07");
 });
 
-const lockedBy = (s: ReturnType<typeof setup>, alive: string | undefined) => {
-  writeFileSync(s.lockPath, "999\nMon Jan 1 00:00:00 2026\n");
-  s.runner.pids = {
-    startTime: async (pid) => (pid === 999 ? alive : undefined),
-  };
-};
+// A pid table in which run 999 started at `start` and no other pid is alive.
+const pidsWith999 = (start: string | undefined) => ({
+  startTime: async (pid: number) => (pid === 999 ? start : undefined),
+});
+const writeLock = (path: string) =>
+  writeFileSync(path, "999\nMon Jan 1 00:00:00 2026\n");
 
 test("a live pid with the same start time refuses the run", async () => {
-  const s = setup();
-  lockedBy(s, "Mon Jan 1 00:00:00 2026");
+  const s = setup(undefined, undefined, {
+    pids: pidsWith999("Mon Jan 1 00:00:00 2026"),
+  });
+  writeLock(s.lockPath);
   await assert.rejects(s.start(), /lock held by run 999/);
   assert.ok(existsSync(s.lockPath));
 });
 
 test("a dead pid lock is cleared and logged", async () => {
-  const s = setup();
-  lockedBy(s, undefined);
+  const s = setup(undefined, undefined, { pids: pidsWith999(undefined) });
+  writeLock(s.lockPath);
   await s.start();
   assert.match(
     readFileSync(s.logPath, "utf8"),
@@ -775,8 +804,10 @@ test("a dead pid lock is cleared and logged", async () => {
 });
 
 test("a reused pid (different start time) is cleared", async () => {
-  const s = setup();
-  lockedBy(s, "Tue Feb 2 00:00:00 2026");
+  const s = setup(undefined, undefined, {
+    pids: pidsWith999("Tue Feb 2 00:00:00 2026"),
+  });
+  writeLock(s.lockPath);
   await s.start();
   assert.match(
     readFileSync(s.logPath, "utf8"),
@@ -790,14 +821,7 @@ test("a previous log with no run ended line is reported; a finished one is not",
     join(s.dir, "run-2020-01-01.log"),
     "t toddler 1 pid 77 providers x base main\nt working on #3\n",
   );
-  const out: string[] = [];
-  const orig = console.log;
-  console.log = (m: string) => out.push(String(m));
-  try {
-    await s.start();
-  } finally {
-    console.log = orig;
-  }
+  const { lines: out } = await withConsole("log", () => s.start());
   const expected =
     /previous run 77 ended without a final line.*last line: t working on #3/;
   assert.match(readFileSync(s.logPath, "utf8"), expected);

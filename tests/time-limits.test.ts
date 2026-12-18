@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { elapse, fixture, issue, realStage, report } from "./runner-fixture.ts";
+import { elapse, fixture, issue, report } from "./runner-fixture.ts";
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,8 +25,38 @@ function setup(
   },
   root?: string,
 ) {
-  const { runner, state, quotas } = fixture({}, root);
-  runner.tracker.issues = async () => [issue(1)];
+  const { runner, state, quotas, tracker, interrupt } = fixture(
+    {},
+    {
+      root: root,
+      sandcastle: {
+        codex: agent,
+        claudeCode: agent,
+        createSandbox: async ({ branch }: { branch: string }) => ({
+          worktreePath: `/fixture/${branch}`,
+          close: async () => (closed++, {}),
+          exec: async (
+            command: string,
+            options?: { onLine?: (line: string) => void },
+          ) => hooks.exec?.(command, options) ?? ok,
+          run: async ({
+            name,
+            prompt,
+            signal,
+          }: {
+            name: string;
+            prompt: string;
+            signal: AbortSignal;
+          }) => {
+            if (name.endsWith("review")) return { stdout: report() };
+            prompts.push(prompt);
+            return (await hooks.run?.(signal)) ?? { stdout: "done" };
+          },
+        }),
+      },
+    },
+  );
+  tracker.issues = async () => [issue(1)];
   // As the real quotas do: an interrupt aborts every held reservation.
   Object.assign(quotas, {
     stop: () =>
@@ -36,32 +66,7 @@ function setup(
   });
   const prompts: string[] = [];
   let closed = 0;
-  realStage(runner, {
-    codex: agent,
-    claudeCode: agent,
-    createSandbox: async ({ branch }: { branch: string }) => ({
-      worktreePath: `/fixture/${branch}`,
-      close: async () => (closed++, {}),
-      exec: async (
-        command: string,
-        options?: { onLine?: (line: string) => void },
-      ) => hooks.exec?.(command, options) ?? ok,
-      run: async ({
-        name,
-        prompt,
-        signal,
-      }: {
-        name: string;
-        prompt: string;
-        signal: AbortSignal;
-      }) => {
-        if (name.endsWith("review")) return { stdout: report() };
-        prompts.push(prompt);
-        return (await hooks.run?.(signal)) ?? { stdout: "done" };
-      },
-    }),
-  });
-  return { runner, state, quotas, prompts, closed: () => closed };
+  return { runner, state, quotas, interrupt, prompts, closed: () => closed };
 }
 
 test("a hung verify is killed at 1 h and goes back with `ran past 1 h`", async () => {
@@ -108,11 +113,11 @@ test("a stage past 3 h is stopped, counts one failure and re-runs with the small
 });
 
 test("an interrupt during a hung command ends the run promptly", async () => {
-  const { runner, closed } = setup({
+  const { runner, closed, interrupt } = setup({
     exec: (command) => {
       if (command !== "make check") return;
       setImmediate(() => {
-        runner.interrupted = true;
+        interrupt();
         runner.scheduler.stop();
       });
       return never();
@@ -129,19 +134,23 @@ test("an interrupt during a hung command ends the run promptly", async () => {
 });
 
 test("a hung landing verify fails as a verify with `ran past 1 h`, so a merge fix round follows", async () => {
-  const { runner } = fixture();
-  realStage(runner, {
-    createSandbox: async () => ({
-      close: async () => ({}),
-      exec: async (command: string) => {
-        if (command === "make check") {
-          setImmediate(() => elapse(60));
-          return never();
-        }
-        return ok;
+  const { runner } = fixture(
+    {},
+    {
+      sandcastle: {
+        createSandbox: async () => ({
+          close: async () => ({}),
+          exec: async (command: string) => {
+            if (command === "make check") {
+              setImmediate(() => elapse(60));
+              return never();
+            }
+            return ok;
+          },
+        }),
       },
-    }),
-  });
+    },
+  );
   const stage = runner.stages as Stage;
   const result = await stage.verify({ number: 1 }, "abc");
   assert.equal(result.passed, false);
@@ -163,49 +172,56 @@ const flood = (options?: { onLine?: (line: string) => void }) =>
 
 // Landing verifies hang (or print without end) in a sandbox on a `toddler/verify-` branch; stages never do.
 function landing(onHang: () => void, issues = [1], printing = false) {
-  const { runner, state } = fixture({ forge: "none", landing: "request" });
-  runner.tracker.issues = async () => issues.map((n) => issue(n));
   let behind = 1;
-  const base = runner.gitCommand;
-  runner.gitCommand = async (file, args = [], options) => {
-    if (
-      args[0] === "merge-base" &&
-      args[2] === "base" &&
-      options?.cwd === runner.root &&
-      behind-- > 0
-    )
-      throw Object.assign(new Error("not ancestor"), { code: 1 });
-    return base(file, args, options);
-  };
   let hung = false;
-  realStage(runner, {
-    codex: agent,
-    claudeCode: agent,
-    createSandbox: async ({ branch }: { branch: string }) => ({
-      worktreePath: `/fixture/${branch}`,
-      close: async () => ({}),
-      exec: async (
-        command: string,
-        options?: { onLine?: (line: string) => void },
-      ) => {
-        if (
-          command === "make check" &&
-          branch.startsWith("toddler/verify-") &&
-          !hung
-        ) {
-          hung = true;
-          if (printing) return flood(options);
-          setImmediate(onHang);
-          return never();
-        }
-        return ok;
+  const fixed = fixture(
+    { forge: "none", landing: "request" },
+    {
+      // The first merge-base checks find the branch behind the base, so a landing rebases.
+      git:
+        (base) =>
+        async (file, args = [], options) => {
+          if (
+            args[0] === "merge-base" &&
+            args[2] === "base" &&
+            options?.cwd === fixed.root &&
+            behind-- > 0
+          )
+            throw Object.assign(new Error("not ancestor"), { code: 1 });
+          return base(file, args, options);
+        },
+      sandcastle: {
+        codex: agent,
+        claudeCode: agent,
+        createSandbox: async ({ branch }: { branch: string }) => ({
+          worktreePath: `/fixture/${branch}`,
+          close: async () => ({}),
+          exec: async (
+            command: string,
+            options?: { onLine?: (line: string) => void },
+          ) => {
+            if (
+              command === "make check" &&
+              branch.startsWith("toddler/verify-") &&
+              !hung
+            ) {
+              hung = true;
+              if (printing) return flood(options);
+              setImmediate(onHang);
+              return never();
+            }
+            return ok;
+          },
+          run: async ({ name }: { name: string }) => ({
+            stdout: name.endsWith("review") ? report() : "done",
+          }),
+        }),
       },
-      run: async ({ name }: { name: string }) => ({
-        stdout: name.endsWith("review") ? report() : "done",
-      }),
-    }),
-  });
-  return { runner, state };
+    },
+  );
+  const { runner, state, tracker, interrupt } = fixed;
+  tracker.issues = async () => issues.map((n) => issue(n));
+  return { runner, state, interrupt };
 }
 
 test("a hung landing verify becomes a merge fix round and the next landing proceeds", async (t) => {
@@ -220,8 +236,8 @@ test("a hung landing verify becomes a merge fix round and the next landing proce
 });
 
 test("an interrupt during a landing verify ends the run without parking the issue", async () => {
-  const { runner, state } = landing(() => {
-    runner.interrupted = true;
+  const { runner, state, interrupt } = landing(() => {
+    interrupt();
     runner.scheduler.stop();
   });
   await Promise.race([
@@ -289,18 +305,22 @@ test("an over-cap landing verify becomes a merge fix round and the next landing 
 });
 
 test("a command that floods stderr is stopped too: stderr is folded into stdout", async () => {
-  const { runner } = fixture();
-  realStage(runner, {
-    raw: true,
-    createSandbox: async () => ({
-      close: async () => ({}),
-      // Like sandcastle: only stdout reaches onLine, so only a folded stderr is seen.
-      exec: async (
-        command: string,
-        options?: { onLine?: (l: string) => void },
-      ) => (command === "exec 2>&1; make check" ? flood(options) : ok),
-    }),
-  });
+  const { runner } = fixture(
+    {},
+    {
+      sandcastle: {
+        raw: true,
+        createSandbox: async () => ({
+          close: async () => ({}),
+          // Like sandcastle: only stdout reaches onLine, so only a folded stderr is seen.
+          exec: async (
+            command: string,
+            options?: { onLine?: (l: string) => void },
+          ) => (command === "exec 2>&1; make check" ? flood(options) : ok),
+        }),
+      },
+    },
+  );
   const result = await (runner.stages as Stage).verify({ number: 1 }, "abc");
   assert.equal(result.passed, false);
   assert.match((result as { output: string }).output, /printed over 50 MB/);
