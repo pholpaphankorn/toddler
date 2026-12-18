@@ -40,11 +40,13 @@ for (const name of ["claude", "codex"])
     name,
     `if [ "$1" = --version ]; then echo "stand-in ${name} 0.0.0"; else echo "signed in"; fi`,
   );
-// A usage read with 90% left in every window.
-tool(
-  "usage",
-  `printf '{"observedAt":%s000,"allowed":null,"fiveHour":{"remainingPercent":90,"resetsAt":null},"weekly":{"remainingPercent":90,"resetsAt":null},"weeklyByModel":{}}\\n' "$(date +%s)"`,
-);
+// A usage read with `left`% left in every window.
+const usageTool = (name: string, left: number) =>
+  tool(
+    name,
+    `printf '{"observedAt":%s000,"allowed":null,"fiveHour":{"remainingPercent":${left},"resetsAt":null},"weekly":{"remainingPercent":${left},"resetsAt":null},"weeklyByModel":{}}\\n' "$(date +%s)"`,
+  );
+usageTool("usage", 90);
 // Stand-in logins in their own folders, so no command reads a real login.
 writeFileSync(
   join(claudeDir, ".credentials.json"),
@@ -66,7 +68,9 @@ writeFileSync(
   }),
 );
 // A usage command is handed to a shell, and the temp folder's path may hold a space or a quote.
-const usage = `'${join(bin, "usage").replaceAll("'", `'\\''`)}'`;
+const inShell = (name: string) =>
+  `'${join(bin, name).replaceAll("'", `'\\''`)}'`;
+const usage = inShell("usage");
 const env = {
   PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
   HOME: home,
@@ -77,14 +81,15 @@ const env = {
   CLAUDE_USAGE_COMMAND: usage,
   CODEX_USAGE_COMMAND: usage,
 };
-// Where the stand-in home keeps what toddler shares across this computer's projects.
-const machine = join(home, ".config/toddler");
-// No disk floor, so a run here does the same however little space this computer has free.
-mkdirSync(machine, { recursive: true });
-writeFileSync(
-  join(machine, "settings.json"),
-  JSON.stringify({ diskFloorGb: 0 }),
-);
+// A folder for what toddler shares across this computer's projects. No disk floor, so a run here does the same however
+// little space this computer has free.
+const machineAt = (dir: string) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ diskFloorGb: 0 }));
+  return dir;
+};
+// Where the stand-in home keeps it.
+const machine = machineAt(join(home, ".config/toddler"));
 
 let projects = 0;
 // A project with no forge and file issues: one open issue per title given.
@@ -232,15 +237,22 @@ test(
   },
   async (t) => {
     const repo = project(["Ready work"]);
-    const outside = await toddler(t.signal, repo, "plan");
+    // Providers with equal quota are picked at random, so codex has more here, and its own machine folder holds this
+    // reading instead of the 90% one the other tests share.
+    usageTool("usage-codex-ahead", 95);
+    const more = {
+      TODDLER_HOME: machineAt(join(scratch, "machine-codex-ahead")),
+      CODEX_USAGE_COMMAND: inShell("usage-codex-ahead"),
+    };
+    const plan = [process.execPath, main, "plan"];
+    const outside = await inProject(t.signal, repo, more, plan);
     assert.equal(outside.code, 0, outside.err);
-    const inside = await inProject(t.signal, repo, {}, [
+    assert.match(outside.out, /#1 Ready work: implementation → codex /);
+    const inside = await inProject(t.signal, repo, more, [
       "sandbox-exec",
       "-p",
       "(version 1)(allow default)",
-      process.execPath,
-      main,
-      "plan",
+      ...plan,
     ]);
     assert.deepEqual(inside, outside);
   },
@@ -325,12 +337,7 @@ test(
   { skip: sandboxSkip },
   async (t) => {
     const repo = project();
-    const own = join(scratch, "machine-with-unreadable-sessions");
-    mkdirSync(own);
-    writeFileSync(
-      join(own, "settings.json"),
-      JSON.stringify({ diskFloorGb: 0 }),
-    );
+    const own = machineAt(join(scratch, "machine-with-unreadable-sessions"));
     writeFileSync(join(own, "sessions.json"), '[{"id":"');
     const { code, out, err } = await inProject(
       t.signal,
