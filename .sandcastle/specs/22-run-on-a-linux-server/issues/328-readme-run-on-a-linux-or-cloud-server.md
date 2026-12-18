@@ -3,7 +3,7 @@ title: README: run on a Linux or cloud server
 labels: [toddler]
 blocked_by: [327]
 parent: 22
-status: open
+status: closed
 ---
 
 ## Parent
