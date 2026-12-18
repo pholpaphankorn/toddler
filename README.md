@@ -9,7 +9,10 @@ lands it on its own: through a pull or merge request that auto-merges, or a loca
 fast-forward. It runs unattended; no one has to accept each change.
 
 On macOS, run from a normal terminal: Seatbelt cannot nest inside the Codex app's own
-sandbox. On Linux, Bubblewrap needs user namespaces; `toddler doctor`'s `Sandbox` row says whether it works and prints the fix. The runner never falls back to unsandboxed execution.
+sandbox. On Linux, Bubblewrap needs user namespaces; `toddler doctor`'s `Sandbox` row
+says whether it works and prints the fix. The runner never falls back to unsandboxed
+execution. To run headless on a Linux machine, in Docker or in GitHub Actions or GitLab
+CI, see [Run on a Linux or cloud server](#run-on-a-linux-or-cloud-server).
 
 ## The nightly routine
 
@@ -23,6 +26,9 @@ sandbox. On Linux, Bubblewrap needs user namespaces; `toddler doctor`'s `Sandbox
 4. **In the morning**, the terminal bell has rung and, in macOS Terminal or iTerm, the
    window is in front. The run summary lists every issue that needs attention and why;
    the rest has landed.
+
+That is the routine on a laptop. On a Linux server or in CI, a schedule starts the run
+instead; see [Run on a Linux or cloud server](#run-on-a-linux-or-cloud-server).
 
 ## Why "toddler"?
 
@@ -55,8 +61,9 @@ Keep it linked rather than packed: Node does not strip types from files under
 
 ### Docker
 
-A `Dockerfile` runs toddler on Linux in a container (Bubblewrap sandbox, secrets
-via `-e NAME` or `--env-file`). See [docs/docker.md](docs/docker.md).
+A [`Dockerfile`](Dockerfile) runs toddler on Linux in a container (Bubblewrap sandbox,
+secrets via `-e NAME` or `--env-file`). See [In Docker](#in-docker) and
+[docs/docker.md](docs/docker.md).
 
 ## Use it in a project
 
@@ -224,7 +231,7 @@ the machine reads these limits, so you change each in that one file:
 | --------------------- | ----------------------- | ------------------------------------------------------------------------------------------- |
 | `forgeBudget.rest`    | `4000` requests an hour | Your forge account's REST allowance (GitHub gives 5,000), so the night never locks you out. |
 | `forgeBudget.graphql` | `4000` requests an hour | Your forge account's GraphQL allowance, shared by all projects.                             |
-| `sessionCap`          | `10` sessions           | The Mac's memory: no more agent sessions start at once across all projects.                 |
+| `sessionCap`          | `10` sessions           | The machine's memory: no more agent sessions start at once across all projects.             |
 | `diskFloorGb`         | `10` GB free            | The disk: no new stage starts below this, so a full disk never corrupts work.               |
 
 `toddler doctor` and the night summary show the limits in force.
@@ -234,7 +241,7 @@ the machine reads these limits, so you change each in that one file:
 Each `toddler run` appends to its own `.sandcastle/logs/run-<time>.log`, one
 synchronous write per line. It starts with the toddler version, PID, providers and
 base branch, records every stop (with any signal received and the summary), and ends
-with `run ended: <reason>`. A run keeps the Mac awake with `caffeinate -is -w <toddler pid>`
+with `run ended: <reason>`. On macOS a run keeps the Mac awake with `caffeinate -is -w <toddler pid>`
 for as long as it runs. `caffeinate -s` holds only on AC power: a closed lid with no
 external display still sleeps. A locked screen does not stop the run.
 
@@ -288,16 +295,26 @@ HEAD nothing is committed.
 
 ## Authentication
 
+Where the logins come from depends on the machine's login mode, `TODDLER_LOGIN` (see
+[Login modes](#login-modes)). In **host** mode, the default, toddler reads the sign-ins
+of the CLIs on the machine, as described below. In **server** mode, for a machine nobody
+signs in to, Claude uses a setup token, Codex uses a login toddler keeps in its own home,
+and the forge uses a token from the environment (see
+[Signing in on a server](#signing-in-on-a-server)). No API keys are needed or used in
+either mode.
+
 After the kit, `toddler setup` signs in through the native CLIs the config uses: `gh`
 for `forge: github`, `glab` for `forge: gitlab` (host from `glab config get host`, else
 gitlab.com), and `codex` / `claude` when listed in `providers` (otherwise
 `<provider>: skipped (no role uses it)`). Each step runs the CLI's status check and
 only logs in when it fails, printing `<cli>: signed in`, `signing in…` or `not signed in`;
-a failed login does not stop `setup`. It then runs `doctor` and exits with doctor's
-code. Existing logins are retained. No API keys are needed or used.
+a failed login does not stop `setup`. In server mode it checks the Codex login in
+toddler's own home instead of running `codex login`. It then runs `doctor` and exits
+with doctor's code. Existing logins are retained.
 
-- **Claude:** `claude auth login` stores subscription OAuth credentials in Claude
-  Code's native Keychain entry. No manually generated `setup-token` is necessary.
+- **Claude, host mode:** `claude auth login` stores subscription OAuth credentials in
+  Claude Code's native Keychain entry on macOS, or in `~/.claude/.credentials.json` on
+  Linux. No manually generated `setup-token` is necessary.
   Each sandbox gets the access token through stdin into a file in its private home,
   which the agent's shell reads into `CLAUDE_CODE_OAUTH_TOKEN` and deletes, so the
   token never appears on a command line or in a process listing.
@@ -314,6 +331,11 @@ code. Existing logins are retained. No API keys are needed or used.
   stop names its case: a token that would not renew (toddler retries, no sign-in
   needed), a refused (revoked) login, or a login past its end date; only the last two
   ask for `claude auth login`.
+- **Claude, server mode:** a setup token from `claude setup-token`, in
+  `CLAUDE_CODE_OAUTH_TOKEN` or in the file `CLAUDE_CODE_OAUTH_TOKEN_FILE` names. It
+  reaches each sandbox the same way, through stdin into a private file. toddler never
+  stores or renews it. It cannot read the usage endpoint, so Claude's quota comes from
+  the stages' own output (see [Quota thresholds and stopping](#quota-thresholds-and-stopping)).
 - **How long a login lasts:**
   - Host mode, Claude: about 29 days from `claude auth login`. The access token lapses
     every 8 hours and toddler renews it, but renewing never extends the login's end.
@@ -325,17 +347,24 @@ code. Existing logins are retained. No API keys are needed or used.
   - Codex, both modes: no fixed end; it lasts while toddler (or the Codex app in host
     mode) keeps renewing its login.
 - **Codex:** `codex login` uses the ChatGPT subscription; `toddler doctor` checks the
-  requested models are advertised. The runner copies
-  only subscription credentials from `~/.codex/auth.json` into the sandbox's private
-  home; it does not copy host settings, history, or API keys. A file-backed ChatGPT
-  login is required; a Keychain-only Codex login is not currently supported here.
+  requested models are advertised. The login is `~/.codex/auth.json` (or `CODEX_HOME`)
+  in host mode and toddler's own home in server mode. The runner copies only its
+  subscription tokens, without the refresh token, into the sandbox's private home, so
+  no sandbox ever renews the login; it does not copy host settings, history, or API
+  keys. A file-backed ChatGPT login is required; a Keychain-only Codex login is not
+  currently supported here.
   On a remote or headless machine, sign in with a device code instead of a browser: in
   server mode run `toddler login codex` (it signs into toddler's own home), and in host
   mode run `codex login --device-auth`. The sandbox setup writes a login only when it is
   non-empty, by rename, and only inside a sandbox home, never your real `~/.codex/auth.json`.
-- **GitHub:** the host `gh` login handles queue reads and PR creation. Pushes use
-  `origin` and its usual Git credentials (currently SSH). GitHub tokens are not passed
-  to model processes. The account needs issue read access and branch/PR write access.
+- **GitHub and GitLab, host mode:** the host `gh` (or `glab`) login handles queue
+  reads and request creation. Pushes use `origin` and its usual Git credentials
+  (currently SSH). The account needs issue read access and branch and request write
+  access.
+- **GitHub and GitLab, server mode:** a token from the environment, handed to `gh` or
+  `glab` in their own environment and to git through a credential helper at the moment
+  of a fetch or push (see [Signing in on a server](#signing-in-on-a-server)).
+- In both modes forge tokens are never passed to model processes or sandboxes.
 
 Optional host settings go in ignored `.sandcastle/.env`; see `.env.example`.
 Never paste tokens into a tracked file or a chat. Logs, state, local environment,
@@ -412,8 +441,8 @@ is offered again on the next call.
 
 These are the default model pins (`roles.<role>.models`), invoked as native CLI
 sessions. Up to `maxParallelIssues` issues (default 10) are worked at once; when one
-finishes, the next ready issue starts at once. Each agent can delegate within
-Seatbelt; subagents share that provider's quota. A model setting may be a
+finishes, the next ready issue starts at once. Each agent can delegate within its
+sandbox; subagents share that provider's quota. A model setting may be a
 list of distinct names in preference order (`"claude": ["claude-opus-5-5",
 "claude-sonnet-5-5"]`): when a model is stopped by its quota or a provider usage
 limit, its stages move to the next one, and when every model of a provider is
@@ -470,13 +499,16 @@ available issues" only when no role has work left; the summary then adds one
 run with only the implementation loop stops at once. When every provider is stopped
 it sleeps until the earliest reset
 (plus a minute, rechecking at least every 30 minutes) and carries on; an interrupt
-ends the sleep. Blocked issues, issues with workflow requests, and issues that needed
+ends the sleep. In server mode a run never sleeps on quota: it ends as waiting on
+quota (exit code 2 when nothing needs attention), so hosted CI minutes are not spent
+waiting, and the next run carries on. Blocked issues, issues with workflow requests, and issues that needed
 attention during this run are not scheduled again in it. A missing login or
 unreadable quota stops that provider; invalid review output fails the stage, so its
 issue needs attention. Failed verification sends the job back to the implementer with
 the verify output (after a review too, noting the test is likely flaky); each time
 counts toward `maxFailedStages`. The run ends with a summary that lists
-every issue needing attention and why, and exits 1 when there are any.
+every issue needing attention and why, and exits 1 when there are any (every code is in
+[Exit codes and the summary](#exit-codes-and-the-summary)).
 
 A provider can refuse a stage at its limit without saying so: Codex has exited with
 code 1 after printing only `Reading prompt from stdin...`. Usage readings are otherwise
@@ -516,8 +548,14 @@ Each default export receives the provider, its valid quota reading, and the dist
 Codex usage is read through the documented `account/rateLimits/read` app-server API,
 selecting five-hour and weekly windows in the `codex` bucket. Claude's usage
 endpoint is undocumented and can change; unknown, stale, or failed quota readings
-disable that provider. A setup-token with inference-only scope cannot query it.
-When the endpoint refuses Claude's own login with HTTP 401 (an expired or revoked access
+disable that provider. A setup-token with inference-only scope cannot query it, so in
+server mode toddler reads Claude's quota from the `rate_limit_event` lines in each
+Claude stage's output instead (also undocumented) and feeds them to the same thresholds
+and reset times. Before the first Claude stage on a machine that quota is unknown, and
+the stage runs anyway. A stage whose output holds no such line leaves the quota unknown,
+Claude carries on without a quota check, and `toddler doctor` warns, naming the Claude
+Code version.
+In host mode, when the endpoint refuses Claude's own login with HTTP 401 (an expired or revoked access
 token), Claude is login-stopped instead. The stop lifts on the quota-read timer once the
 host login check passes: `claude auth status` succeeds, the stored access token has not
 expired or a host renewal moved its expiry later, and the stored login is no longer the
@@ -559,6 +597,228 @@ A crash (or a second Ctrl-C) can also leave a stage's processes running;
 To retry a deliberately closed PR, stop the runner and remove only that issue's job
 entry from `state.json`, then inspect its existing branch before restarting: the new job
 rebases it onto the current base, or starts it over from the base when it does not rebase cleanly.
+
+## Run on a Linux or cloud server
+
+toddler also runs headless: on a Linux machine (WSL2 included), in a Docker container,
+and as a scheduled job in GitHub Actions or GitLab CI. A run on a Mac laptop stays as it
+is. toddler still runs inside a checkout of the project; a container or workflow clones
+it first. Set the project up once on a laptop (`toddler init`, `toddler setup`, commit
+the result); on the server, `toddler doctor` checks the machine and `toddler run` works
+the issues.
+
+| Where                | Login mode | Sandbox    | Claude      | Codex                 | State                  |
+| -------------------- | ---------- | ---------- | ----------- | --------------------- | ---------------------- |
+| Mac laptop           | host       | Seatbelt   | host login  | host login            | on disk                |
+| Linux server or VM   | either     | Bubblewrap | either      | either                | on disk                |
+| Docker with a volume | server     | Bubblewrap | setup token | `toddler login codex` | on the volume          |
+| GitHub Actions       | server     | Bubblewrap | setup token | not run               | rebuilt from the forge |
+| GitLab CI            | server     | Bubblewrap | setup token | not run               | rebuilt from the forge |
+
+### The sandbox never falls back
+
+On Linux every agent, `install`, `format` and `verify` runs in Bubblewrap, as it runs in
+Seatbelt on macOS. toddler never runs an agent outside a sandbox: there is no
+unsandboxed mode and no setting that treats a container as the sandbox. When Bubblewrap
+cannot start, `toddler doctor`'s `Sandbox` row fails with the fix, and `toddler run`
+refuses to start. Bubblewrap needs unprivileged user namespaces. Ubuntu 24.04 and later
+block them until the host runs
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (or gives `bwrap` an
+AppArmor allowance); a container also needs the flags in [In Docker](#in-docker).
+
+### Login modes
+
+One setting per machine, `TODDLER_LOGIN`, says where provider logins come from: `host`
+(the default) or `server`. Set it in the environment, or as `"login"` in the machine
+settings file (`settings.json` in `$TODDLER_HOME`, else `$XDG_CONFIG_HOME/toddler`, else
+`~/.config/toddler`); the environment wins. Nothing else changes it, not `CI` and not the
+project's config, so one project config runs on a laptop and in CI alike. Any other value
+is refused at start with a message naming the two.
+
+- **host**: the sign-ins of the CLIs on the machine, as in
+  [Authentication](#authentication). toddler stores no login of its own. On a Linux
+  server that a person signs in to (`claude auth login`, `codex login --device-auth`,
+  `gh auth login`), host mode works as on a Mac.
+- **server**: Claude from a setup token, Codex from toddler's own home, and the forge
+  from a token in the environment, as described next. The image and both CI templates
+  set it.
+
+`toddler doctor`'s first row, `Login`, names the mode and where each provider's login
+comes from, never a secret.
+
+### Signing in on a server
+
+- **Claude: a setup token.** On a machine with a browser, run `claude setup-token`
+  signed in to the subscription account. It prints a token that lasts one year and can
+  only make model calls. Give it to toddler as `CLAUDE_CODE_OAUTH_TOKEN`, or write it
+  to a file only its owner can read (`chmod 600`) and set `CLAUDE_CODE_OAUTH_TOKEN_FILE`
+  to the file's path. The file wins when both are set, and a file readable by group or
+  others is refused. toddler never stores, renews or copies the token anywhere of its
+  own. Without one, Claude stops for the run with a reason naming both variables, and
+  Codex carries on.
+- **Codex: only on a long-lived host.** Server mode keeps Codex's login in toddler's own
+  home: the `codex` folder in the machine settings folder above (folder `0700`, file
+  `0600`), one per machine, shared by every project. Use it only where that folder
+  survives between runs: a server, a VM, or a container with a volume there. Sign in
+  once with `toddler login codex`, which prints a device code to enter in any browser;
+  `toddler logout codex` deletes the login and asks Codex to revoke it. Instead of
+  signing in, you can seed the home once from an existing Codex `auth.json`: set
+  `CODEX_AUTH_JSON_FILE` to its path, and toddler copies it only while the home holds
+  no login. Seed from a login made for this host: once toddler renews it, any other
+  copy of that file can no longer renew. With neither, Codex stops for the run with a
+  reason naming both ways, and Claude carries on.
+- **Forge: a token in the environment.** Set `GH_TOKEN` (or `GITHUB_TOKEN`) on GitHub
+  and `GITLAB_TOKEN` on GitLab, or the same name with `_FILE` for a file holding it. On
+  GitHub use a GitHub App installation token: pull requests opened with a workflow's
+  own `GITHUB_TOKEN` start no checks, so landing would wait for checks that never run,
+  and toddler refuses a token that acts as `github-actions[bot]`. When GitHub gives no
+  answer about the token, the run checks the author of the first pull request it opens
+  and stops if it is that bot. On GitLab use a project access token with `api` and
+  `write_repository`; a CI job token cannot open merge requests. toddler gives the token
+  to `gh` or `glab` in their own environment and to git through a credential helper
+  only while git fetches or pushes.
+- **Commit identity.** A fresh container has no git identity. Set `TODDLER_GIT_NAME`
+  and `TODDLER_GIT_EMAIL`, or `gitName` and `gitEmail` in the machine settings file, or
+  `githubApp` (`{ "slug": "<app slug>", "id": <bot user id> }`) there to commit as the
+  App's bot. A server-mode run with a forge refuses to start without one.
+
+### In Docker
+
+The [`Dockerfile`](Dockerfile) builds an image with Node, git, Bubblewrap, `gh`,
+`glab`, and `claude` and `codex` at pinned versions. It runs as a non-root user with
+`TODDLER_LOGIN=server`, and keeps toddler's home in the volume
+`/home/toddler/.toddler`. [The image's release workflow](.github/workflows/release-image.yml)
+publishes it to GitHub Container Registry as `ghcr.io/OWNER/REPOSITORY:vX.Y.Z` on each
+version tag, and as `latest` for the newest one; `OWNER/REPOSITORY` is the lowercased
+path of the repository it is published from. Or build it yourself with
+`docker build -t toddler .` in a toddler checkout; the example below uses that name, so
+put the published image's name in its place to use that instead.
+
+Run it from the project's checkout, mounted at `/work`:
+
+```sh
+docker run --rm -it \
+  --security-opt seccomp=unconfined \
+  --security-opt apparmor=unconfined \
+  --security-opt systempaths=unconfined \
+  -v "$HOME/.toddler-docker":/home/toddler/.toddler \
+  --user "$(stat -c %u:%g .)" \
+  -v "$PWD":/work \
+  -e CLAUDE_CODE_OAUTH_TOKEN -e GH_TOKEN -e TODDLER_GIT_NAME -e TODDLER_GIT_EMAIL \
+  toddler run --for 120
+```
+
+The three `--security-opt` flags let Bubblewrap make its user namespace and mount its
+own `/proc`; without them `toddler doctor` fails its `Sandbox` row and prints them. On
+an Ubuntu 24.04 or later host, also run the `sysctl` above on the host. The volume keeps
+toddler's home, and with it a Codex login from `toddler login codex` (run the same
+`docker run` with `login codex` in place of `run --for 120`), across container starts.
+Each `-e NAME` passes a variable by name, its value read from your shell. The image
+holds no secret. [docs/docker.md](docs/docker.md) explains each flag, `--user` and the
+volume.
+
+### GitHub Actions and GitLab CI
+
+Copy a template into the project:
+
+- [docs/ci/github-actions.yml](docs/ci/github-actions.yml) to
+  `.github/workflows/toddler.yml`. Set up once: the secret `CLAUDE_CODE_OAUTH_TOKEN`; a
+  GitHub App installed on the repository, with its id in the variable `TODDLER_APP_ID`
+  and its private key in the secret `TODDLER_APP_PRIVATE_KEY`; and `stageTimeoutMinutes`
+  below 55 in `.sandcastle/config.json`. It runs on a schedule and by hand, never on
+  pull requests, checks out with `persist-credentials: false`, mints an App token,
+  allows user namespaces, and runs the image with `run --for 55`, since the App token
+  lasts one hour and cannot be renewed.
+- [docs/ci/gitlab-ci.yml](docs/ci/gitlab-ci.yml) to `.gitlab-ci.yml`. Set up once, as
+  masked CI/CD variables: `CLAUDE_CODE_OAUTH_TOKEN` and `GITLAB_TOKEN`, a project access
+  token with `api` and `write_repository`; and `stageTimeoutMinutes` below 170. It runs
+  from a pipeline schedule or by hand, in the image, with `run --for 170` under a
+  three-hour job timeout. The runner's clone puts the job token in `origin`'s URL, which
+  toddler refuses, so the job first resets `origin` to a URL without it. Whether
+  gitlab.com's hosted runners let Bubblewrap start is not yet proven; where they do not,
+  `toddler run` refuses to start, and a self-hosted runner that passes the three Docker
+  flags is the way.
+
+In both, replace `OWNER/REPOSITORY` in the image name and pin a version tag. Both set
+`TODDLER_LOGIN=server` and a commit identity, allow one run per project at a time (a
+concurrency group, a `resource_group`; toddler's own lock is per disk), and run no
+Codex: with no login in toddler's home, Codex stops for the run and Claude carries on.
+Both keep only the run log and the summary, as an artifact for seven days. Stage
+transcripts are never uploaded, because anyone signed in can download a public
+repository's artifacts.
+
+### Secrets
+
+- Secrets reach toddler only as environment variables, or as files that a `*_FILE`
+  variable names; the one exception is the Codex login toddler keeps in its own home.
+  No toddler flag takes a secret.
+- A secret reaches a sandbox only through the sandbox setup command's stdin, into a
+  private file (`0600`) in the sandbox's home. It is never on a command line or in the
+  process listing, a git remote URL or `.git/config`. toddler blanks the token
+  variables (`CLAUDE_CODE_OAUTH_TOKEN`, the forge tokens, and each one's `_FILE` name)
+  and every key in `.sandcastle/.env` in each sandbox's environment.
+- The forge token never reaches a sandbox; on the host, toddler hands it to `gh`,
+  `glab` and git itself.
+- Pass secrets to Docker by name (`-e NAME`) or with `--env-file` (a `0600` file kept out
+  of git), never as `-e NAME=value`, which lands in shell history and the process list.
+  In CI, keep them in the platform's secret store (masked variables on GitLab) and pass
+  them as environment variables.
+- A server-mode `toddler doctor` fails, and `toddler run` refuses to start, while git's
+  configuration, included files followed, holds a credential: an HTTP extra header, a
+  URL rewrite or a remote URL with a token in it. An agent can read `.git`, so a token
+  there would let it push.
+
+### Resuming on a fresh checkout
+
+A runner that starts fresh has no `.sandcastle/state.json` and no local branches. A run
+that starts without state rebuilds it from the forge: it adopts each open request from a
+`toddler/issue-N` or `toddler/local-N` branch as approved work and carries on landing it,
+and deletes a toddler branch on the remote that has no request (a plain delete, never a
+force push; with `"landing": "push"` it deletes none). An issue whose stage was cut off
+before it opened a request starts again from the beginning. The end-of-run lines say
+what it adopted, deleted and restarted.
+
+### Exit codes and the summary
+
+`toddler run --for <minutes>` gives a run a deadline. It starts no stage that could not
+end before it (each stage may take `stageTimeoutMinutes`), lets running stages finish,
+stops waiting on landing at the deadline, and ends. Keep `stageTimeoutMinutes` below
+the `--for` minutes, or the run ends at once.
+
+| Exit code | Meaning                                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | The run ended with nothing needing attention, for example the backlog is done or the `--for` deadline came.                                    |
+| `1`       | An issue needs attention, the run refused to start (a failed check), or toddler crashed.                                                       |
+| `2`       | Waiting on quota, with nothing needing attention: a server-mode run, or one at its `--for` deadline, ends instead of sleeping until the reset. |
+| `75`      | Another run holds this checkout's lock.                                                                                                        |
+| `130`     | Stopped by Ctrl+C or SIGTERM, with nothing needing attention.                                                                                  |
+
+In server mode, or with `--for`, the run also writes a Markdown summary: what landed,
+what needs attention and why, and what it waits for. It goes to the file
+`$GITHUB_STEP_SUMMARY` names when that is set, else to
+`.sandcastle/logs/summary-<time>.md`, and the run prints its path. It holds no token and
+no agent output beyond the first line of a failure.
+
+### Limits
+
+- **No unsandboxed mode.** Where Bubblewrap cannot start, toddler does not run.
+- **No Codex on hosted CI, and never a Codex seed on a runner that starts fresh.** Never
+  give `CODEX_AUTH_JSON_FILE` to a runner that starts fresh: each run would seed again
+  from the same file, whose refresh token the first run's renewal already replaced. Only
+  GitHub-hosted runners are detected (`RUNNER_ENVIRONMENT=github-hosted`), where toddler
+  refuses the seed; GitLab and other short-lived hosts are not guarded automatically.
+- **Claude's quota is unknown until the first Claude stage** in server mode; that stage
+  runs without a quota check.
+- **A job limit ends a run.** A stage the job's own time limit cuts off is lost, and its
+  issue starts over on the next run. Set `--for` below the job limit.
+- **An agent in a server-mode Claude stage can read the setup token it runs on.** The
+  `claude` process holds the token inside the sandbox, and an agent there can reach it.
+  The forge token and the other provider's login never enter that sandbox.
+- **No documented way to revoke a setup token exists.** A leaked token can stay valid
+  until it expires, up to a year after it was made. If one leaks, remove it from every
+  secret store that holds it (repository or organisation secrets, CI/CD variables,
+  `--env-file` files, token files), then run `claude setup-token` for a new one and
+  store that instead.
 
 ## Vendored skills
 
@@ -608,7 +868,8 @@ command Claude runs sees `CLAUDE_CODE_OAUTH_TOKEN`, and skips where `claude` is
 not installed.
 
 `toddler smoke` explicitly makes four small subscription model calls
-in a disposable Seatbelt sandbox to check actual authentication and model access.
+in a disposable Seatbelt sandbox, so on macOS only, to check actual authentication and
+model access.
 Pass `claude` or `codex` to test only one provider. Sandcastle directs Claude's own temporary
 files to Seatbelt's private temp directory.
 
