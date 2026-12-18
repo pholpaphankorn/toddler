@@ -254,7 +254,7 @@ export async function run(mode: string, root: string, config: Config) {
         mode === "run"
           ? agentPlanner(
               (prompt) =>
-                runner.planAgent(
+                runner.planning.agent(
                   prompt,
                   AbortSignal.timeout(config.stageTimeoutMinutes * 60_000),
                 ),

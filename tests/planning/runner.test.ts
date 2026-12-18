@@ -468,7 +468,7 @@ test("the planning agent is asked read-only on codex, on the landed base, with i
     asked.push(args);
     return "the answer";
   }) as never;
-  const answer = await runner.planning.planAgent(
+  const answer = await runner.planning.agent(
     "PROMPT",
     new AbortController().signal,
   );
@@ -487,7 +487,7 @@ test("no planning agent call without codex among the configured providers", asyn
     asked.push(true);
     return "the answer";
   }) as never;
-  const answer = await runner.planning.planAgent(
+  const answer = await runner.planning.agent(
     "PROMPT",
     new AbortController().signal,
   );
@@ -505,7 +505,7 @@ test("no planning agent call when codex has no planning model left", async () =>
     asked.push(true);
     return "the answer";
   }) as never;
-  const answer = await runner.planning.planAgent(
+  const answer = await runner.planning.agent(
     "PROMPT",
     new AbortController().signal,
   );

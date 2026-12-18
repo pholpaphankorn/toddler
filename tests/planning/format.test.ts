@@ -129,7 +129,7 @@ test("the question names the problems and is keyed per issue and problem set", (
 });
 
 const setup = (seams: Seams = {}) => {
-  const { runner, tracker } = fixture({}, seams);
+  const { runner, tracker, events } = fixture({}, seams);
   const t = tracker as unknown as Record<string, unknown>;
   const filed: unknown[][] = [];
   const repairs: unknown[][] = [];
@@ -143,7 +143,7 @@ const setup = (seams: Seams = {}) => {
     return { number: 9 };
   };
   t.repairIssue = async (...args: unknown[]) => void repairs.push(args);
-  return { runner, t, tracker, filed, repairs };
+  return { runner, t, tracker, filed, repairs, events };
 };
 
 test("missing intent is asked in an adult issue that blocks the malformed one", async () => {
@@ -279,4 +279,32 @@ test("unchanged malformed drafts are reported once across planning and fill pass
       .length,
     1,
   );
+});
+
+// A tracker that writes repairs itself commits each one on the base; the host delivers that branch and discards it.
+test("a repair the tracker writes on the base is delivered as its own change, then its branch is discarded", async () => {
+  const { runner, t, repairs, events } = setup();
+  const written: unknown[][] = [];
+  const discarded: string[] = [];
+  t.writeRepair = async (...args: unknown[]) => {
+    written.push(args);
+    return { branch: "repair-1", sha: "sha-1" };
+  };
+  t.discardFinding = async (branch: string) => void discarded.push(branch);
+  await runner.planning.planFirst();
+  assert.equal(written.length, 1);
+  assert.equal(written[0]?.[0], 1);
+  assert.deepEqual(written[0]?.[1], { blockedBy: [9] });
+  assert.deepEqual(repairs, []);
+  const opened = events.filter((e) => e[0] === "open");
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0]?.slice(0, 5), [
+    "open",
+    "repair-1",
+    "sha-1",
+    "HEAD",
+    "Repair format of issue 1",
+  ]);
+  assert.match(String(opened[0]?.[5]), /format of issue 1/);
+  assert.deepEqual(discarded, ["repair-1"]);
 });
