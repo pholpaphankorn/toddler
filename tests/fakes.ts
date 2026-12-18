@@ -119,3 +119,13 @@ export function fakeSandbox(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+// Records each finding the host writes as a forge issue through createFinding, in write order.
+export function recordFindings(tracker: Tracker) {
+  const written: Parameters<NonNullable<Tracker["createFinding"]>>[0][] = [];
+  tracker.createFinding = async (finding) => {
+    written.push(finding);
+    return { number: written.length };
+  };
+  return written;
+}

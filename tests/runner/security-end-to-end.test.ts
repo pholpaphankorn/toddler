@@ -1,16 +1,19 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { config, fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
@@ -18,6 +21,9 @@ import { NoneForge } from "../../src/forge/none.ts";
 import type { Config } from "../../src/config/index.ts";
 import type { State } from "../../src/jobs.ts";
 import { captureConsole } from "../capture-console.ts";
+import { defaultRoles } from "../../src/finder/index.ts";
+import { StageCancelled } from "../../src/stage/index.ts";
+import { HostError } from "../../src/host-error.ts";
 
 const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
 const private_ = {
@@ -43,8 +49,14 @@ const private_ = {
   repro: "exit 1",
 };
 
+const disposable: string[] = [];
+after(() => {
+  for (const dir of disposable) rmSync(dir, { recursive: true, force: true });
+});
+
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "security-e2e-"));
+  disposable.push(root);
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q");
@@ -70,11 +82,22 @@ function session(
   {
     changed,
     state = {},
+    stuckScratch = false,
+    interrupt = false,
+    hostFailure = false,
     crashes = false,
-  }: { changed?: string[]; state?: Partial<State>; crashes?: boolean } = {},
+  }: {
+    changed?: string[];
+    state?: Partial<State>;
+    stuckScratch?: boolean;
+    interrupt?: boolean;
+    hostFailure?: boolean;
+    crashes?: boolean;
+  } = {},
 ) {
   let agentRuns = 0;
   const prompts: string[] = [];
+  const sandboxes: { cwd: string; baseBranch: string }[] = [];
   const logs: string[] = [];
   const commands: string[] = [];
   const agents: { model: string; effort?: string }[] = [];
@@ -94,47 +117,76 @@ function session(
         changed && args?.[0] === "diff"
           ? changed.join("\n")
           : command(file, args, options),
-      securityScan: async () => ({ alerts: [], failed: [] }),
+      finderRoles: (host) =>
+        defaultRoles(host, {
+          securityScan: async () => ({ alerts: [], failed: [] }),
+        }),
       tracker: new FilesTracker(r.root),
       forge: new NoneForge(r.root),
       sandcastle: {
         codex: cli,
         claudeCode: cli,
-        createSandbox: async () => ({
-          worktreePath: r.root,
-          close: async () => ({}),
-          exec: async (cmd: string) => {
-            commands.push(cmd);
-            return {
-              exitCode: cmd.startsWith("umask") ? 0 : 1,
-              stdout: "",
-              stderr: "",
-            };
-          },
-          run: async ({
-            prompt,
-            logging,
-          }: {
-            prompt: string;
-            logging: { path: string };
-          }) => {
-            agentRuns++;
-            prompts.push(prompt);
-            const stdout = `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`;
-            // Sandcastle's file display creates the log's folder, appends a run delimiter, then the agent's text as it streams.
-            logs.push(logging.path);
-            mkdirSync(join(logging.path, ".."), { recursive: true });
-            appendFileSync(
-              logging.path,
-              `\n--- Run started: ${new Date().toISOString()} ---\n${stdout}`,
-            );
-            if (crashes) throw new Error("agent exited with code 1");
-            return { stdout };
-          },
-        }),
+        createSandbox: async (options: { cwd: string; baseBranch: string }) => {
+          sandboxes.push(options);
+          // A host failure while the run stops, after the scratch repository is made stuck.
+          if (hostFailure && options.cwd !== r.root) {
+            chmodSync(join(options.cwd, ".git"), 0o555);
+            runner.stopping.abort();
+            throw new HostError("host failed while stopping");
+          }
+          return {
+            worktreePath: r.root,
+            close: async () => ({}),
+            exec: async (cmd: string) => {
+              commands.push(cmd);
+              return {
+                exitCode: cmd.startsWith("umask") ? 0 : 1,
+                stdout: "",
+                stderr: "",
+              };
+            },
+            run: async ({
+              prompt,
+              logging,
+            }: {
+              prompt: string;
+              logging?: { path: string };
+            }) => {
+              agentRuns++;
+              prompts.push(prompt);
+              // A scratch repository whose git folder is read-only cannot be removed.
+              if (stuckScratch && sandboxes.at(-1)?.cwd !== r.root)
+                chmodSync(join(sandboxes.at(-1)!.cwd, ".git"), 0o555);
+              // The run is stopped while the stuck scratch repository is still in place.
+              if (interrupt) {
+                runner.stopping.abort();
+                throw new StageCancelled("stopped by the run");
+              }
+              const stdout = `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`;
+              // Sandcastle's file display creates the log's folder, appends a run delimiter, then the agent's text as it streams.
+              // The agent's log holds what it printed, the private details included.
+              if (logging) {
+                logs.push(logging.path);
+                mkdirSync(dirname(logging.path), { recursive: true });
+                appendFileSync(
+                  logging.path,
+                  `\n--- Run started: ${new Date().toISOString()} ---\n${stdout}agent printed ${SECRET}\n`,
+                );
+              }
+              if (crashes) throw new Error("agent exited with code 1");
+              return { stdout };
+            },
+          };
+        },
       },
     },
   );
+  const unstick = () => {
+    const scratch = sandboxes.at(-1)?.cwd;
+    if (!scratch || scratch === r.root) return;
+    chmodSync(join(scratch, ".git"), 0o755);
+    rmSync(scratch, { recursive: true, force: true });
+  };
   const run = async () => {
     const stdout = captureConsole("log");
     const stderr = captureConsole("error");
@@ -153,8 +205,10 @@ function session(
     run,
     runs: () => agentRuns,
     prompts,
+    sandboxes,
     commands,
     agents,
+    unstick,
     logs,
   };
 }
@@ -177,6 +231,15 @@ test("through the runner, a private finding stays out of public files and logs; 
   for (const text of [logs, ...everything])
     for (const secret of [SECRET, "parseBlob", "__proto__", "src/blob.ts"])
       assert.ok(!text.includes(secret), `leaked ${secret}`);
+  // The agent's own log is kept after the session, with the private details masked out of it.
+  const agentLogs = readdirSync(join(r.root, ".sandcastle/logs"));
+  assert.equal(agentLogs.length, 1);
+  const agentLog = readFileSync(
+    join(r.root, ".sandcastle/logs", agentLogs[0]!),
+    "utf8",
+  );
+  assert.match(agentLog, /agent printed/);
+  assert.ok(!agentLog.includes(SECRET));
   const handoff = files.find((f) => f.includes("/issues/"));
   assert.ok(handoff, "a hand-off issue was written");
   const text = readFileSync(join(r.root, handoff), "utf8");
@@ -237,6 +300,15 @@ test("the weekly red team runs in a scratch repository, never the project", asyn
   );
   assert.ok(s.runner.state.lastRedTeam);
   assert.ok(!s.prompts[0]!.includes(r.root));
+  const scratch = /(\/\S*toddler-redteam-[^\s`'"]*?)[.,;:]?(?=\s|$)/m.exec(
+    s.prompts[0]!,
+  )?.[1];
+  assert.ok(scratch, "the prompt names the scratch repository");
+  assert.equal(existsSync(scratch), false, "the scratch repository is removed");
+  // The session's sandbox is the scratch repository on the base branch, never the project.
+  // The agent's own sandbox is the scratch repository on the base branch; replays may open others.
+  assert.equal(s.sandboxes[0]!.cwd, scratch);
+  assert.equal(s.sandboxes[0]!.baseBranch, "main");
   void logs;
 });
 
@@ -292,6 +364,78 @@ test("a security session links the security role's skills and runs on its model 
     (m) => m[1],
   );
   assert.deepEqual(linked, config.roles.security.skills);
+});
+
+// A removal failure is a filesystem error, which the run classifies as it would any other.
+const removalErrors = ["ENOTEMPTY", "EACCES", "EPERM"];
+
+test("a red-team scratch repository that will not go fails the run, and the slot is released", async () => {
+  const r = repo();
+  const s = session(
+    r,
+    {},
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+      stuckScratch: true,
+    },
+  );
+  try {
+    await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
+      removalErrors.includes(error.code ?? ""),
+    );
+    assert.equal(s.runner.finders.busy, false);
+  } finally {
+    s.unstick();
+  }
+});
+
+test("an interruption with a stuck scratch repository keeps the removal failure and releases the slot", async () => {
+  const r = repo();
+  const s = session(
+    r,
+    {},
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+      stuckScratch: true,
+      interrupt: true,
+    },
+  );
+  try {
+    await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
+      removalErrors.includes(error.code ?? ""),
+    );
+    assert.equal(s.runner.finders.busy, false);
+  } finally {
+    s.unstick();
+  }
+});
+
+test("an interruption with a host failure and a stuck scratch repository keeps the host failure and releases the slot", async () => {
+  const r = repo();
+  const s = session(
+    r,
+    {},
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+      stuckScratch: true,
+      hostFailure: true,
+    },
+  );
+  try {
+    await assert.rejects(s.run(), HostError);
+    assert.equal(s.runner.finders.busy, false);
+  } finally {
+    s.unstick();
+  }
 });
 
 // What the vault masks of the private finding: its title, steps, actual behaviour, evidence, acceptance, file and symbol.

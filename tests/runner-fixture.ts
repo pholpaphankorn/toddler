@@ -180,7 +180,6 @@ export interface Seams extends Partial<
   // Fields the build sets on the Runner and its scheduler before the run starts; no test assigns them afterwards.
   retrying?: boolean;
   readRules?: Runner["readRules"];
-  securityScan?: Runner["securityScan"];
   scheduler?: {
     nextPollAt?: () => number | undefined;
     poll?: () => Promise<void>;
@@ -291,7 +290,6 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
   };
   runner.readRules = seams.readRules ?? (() => runner.config.parentControl);
   if (seams.retrying !== undefined) runner.retrying = seams.retrying;
-  if (seams.securityScan) runner.securityScan = seams.securityScan;
   if (seams.scheduler?.nextPollAt)
     runner.scheduler.nextPollAt = seams.scheduler.nextPollAt;
   if (seams.scheduler?.poll) runner.scheduler.poll = seams.scheduler.poll;

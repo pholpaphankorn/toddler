@@ -1,4 +1,4 @@
-// Owns the errors a stage raises: host failures, stage failures, timeouts and a broken worktree; leaves raising and handling them to the Stage.
+// Owns the errors a stage raises: host failures, stage failures, timeouts, a broken worktree and an interrupted stage; leaves raising and handling them to the Stage.
 import type { LimitSignal } from "../providers/index.ts";
 
 // Git failed inside an issue's worktree, so the agent broke its state: the worktree is rebuilt from the branch.
@@ -60,3 +60,6 @@ export class InstallTimedOut extends Error {
     this.timeout = timeout;
   }
 }
+
+// The stage ended because the run was interrupted: not a failure of the work, so nothing is counted against it.
+export class StageCancelled extends Error {}

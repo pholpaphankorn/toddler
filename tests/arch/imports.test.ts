@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -67,4 +67,15 @@ test("an import of a folder's internal file is caught", () => {
     'import { x } from "../a/inner.ts";\nimport "../a/index.ts";\n',
   );
   assert.deepEqual(violations(root), ["b/index.ts imports a/inner.ts"]);
+});
+
+// The run loop asks the finder registry for sessions; it names no finder loop and reaches no role's folder.
+test("the run loop names no finder loop and imports no role's folder", () => {
+  const loop = join(repo, "src", "runner", "index.ts");
+  const loopNames = /["'`](testing|refactoring|security)["'`]/;
+  assert.doesNotMatch(readFileSync(loop, "utf8"), loopNames);
+  const reached = importsOf(loop).filter((target) =>
+    /[\\/](security|refactoring|findings)[\\/]/.test(target),
+  );
+  assert.deepEqual(reached, []);
 });

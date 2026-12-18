@@ -2,7 +2,7 @@ import test from "node:test";
 import { summarize } from "../../src/outcome.ts";
 import assert from "node:assert/strict";
 import { fixture, issue, parked, usage } from "../runner-fixture.ts";
-import { fakeClock } from "../fakes.ts";
+import { fakeClock, recordFindings } from "../fakes.ts";
 import type { Config } from "../../src/config/index.ts";
 import type { Seams } from "../runner-fixture.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
@@ -39,11 +39,11 @@ const finderRunner = (overrides: Partial<Config> = {}, seams: Seams = {}) => {
   );
   const tracked: Promise<void>[] = [];
   const track = (promise: Promise<void>) => void tracked.push(promise);
-  return { ...made, tracked, track };
+  return { ...made, tracked, track, written: recordFindings(made.tracker) };
 };
 
 test("a finder stage runs on the landed base branch with the review role's models, and its findings pass the shape check", async () => {
-  const { runner, fakeStage, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracked, track, written } = finderRunner();
   const seen: { job: Job; role: string; model?: string; finder?: boolean }[] =
     [];
   fakeStage.run = async (request) => {
@@ -64,14 +64,14 @@ test("a finder stage runs on the landed base branch with the review role's model
   assert.equal(seen[0].role, "review");
   assert.equal(seen[0].model, runner.config.roles.review.models.codex);
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["Broken thing"],
   );
-  assert.equal(runner.finding, undefined);
+  assert.equal(runner.finders.busy, false);
 });
 
 test("a malformed findings block is dropped by the shape check", async () => {
-  const { runner, fakeStage, tracked, track } = finderRunner();
+  const { runner, fakeStage, tracked, track, written } = finderRunner();
   fakeStage.run = async () => ({
     log: "",
     sha: "base",
@@ -80,7 +80,7 @@ test("a malformed findings block is dropped by the shape check", async () => {
   });
   await runner.fill("main", track);
   await Promise.all(tracked);
-  assert.deepEqual(runner.found, []);
+  assert.deepEqual(written, []);
   assert.equal(runner.state.droppedFindings, 1);
 });
 
@@ -164,7 +164,7 @@ test("a running finder holds a slot, so a ready issue waits for it", async () =>
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   await runner.fill("main", track);
-  assert.ok(runner.finding);
+  assert.ok(runner.finders.busy);
   tracker.issues = async () => [issue(1)];
   await runner.fill("main", track);
   assert.equal(impls, 0);
@@ -213,7 +213,7 @@ test("a finder stops at a deadline it cannot fit, whatever the stage timeout", a
 test("a finder session that edits and commits leaves the base branch unchanged", async () => {
   const created: { branch: string; baseBranch: string }[] = [];
   const commands: string[] = [];
-  const { runner, events, tracked, track } = finderRunner(
+  const { runner, events, tracked, track, written } = finderRunner(
     {},
     {
       sandcastle: {
@@ -271,13 +271,14 @@ test("a finder session that edits and commits leaves the base branch unchanged",
     ),
   );
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["Broken thing"],
   );
 });
 
 test("a run holding only the testing loop starts one finder and no issues", async () => {
   const { runner, fakeStage, tracker } = fixture({ loops: ["testing"] });
+  const written = recordFindings(tracker);
   let finders = 0;
   let impls = 0;
   fakeStage.impl = async () => {
@@ -293,7 +294,7 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
   assert.equal(finders, 1);
   assert.equal(impls, 0);
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["Broken thing"],
   );
 });

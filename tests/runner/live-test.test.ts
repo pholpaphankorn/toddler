@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { liveTest } from "../../src/runner/live-test.ts";
+import { liveTest } from "../../src/finder/index.ts";
 import { fixture } from "../runner-fixture.ts";
-import { fakeClock } from "../fakes.ts";
+import { fakeClock, recordFindings } from "../fakes.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
@@ -187,7 +187,7 @@ test("an offline custom base runs even while an issue branch is checked out", as
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("trunk", sha, (p) => tracked.push(p));
+    await runner.fillFinder("trunk", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /trunk-tail/);
     assert.doesNotMatch(prompt, /issue-tail/);
@@ -274,10 +274,17 @@ test("an issue branch without a recorded base does not run its live command", as
     git("add", ".");
     git("commit", "-qm", "base");
     const sha = git("rev-parse", "HEAD");
-    const { runner, fakeStage } = fixture(
+    git("update-ref", "refs/remotes/origin/renamed-issue", sha);
+    const forge = new NoneForge(root);
+    forge.base = async () => ({
+      branch: "",
+      ref: "refs/remotes/origin/renamed-issue",
+    });
+    const { runner, fakeStage, tracker } = fixture(
       { loops: ["testing"] },
-      { root, git: () => command },
+      { root, git: () => command, forge },
     );
+    const written = recordFindings(tracker);
     let prompt = "";
     fakeStage.run = async (request) => {
       prompt = request.prompt;
@@ -289,11 +296,11 @@ test("an issue branch without a recorded base does not run its live command", as
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("renamed-issue", sha, (p) => tracked.push(p));
+    await runner.fillFinder("renamed-issue", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.ok(prompt);
     assert.doesNotMatch(prompt, /unreviewed-output/);
-    assert.equal(runner.found.length, 0);
+    assert.equal(written.length, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -342,12 +349,12 @@ test("a hosted finding request is submitted and the testing session starts", asy
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /hosted-tail/);
     assert.ok(submitted);
     const again: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => again.push(p));
+    await runner.fillFinder("main", (p) => again.push(p));
     await Promise.all(again);
     assert.equal(
       git("for-each-ref", "--format=%(refname)", "refs/heads/toddler")
@@ -411,7 +418,7 @@ test("a limited run reserves time for the testing session after a live timeout",
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /budget-tail/);
     assert.match(prompt, /timed out/);
@@ -456,9 +463,7 @@ test("the run deadline cancels a hung live test without starting a session", asy
       throw new Error("unexpected stage");
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", git("rev-parse", "HEAD"), (p) =>
-      tracked.push(p),
-    );
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.equal(started, false);
     assert.equal(
@@ -513,7 +518,7 @@ test("a failed live test reaches the testing session and yields one finding", as
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /landed/);
     assert.match(prompt, /failure-tail/);
@@ -559,7 +564,7 @@ test("invalid landed config files a finding and still starts testing", async () 
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /SyntaxError/);
     const filed = await tracker.issues();
@@ -603,7 +608,7 @@ test("a failed live test with blank output still files a finding", async () => {
       verification: "",
     });
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.actual, /produced no output/);
@@ -651,7 +656,7 @@ test("refused finding delivery preserves the finding and starts testing", async 
       };
     };
     const tracked: Promise<void>[] = [];
-    runner.startFinder("main", sha, (p) => tracked.push(p));
+    await runner.fillFinder("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /refused-tail/);
     assert.equal(runner.state.heldFindings?.length, 1);
@@ -660,50 +665,78 @@ test("refused finding delivery preserves the finding and starts testing", async 
   }
 });
 
+const DAY_MS = 24 * 60 * 60_000;
+
 test("a tracker error keeps the finding for a later run", async () => {
   const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const setLiveTest = (command: string) =>
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: command }),
+    );
   try {
     git("init", "-q");
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "Test");
     mkdirSync(join(root, ".sandcastle"));
-    writeFileSync(
-      join(root, ".sandcastle/config.json"),
-      JSON.stringify({ liveTest: "echo tracker-tail; exit 1" }),
-    );
+    setLiveTest("echo tracker-tail; exit 1");
     git("add", ".");
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
-    const sha = git("rev-parse", "HEAD");
-    const { runner, tracker, fakeStage } = fixture(
-      { loops: ["testing"] },
-      { root, git: () => command, forge: new NoneForge(root) },
-    );
-    let attempts = 0,
-      prompt = "";
-    tracker.createFinding = async () => {
-      if (++attempts === 1) throw new Error("refused");
-      return { number: 1 };
-    };
-    fakeStage.run = async (request) => {
-      prompt = request.prompt;
-      return {
-        log: "",
-        sha,
-        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
+    let sha = git("rev-parse", "HEAD");
+    let carried: NonNullable<Parameters<typeof fixture>[1]>["state"];
+    const start = Date.now();
+    const attempts: string[] = [];
+    const prompts: string[] = [];
+    const held: (number | undefined)[] = [];
+    // Each run is a fresh Runner over the state the last one left, a day later, when the testing baseline is due again.
+    // The first run's live test fails, so its finding is written and refused; the second run's live test passes,
+    // so whatever it writes is the finding carried over from the first run.
+    for (let run = 0; run < 2; run++) {
+      if (run === 1) {
+        // The live test runs on the committed base, so the green command must be committed to be seen.
+        setLiveTest("true");
+        git("commit", "-qam", "green live test");
+        sha = git("rev-parse", "HEAD");
+      }
+      const { runner, tracker, fakeStage } = fixture(
+        { loops: ["testing"] },
+        {
+          root,
+          git: () => command,
+          forge: new NoneForge(root),
+          state: carried,
+          clock: fakeClock({ now: () => start + run * DAY_MS }),
+        },
+      );
+      tracker.createFinding = async (finding) => {
+        attempts.push(finding.actual);
+        if (attempts.length === 1) throw new Error("refused");
+        return { number: attempts.length };
       };
-    };
-    for (let i = 0; i < 2; i++) {
+      fakeStage.run = async (request) => {
+        prompts.push(request.prompt);
+        return {
+          log: "",
+          sha,
+          stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+          verification: "",
+        };
+      };
       const tracked: Promise<void>[] = [];
-      runner.startFinder("main", sha, (p) => tracked.push(p));
+      await runner.fillFinder("main", (p) => tracked.push(p));
       await Promise.all(tracked);
+      carried = runner.state;
+      held.push(runner.state.heldFindings?.length);
     }
-    assert.match(prompt, /tracker-tail/);
-    assert.equal(attempts, 2);
-    assert.equal(runner.state.heldFindings?.length, 0);
+    assert.deepEqual(held, [1, 0]);
+    assert.equal(attempts.length, 2);
+    assert.match(attempts[0], /tracker-tail/);
+    assert.match(attempts[1], /tracker-tail/);
+    assert.match(prompts[0], /tracker-tail/);
+    assert.match(prompts[1], /Live test passed/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

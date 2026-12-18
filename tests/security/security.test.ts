@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,14 @@ import { join } from "node:path";
 import { fixture } from "../runner-fixture.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
-import { deliverLiveFinding } from "../../src/landing/live-finding.ts";
+import {
+  deliverFinding,
+  securityDecide,
+  securityPass,
+  securityRole,
+  type SecurityPick,
+} from "../../src/finder/index.ts";
+import { captureConsole } from "../capture-console.ts";
 import { selectLoops } from "../../src/loops.ts";
 import type { Finding } from "../../src/findings/index.ts";
 import {
@@ -27,7 +35,6 @@ import {
   routeSecurity,
   runScans,
   scanners,
-  securityPass,
   securityPrompt,
   type Exec,
   type Scanner,
@@ -121,7 +128,7 @@ async function file(
       forge: new NoneForge(r.root),
     },
   ).runner;
-  await deliverLiveFinding(
+  await deliverFinding(
     {
       state: runner.state,
       tracker: runner.tracker,
@@ -131,6 +138,7 @@ async function file(
       runId: "run",
       save: () => {},
       agent: routed.shared,
+      role: "security",
     },
     undefined,
     r.git("rev-parse", "HEAD"),
@@ -303,17 +311,21 @@ const exec: Exec = async (command) => ({
         : "not json",
 });
 
+// A run's security decision and session pass, made the way the role makes them: the decision from the host's scans, then the pass.
 async function pass(over: Record<string, unknown> = {}) {
   const r = repo();
   const calls: string[] = [];
   const f = fixture({ loops: ["security"] }, { root: r.root }).runner;
+  // The weekly red team is not due at the pass time, so a quiet run stays quiet.
+  f.state.lastRedTeam = new Date(
+    Date.parse("2026-01-10T00:00:00Z"),
+  ).toISOString();
+  let now = Date.parse("2026-01-10T00:00:00Z");
+  const scanned = await runScans(scanners, exec, r.root);
   const base = {
     state: f.state,
-    scan: () => runScans(scanners, exec, r.root),
+    clock: () => now,
     commit: "c1",
-    changed: [] as string[],
-    sensitive: ["src/proxy.ts"],
-    now: Date.parse("2026-01-10T00:00:00Z"),
     vault: new PrivateVault(),
     to: {
       advisories: true,
@@ -332,18 +344,64 @@ async function pass(over: Record<string, unknown> = {}) {
   return {
     calls,
     state: f.state,
-    run: (extra = {}) => securityPass({ ...base, ...extra } as never),
+    run: async (
+      extra: {
+        now?: number;
+        changed?: string[];
+        pick?: SecurityPick;
+        scratch?: string;
+      } = {},
+    ) => {
+      if (extra.now !== undefined) now = extra.now;
+      const { now: _now, changed = [], pick, ...rest } = extra;
+      const chosen =
+        pick ??
+        securityDecide(
+          f.state,
+          { alerts: scanned.alerts, changed },
+          ["src/proxy.ts"],
+          new Set(),
+          now,
+        );
+      if (!chosen) return { due: undefined, shared: [] };
+      return securityPass({ ...base, ...rest, pick: chosen } as never);
+    },
   };
 }
 
 test("scans run on the host without an agent; the secret itself never reaches the prompt", async () => {
-  const p = await pass();
-  const out = await p.run();
-  assert.equal(out.due?.reason, "findings");
-  assert.deepEqual(out.failed, ["semgrep"]);
-  assert.equal(p.calls.length, 1);
-  assert.ok(!p.calls[0]!.includes("AKIA-REAL-SECRET"));
-  assert.match(p.calls[0]!, /lodash/);
+  const r = repo();
+  const made = fixture(
+    { loops: ["security"] },
+    {
+      root: r.root,
+      finderRoles: (host) => [
+        securityRole(host, () => runScans(scanners, exec, r.root)),
+      ],
+    },
+  );
+  const prompts: string[] = [];
+  made.fakeStage.run = async (request) => {
+    prompts.push(request.prompt);
+    return {
+      log: "",
+      sha: "base",
+      stdout: `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`,
+      verification: "",
+    };
+  };
+  const quiet = captureConsole("error");
+  const tracked: Promise<void>[] = [];
+  try {
+    await made.runner.fillFinder("main", (p) => tracked.push(p));
+    await Promise.all(tracked);
+  } finally {
+    quiet.restore();
+  }
+  assert.deepEqual(quiet.lines, ["[security] scan semgrep failed"]);
+  assert.equal(prompts.length, 1);
+  assert.ok(!prompts[0]!.includes("AKIA-REAL-SECRET"));
+  assert.match(prompts[0]!, /lodash/);
 });
 
 test("a session starts only for new alerts, sensitive changes or the weekly threat model", async () => {
@@ -363,6 +421,39 @@ test("a session starts only for new alerts, sensitive changes or the weekly thre
   assert.equal(sensitive.due?.reason, "sensitive");
   const weekly = await p.run({ now: Date.parse("2026-01-18T00:00:00Z") });
   assert.equal(weekly.due?.reason, "threat-model");
+});
+
+test("a session's mark is its completion time, for the threat model and the red team alike", async () => {
+  const start = Date.parse("2026-01-10T00:00:00Z");
+  const twoHours = 2 * 60 * 60_000;
+  let clockAt = start;
+  const p = await pass({
+    clock: () => clockAt,
+    agent: async () => {
+      clockAt += twoHours;
+      return `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`;
+    },
+  });
+  await p.run({
+    pick: { session: { reason: "threat-model" }, key: "threat-model" },
+  });
+  assert.equal(
+    p.state.lastThreatModel,
+    new Date(start + twoHours).toISOString(),
+  );
+  const scratch = createScratch();
+  try {
+    await p.run({
+      pick: { session: { reason: "red-team" }, key: "red-team" },
+      scratch,
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  assert.equal(
+    p.state.lastRedTeam,
+    new Date(start + 2 * twoHours).toISOString(),
+  );
 });
 
 test("an agent finding the host cannot verify is not filed", async () => {
