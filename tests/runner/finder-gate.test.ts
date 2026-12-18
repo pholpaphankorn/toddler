@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, parked, usage } from "../runner-fixture.ts";
+import { config, fixture, parked, usage } from "../runner-fixture.ts";
+import { loadState, saveState } from "../../src/jobs.ts";
+import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fakeClock } from "../fakes.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
@@ -42,29 +46,61 @@ const roles = [
 ] as const;
 
 // Builds a run that holds only one finder loop and starts with that session due. `saved` holds the state after each save.
+// With `disk`, every save also writes the state file a later run loads.
 function session(
   role: (typeof roles)[number],
   seams: Parameters<typeof fixture>[1] = {},
+  disk?: string,
 ) {
   const clock = fakeClock();
   const saved: object[] = [];
+  // Each stage's outcome is written here by the Runner's timing history, read back by the cases that check it.
+  const timingPath = join(
+    mkdtempSync(join(tmpdir(), "finder-gate-")),
+    "timing.jsonl",
+  );
   const made = fixture(
     { loops: [role.loop] },
     {
       clock,
+      timingPath,
       finderRoles: (host) =>
         defaultRoles(host, {
           securityScan: async () => ({ alerts: [], failed: [] }),
         }),
-      save: () => saved.push(structuredClone(made.runner.state)),
+      save: () => {
+        saved.push(structuredClone(made.runner.state));
+        if (disk) saveState(disk, made.runner.state);
+      },
       ...seams,
     },
   );
   made.tracker.issues = async () => [];
   const tracked: Promise<void>[] = [];
   const fill = () => made.runner.fillFinder("main", (p) => tracked.push(p));
-  return { ...made, clock, saved, tracked, fill };
+  return { ...made, clock, saved, tracked, fill, timingPath };
 }
+
+// The outcome of each stage the run ended, in order.
+const stageOutcomes = (path: string) =>
+  existsSync(path)
+    ? readFileSync(path, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              event: string;
+              outcome?: string;
+              reason?: string;
+            },
+        )
+        .filter((line) => line.event === "stage-end")
+    : [];
+
+// The value one cadence key holds in a state.
+const markOf = (state: unknown, mark: string) =>
+  (state as Record<string, unknown>)[mark];
 
 // The mark a saved state carries, in any save of the run.
 const markedIn = (saved: object[], mark: string) =>
@@ -193,6 +229,11 @@ for (const role of roles) {
     assert.equal(stages, 1);
     assert.equal(markedIn(made.saved, role.mark), true);
     assert.deepEqual(quiet.lines, []);
+    assert.deepEqual(
+      stageOutcomes(made.timingPath).map((end) => end.outcome),
+      ["completed"],
+    );
+    rmSync(dirname(made.timingPath), { recursive: true, force: true });
   });
 
   test(`${role.loop}: a stage failure logs a stop line and saves no mark`, async () => {
@@ -209,6 +250,11 @@ for (const role of roles) {
     }
     assert.deepEqual(quiet.lines, [`[${role.prefix}] stopped: agent failed`]);
     assert.equal(markedIn(made.saved, role.mark), false);
+    assert.deepEqual(
+      stageOutcomes(made.timingPath).map((end) => [end.outcome, end.reason]),
+      [["failed", "agent failed"]],
+    );
+    rmSync(dirname(made.timingPath), { recursive: true, force: true });
   });
 
   test(`${role.loop}: an interrupt ends the session quietly and saves no mark`, async () => {
@@ -250,34 +296,59 @@ for (const role of roles) {
   });
 }
 
-// The cadence a completed session saves is read back by a later run, so the session is not due again in it.
-for (const role of roles.filter((r) => r.loop !== "security")) {
-  test(`${role.loop}: a mark saved by a completed session keeps the session not due after a reload`, async () => {
-    const made = session(role);
-    made.fakeStage.run = async () => ({
-      log: "",
-      sha: "base",
-      stdout: EMPTY,
-      verification: "",
-    });
-    const quiet = captureConsole("error");
+// The cadence a completed session saves is read back from disk by a later run, so the session is not due again in it.
+for (const role of roles) {
+  test(`${role.loop}: a mark saved to disk by a completed session keeps the session not due after a reload`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "finder-state-"));
+    const path = join(dir, "state.json");
     try {
-      await made.fill();
-      await Promise.all(made.tracked);
+      // The weekly red team would also be due on a fresh state; seeding it leaves only this role's session due.
+      const made = session(
+        role,
+        {
+          state: {
+            repository: config.repository,
+            jobs: {},
+            ...(role.loop === "security" && {
+              lastRedTeam: new Date().toISOString(),
+            }),
+          } as never,
+        },
+        path,
+      );
+      made.fakeStage.run = async () => ({
+        log: "",
+        sha: "base",
+        stdout: EMPTY,
+        verification: "",
+      });
+      const quiet = captureConsole("error");
+      try {
+        await made.fill();
+        await Promise.all(made.tracked);
+      } finally {
+        quiet.restore();
+      }
+      const onDisk = markOf(loadState(path, config.repository), role.mark);
+      assert.ok(onDisk !== undefined);
+      const reloaded = session(
+        role,
+        { state: loadState(path, config.repository) as never },
+        path,
+      );
+      let stages = 0;
+      reloaded.fakeStage.run = async () => {
+        stages++;
+        return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+      };
+      await reloaded.fill();
+      await Promise.all(reloaded.tracked);
+      assert.equal(stages, 0);
+      const after = loadState(path, config.repository);
+      assert.equal(markOf(after, role.mark), onDisk);
     } finally {
-      quiet.restore();
+      rmSync(dir, { recursive: true, force: true });
     }
-    const reloaded = session(role, {
-      state: structuredClone(made.saved.at(-1)) as never,
-    });
-    let stages = 0;
-    reloaded.fakeStage.run = async () => {
-      stages++;
-      return { log: "", sha: "base", stdout: EMPTY, verification: "" };
-    };
-    await reloaded.fill();
-    await Promise.all(reloaded.tracked);
-    assert.equal(stages, 0);
   });
 }
 

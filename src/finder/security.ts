@@ -121,6 +121,22 @@ export async function securityPass(deps: PassDeps): Promise<PassResult> {
 export type SecurityScan = () => Promise<{ alerts: Alert[]; failed: string[] }>;
 
 // The security role. Scans run once per run on the host, with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. A session that failed is not retried in the run, and a stop holds until the run ends.
+// A scratch folder that will not go is a host failure, as on main, unless an error is already ending the session.
+function removeScratch(dir: string | undefined, original: unknown) {
+  if (!dir) return;
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    if (original instanceof HostError) {
+      console.error(
+        `[security] scratch removal failed: ${(error as Error).message}`,
+      );
+      return;
+    }
+    throw new HostError(`scratch removal failed: ${(error as Error).message}`);
+  }
+}
+
 export function securityRole(
   host: RoleHost,
   scan: SecurityScan = () => runScans(scanners, hostExec, host.deps.root),
@@ -216,6 +232,7 @@ export function securityRole(
           job,
           started: () => tried.add(pick.key),
           async body({ signal, reservation }) {
+            let original: unknown;
             try {
               if (redTeam) {
                 scratch = createScratch();
@@ -288,8 +305,11 @@ export function securityRole(
                 halted = true;
                 console.error(`[security] stopped: ${result.stop}`);
               }
+            } catch (error) {
+              original = error;
+              throw error;
             } finally {
-              if (scratch) rmSync(scratch, { recursive: true, force: true });
+              removeScratch(scratch, original);
             }
           },
           failed(error, signal) {

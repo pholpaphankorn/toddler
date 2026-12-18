@@ -685,7 +685,7 @@ test("a tracker error keeps the finding for a later run", async () => {
     git("add", ".");
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
-    const sha = git("rev-parse", "HEAD");
+    let sha = git("rev-parse", "HEAD");
     let carried: NonNullable<Parameters<typeof fixture>[1]>["state"];
     const start = Date.now();
     const attempts: string[] = [];
@@ -695,7 +695,12 @@ test("a tracker error keeps the finding for a later run", async () => {
     // The first run's live test fails, so its finding is written and refused; the second run's live test passes,
     // so whatever it writes is the finding carried over from the first run.
     for (let run = 0; run < 2; run++) {
-      if (run === 1) setLiveTest("true");
+      if (run === 1) {
+        // The live test runs on the committed base, so the green command must be committed to be seen.
+        setLiveTest("true");
+        git("commit", "-qam", "green live test");
+        sha = git("rev-parse", "HEAD");
+      }
       const { runner, tracker, fakeStage } = fixture(
         { loops: ["testing"] },
         {
@@ -731,6 +736,7 @@ test("a tracker error keeps the finding for a later run", async () => {
     assert.match(attempts[0], /tracker-tail/);
     assert.match(attempts[1], /tracker-tail/);
     assert.match(prompts[0], /tracker-tail/);
+    assert.match(prompts[1], /Live test passed/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -53,7 +53,7 @@ export interface RoleHost {
   session(spec: SessionSpec, track: Track): boolean;
 }
 
-// One session a role runs. The frame takes the slot, marks the attempt, runs the body and releases the slot.
+// One session a role runs. The frame takes the slot, calls the role's started hook, runs the body and releases the slot.
 export interface SessionSpec {
   // The role the reservation is taken for: the review models, or the security models.
   role: "review" | "security";

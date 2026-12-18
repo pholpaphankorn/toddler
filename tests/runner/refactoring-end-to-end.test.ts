@@ -120,6 +120,8 @@ function repo() {
   git("add", ".");
   git("commit", "-qm", "base");
   git("branch", "-M", "main");
+  // The landed base the Runner reads as origin/main.
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { root, git };
 }
 
@@ -229,10 +231,22 @@ const landedJobs = (n: number): State["jobs"] =>
   );
 
 // One Runner holding the refactoring loop over `state`, whose agent returns one finding unless `fail` is set.
-function reviewRun(state: State, { fail = false, hold = false } = {}) {
+// `root` is the checkout the session runs on; `replay` replaces the host's replay of the session's findings.
+function reviewRun(
+  state: State,
+  {
+    fail = false,
+    replay,
+    root,
+  }: {
+    fail?: boolean;
+    replay?: NonNullable<ReturnType<typeof fixture>["stage"]["replay"]>;
+    root?: string;
+  } = {},
+) {
   const made = fixture(
     { loops: ["refactoring"] },
-    { state, git: () => command },
+    { state, git: () => command, ...(root && { root }) },
   );
   const stages = { count: 0 };
   made.fakeStage.run = async () => {
@@ -245,23 +259,38 @@ function reviewRun(state: State, { fail = false, hold = false } = {}) {
       verification: "",
     };
   };
-  if (hold) made.stage.replay = async () => [];
+  if (replay) made.stage.replay = replay;
   return { ...made, stages };
 }
 
 test("ten landed issues start one review, and a replay that holds every finding still spends the trigger", async () => {
-  const first = reviewRun(
-    {
-      repository: config.repository,
-      jobs: landedJobs(10),
-      lastRefactoring: new Date(Date.now() - 1000).toISOString(),
+  const r = repo();
+  const seeded = {
+    repository: config.repository,
+    jobs: landedJobs(10),
+    lastRefactoring: new Date(Date.now() - 1000).toISOString(),
+  };
+  let entered!: () => void;
+  const inReplay = new Promise<void>((resolve) => (entered = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const first = reviewRun(structuredClone(seeded), {
+    root: r.root,
+    replay: async () => {
+      entered();
+      await released;
+      return [];
     },
-    { hold: true },
-  );
+  });
   const quiet = captureConsole();
   try {
     const tracked: Promise<void>[] = [];
     await first.runner.fillFinder("main", (p) => tracked.push(p));
+    await inReplay;
+    // While the replay is held, the trigger is still due: nothing is marked yet.
+    assert.equal(first.runner.state.lastRefactoring, seeded.lastRefactoring);
+    assert.equal(first.runner.state.refactoredLanded, undefined);
+    release();
     await Promise.all(tracked);
   } finally {
     quiet.restore();
@@ -272,7 +301,9 @@ test("ten landed issues start one review, and a replay that holds every finding 
     Array.from({ length: 10 }, (_, i) => i + 1),
   );
   // A later run with the saved state finds the same ten issues already reviewed: no review starts.
-  const later = reviewRun(structuredClone(first.runner.state));
+  const later = reviewRun(structuredClone(first.runner.state), {
+    root: r.root,
+  });
   const tracked: Promise<void>[] = [];
   await later.runner.fillFinder("main", (p) => tracked.push(p));
   await Promise.all(tracked);
@@ -280,12 +311,16 @@ test("ten landed issues start one review, and a replay that holds every finding 
 });
 
 test("a failed review keeps the landed trigger due for a later run", async () => {
+  const r = repo();
   const seeded = {
     repository: config.repository,
     jobs: landedJobs(10),
     lastRefactoring: new Date(Date.now() - 1000).toISOString(),
   };
-  const failed = reviewRun(structuredClone(seeded), { fail: true });
+  const failed = reviewRun(structuredClone(seeded), {
+    fail: true,
+    root: r.root,
+  });
   const quiet = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
@@ -297,7 +332,9 @@ test("a failed review keeps the landed trigger due for a later run", async () =>
   assert.equal(failed.stages.count, 1);
   assert.equal(failed.runner.state.refactoredLanded, undefined);
   assert.equal(failed.runner.state.lastRefactoring, seeded.lastRefactoring);
-  const retry = reviewRun(structuredClone(failed.runner.state));
+  const retry = reviewRun(structuredClone(failed.runner.state), {
+    root: r.root,
+  });
   const tracked: Promise<void>[] = [];
   await retry.runner.fillFinder("main", (p) => tracked.push(p));
   await Promise.all(tracked);

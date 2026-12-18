@@ -289,7 +289,7 @@ export class Runner {
   // Agent work holds a slot; landing is host work and takes none.
   working = new Map<number, { issue: Issue; provider: Provider }>();
   landing: Landing;
-  // The finder sessions: the testing, refactoring and security roles, in the order a run asks them.
+  // The finder sessions: the security, refactoring and testing roles, in the order a run asks them.
   readonly finders: Finders;
   // Issues in landing right now, so they are neither started again nor counted as idle.
   landingJobs = new Set<number>();
