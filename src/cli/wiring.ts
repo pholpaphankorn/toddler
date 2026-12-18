@@ -19,13 +19,18 @@ import { planTiming } from "../timing/index.ts";
 import { cachedBacktest } from "../timing/index.ts";
 import { finishedIssues } from "../timing/index.ts";
 import { withCredentialHelper } from "../gitauth.ts";
+import { pastWorktreeAddsGit } from "../worktree-race.ts";
 import { readFlags } from "./flags.ts";
 
-// In server mode git gets the forge token through a credential helper; host mode is untouched.
+// In server mode git gets the forge token through a credential helper; host mode is untouched. In both, a git command
+// that meets a worktree another issue is still adding runs again.
 export const serverGit = (config: Config): Command =>
-  loginMode() === "server" && !forgeFacts[config.forge].local
-    ? withCredentialHelper(command, config.forge)
-    : command;
+  pastWorktreeAddsGit(
+    loginMode() === "server" && !forgeFacts[config.forge].local
+      ? withCredentialHelper(command, config.forge)
+      : command,
+    realClock.wait,
+  );
 
 // What both commands read and build before either makes its Runner. A flag with no name or an unknown loop is refused before the ranker, the stop conditions and the saved state are read.
 export async function wire(
