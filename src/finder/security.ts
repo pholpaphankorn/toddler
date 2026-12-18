@@ -120,8 +120,8 @@ export async function securityPass(deps: PassDeps): Promise<PassResult> {
 // The host's scans of a run: alerts and the scanners that failed. No agent runs them.
 export type SecurityScan = () => Promise<{ alerts: Alert[]; failed: string[] }>;
 
-// The security role. Scans run once per run on the host, with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. A session that failed is not retried in the run, and a stop holds until the run ends.
-// A scratch folder that will not go is a host failure, as on main, unless an error is already ending the session.
+// A scratch folder that will not go is a failure of the run, as on main: the filesystem error itself, so the run classifies it
+// as it would any other. It replaces nothing already ending the session when that is a host failure.
 function removeScratch(dir: string | undefined, original: unknown) {
   if (!dir) return;
   try {
@@ -133,10 +133,11 @@ function removeScratch(dir: string | undefined, original: unknown) {
       );
       return;
     }
-    throw new HostError(`scratch removal failed: ${(error as Error).message}`);
+    throw error;
   }
 }
 
+// The security role. Scans run once per run on the host, with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. A session that failed is not retried in the run, and a stop holds until the run ends.
 export function securityRole(
   host: RoleHost,
   scan: SecurityScan = () => runScans(scanners, hostExec, host.deps.root),
@@ -220,6 +221,8 @@ export function securityRole(
       // The session's own log and scratch folder: its log is masked once the details exist in the vault.
       let log: string | undefined;
       let scratch: string | undefined;
+      // A removal failure, kept apart so it reaches the run ahead of the interrupt check in failed().
+      let removal: unknown;
       const scrub = (path?: string) => {
         if (!path) return;
         try {
@@ -309,11 +312,17 @@ export function securityRole(
               original = error;
               throw error;
             } finally {
-              removeScratch(scratch, original);
+              try {
+                removeScratch(scratch, original);
+              } catch (error) {
+                removal = error;
+                throw error;
+              }
             }
           },
           failed(error, signal) {
             scrub(log ?? (error as StageFailure).log);
+            if (removal !== undefined) throw removal;
             if (signal.aborted) return;
             if (error instanceof HostError) throw error;
             console.error(

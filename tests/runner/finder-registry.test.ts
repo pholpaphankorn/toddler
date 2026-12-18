@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config, fixture } from "../runner-fixture.ts";
@@ -100,6 +100,7 @@ const kindOf = (prompt: string) =>
 // With all three roles due in one idle run, each fill starts the first due role in run order, whatever order config lists them.
 test("with every role due, the sessions start in run order: security, refactoring, then testing", async () => {
   const root = mkdtempSync(join(tmpdir(), "registry-order-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q");

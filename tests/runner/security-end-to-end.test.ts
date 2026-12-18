@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ import type { Config } from "../../src/config/index.ts";
 import type { State } from "../../src/jobs.ts";
 import { captureConsole } from "../capture-console.ts";
 import { defaultRoles } from "../../src/finder/index.ts";
-import { HostError } from "../../src/host-error.ts";
+import { StageCancelled } from "../../src/stage/index.ts";
 
 const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
 const private_ = {
@@ -46,8 +47,14 @@ const private_ = {
   repro: "exit 1",
 };
 
+const disposable: string[] = [];
+after(() => {
+  for (const dir of disposable) rmSync(dir, { recursive: true, force: true });
+});
+
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "security-e2e-"));
+  disposable.push(root);
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q");
@@ -72,10 +79,12 @@ function session(
     changed,
     state = {},
     stuckScratch = false,
+    interrupt = false,
   }: {
     changed?: string[];
     state?: Partial<State>;
     stuckScratch?: boolean;
+    interrupt?: boolean;
   } = {},
 ) {
   let agentRuns = 0;
@@ -133,6 +142,11 @@ function session(
               // A scratch repository whose git folder is read-only cannot be removed.
               if (stuckScratch && sandboxes.at(-1)?.cwd !== r.root)
                 chmodSync(join(sandboxes.at(-1)!.cwd, ".git"), 0o555);
+              // The run is stopped while the stuck scratch repository is still in place.
+              if (interrupt) {
+                runner.stopping.abort();
+                throw new StageCancelled("stopped by the run");
+              }
               // The agent's log holds what it printed, the private details included.
               if (logging) {
                 mkdirSync(dirname(logging.path), { recursive: true });
@@ -147,6 +161,12 @@ function session(
       },
     },
   );
+  const unstick = () => {
+    const scratch = sandboxes.at(-1)?.cwd;
+    if (!scratch || scratch === r.root) return;
+    chmodSync(join(scratch, ".git"), 0o755);
+    rmSync(scratch, { recursive: true, force: true });
+  };
   const run = async () => {
     const stdout = captureConsole("log");
     const stderr = captureConsole("error");
@@ -168,6 +188,7 @@ function session(
     sandboxes,
     commands,
     agents,
+    unstick,
   };
 }
 
@@ -324,7 +345,10 @@ test("a security session links the security role's skills and runs on its model 
   assert.deepEqual(linked, config.roles.security.skills);
 });
 
-test("a red-team scratch repository that will not go is a host failure, and the slot is released", async () => {
+// A removal failure is a filesystem error, which the run classifies as it would any other.
+const removalErrors = ["ENOTEMPTY", "EACCES", "EPERM"];
+
+test("a red-team scratch repository that will not go fails the run, and the slot is released", async () => {
   const r = repo();
   const s = session(
     r,
@@ -338,12 +362,35 @@ test("a red-team scratch repository that will not go is a host failure, and the 
     },
   );
   try {
-    await assert.rejects(s.run(), HostError);
+    await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
+      removalErrors.includes(error.code ?? ""),
+    );
     assert.equal(s.runner.finders.busy, false);
   } finally {
-    const scratch = /(\/\S*toddler-redteam-[^\s`'"]*?)[.,;:]?(?=\s|$)/m.exec(
-      s.prompts[0] ?? "",
-    )?.[1];
-    if (scratch) chmodSync(join(scratch, ".git"), 0o755);
+    s.unstick();
+  }
+});
+
+test("an interruption with a stuck scratch repository keeps the removal failure and releases the slot", async () => {
+  const r = repo();
+  const s = session(
+    r,
+    {},
+    {
+      state: {
+        lastThreatModel: new Date(Date.now() + 1e9).toISOString(),
+        securityCommit: "x",
+      },
+      stuckScratch: true,
+      interrupt: true,
+    },
+  );
+  try {
+    await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
+      removalErrors.includes(error.code ?? ""),
+    );
+    assert.equal(s.runner.finders.busy, false);
+  } finally {
+    s.unstick();
   }
 });

@@ -1,7 +1,13 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture } from "../runner-fixture.ts";
@@ -107,6 +113,7 @@ test("the gate keeps bounded refactorings, blockers first, and drops false links
 
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "refactoring-e2e-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q");
@@ -293,6 +300,8 @@ test("ten landed issues start one review, and a replay that holds every finding 
     release();
     await Promise.all(tracked);
   } finally {
+    // A failed assertion above must not leave the parked replay holding the run open.
+    release();
     quiet.restore();
   }
   assert.equal(first.stages.count, 1);

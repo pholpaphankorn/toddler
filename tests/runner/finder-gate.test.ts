@@ -1,10 +1,10 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { config, fixture, parked, usage } from "../runner-fixture.ts";
 import { loadState, saveState } from "../../src/jobs.ts";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fakeClock } from "../fakes.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
@@ -47,6 +47,11 @@ const roles = [
 
 // Builds a run that holds only one finder loop and starts with that session due. `saved` holds the state after each save.
 // With `disk`, every save also writes the state file a later run loads.
+const disposable: string[] = [];
+after(() => {
+  for (const dir of disposable) rmSync(dir, { recursive: true, force: true });
+});
+
 function session(
   role: (typeof roles)[number],
   seams: Parameters<typeof fixture>[1] = {},
@@ -55,10 +60,9 @@ function session(
   const clock = fakeClock();
   const saved: object[] = [];
   // Each stage's outcome is written here by the Runner's timing history, read back by the cases that check it.
-  const timingPath = join(
-    mkdtempSync(join(tmpdir(), "finder-gate-")),
-    "timing.jsonl",
-  );
+  const dir = mkdtempSync(join(tmpdir(), "finder-gate-"));
+  disposable.push(dir);
+  const timingPath = join(dir, "timing.jsonl");
   const made = fixture(
     { loops: [role.loop] },
     {
@@ -233,7 +237,6 @@ for (const role of roles) {
       stageOutcomes(made.timingPath).map((end) => end.outcome),
       ["completed"],
     );
-    rmSync(dirname(made.timingPath), { recursive: true, force: true });
   });
 
   test(`${role.loop}: a stage failure logs a stop line and saves no mark`, async () => {
@@ -254,7 +257,6 @@ for (const role of roles) {
       stageOutcomes(made.timingPath).map((end) => [end.outcome, end.reason]),
       [["failed", "agent failed"]],
     );
-    rmSync(dirname(made.timingPath), { recursive: true, force: true });
   });
 
   test(`${role.loop}: an interrupt ends the session quietly and saves no mark`, async () => {
@@ -296,6 +298,14 @@ for (const role of roles) {
   });
 }
 
+// The keys each role's completed session writes into the saved state, beside its cadence mark. testedLanded, lastFinderSession
+// and securitySeen are not written by this fixture's completed sessions, so they are not listed here.
+const savedKeys: Record<string, string[]> = {
+  testing: ["lastBaselineSession"],
+  refactoring: ["lastRefactoring", "refactoredLanded"],
+  security: ["lastThreatModel", "securityCommit"],
+};
+
 // The cadence a completed session saves is read back from disk by a later run, so the session is not due again in it.
 for (const role of roles) {
   test(`${role.loop}: a mark saved to disk by a completed session keeps the session not due after a reload`, async () => {
@@ -329,8 +339,11 @@ for (const role of roles) {
       } finally {
         quiet.restore();
       }
-      const onDisk = markOf(loadState(path, config.repository), role.mark);
+      const saved = loadState(path, config.repository);
+      const onDisk = markOf(saved, role.mark);
       assert.ok(onDisk !== undefined);
+      for (const key of savedKeys[role.loop])
+        assert.notEqual(markOf(saved, key), undefined, `${key} is saved`);
       const reloaded = session(
         role,
         { state: loadState(path, config.repository) as never },
