@@ -60,3 +60,7 @@ Re-checked 2026-12-17: `gh auth status` is still not logged in, `bwrap` is not i
 ## Review round 7
 
 Re-checked 2026-12-17: `gh auth status` not logged in, `bwrap` absent, pushing and starting hosted runs forbidden. The GitHub dry run and GitLab hosted Sandbox row still were not run; no `toddler doctor` output exists and none is claimed.
+
+## Review round 8
+
+Re-checked 2026-12-18: `gh auth status` not logged in; `glab` on gitlab.com returns 401; Docker daemon unreachable; pushing and starting hosted runs are forbidden in this stage. The GitHub dry run and GitLab hosted Sandbox row were not run; no `toddler doctor` output exists and none is claimed. Both criteria stay open until a person with forge access runs the steps in the round-2 section.
