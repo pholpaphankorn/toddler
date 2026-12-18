@@ -132,17 +132,50 @@ function repo() {
   return { root, git };
 }
 
+// The sandbox a refactoring session runs in: setup succeeds, the agent returns `found`. It keeps each prompt, each command the sandbox ran and the model and effort each agent was built with.
+function sessionSandbox(root: string, found: Finding[]) {
+  const prompts: string[] = [];
+  const commands: string[] = [];
+  const agents: { model: string; effort?: string }[] = [];
+  const cli = (model: string, options?: { effort?: string }) => {
+    agents.push({ model, effort: options?.effort });
+    return {
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    };
+  };
+  const sandcastle = {
+    codex: cli,
+    claudeCode: cli,
+    createSandbox: async () => ({
+      worktreePath: root,
+      close: async () => ({}),
+      exec: async (cmd: string) => {
+        commands.push(cmd);
+        return {
+          exitCode: cmd.startsWith("umask") ? 0 : 1,
+          stdout: "",
+          stderr: "",
+        };
+      },
+      run: async ({ prompt }: { prompt: string }) => {
+        prompts.push(prompt);
+        return {
+          stdout: `<sandcastle-findings>${JSON.stringify({ findings: found })}</sandcastle-findings>`,
+        };
+      },
+    }),
+  };
+  return { sandcastle, prompts, commands, agents };
+}
+
 test("through the runner, a refactoring session writes linked issues and leaves the checkout unchanged", async () => {
   const r = repo();
-  const prompts: string[] = [];
   const found = [
     finding("Split the parser"),
     finding("Rename parser helpers", { blockedBy: ["Split the parser"] }),
-  ];
-  const cli = (model: string) => ({
-    model,
-    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-  });
+  ] as Finding[];
+  const { sandcastle, prompts } = sessionSandbox(r.root, found);
   const { runner } = fixture(
     { loops: ["refactoring"] },
     {
@@ -150,25 +183,7 @@ test("through the runner, a refactoring session writes linked issues and leaves 
       git: () => command,
       tracker: new FilesTracker(r.root),
       forge: new NoneForge(r.root),
-      sandcastle: {
-        codex: cli,
-        claudeCode: cli,
-        createSandbox: async () => ({
-          worktreePath: r.root,
-          close: async () => ({}),
-          exec: async (cmd: string) => ({
-            exitCode: cmd.startsWith("umask") ? 0 : 1,
-            stdout: "",
-            stderr: "",
-          }),
-          run: async ({ prompt }: { prompt: string }) => {
-            prompts.push(prompt);
-            return {
-              stdout: `<sandcastle-findings>${JSON.stringify({ findings: found })}</sandcastle-findings>`,
-            };
-          },
-        }),
-      },
+      sandcastle,
     },
   );
   const before = r.git("status", "--porcelain");
@@ -218,6 +233,51 @@ test("through the runner, a refactoring session writes linked issues and leaves 
     readFileSync(join(r.root, "src/big.ts"), "utf8"),
     "export {};\n",
   );
+});
+
+// Spec 20 gives the refactoring role its own skills; a session links them and runs on the refactoring role's model and effort, never the testing role's skills or a pin set only on the review role.
+test("a refactoring session links the refactoring role's skills and runs on its model and effort", async () => {
+  const r = repo();
+  const { sandcastle, prompts, commands, agents } = sessionSandbox(r.root, []);
+  const { runner } = fixture(
+    {
+      loops: ["refactoring"],
+      providers: ["claude"],
+      roles: {
+        ...config.roles,
+        refactoring: {
+          ...config.roles.refactoring,
+          models: {
+            ...config.roles.refactoring.models,
+            claude: "refactoring-pin",
+          },
+          efforts: { claude: "high" },
+        },
+      },
+    },
+    {
+      root: r.root,
+      git: () => command,
+      tracker: new FilesTracker(r.root),
+      forge: new NoneForge(r.root),
+      sandcastle,
+    },
+  );
+  const quiet = captureConsole();
+  try {
+    const tracked: Promise<void>[] = [];
+    await runner.fillFinder("main", (p) => tracked.push(p));
+    await Promise.all(tracked);
+  } finally {
+    quiet.restore();
+  }
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(agents, [{ model: "refactoring-pin", effort: "high" }]);
+  const setup = commands.find((c) => c.startsWith("umask"))!;
+  const linked = [...setup.matchAll(/\.claude\/skills\/"'([^']+)'/g)].map(
+    (m) => m[1],
+  );
+  assert.deepEqual(linked, config.roles.refactoring.skills);
 });
 
 // Ten landed issues since the last review: the landed trigger that starts one review.

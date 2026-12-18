@@ -20,7 +20,12 @@ export type Provider = "codex" | "claude";
 // A count of new issues allowed in a window: a local `day`, a rolling `hour`, or one toddler `run`.
 export type IssueCap = { count: number; per: "day" | "hour" | "run" };
 export type Role =
-  "implementation" | "review" | "testing" | "planning" | "security";
+  | "implementation"
+  | "review"
+  | "testing"
+  | "planning"
+  | "security"
+  | "refactoring";
 export type Efforts = {
   codex?: (typeof efforts.codex)[number];
   claude?: (typeof efforts.claude)[number];

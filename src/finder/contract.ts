@@ -57,8 +57,8 @@ export interface RoleHost {
 
 // One session a role runs. The frame takes the slot, calls the role's started hook, runs the body and releases the slot.
 export interface SessionSpec {
-  // The role the reservation is taken for: the review models, or the security models.
-  role: "review" | "security";
+  // The role the reservation is taken for: the review models for the testing role, otherwise the session's own role.
+  role: "review" | "security" | "refactoring";
   job: Job;
   // Called once a slot is held: the role marks its attempt here, so a failed one is not retried in the run.
   started?: () => void;

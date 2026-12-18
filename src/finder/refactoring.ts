@@ -35,7 +35,7 @@ export function refactoringRole(host: RoleHost): FinderRole {
       } satisfies Job;
       return host.session(
         {
-          role: "review",
+          role: "refactoring",
           job,
           // The attempt is marked once a slot is held, before the stage runs.
           started: () => {
@@ -45,7 +45,7 @@ export function refactoringRole(host: RoleHost): FinderRole {
             const result = await deps.stage(
               job,
               reservation.provider,
-              "review",
+              "refactoring",
               refactoringPrompt(
                 baseBranch,
                 baseSha,

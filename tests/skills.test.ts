@@ -109,6 +109,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
         testing: defaults.roles.testing.skills,
         planning: defaults.roles.planning.skills,
         security: defaults.roles.security.skills,
+        refactoring: defaults.roles.refactoring.skills,
       },
     );
     write({ implementation: [] });
@@ -125,6 +126,7 @@ test("skill overrides replace individual role defaults and reject unknown names"
         testing: defaults.roles.testing.skills,
         planning: defaults.roles.planning.skills,
         security: defaults.roles.security.skills,
+        refactoring: defaults.roles.refactoring.skills,
       },
     );
     write({ review: ["missing"] });
@@ -240,6 +242,55 @@ test("security role has spec 20's five skills on the review role's models and ef
     assert.throws(
       () => load({ skills: ["fp-chek"] }),
       /roles\.security\.skills: "fp-chek"/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Spec 20 names the refactoring role's skills; like the security role, it keeps the review role's models and effort by default.
+test("refactoring role has spec 20's four skills on the review role's models and effort, and a project may set it", () => {
+  assert.deepEqual(defaults.roles.refactoring.skills, [
+    "codebase-design",
+    "to-tickets",
+    "ponytail",
+    "improve-codebase-architecture",
+  ]);
+  assert.deepEqual(
+    defaults.roles.refactoring.models,
+    defaults.roles.review.models,
+  );
+  assert.deepEqual(
+    defaults.roles.refactoring.efforts,
+    defaults.roles.review.efforts,
+  );
+  const root = mkdtempSync(join(tmpdir(), "refactoring-skills-"));
+  try {
+    mkdirSync(join(root, ".sandcastle"));
+    const load = (refactoring: unknown) => {
+      writeFileSync(
+        join(root, ".sandcastle/config.json"),
+        JSON.stringify({ repository: "owner/repo", roles: { refactoring } }),
+      );
+      return loadConfig(root);
+    };
+    assert.deepEqual(
+      load({
+        models: { claude: "claude-fable-5-2" },
+        efforts: { claude: "high" },
+      }).roles.refactoring,
+      {
+        skills: defaults.roles.refactoring.skills,
+        models: {
+          codex: defaults.roles.review.models.codex,
+          claude: "claude-fable-5-2",
+        },
+        efforts: { codex: "medium", claude: "high" },
+      },
+    );
+    assert.throws(
+      () => load({ skills: ["improve-architecture"] }),
+      /roles\.refactoring\.skills: "improve-architecture"/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
