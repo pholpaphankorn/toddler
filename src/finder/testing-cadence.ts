@@ -22,7 +22,7 @@ export async function testingDue(
   const fresh = Object.values(state.jobs).filter(
     (job) => job.status === "landed" && job.number > 0 && !seen.has(job.number),
   );
-  if (fresh.length && tracker.lineage) {
+  if (fresh.length) {
     const openSpecs = new Set<number>();
     for (const issue of open) {
       const spec = (await tracker.lineage(issue)).spec;

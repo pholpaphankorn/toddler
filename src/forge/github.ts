@@ -12,7 +12,6 @@ import {
   checkChanges,
   isPriorityLabel,
   priorityLabel,
-  type Spec,
   type Tracker,
 } from "../tracker/index.ts";
 import type { Delivery, Forge, Polled } from "./index.ts";
@@ -235,7 +234,7 @@ export class GitHubForge implements Forge {
     const repo = `repos/${config.repository}`;
     // Priority is a `priority:<n>` label and blockers are native edges; nothing else on an issue is touched.
     // Every issue is fetched and the set checked before the first write.
-    const applyPlan = async (changes: PlanChange[]) => {
+    const applyChanges = async (changes: PlanChange[]) => {
       const fetched = new Map<number, any>();
       const nums = new Set(
         changes.flatMap((c) => [c.issue, ...(c.dependencies ?? [])]),
@@ -311,7 +310,14 @@ export class GitHubForge implements Forge {
       }
     };
     this.tracker = {
-      applyPlan,
+      writePlan: async (changes: PlanChange[]) => {
+        await applyChanges(changes);
+        return "applied" as const;
+      },
+      readFrom: async () => undefined,
+      drafts: async () => [],
+      discardFinding: async () => undefined,
+      markFindingPending: async () => undefined,
       issues: async () => {
         const items: {
           number: number;
@@ -477,7 +483,7 @@ export class GitHubForge implements Forge {
                   labels.includes("wontfix")),
             };
           }),
-      repairIssue: async (number, repair) => {
+      writeRepair: async (number, repair) => {
         const base = `repos/${config.repository}/issues/${number}`;
         if (repair.body !== undefined)
           await gh([
@@ -498,16 +504,22 @@ export class GitHubForge implements Forge {
           ]);
         for (const blocker of repair.blockedBy ?? [])
           await findingIo.block!(number, blocker);
+        return "applied" as const;
       },
-      createFinding: (finding, role, label) =>
-        createFindingIssue(
+      writeFinding: async (finding, role, label) => {
+        const made = await createFindingIssue(
           finding,
           role,
           label === "adult" ? config.adultLabel : config.issueLabel,
           findingIo,
           config.issueLabel,
           label === "adult",
-        ),
+        );
+        return {
+          number: made.followUp ?? made.number,
+          landed: "applied" as const,
+        };
+      },
       closeWontfixFollowUps: (role?: string) =>
         closeWontfixFollowUps(role, findingIo),
       close: async () => undefined,

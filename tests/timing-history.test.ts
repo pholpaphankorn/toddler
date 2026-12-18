@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { AdultLog, activeTime } from "../src/adults.ts";
 import { Timing } from "../src/timing.ts";
-import { FilesTracker } from "../src/tracker/files.ts";
+import { FilesTracker } from "../src/tracker/index.ts";
 import { command } from "../src/process.ts";
 import { StageFailure } from "../src/stage/errors.ts";
 import { fixture, issue, report } from "./runner-fixture.ts";
@@ -133,7 +133,7 @@ test("a fake run records outcomes, rounds, tokens, the issue as picked, and run 
     { timingPath: path },
   );
   tracker.issues = async () => [issue(1, ["toddler"])];
-  tracker.lineage = () => ({ spec: 5, blockers: [2, 3] });
+  tracker.lineage = async () => ({ spec: 5, blockers: [2, 3] });
   let reviews = 0;
   fakeStage.impl = async (_job, _provider, role) => ({
     sha: "reviewed",

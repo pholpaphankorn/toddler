@@ -1,19 +1,17 @@
 // Owns turning a finding into a forge issue (labels, body, fingerprint marker); leaves the API calls to each forge.
 import { createHash } from "node:crypto";
-import type { Finding } from "./index.ts";
+import type { NewIssue } from "./index.ts";
 
 import {
-  DECISION_MARKER,
-  decisionText,
-  findingNotes,
   followUpMarker,
   followUpText,
   norm,
   readFollowUp,
 } from "../findings/index.ts";
+import { findingText } from "./finding-text.ts";
 
 // A stable fingerprint of what the finding says, so a later dedupe can match it.
-export const fingerprint = (finding: Finding) =>
+export const fingerprint = (finding: NewIssue) =>
   createHash("sha256")
     .update(
       JSON.stringify([
@@ -30,16 +28,10 @@ export const fingerprint = (finding: Finding) =>
 export const readMarker = (body: string | null | undefined) =>
   /<!-- toddler-finding: ([0-9a-f]+) -->\s*$/.exec(body ?? "")?.[1];
 
-export const findingBody = (finding: Finding) =>
+// The forge issue's body: the shared finding text, then the fingerprint marker a later dedupe reads back.
+export const findingBody = (finding: NewIssue) =>
   [
-    `## Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`,
-    `## Expected\n\n${finding.expected}`,
-    `## Actual\n\n${finding.actual}`,
-    `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`,
-    ...(finding.decision
-      ? [DECISION_MARKER, decisionText(finding.decision)]
-      : []),
-    ...findingNotes(finding),
+    findingText(finding, "issue"),
     `<!-- toddler-finding: ${fingerprint(finding)} -->`,
   ].join("\n\n");
 
@@ -68,7 +60,7 @@ export interface FindingIo {
 // A decision finding is an adult decision issue plus a toddler follow-up blocked by it (`followLabel`); each is created once.
 // A failed read or write throws and creates nothing more, so a retry starts clean.
 export async function createFindingIssue(
-  finding: Finding,
+  finding: NewIssue,
   role: string,
   label: string,
   io: FindingIo,

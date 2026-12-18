@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { config, fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import type { Config } from "../../src/config/index.ts";
 import type { State } from "../../src/jobs.ts";

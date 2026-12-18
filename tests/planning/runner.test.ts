@@ -87,7 +87,10 @@ const setup = (
   });
   t.issues = async () => [ok(1), ok(2)];
   t.knownIssues = async () => known();
-  t.createFinding = async (...args: unknown[]) => filed.push(args);
+  t.writeFinding = async (...args: unknown[]) => {
+    filed.push(args);
+    return { number: filed.length, landed: "applied" };
+  };
   return { runner, state, filed, t };
 };
 const planKey = () =>
@@ -133,8 +136,9 @@ test("an accepted plan is applied by the host; a failed apply leaves it unrecord
   ];
   const ok = setup(accepted);
   const got: unknown[] = [];
-  ok.t.applyPlan = async (changes: unknown) => {
+  ok.t.writePlan = async (changes: unknown) => {
     got.push(changes);
+    return "applied";
   };
   await ok.runner.planning.planFirst();
   assert.equal(got.length, 1);
@@ -144,7 +148,7 @@ test("an accepted plan is applied by the host; a failed apply leaves it unrecord
   ]);
   assert.ok((ok.state as State).approvedPlan);
   const bad = setup(accepted);
-  bad.t.applyPlan = async () => {
+  bad.t.writePlan = async () => {
     throw new Error("no");
   };
   await bad.runner.planning.planFirst();
@@ -177,9 +181,11 @@ test("an accepted plan that only grants parallel-safety is recorded without a tr
   t.lineage = async () => ({ blockers: [] });
   t.writePlan = async () => {
     writes++;
+    return "applied";
   };
-  t.applyPlan = async () => {
+  t.writePlan = async () => {
     writes++;
+    return "applied";
   };
   await runner.planning.planFirst();
   assert.equal(writes, 0);
@@ -213,12 +219,16 @@ test("an applied plan with a dependency change stays approved on the next run", 
   ).key;
   t.issues = async () => [issue(1), issue(2)];
   t.knownIssues = async () => [{ number: 9, title: "t", state: "closed", key }];
-  t.createFinding = async (...args: unknown[]) => filed.push(args);
+  t.writeFinding = async (...args: unknown[]) => {
+    filed.push(args);
+    return { number: filed.length, landed: "applied" };
+  };
   t.lineage = async (i: { number: number }) => ({
     blockers: i.number === 1 ? blockers : [],
   });
-  t.applyPlan = async () => {
+  t.writePlan = async () => {
     blockers = [2];
+    return "applied";
   };
   await runner.planning.planFirst();
   assert.ok((state as State).approvedPlan);
@@ -415,7 +425,10 @@ test("a fixed queue of issues finishing one by one is planned once, with no extr
   );
   t.issues = async () => [issue(1), issue(2), issue(3)];
   const filed: unknown[] = [];
-  t.createFinding = async (...args: unknown[]) => filed.push(args);
+  t.writeFinding = async (...args: unknown[]) => {
+    filed.push(args);
+    return { number: filed.length, landed: "applied" };
+  };
   await runner.run("main");
   assert.equal(calls, 1);
   assert.equal(filed.length, 1);

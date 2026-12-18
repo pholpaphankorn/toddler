@@ -65,18 +65,3 @@ export function withBlockedBy(body: string, deps: number[]): string {
   if (!line) return body;
   return `${body.replace(/\s*$/, "")}${body.trim() ? "\n\n" : ""}${line}\n`;
 }
-
-// Sets or adds one "key: value" line inside a file's frontmatter, leaving every other line as written; makes the frontmatter when there is none.
-export function withFrontmatter(
-  text: string,
-  key: string,
-  value: string,
-): string {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text);
-  if (!match) return `---\n${key}: ${value}\n---\n${text}`;
-  const lines = match[1].split(/\r?\n/);
-  const at = lines.findIndex((l) => new RegExp(`^${key}:`).test(l.trim()));
-  if (at >= 0) lines[at] = `${key}: ${value}`;
-  else lines.push(`${key}: ${value}`);
-  return `---\n${lines.join("\n")}\n---${match[2]}${text.slice(match[0].length)}`;
-}

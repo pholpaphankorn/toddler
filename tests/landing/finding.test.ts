@@ -1,10 +1,11 @@
 import { test } from "node:test";
+import { baseAt, writeFindingFile } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { landingRepo } from "../landing-repo.ts";
 import { command } from "../../src/process.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { readKey, findingKey } from "../../src/findings/dedupe.ts";
 import { landFinding } from "../../src/landing/finding.ts";
@@ -35,13 +36,15 @@ function fixture() {
 
 test("a finding becomes one issue file numbered above every spec, read back with its labels", async () => {
   const { repo, tracker } = fixture();
-  const a = await tracker.writeFinding!(
+  const a = await writeFindingFile(
+    tracker,
     finding(),
     "testing",
     "toddler",
     "main",
   );
-  const b = await tracker.writeFinding!(
+  const b = await writeFindingFile(
+    tracker,
     finding("Other"),
     "testing",
     "adult",
@@ -84,7 +87,7 @@ test("a label never repeats under concurrent writes and a title with YAML text r
   const titles = ["a: b # c", "[x] y", "!!!"];
   const written = await Promise.all(
     titles.map((t) =>
-      tracker.writeFinding!(finding(t), "testing", "toddler", "main"),
+      writeFindingFile(tracker, finding(t), "testing", "toddler", "main"),
     ),
   );
   assert.equal(new Set(written.map((w) => w.number)).size, 3);
@@ -161,13 +164,15 @@ test("landing=request hands the branch to the forge as a request", async () => {
 test("configured labels are written, not the literal defaults", async () => {
   const { repo } = fixture();
   const tracker = new FilesTracker(repo.root, command, "ai-ready", "human");
-  const a = await tracker.writeFinding!(
+  const a = await writeFindingFile(
+    tracker,
     finding(),
     "testing",
     "toddler",
     "main",
   );
-  const b = await tracker.writeFinding!(
+  const b = await writeFindingFile(
+    tracker,
     finding("B"),
     "testing",
     "adult",
@@ -200,7 +205,7 @@ test("landing=hold still hands the branch to the forge", async () => {
     "toddler",
   );
   assert.equal(seen.length, 1);
-  assert.equal(out.delivered.state, "waiting");
+  assert.equal(out.delivered?.state, "waiting");
 });
 
 test("a finding is numbered from the fetched ref and written again when the push moved", async () => {
@@ -245,7 +250,8 @@ test("a finding is numbered from the fetched ref and written again when the push
 test("a written finding keeps its key and regression link, and the tracker reads them back", async () => {
   const { tracker } = fixture();
   const print = { role: "testing", rule: "r", file: "a.ts", symbol: "s" };
-  const a = await tracker.writeFinding!(
+  const a = await writeFindingFile(
+    tracker,
     { ...finding(), fingerprint: print, regressionOf: 9 },
     "testing",
     "toddler",
@@ -258,7 +264,7 @@ test("a written finding keeps its key and regression link, and the tracker reads
     .toString();
   assert.match(text, /Regression of #9\./);
   assert.equal(readKey(text), findingKey(print));
-  tracker.readFrom(a.sha);
+  await tracker.readFrom(baseAt(a.sha));
   const known = await tracker.knownIssues!();
   assert.equal(
     known.find((k) => k.number === a.number)?.key,
@@ -280,7 +286,7 @@ test("every moved delivery discards its undelivered branch", async () => {
     "toddler",
     "main",
   );
-  assert.equal(out.delivered.state, "moved");
+  assert.equal(out.delivered?.state, "moved");
   assert.equal(repo.git("branch", "--list", "toddler/finding-*").trim(), "");
 });
 

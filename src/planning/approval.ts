@@ -1,7 +1,7 @@
 // Owns the approval gate for a proposed plan: which changes are substantive, the one adult issue that asks, and the verdict read back. Leaves filing the issue and selection to the caller.
 import { createHash } from "node:crypto";
 import { findingKey, type KnownIssue } from "../findings/index.ts";
-import type { Finding, PlanChange } from "../tracker/index.ts";
+import type { NewIssue, PlanChange } from "../tracker/index.ts";
 import type { Plan } from "../plan-record.ts";
 
 // An issue's priority and dependencies as the queue holds them now.
@@ -101,7 +101,7 @@ const bullets = (items: string[]) =>
 export function proposal(
   changes: string[],
   repairs: string[] = [],
-): { finding: Finding; key: string } {
+): { finding: NewIssue; key: string } {
   const fingerprint = {
     role: "planning",
     rule: "queue-plan",

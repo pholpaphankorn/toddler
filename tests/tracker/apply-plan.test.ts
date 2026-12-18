@@ -1,9 +1,10 @@
 import { test } from "node:test";
+import { baseAt } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { GitHubForge, GitLabForge } from "../../src/forge/index.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import { planChanges } from "../../src/planning/index.ts";
@@ -76,7 +77,7 @@ test("files tracker commits priority and dependencies on the base and keeps othe
         { issue: 1, priority: 2 },
         { issue: 2, priority: 1, dependencies: [] },
       ],
-      "HEAD",
+      baseAt("HEAD"),
     );
     const show = (n: string) =>
       git("show", `${written.sha}:.sandcastle/specs/1-s/issues/${n}`);
@@ -102,7 +103,10 @@ test("files tracker checks issues against the base ref, not the checkout", async
   try {
     await writeFile(join(dir, "4-d.md"), "---\ntitle: D\n---\n");
     await assert.rejects(
-      new FilesTracker(root).writePlan([{ issue: 4, priority: 1 }], "HEAD"),
+      new FilesTracker(root).writePlan(
+        [{ issue: 4, priority: 1 }],
+        baseAt("HEAD"),
+      ),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -132,7 +136,7 @@ test("files tracker rejects an invalid change set and writes nothing", async () 
         { issue: 2, dependencies: [1] },
       ],
     ])
-      await assert.rejects(tracker.writePlan(bad, "HEAD"));
+      await assert.rejects(tracker.writePlan(bad, baseAt("HEAD")));
     assert.equal(git("for-each-ref", "refs/heads/toddler"), "");
     assert.equal(git("status", "--porcelain"), "");
   } finally {
@@ -168,13 +172,19 @@ test("GitHub applies labels and edges only, and an unknown issue writes nothing"
   };
   const tracker = new GitHubForge(".", config, async () => "", gh).tracker!;
   await assert.rejects(
-    tracker.applyPlan!([
-      { issue: 1, priority: 1 },
-      { issue: 2, dependencies: [99] },
-    ]),
+    tracker.writePlan!(
+      [
+        { issue: 1, priority: 1 },
+        { issue: 2, dependencies: [99] },
+      ],
+      baseAt("HEAD"),
+    ),
   );
   assert.equal(calls.length, 0);
-  await tracker.applyPlan!([{ issue: 1, priority: 2, dependencies: [3] }]);
+  await tracker.writePlan!(
+    [{ issue: 1, priority: 2, dependencies: [3] }],
+    baseAt("HEAD"),
+  );
   assert.deepEqual(
     calls.map((c) => [
       c[c.indexOf("--method") + 1],
@@ -214,10 +224,16 @@ test("GitLab edits priority label, blocker line and links; an unknown issue writ
   };
   const tracker = new GitLabForge(".", config, async () => "", glab).tracker!;
   await assert.rejects(
-    tracker.applyPlan!([{ issue: 1 }, { issue: 2, dependencies: [99] }]),
+    tracker.writePlan!(
+      [{ issue: 1 }, { issue: 2, dependencies: [99] }],
+      baseAt("HEAD"),
+    ),
   );
   assert.equal(calls.length, 0);
-  await tracker.applyPlan!([{ issue: 1, priority: 2, dependencies: [3] }]);
+  await tracker.writePlan!(
+    [{ issue: 1, priority: 2, dependencies: [3] }],
+    baseAt("HEAD"),
+  );
   assert.equal(calls.length, 3);
   const put = calls[0];
   assert.ok(put.includes("remove_labels=priority:9"));

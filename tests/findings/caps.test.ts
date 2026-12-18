@@ -1,8 +1,9 @@
 import { test } from "node:test";
+import { writeFindingFile } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { landingRepo } from "../landing-repo.ts";
 import { command } from "../../src/process.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { defaults } from "../../src/config/index.ts";
 import {
   applyCaps,
@@ -95,7 +96,8 @@ test("written issues are read back: ten of eleven reach the tracker on day one, 
   const written: string[] = [];
   const write = async (list: Candidate[]) => {
     for (const c of list) {
-      const w = await tracker.writeFinding!(
+      const w = await writeFindingFile(
+        tracker,
         {
           title: c.finding.title,
           steps: ["a"],

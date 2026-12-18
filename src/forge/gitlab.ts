@@ -1,6 +1,6 @@
 // Owns the GitLab forge: merge requests, delivery and polling CI; leaves the shared forge types and other forges to other files.
 import { spawnSync } from "node:child_process";
-import { byPriority, priorityOf, type Issue } from "../issues/index.ts";
+import { byPriority, priorityOf } from "../issues/index.ts";
 
 const priorityField = (labels: string[]) => {
   const priority = priorityOf(labels);
@@ -25,7 +25,7 @@ import {
   type Spec,
   type Tracker,
 } from "../tracker/index.ts";
-import type { Delivered, Delivery, Forge, Polled } from "./index.ts";
+import type { Delivery, Forge, Polled } from "./index.ts";
 import { validatePushRemote } from "./push-remote.ts";
 import { errorText } from "./errors.ts";
 import { fetchBase } from "./fetch.ts";
@@ -167,7 +167,7 @@ export class GitLabForge implements Forge {
     };
     // Priority is a `priority:<n>` label; blockers are the body's "Blocked by:" line plus GitLab's own links. Nothing else is touched.
     // Every issue is fetched and the set checked before the first write.
-    const applyPlan = async (changes: PlanChange[]) => {
+    const applyChanges = async (changes: PlanChange[]) => {
       const fetched = new Map<number, any>();
       const nums = new Set(
         changes.flatMap((c) => [c.issue, ...(c.dependencies ?? [])]),
@@ -251,7 +251,14 @@ export class GitLabForge implements Forge {
       }
     };
     this.tracker = {
-      applyPlan,
+      writePlan: async (changes: PlanChange[]) => {
+        await applyChanges(changes);
+        return "applied" as const;
+      },
+      readFrom: async () => undefined,
+      drafts: async () => [],
+      discardFinding: async () => undefined,
+      markFindingPending: async () => undefined,
       issues: async () =>
         (
           await this.list(
@@ -283,7 +290,7 @@ export class GitLabForge implements Forge {
             };
           },
         ),
-      repairIssue: async (number, repair) => {
+      writeRepair: async (number, repair) => {
         const fields = [
           ...(repair.body === undefined
             ? []
@@ -300,20 +307,26 @@ export class GitLabForge implements Forge {
           ]);
         for (const blocker of repair.blockedBy ?? [])
           await findingIo.block!(number, blocker);
+        return "applied" as const;
       },
-      createFinding: (finding, role, label) =>
-        createFindingIssue(
+      writeFinding: async (finding, role, label) => {
+        const made = await createFindingIssue(
           finding,
           role,
           label === "adult" ? config.adultLabel : config.issueLabel,
           findingIo,
           config.issueLabel,
           label === "adult",
-        ),
+        );
+        return {
+          number: made.followUp ?? made.number,
+          landed: "applied" as const,
+        };
+      },
       closeWontfixFollowUps: (role?: string) =>
         closeWontfixFollowUps(role, findingIo),
       // Spec and blockers are the lines the issue body carries.
-      lineage: (issue) => {
+      lineage: async (issue) => {
         const lines = (issue.body ?? "").split(/\r?\n/);
         const spec = lines
           .map((line) => /^Spec:\s*#(\d+)\s*$/i.exec(line)?.[1])

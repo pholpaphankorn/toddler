@@ -87,7 +87,7 @@ export async function deliverFinding(
 
   // A decision a person closed as won't fix closes its follow-up on every pass, for every role, not only when a finding is written.
   try {
-    await deps.tracker.closeWontfixFollowUps?.();
+    await deps.tracker.closeWontfixFollowUps();
   } catch (error) {
     console.error(
       `[finder] closing won't-fix follow-ups failed: ${(error as Error).message}`,
@@ -96,7 +96,7 @@ export async function deliverFinding(
   const all = [...liveFindings, ...(deps.agent ?? [])];
   if (all.length || deps.state.heldFindings?.length)
     try {
-      const known = (await deps.tracker.knownIssues?.()) ?? [];
+      const known = await deps.tracker.knownIssues();
       const fresh = [];
       for (const finding of all) {
         if (
@@ -165,34 +165,29 @@ export async function deliverFinding(
             : {}),
         };
         try {
-          if (deps.tracker.createFinding) {
-            const made = await deps.tracker.createFinding(
-              item,
-              deps.role,
-              candidate.labels[0]!,
+          const { delivered, number } = await landFinding(
+            {
+              tracker: deps.tracker,
+              forge: deps.forge,
+              config: deps.config,
+            },
+            item,
+            deps.role,
+            candidate.labels[0]!,
+            liveBranch,
+            signal,
+          );
+          // A forge filed the issue itself, so there is no delivery to check.
+          if (
+            delivered &&
+            delivered.state !== "landed" &&
+            delivered.state !== "waiting"
+          )
+            throw new Error(
+              `Could not land live test finding: ${delivered.state}`,
             );
-            written.set(norm(item.title), made.followUp ?? made.number);
-            deps.wrote?.(deps.role);
-          } else if (deps.tracker.writeFinding) {
-            const { delivered, number } = await landFinding(
-              {
-                tracker: deps.tracker,
-                forge: deps.forge,
-                config: deps.config,
-              },
-              item,
-              deps.role,
-              candidate.labels[0]!,
-              liveBranch,
-              signal,
-            );
-            if (delivered.state !== "landed" && delivered.state !== "waiting")
-              throw new Error(
-                `Could not land live test finding: ${delivered.state}`,
-              );
-            written.set(norm(item.title), number);
-            deps.wrote?.(deps.role);
-          }
+          written.set(norm(item.title), number);
+          deps.wrote?.(deps.role);
         } catch (error) {
           const unwritten = admitted.slice(index);
           (deps.state.heldFindings ??= []).push(...unwritten);

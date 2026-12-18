@@ -1,59 +1,65 @@
-// Owns landing a written finding through the landing setting; leaves numbering and the file's shape to the tracker.
+// Owns landing a written finding and an approved plan through the landing setting; leaves numbering, the file's shape and the commit's contents to the tracker.
 import type { Config } from "../config/index.ts";
 import type { Delivered, Forge } from "../forge/index.ts";
-import type { Finding, PlanChange, Tracker } from "../tracker/index.ts";
+import {
+  once,
+  type NewIssue,
+  type PlanChange,
+  type Tracker,
+} from "../tracker/index.ts";
 
 // The host writes the finding as an issue file on the forge's fetched base ref, then lands its commit: a request, or a
 // direct push when landing is `push` (`hold` still opens a request; a person merges it). No agent session touches the file.
+// A forge that filed the issue itself has nothing to land: no delivery is returned.
 // A push onto a base that moved writes the finding again on the new base.
 export async function landFinding(
   deps: { tracker: Tracker; forge: Forge; config: Pick<Config, "landing"> },
-  finding: Finding,
+  finding: NewIssue,
   role: string,
   label: "toddler" | "adult",
   baseBranch?: string,
   signal?: AbortSignal,
-): Promise<{ number: number; branch: string; delivered: Delivered }> {
+): Promise<{ number: number; delivered?: Delivered }> {
   const { tracker, forge } = deps;
-  if (!tracker.writeFinding)
-    throw new Error("This tracker cannot write findings");
   for (let attempt = 0; ; attempt++) {
-    const base = await forge.base(baseBranch);
-    const written = await tracker.writeFinding(finding, role, label, base.ref);
+    const base = once(() => forge.base(baseBranch));
+    const filed = await tracker.writeFinding(finding, role, label, base);
+    if (filed.landed === "applied") return { number: filed.number };
+    const { branch, sha, file } = filed.landed;
     let delivered: Delivered;
     try {
       delivered = await forge.deliver({
         signal,
-        branch: written.branch,
-        sha: written.sha,
-        base: base.branch,
-        issue: written.number,
-        title: `Add ${role} finding ${written.number}: ${finding.title}`.slice(
+        branch,
+        sha,
+        base: (await base()).branch,
+        issue: filed.number,
+        title: `Add ${role} finding ${filed.number}: ${finding.title}`.slice(
           0,
           200,
         ),
-        body: `## Summary\n\nThe ${role} role found a problem. toddler's host wrote it as ${written.file}.\n`,
+        body: `## Summary\n\nThe ${role} role found a problem. toddler's host wrote it as ${file}.\n`,
       });
     } catch (error) {
-      await tracker.markFindingPending?.(written.branch, true);
+      await tracker.markFindingPending(branch, true);
       throw error;
     }
     if (delivered.state === "landed" || delivered.state === "waiting")
-      await tracker.markFindingPending?.(written.branch, false);
+      await tracker.markFindingPending(branch, false);
     if (
       delivered.state !== "landed" &&
       delivered.state !== "waiting" &&
       delivered.state !== "moved"
     )
-      await tracker.discardFinding?.(written.branch);
-    if (delivered.state === "moved")
-      await tracker.discardFinding?.(written.branch);
+      await tracker.discardFinding(branch);
+    if (delivered.state === "moved") await tracker.discardFinding(branch);
     if (delivered.state !== "moved" || attempt >= 4)
-      return { number: written.number, branch: written.branch, delivered };
+      return { number: filed.number, delivered };
   }
 }
 
 // The host commits an approved plan on the forge's base and lands it as a finding is landed; anything but landed or waiting is an error, so the caller does not treat the plan as applied.
+// A forge that applied the plan itself has nothing to land.
 export async function landPlan(
   deps: { tracker: Tracker; forge: Forge },
   changes: PlanChange[],
@@ -61,20 +67,20 @@ export async function landPlan(
   signal?: AbortSignal,
 ): Promise<void> {
   const { tracker, forge } = deps;
-  if (!tracker.writePlan) throw new Error("This tracker cannot write plans");
-  const base = await forge.base(baseBranch);
-  const written = await tracker.writePlan(changes, base.ref);
+  const base = once(() => forge.base(baseBranch));
+  const landed = await tracker.writePlan(changes, base);
+  if (landed === "applied") return;
   const delivered = await forge.deliver({
     signal,
-    branch: written.branch,
-    sha: written.sha,
-    base: base.branch,
-    issue: written.issue,
+    branch: landed.branch,
+    sha: landed.sha,
+    base: (await base()).branch,
+    issue: changes[0].issue,
     title: "Apply approved planning changes",
     body: "## Summary\n\ntoddler's host applied the approved planning changes (priority and dependencies only).\n",
   });
   if (delivered.state !== "landed" && delivered.state !== "waiting") {
-    await tracker.discardFinding?.(written.branch);
+    await tracker.discardFinding(landed.branch);
     throw new Error(`plan not landed: ${delivered.state}`);
   }
 }

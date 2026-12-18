@@ -42,10 +42,10 @@ const project = (writes: boolean) => {
     built.push({ number: job.number, at: clock.now() - start });
     return { sha: "x", stdout: "", verification: "" };
   };
-  tracker.createFinding = async () => {
+  tracker.writeFinding = async () => {
     ledger.created++;
     ledger.issues = [1];
-    return { number: 1 };
+    return { number: 1, landed: "applied" };
   };
   tracker.issues = async () => ledger.issues.map((n) => issue(n));
   const original = fakeStage.run.bind(fakeStage);

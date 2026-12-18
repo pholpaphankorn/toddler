@@ -64,7 +64,7 @@ function scenario(
   const t = tracker as unknown as Rec;
   const writes: unknown[] = [];
   const filed: unknown[][] = [];
-  // The fake tracker keeps priorities: issues() follows them, and applyPlan rewrites them.
+  // The fake tracker keeps priorities: issues() follows them, and writePlan rewrites them.
   t.issues = async () =>
     issues
       .map((i) => ({
@@ -103,13 +103,15 @@ function scenario(
             key,
           },
         ];
-  t.createFinding = async (...a: unknown[]) => {
+  t.writeFinding = async (...a: unknown[]) => {
     filed.push(a);
+    return { number: filed.length, landed: "applied" };
   };
-  t.applyPlan = async (c: { issue: number; priority?: number }[]) => {
+  t.writePlan = async (c: { issue: number; priority?: number }[]) => {
     writes.push(c);
     for (const w of c)
       if (w.priority !== undefined) priority.set(w.issue, w.priority);
+    return "applied";
   };
   return {
     runner,

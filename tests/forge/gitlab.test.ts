@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PushFailed } from "../../src/forge/index.ts";
 import { GitLabForge } from "../../src/forge/gitlab.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import { Runner, type Job } from "../../src/runner/index.ts";
 import type { Quotas } from "../../src/quota/index.ts";
