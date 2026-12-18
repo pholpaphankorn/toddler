@@ -28,6 +28,8 @@ export interface FinderDeps {
   save(): void;
   // Counts one issue a role wrote this run.
   wrote(role: string): void;
+  // Counts one session that gave its slot back, in the same step that frees the slot.
+  sessionEnded(): void;
   git(args: string[], cwd?: string): Promise<string>;
   // True once a stage of this many minutes would not fit before the deadline.
   pastDeadlineIn(minutes: number): boolean;

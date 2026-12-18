@@ -254,6 +254,8 @@ export class Runner {
   readonly finders: Finders;
   // Issues in landing right now, so they are neither started again nor counted as idle.
   landingJobs = new Set<number>();
+  // Counts each session or landing that ended, in the step that frees it: an end after a fill began reading makes that fill's view of the backlog old.
+  private workEnded = 0;
   // Issues this run has already taken up, so their failure budget resets once per run.
   retried = new Set<number>();
   started = new Date().toISOString();
@@ -467,6 +469,9 @@ export class Runner {
         },
         save: () => runner.store.save(),
         wrote: (role) => runner.wrote(role),
+        sessionEnded: () => {
+          runner.workEnded++;
+        },
         git: (args, cwd) => runner.git(args, cwd),
         pastDeadlineIn: (minutes) => runner.pastDeadlineIn(minutes),
         read: (key, call) => runner.forgeRead(key, call),
@@ -696,6 +701,7 @@ export class Runner {
     } finally {
       ended.abort();
       this.landingJobs.delete(issue.number);
+      this.workEnded++;
     }
   }
   async git(args: string[], cwd = this.root): Promise<string> {
@@ -1032,7 +1038,10 @@ export class Runner {
             )
               land(issue);
           })
-          .finally(() => this.working.delete(issue.number)),
+          .finally(() => {
+            this.working.delete(issue.number);
+            this.workEnded++;
+          }),
       );
     }
     if (
@@ -1247,6 +1256,7 @@ export class Runner {
           const mayStart = () => !this.interrupted && !fillWaits && !failure;
           if (mayStart() && this.betweenBatches)
             await this.planNextBatch(baseBranch);
+          const endedBeforeFill = this.workEnded;
           if (mayStart() && this.fillFits)
             try {
               await this.fillSlots(baseBranch, track);
@@ -1259,6 +1269,9 @@ export class Runner {
             await this.waitForWork(inflight);
             continue;
           }
+          // Only an idle run may stop for lack of work (spec 23). Work that ended while the fill read can have unblocked an
+          // issue, written one or freed a slot the fill saw taken, so the next pass reads the backlog again.
+          if (this.workEnded !== endedBeforeFill) continue;
           const next = idleDecision(this.idleFacts());
           if (next.do === "stop") {
             if (next.say) console.log(next.say);
@@ -1332,7 +1345,6 @@ export class Runner {
       ) && this.loops.length > 0
     );
   }
-  // Not async, so the loop awaits the fill itself and checks what is busy in the turn the fill ends: a turn later, work that ended in between reads as an idle run whose backlog read is already old.
   private fillSlots(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
