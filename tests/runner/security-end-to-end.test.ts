@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -53,21 +54,28 @@ function repo() {
   writeFileSync(join(root, "AGENTS.md"), "# A\n");
   mkdirSync(join(root, ".sandcastle"));
   writeFileSync(join(root, ".sandcastle/config.json"), "{}");
+  // toddler init ignores .sandcastle/logs/, so a session's log is not one of the public files the tests read.
+  writeFileSync(join(root, ".sandcastle/.gitignore"), "logs/\n");
   git("add", ".");
   git("commit", "-qm", "base");
   git("branch", "-M", "main");
   return { root, git };
 }
 
-// A runner holding only the security loop over `r`, with no host scanners and a fake agent that reports `answer`.
-// `changed` is what `git diff --name-only` reports as changed since the last security commit; `state` seeds the run's state.
+// A runner holding only the security loop over `r`, with no host scanners and a fake agent that reports the private finding.
+// `changed` is what `git diff --name-only` reports as changed since the last security commit; `state` seeds the run's state; `crashes` makes the agent exit with an error after its report.
 function session(
   r: ReturnType<typeof repo>,
   over: Partial<Config> = {},
-  { changed, state = {} }: { changed?: string[]; state?: Partial<State> } = {},
+  {
+    changed,
+    state = {},
+    crashes = false,
+  }: { changed?: string[]; state?: Partial<State>; crashes?: boolean } = {},
 ) {
   let agentRuns = 0;
   const prompts: string[] = [];
+  const logs: string[] = [];
   const commands: string[] = [];
   const agents: { model: string; effort?: string }[] = [];
   const cli = (model: string, options?: { effort?: string }) => {
@@ -103,12 +111,25 @@ function session(
               stderr: "",
             };
           },
-          run: async ({ prompt }: { prompt: string }) => {
+          run: async ({
+            prompt,
+            logging,
+          }: {
+            prompt: string;
+            logging: { path: string };
+          }) => {
             agentRuns++;
             prompts.push(prompt);
-            return {
-              stdout: `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`,
-            };
+            const stdout = `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`;
+            // Sandcastle's file display creates the log's folder, appends a run delimiter, then the agent's text as it streams.
+            logs.push(logging.path);
+            mkdirSync(join(logging.path, ".."), { recursive: true });
+            appendFileSync(
+              logging.path,
+              `\n--- Run started: ${new Date().toISOString()} ---\n${stdout}`,
+            );
+            if (crashes) throw new Error("agent exited with code 1");
+            return { stdout };
           },
         }),
       },
@@ -134,6 +155,7 @@ function session(
     prompts,
     commands,
     agents,
+    logs,
   };
 }
 
@@ -270,4 +292,41 @@ test("a security session links the security role's skills and runs on its model 
     (m) => m[1],
   );
   assert.deepEqual(linked, config.roles.security.skills);
+});
+
+// What the vault masks of the private finding: its title, steps, actual behaviour and evidence.
+const details = [
+  SECRET,
+  "send a crafted blob to parseBlob",
+  "parseBlob executes attacker input",
+  "payload: __proto__ pollution",
+];
+
+// Spec 20, security role: an unpublished vulnerability's details never appear in logs, so a session's own log is masked through the vault before it is kept.
+test("a security session's own log keeps no private finding's details", async () => {
+  const r = repo();
+  const s = session(r);
+  await s.run();
+  assert.equal(s.logs.length, 1);
+  const log = readFileSync(s.logs[0]!, "utf8");
+  assert.match(log, /<sandcastle-findings>/);
+  for (const detail of details)
+    assert.ok(!log.includes(detail), `the log kept ${detail}`);
+});
+
+test("a failed security session's log is masked of the private details an earlier run stored", async () => {
+  const r = repo();
+  await session(r).run();
+  const later = session(
+    r,
+    {},
+    { state: { lastThreatModel: undefined }, crashes: true },
+  );
+  const logs = await later.run();
+  assert.match(logs, /\[security\] stopped: agent exited with code 1/);
+  assert.equal(later.logs.length, 1);
+  const log = readFileSync(later.logs[0]!, "utf8");
+  assert.match(log, /<sandcastle-findings>/);
+  for (const detail of details)
+    assert.ok(!log.includes(detail), `the log kept ${detail}`);
 });
