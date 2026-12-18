@@ -30,7 +30,7 @@ import {
   worktreeOf,
   type SweepDeps,
 } from "./sweep.ts";
-import { context, mergeFixNote, prompt, skillInstructions } from "./prompts.ts";
+import { prompt } from "./prompts.ts";
 import { StageCalls } from "./stage-call.ts";
 import { Timing } from "../timing.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
@@ -62,7 +62,7 @@ import {
 import { trackerFacts } from "../tracker/index.ts";
 import { LocalInputError, type Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
-import { failStage, workOnce } from "./issue.ts";
+import { workOnce, type IssueDeps } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
 import { PlanningGate, type Planner } from "../planning/index.ts";
 import {
@@ -779,19 +779,6 @@ export class Runner {
   prompt(role: Role): Promise<string> {
     return prompt({ root: this.root, config: this.config }, role);
   }
-  skillInstructions(provider: Provider, role: Role, job: Job): string {
-    return skillInstructions({ config: this.config }, provider, role, job);
-  }
-  context(issue: Issue, job: Job): Promise<string | undefined> {
-    return context(
-      {
-        tracker: this.tracker,
-        guarded: (key, call) => this.guarded(key, call),
-      },
-      issue,
-      job,
-    );
-  }
   // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
   async base(key: string, branch?: string) {
     return (await this.guarded(key, () => this.forge.base(branch), true))!;
@@ -805,6 +792,55 @@ export class Runner {
     this.config.parentControl = base.rules;
     return base.branch;
   }
+  // Live views for one issue's pipeline, so a test double set on the Runner is the one used.
+  private get issueDeps(): IssueDeps {
+    const runner = this;
+    return {
+      get config() {
+        return runner.config;
+      },
+      get store() {
+        return runner.store;
+      },
+      get scheduler() {
+        return runner.scheduler;
+      },
+      get stages() {
+        return runner.stages;
+      },
+      get tracker() {
+        return runner.tracker;
+      },
+      get timing() {
+        return runner.timing;
+      },
+      get stopping() {
+        return runner.stopping.signal;
+      },
+      get retried() {
+        return runner.retried;
+      },
+      get resumeKnown() {
+        return runner.resumeKnown;
+      },
+      get resumed() {
+        return runner.resumed;
+      },
+      git: (args) => runner.git(args),
+      base: (key, branch) => runner.base(key, branch),
+      lineage: (issue) => runner.lineage(issue),
+      prompt: (role) => runner.prompt(role),
+      stage: (...args) => runner.stage(...args),
+      endStage: (job, outcome, reason) => runner.endStage(job, outcome, reason),
+      attend: (issue, job, action) => runner.attend(issue, job, action),
+      guarded: (key, call) => runner.guarded(key, call),
+      waitOnline: () => runner.waitOnline(),
+      offlineAfter: (error) => runner.offlineAfter(error),
+      waitForDisk: () => runner.waitForDisk(),
+      diskFailure: (error) => runner.diskFailure(error),
+      recoverDisk: (error) => runner.recoverDisk(error),
+    };
+  }
   async work(
     issue: Issue,
     baseBranch: string,
@@ -813,17 +849,13 @@ export class Runner {
     first?: Reservation,
   ): Promise<void> {
     try {
-      await workOnce(this, issue, baseBranch, baseRef, first);
+      await workOnce(this.issueDeps, issue, baseBranch, baseRef, first);
     } catch (error) {
       if (!(await this.diskFailure(error))) throw error;
       first?.release();
       if (await this.recoverDisk(error))
         await this.work(issue, baseBranch, baseRef);
     }
-  }
-  // Counts a plain stage failure against the budget; at the cap, and for every other kind, it is rethrown and the issue needs attention.
-  failStage(job: Job, error: unknown): void {
-    failStage(this, job, error);
   }
   // Retrying clears an earlier attention; a failure sets it and the run goes on.
   async attend(
@@ -943,9 +975,6 @@ export class Runner {
       if (!(await this.waitForDisk(signal, poll))) return false;
     } while (this.offlineSince !== undefined);
     return true;
-  }
-  mergeFixNote(job: Job): string {
-    return mergeFixNote({ config: this.config }, job);
   }
   // Start what can start: approved and resumed landing jobs go to landing, others take free slots.
   async fill(

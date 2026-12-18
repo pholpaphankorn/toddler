@@ -5,7 +5,7 @@ import { ancestor, base as forgeBase, prove } from "./host-merge.ts";
 import { deliver } from "./deliver.ts";
 import type { Issue } from "../issues/index.ts";
 import { AttentionError, type Job } from "../jobs.ts";
-import type { Landing, LandingEvent } from "./index.ts";
+import type { LandingDeps, LandingEvent } from "./index.ts";
 import type { HostMergeDeps } from "./host-merge.ts";
 
 // The host commits last handed to the forge on top of reviewedSha (host merges, close commit), if any.
@@ -21,8 +21,17 @@ export async function pushed(
   )
     return sha;
 }
+// What following a request uses of the Landing.
+export interface FollowDeps {
+  deps: LandingDeps;
+  // Jobs waiting on uncommitted edits to the checked-out base, with the paths in the way.
+  uncommitted: Map<number, string[]>;
+  // One job at a time through the host merge and delivery.
+  serial<T>(action: () => Promise<T>): Promise<T>;
+  noteLanded(job: Job): Promise<void>;
+}
 export async function follow(
-  landing: Landing,
+  landing: FollowDeps,
   issue: Issue,
   job: Job,
   signal: AbortSignal,
