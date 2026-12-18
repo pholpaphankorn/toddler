@@ -770,6 +770,21 @@ export class Runner {
       ? found.filter((i) => !this.heldForFormat.has(i.number))
       : found;
   }
+  // The planning gate's surface, which the planning tests drive through this seam.
+  get planning() {
+    const runner = this;
+    return {
+      planFirst: () => runner.planFirst(),
+      planAgent: (prompt: string, signal: AbortSignal) =>
+        runner.planAgent(prompt, signal),
+      get plan() {
+        return runner.plan;
+      },
+      get unresolved() {
+        return runner.unresolved;
+      },
+    };
+  }
   // One read-only agent call for the planning role on the landed base. Undefined when no provider can run it now: only codex has a read-only mode, and it must be configured with quota left.
   async planAgent(
     prompt: string,

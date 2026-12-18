@@ -148,7 +148,7 @@ const setup = (seams: Seams = {}) => {
 
 test("missing intent is asked in an adult issue that blocks the malformed one", async () => {
   const { runner, filed, repairs } = setup();
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(filed.length, 1);
   assert.equal(filed[0]?.[2], "adult");
   assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
@@ -173,7 +173,7 @@ test("forge findings and decision follow-ups remain eligible for selection", asy
       body: `${followUpText("#3")}\n\n## Acceptance criteria\n\n- [ ] Done\n\n${followUpMarker(3)}`,
     },
   ];
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(filed.length, 0);
   assert.deepEqual(
     (await runner.candidates()).map((i) => i.number),
@@ -191,7 +191,7 @@ test("closed clarification is asked again and blocks an issue still missing inte
     ],
   }).key;
   t.knownIssues = async () => [{ number: 8, key, state: "closed" }];
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(filed.length, 1);
   assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
 });
@@ -224,7 +224,7 @@ test("a safe proposed repair is written instead of asking", async () => {
     { ...issue(1, ["toddler"]), body: original },
     { ...issue(2, ["toddler"]), body: good },
   ];
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(filed.length, 0);
   assert.deepEqual(repairs, [[1, { body }]]);
 });
@@ -233,7 +233,7 @@ test("an issue whose only problem is a missing label is reported, not asked abou
   const { runner, t, filed, repairs } = setup();
   t.issues = async () => [];
   t.drafts = async () => [{ ...issue(3, []), body: good }];
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(filed.length, 0);
   assert.deepEqual(repairs, []);
 });
@@ -241,7 +241,7 @@ test("an issue whose only problem is a missing label is reported, not asked abou
 test("a malformed draft is only reported; a malformed queued issue is held from selection", async () => {
   const { runner, t, filed, repairs } = setup();
   t.drafts = async () => [{ ...issue(3, []), body: "vague" }];
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(filed.length, 1);
   assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
   assert.deepEqual(
@@ -271,7 +271,7 @@ test("unchanged malformed drafts are reported once across planning and fill pass
   t.drafts = async () => [{ ...issue(3, []), body: "vague" }];
   const errors: string[] = [];
   test.mock.method(console, "error", (message: string) => errors.push(message));
-  await runner.planFirst();
+  await runner.planning.planFirst();
   await runner.fill("main", () => {});
   await runner.fill("main", () => {});
   assert.equal(
