@@ -2,6 +2,7 @@
 import type { KnownIssue } from "../../findings/index.ts";
 import { readFollowUp, readKey } from "../../findings/index.ts";
 import { gitIn } from "./commit.ts";
+import { findingBranches, isPending, landedOn } from "./finding.ts";
 import { localIssue } from "./issue-file.ts";
 import {
   ISSUE_FILE,
@@ -20,34 +21,14 @@ export async function knownIssues(at: SpecsAt): Promise<KnownIssue[]> {
   const files: SpecFile[] = (await specFiles(at)).filter(([file]) =>
     ISSUE_FILE.test(file),
   );
-  const branches = (
-    await run("for-each-ref", "--format=%(refname)", "refs/heads/toddler")
-  )
-    .split("\n")
-    .filter((ref) => /^refs\/heads\/toddler\/finding-\d+$/.test(ref));
-  for (const branch of branches) {
-    const number = /finding-(\d+)$/.exec(branch)?.[1];
-    if (!number) continue;
-    const pending = await run(
-      "show-ref",
-      "--verify",
-      "--quiet",
-      `refs/toddler/pending/finding-${number}`,
-    ).then(
-      () => true,
-      () => false,
-    );
-    if (pending) continue;
-    const landed = await run("merge-base", "--is-ancestor", branch, head).then(
-      () => true,
-      () => false,
-    );
-    if (landed) continue;
+  for (const { number, sha } of await findingBranches(at)) {
+    if (await isPending(at, number)) continue;
+    if (await landedOn(at, sha, head)) continue;
     const tree = await run(
       "ls-tree",
       "-r",
       "--name-only",
-      branch,
+      sha,
       "--",
       SPECS.slice(0, -1),
     );
@@ -58,10 +39,10 @@ export async function knownIssues(at: SpecsAt): Promise<KnownIssue[]> {
         new RegExp(`/issues/${n}-[^/]+\\.md$`).test(name),
       );
       return path
-        ? [path.slice(SPECS.length), () => run("show", `${branch}:${path}`)]
+        ? [path.slice(SPECS.length), () => run("show", `${sha}:${path}`)]
         : undefined;
     };
-    const entry = find(Number(number));
+    const entry = find(number);
     if (!entry) continue;
     files.push(entry);
     const decision = readFollowUp(await entry[1]());

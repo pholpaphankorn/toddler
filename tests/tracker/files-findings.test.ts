@@ -1,12 +1,12 @@
 import { test } from "node:test";
-import { writeFindingFile } from "../tracker-base.ts";
+import { baseAt, writeFindingFile } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { landingRepo } from "../landing-repo.ts";
-import { command } from "../../src/process.ts";
+import { command, type Command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import type { NewIssue } from "../../src/tracker/index.ts";
 
@@ -166,6 +166,97 @@ test("discarding a finding drops its branch and pending mark, so its number is f
     base,
   );
   assert.equal(next.number, 42);
+});
+
+// Spec 12: a run leaves no toddler/* branch. A finding's branch holds its number and its issue only until the base the
+// tracker reads holds them.
+test("reading a base that holds a finding deletes its branch; a finding off that base and a pending one keep theirs", async () => {
+  const { repo, base, tracker } = findingRepo();
+  const landed = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  // Landed as forge none lands it: main fast-forwards to the finding's commit.
+  repo.git("merge", "-q", "--ff-only", landed.sha);
+  const off = await writeFindingFile(
+    tracker,
+    finding("Doctor hangs"),
+    "testing",
+    "toddler",
+    "main",
+  );
+  const pending = await writeFindingFile(
+    tracker,
+    finding("Doctor leaks"),
+    "testing",
+    "toddler",
+    "main",
+  );
+  // Landed, but its delivery failed after the push, so a retry delivers it again.
+  repo.git("merge", "-q", "--ff-only", pending.sha);
+  await tracker.markFindingPending(pending.branch, true);
+  await tracker.readFrom(baseAt("main"));
+  assert.deepEqual(
+    repo
+      .git("for-each-ref", "--format=%(refname:short)", "refs/heads/toddler/")
+      .split("\n")
+      .filter((branch) => branch.startsWith("toddler/finding-")),
+    ["toddler/finding-43", "toddler/finding-44"],
+  );
+  // The base and the kept branch still give every finding to the dedupe and the next number.
+  assert.deepEqual(
+    (await tracker.knownIssues())
+      .filter((k) => k.number >= 42)
+      .map((k) => [k.number, k.title])
+      .sort(),
+    [
+      [42, "Doctor crashes"],
+      [43, "Doctor hangs"],
+      [44, "Doctor leaks"],
+    ],
+  );
+  const next = await writeFindingFile(
+    tracker,
+    finding("Doctor stalls"),
+    "testing",
+    "toddler",
+    "main",
+  );
+  assert.equal(next.number, 45);
+});
+
+// Reading a base deletes landed finding branches while another caller may be listing them for the dedupe.
+test("a finding whose branch is deleted while the known issues are read is still known", async () => {
+  const { repo, base } = findingRepo();
+  let armed = false;
+  const git: Command = async (file, args = [], options) => {
+    const out = await command(file, args, options);
+    // Another reader deletes the branch right after this listing.
+    if (armed && args[0] === "for-each-ref") {
+      armed = false;
+      repo.git("update-ref", "-d", "refs/heads/toddler/finding-42");
+    }
+    return out;
+  };
+  const tracker = new FilesTracker(repo.root, git);
+  await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  await tracker.readFrom(baseAt(base));
+  armed = true;
+  assert.deepEqual(
+    (await tracker.knownIssues())
+      .filter((k) => k.number === 42)
+      .map((k) => [k.number, k.state, k.title]),
+    [[42, "open", "Doctor crashes"]],
+  );
 });
 
 // A repository whose one adult issue file has the given history: each step is [epoch seconds, file text or undefined
