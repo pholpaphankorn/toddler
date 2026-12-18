@@ -1,0 +1,283 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Intent: `toddler plan` and `toddler run` keep their flags, their output and what each one starts while the file
+// that wires them is split (spec 24, item 6). Each test runs the real command line in its own process, so the
+// arguments, the exit code and the signal handlers are the real ones.
+const main = fileURLToPath(new URL("../../src/main.ts", import.meta.url));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "toddler-commands-")));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const bin = join(scratch, "bin");
+const home = join(scratch, "home");
+const temp = join(scratch, "tmp");
+const claudeDir = join(scratch, "claude-config");
+const codexDir = join(scratch, "codex-home");
+for (const dir of [bin, home, temp, claudeDir, codexDir]) mkdirSync(dir);
+const tool = (name: string, body: string) => {
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+  chmodSync(join(bin, name), 0o755);
+};
+// Stand-ins for the two agent command lines: signed in, and never asked to work (no test here starts a stage).
+for (const name of ["claude", "codex"])
+  tool(
+    name,
+    `if [ "$1" = --version ]; then echo "stand-in ${name} 0.0.0"; else echo "signed in"; fi`,
+  );
+// A usage read with 90% left in every window.
+tool(
+  "usage",
+  `printf '{"observedAt":%s000,"allowed":null,"fiveHour":{"remainingPercent":90,"resetsAt":null},"weekly":{"remainingPercent":90,"resetsAt":null},"weeklyByModel":{}}\\n' "$(date +%s)"`,
+);
+// Stand-in logins in their own folders, so no command reads a real login.
+writeFileSync(
+  join(claudeDir, ".credentials.json"),
+  JSON.stringify({
+    claudeAiOauth: {
+      accessToken: "stand-in-claude-token",
+      expiresAt: Date.now() + 8 * 3600_000,
+    },
+  }),
+);
+const jwt = (exp: number) =>
+  `${Buffer.from("{}").toString("base64url")}.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.sig`;
+writeFileSync(
+  join(codexDir, "auth.json"),
+  JSON.stringify({
+    auth_mode: "chatgpt",
+    tokens: { access_token: jwt(Math.floor(Date.now() / 1000) + 8 * 3600) },
+    last_refresh: new Date().toISOString(),
+  }),
+);
+const env = {
+  PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+  HOME: home,
+  TMPDIR: temp,
+  TZ: "UTC",
+  CLAUDE_CONFIG_DIR: claudeDir,
+  CODEX_HOME: codexDir,
+  CLAUDE_USAGE_COMMAND: join(bin, "usage"),
+  CODEX_USAGE_COMMAND: join(bin, "usage"),
+};
+// Where the stand-in home keeps what toddler shares across this computer's projects.
+const machine = join(home, ".config/toddler");
+
+let projects = 0;
+// A project with no forge and file issues: one open issue per title given.
+function project(issues: string[] = []) {
+  const repo = join(scratch, `project-${++projects}`);
+  mkdirSync(join(repo, ".sandcastle/specs/1-commands/issues"), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(repo, ".sandcastle/config.json"),
+    JSON.stringify({
+      forge: "none",
+      issues: "files",
+      verify: "true",
+      roles: { implementation: { skills: [] }, review: { skills: [] } },
+    }),
+  );
+  writeFileSync(
+    join(repo, ".sandcastle/.gitignore"),
+    ".env\nlogs/\nworktrees/\nstate.json\nstate.json.tmp\nrunner.lock\n",
+  );
+  writeFileSync(
+    join(repo, ".sandcastle/specs/1-commands/spec.md"),
+    "---\ntitle: Commands\nlabels: []\nstatus: open\n---\n# Commands\n",
+  );
+  issues.forEach((title, i) =>
+    writeFileSync(
+      join(
+        repo,
+        `.sandcastle/specs/1-commands/issues/${i + 1}-${title.toLowerCase().replaceAll(" ", "-")}.md`,
+      ),
+      `---\ntitle: ${title}\nlabels: [toddler]\nblocked_by: []\nparent: 1\nstatus: open\n---\n## What to build\n\n${title}\n\n## Acceptance criteria\n\n- [ ] done\n`,
+    ),
+  );
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: repo, env, stdio: "pipe" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Commands");
+  git("config", "user.email", "commands@example.invalid");
+  git("add", "-A");
+  git("commit", "-q", "-m", "Project");
+  return repo;
+}
+
+// Runs `toddler <args>` in the project and resolves once it exits. Its own session has no terminal, so the end-of-run
+// bell reaches nobody.
+function toddler(repo: string, ...args: string[]) {
+  return new Promise<{ code: number | null; out: string; err: string }>(
+    (resolve, reject) => {
+      const child = spawn(process.execPath, [main, ...args], {
+        cwd: repo,
+        env,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.stderr.on("data", (chunk) => (err += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, out, err }));
+    },
+  );
+}
+const logs = (repo: string) => {
+  try {
+    return readdirSync(join(repo, ".sandcastle/logs"));
+  } catch {
+    return [];
+  }
+};
+
+const lockOf = (repo: string) => join(repo, ".sandcastle/runner.lock");
+const stateOf = (repo: string) => join(repo, ".sandcastle/state.json");
+// The timing files of the projects whose history other projects may borrow.
+const shared = (): string[] => {
+  try {
+    return JSON.parse(readFileSync(join(machine, "projects.json"), "utf8"));
+  } catch {
+    return [];
+  }
+};
+
+test("toddler plan prints the next stage of a ready issue and starts nothing", async () => {
+  const repo = project(["Ready work"]);
+  const { code, out, err } = await toddler(repo, "plan");
+  assert.equal(code, 0, err);
+  assert.match(
+    out,
+    /^Next stages \(ranking: balanced\)\n  #1 Ready work: implementation → /m,
+  );
+  assert.deepEqual(logs(repo), [], "no run log and no timing history");
+  assert.equal(existsSync(lockOf(repo)), false);
+  assert.equal(existsSync(stateOf(repo)), false);
+  assert.ok(
+    !shared().some((path) => path.startsWith(repo)),
+    "a plan does not offer the project's history to other projects",
+  );
+});
+
+test("toddler plan --json prints the plan as data", async () => {
+  const repo = project(["Ready work"]);
+  const { code, out, err } = await toddler(repo, "plan", "--json");
+  assert.equal(code, 0, err);
+  const plan = JSON.parse(out);
+  assert.deepEqual(
+    plan.next.map((next: { issue: number; title: string; stage: string }) => [
+      next.issue,
+      next.title,
+      next.stage,
+    ]),
+    [[1, "Ready work", "implementation"]],
+  );
+  assert.deepEqual(Object.keys(plan.quotas).sort(), ["claude", "codex"]);
+});
+
+test("toddler run with no open issue ends at once: exit 0, a finished run log, the timing history, no lock", async () => {
+  const repo = project();
+  const { code, out, err } = await toddler(repo, "run");
+  assert.equal(code, 0, err);
+  assert.equal(
+    out,
+    "Stopped: no available issues.\nLanded this run: none\nWaiting on you: none\nNeeds attention: none\n",
+  );
+  const names = logs(repo);
+  const runLogs = names.filter((name) => /^run-.*\.log$/.test(name));
+  assert.equal(runLogs.length, 1);
+  assert.deepEqual(
+    names.filter((name) => !runLogs.includes(name)),
+    ["timing.jsonl"],
+    "no summary file without --for",
+  );
+  const log = readFileSync(join(repo, ".sandcastle/logs", runLogs[0]), "utf8")
+    .trimEnd()
+    .split("\n");
+  assert.match(
+    log[0],
+    / toddler \S+ pid \d+ providers codex,claude base main$/,
+  );
+  assert.match(log.at(-1)!, / run ended: no available issues$/);
+  assert.deepEqual(
+    readFileSync(join(repo, ".sandcastle/logs/timing.jsonl"), "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line).event),
+    ["run-start", "run-end"],
+  );
+  assert.equal(existsSync(lockOf(repo)), false);
+  assert.deepEqual(
+    shared().filter((path) => path.startsWith(repo)),
+    [join(repo, ".sandcastle/logs/timing.jsonl")],
+    "a run offers the project's history to other projects",
+  );
+});
+
+test("toddler run --for ends at the deadline without starting a stage that cannot fit, and writes the summary", async () => {
+  const repo = project(["Ready work"]);
+  const { code, out, err } = await toddler(repo, "run", "--for", "30");
+  assert.equal(code, 0, err);
+  const summary = logs(repo).find((name) => /^summary-.*\.md$/.test(name));
+  assert.ok(summary, "a summary file was written");
+  assert.equal(
+    out,
+    `Stopped: the --for deadline left no room for another stage.\nLanded this run: none\nWaiting on you: none\nNeeds attention: none\nSummary written to ${join(repo, ".sandcastle/logs", summary)}\n`,
+  );
+  assert.equal(
+    existsSync(stateOf(repo)),
+    false,
+    "the ready issue was not started",
+  );
+});
+
+test("--for without a number of minutes above 0 is refused by run and plan, exit 1", async () => {
+  const repo = project();
+  for (const args of [
+    ["run", "--for", "0"],
+    ["run", "--for", "soon"],
+    ["run", "--for"],
+    ["plan", "--for", "0"],
+  ]) {
+    const { code, out, err } = await toddler(repo, ...args);
+    assert.deepEqual(
+      [code, out, err],
+      [1, "", "--for needs a number of minutes above 0\n"],
+      args.join(" "),
+    );
+  }
+  assert.deepEqual(logs(repo), [], "no run started");
+});
+
+test("--loop with an unknown name or no name is refused by run and plan, exit 1", async () => {
+  const repo = project();
+  const valid =
+    "valid loops are implement-review, testing, security, refactoring";
+  for (const [args, message] of [
+    [["run", "--loop", "nope"], `Unknown loop "nope"; ${valid}`],
+    [["run", "--loop=nope"], `Unknown loop "nope"; ${valid}`],
+    [["run", "--loop"], `--loop needs a name; ${valid}`],
+    [["plan", "--loop", "nope"], `Unknown loop "nope"; ${valid}`],
+  ] as const) {
+    const { code, out, err } = await toddler(repo, ...args);
+    assert.deepEqual([code, out, err], [1, "", `${message}\n`], args.join(" "));
+  }
+  assert.deepEqual(logs(repo), [], "no run started");
+});
