@@ -31,9 +31,9 @@ import {
 } from "./sweep.ts";
 import { prompt } from "./prompts.ts";
 import { StageCalls } from "./stage-call.ts";
-import { Timing } from "../timing.ts";
-import type { PlanTiming } from "../plan-estimates.ts";
-import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
+import { Timing } from "../timing/index.ts";
+import type { PlanTiming } from "../timing/index.ts";
+import { AdultLog, homeSessions, type SessionRoots } from "../timing/index.ts";
 import { statfs } from "node:fs/promises";
 import { type Config, type Provider, type Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";

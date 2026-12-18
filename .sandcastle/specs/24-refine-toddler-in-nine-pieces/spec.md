@@ -49,7 +49,7 @@ Specs 11 and 15 describe the layers as the command line calling the runner, the 
 
 ## Testing Decisions
 
-- The architecture tests live in one folder and check the map: every source file has exactly one row, every row names a file that exists, every layer is one of the five, every source file starts with a purpose line, and a leaf file never imports an Entry or Orchestration file. Each check has a fixture that shows it fails on a bad tree.
+- The architecture tests live in one folder and check the map: every source file has exactly one row, every row names a file that exists, every layer is one of the five, every source file starts with a purpose line, and a leaf file never imports an Entry or Orchestration file. A placement check requires every test folder under tests/ to name a folder under src/, with flows, fixtures and arch as the exceptions. Each check has a fixture that shows it fails on a bad tree.
 - The import rule test (outside code imports only each folder's index) stays as it was and shares its file reader with the layout tests.
 - Test repositories are not given an identity from the shell. A preloaded file clears the commit identity variables before any test runs, so a repository's own git configuration names its commits.
 - Each test has a 60-second limit, set on the test command.

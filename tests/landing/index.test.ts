@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { Timing } from "../../src/timing.ts";
+import { Timing } from "../../src/timing/history.ts";
 import { join } from "node:path";
 import { defaults, type Config } from "../../src/config/index.ts";
 import {
@@ -22,7 +22,6 @@ import { AttentionError, JobStore, type Job } from "../../src/jobs.ts";
 import { Landing, type LandingDeps } from "../../src/landing/index.ts";
 import { command } from "../../src/process.ts";
 import { rebuild } from "../../src/landing/host-merge.ts";
-import { MergeFixNeeded } from "../../src/landing/merge-fix.ts";
 import { verifyTail } from "../../src/logtail.ts";
 import { HostError } from "../../src/host-error.ts";
 import type { Verified } from "../../src/stage/index.ts";

@@ -10,7 +10,7 @@ import { RankingError } from "../rankers/index.ts";
 import { LocalInputError } from "../tracker/index.ts";
 import type { Command } from "../process.ts";
 import type { Clock, Scheduler } from "../scheduler.ts";
-import type { Timing } from "../timing.ts";
+import type { Timing } from "../timing/index.ts";
 import { PROBE_EVERY_MS } from "./disk.ts";
 
 const HOUR_MS = 60 * 60_000;

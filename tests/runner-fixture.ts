@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -388,4 +389,15 @@ export function scripted(
     delivered.push(input.sha);
     return { state: "waiting", url: "https://github.com/example/repo/pull/1" };
   };
+}
+
+/** Yields to the event loop once, so queued work runs. */
+export const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Yields until `check` holds, failing after a thousand turns. */
+export async function until(check: () => boolean) {
+  for (let i = 0; !check(); i++) {
+    assert.ok(i < 1000, "condition never held");
+    await turn();
+  }
 }

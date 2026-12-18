@@ -5,9 +5,9 @@ import { fillPass, type Fill, type Wait } from "./fill-pass.ts";
 import type { Issue } from "./issues/index.ts";
 import type { Job } from "./jobs.ts";
 import { type Reading, type Window } from "./quota/index.ts";
-import { adultLines, type AdultEstimate } from "./adult-estimate.ts";
-import { timingLines, type PlanTiming } from "./plan-estimates.ts";
-import { clock, localWhen, type Scheduler } from "./scheduler.ts";
+import { adultLines, type AdultEstimate } from "./timing/index.ts";
+import { timingLines, type PlanTiming } from "./timing/index.ts";
+import { localWhen, type Scheduler } from "./scheduler.ts";
 
 // What the first fill would start; every reservation is released before returning.
 export function previewFill(

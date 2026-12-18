@@ -1,4 +1,4 @@
-// Owns one issue's pipeline through its stages up to approval, and counting a failed stage against the budget. Leaves the stage itself, landing and the run loop to stage/, landing/ and index.ts, and the estimate made when an issue is picked to timing-estimate.ts.
+// Owns one issue's pipeline through its stages up to approval, and counting a failed stage against the budget. Leaves the stage itself, landing and the run loop to stage/, landing/ and index.ts, and the estimate made when an issue is picked to timing/estimate.ts.
 import { createHash } from "node:crypto";
 import type { Config, Role } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
@@ -12,8 +12,8 @@ import {
   StageFailure,
   type StageRunner,
 } from "../stage/index.ts";
-import { toddlerVersion, type Timing } from "../timing.ts";
-import { estimateIssue } from "../timing-estimate.ts";
+import { toddlerVersion, type Timing } from "../timing/index.ts";
+import { estimateIssue } from "../timing/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 import { context, mergeFixNote, skillInstructions } from "./prompts.ts";
 import type { StageCalls } from "./stage-call.ts";

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { Issue } from "../issues/index.ts";
 import type { Plan, PlanEntry, Repair } from "../plan-record.ts";
-import type { PlanTiming } from "../plan-estimates.ts";
+import type { PlanTiming } from "../timing/index.ts";
 
 export interface PlanInput {
   issues: {

@@ -14,7 +14,7 @@ import { plan } from "./plan.ts";
 import { run } from "./run.ts";
 import { lockRefusedExit, projectsUnder, runParent } from "./parent-run.ts";
 import { LockHeldError } from "./run-lock.ts";
-import { backfillTiming } from "../timing-backfill.ts";
+import { backfillTiming } from "../timing/index.ts";
 import { skill } from "./skill.ts";
 import { smokeForge } from "./smoke-forge.ts";
 

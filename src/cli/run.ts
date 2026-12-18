@@ -23,7 +23,7 @@ import { writeSummary } from "../summary.ts";
 import { Stage } from "../stage/index.ts";
 import { type Clock } from "../scheduler.ts";
 import { bundledSkillsPath } from "../skills.ts";
-import { registerProject } from "../timing-model.ts";
+import { registerProject } from "../timing/index.ts";
 import { agentPlanner, skillText } from "../planning/index.ts";
 import { gitIdentity, identityEnv, serverStartup } from "../gitauth.ts";
 import { deadlineFor, runnerFor, serverGit, wire } from "./wiring.ts";
