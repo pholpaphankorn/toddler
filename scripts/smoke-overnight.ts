@@ -372,7 +372,8 @@ try {
   const c = start("run-3-finish");
   const finished = await Promise.race([
     c.exited,
-    sleep(240_000).then(() => undefined),
+    // Unreferenced, so a finished smoke exits at once instead of waiting out the four minutes.
+    sleep(240_000, undefined, { ref: false }).then(() => undefined),
   ]);
   if (!finished) {
     c.child.kill("SIGINT");
