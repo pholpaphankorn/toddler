@@ -1,5 +1,5 @@
 // Owns pushing and opening or reusing a request; leaves the forge API calls to the forge classes.
-import { HostError } from "../stage/index.ts";
+import { HostError } from "../host-error.ts";
 import { classifyForgeError, isRejection, PushFailed } from "./errors.ts";
 import type { Delivered, Delivery } from "./index.ts";
 

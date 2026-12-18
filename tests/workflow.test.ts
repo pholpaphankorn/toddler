@@ -30,12 +30,8 @@ import {
 } from "../src/quota/reading.ts";
 import { MachineStore } from "../src/machine.ts";
 import { Scheduler } from "../src/scheduler.ts";
-import {
-  HostError,
-  Runner,
-  type Job,
-  type RunnerOptions,
-} from "../src/runner/index.ts";
+import { Runner, type Job, type RunnerOptions } from "../src/runner/index.ts";
+import { HostError } from "../src/host-error.ts";
 import { StageFailure } from "../src/stage/errors.ts";
 import { command } from "../src/process.ts";
 import {

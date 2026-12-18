@@ -7,12 +7,8 @@ import type { Config } from "../config/index.ts";
 import { fence, logTail } from "../logtail.ts";
 import type { Command } from "../process.ts";
 import type { Clock } from "../scheduler.ts";
-import {
-  CommandTimedOut,
-  HostError,
-  StageFailure,
-  WorktreeBroken,
-} from "./errors.ts";
+import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
+import { HostError } from "../host-error.ts";
 import { stripSignalListeners } from "../sandbox/index.ts";
 import type { sweepSandbox } from "../sandbox/index.ts";
 import type { SandboxProvider, SandcastleApi } from "./index.ts";

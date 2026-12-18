@@ -1,13 +1,13 @@
 // Replays a finding's repro command on the base branch, in a sandbox with no agent, before the finding is written.
 import type { State } from "../jobs.ts";
+import type { Finding } from "../findings/index.ts";
+import { CommandTimedOut } from "./errors.ts";
 import {
-  CommandTimedOut,
   createSandbox,
   discardSandbox,
   exec,
   type SandboxHost,
-} from "../stage/index.ts";
-import type { Finding } from "./index.ts";
+} from "./sandbox.ts";
 
 const REPLAYS = 2;
 

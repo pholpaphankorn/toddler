@@ -6,3 +6,12 @@ toddler builds this repo's issues. When you write a spec or break one into issue
 
 (Written by `toddler setup`; anything between these markers is replaced on the next run.)
 <!-- toddler:end -->
+
+## Code layout
+
+- `src/` is split into five layers (Entry, Orchestration, Domain, Adapters, Infrastructure). `docs/architecture.md` lists every source file with its layer, what it owns and what it leaves to others. Add a file's row in the change that adds the file.
+- Every source file starts with a `//` purpose line saying what it owns and what it leaves to other files (`src/main.ts` keeps its `#!` line first).
+- Code outside a folder imports only that folder's `index.ts`. Entry and Orchestration files may import any layer. Domain, Adapters and Infrastructure files never import an Entry or Orchestration file.
+- Tests sit under `tests/`, in the folder for the `src/` folder they cover, and single-file modules are covered from the `tests/` root. The map's test folders table lists them. Helpers used by many tests stay in the `tests/` root.
+- `tests/arch/` checks these rules on every `npm test`. File size is a review guideline, not a rule the build enforces.
+- Test repositories set their own git identity, and `npm test` gives each test a 60-second limit.

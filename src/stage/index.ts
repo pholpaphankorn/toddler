@@ -1,5 +1,4 @@
 // Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
-// Loaded first: later imports reach runner/outage.ts, which extends HostError at load.
 export * from "./errors.ts";
 export {
   createSandbox,
@@ -24,6 +23,7 @@ import type { LimitSignal } from "../providers/index.ts";
 import type { StreamLimit } from "../providers/index.ts";
 import { runAgent, usageOf } from "./agent-run.ts";
 import { verifySha } from "./verify.ts";
+import { replayFindings } from "./replay.ts";
 import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";
 import { fence, logTail, verifyTail } from "../logtail.ts";
 import {
@@ -47,12 +47,8 @@ import type { Clock } from "../scheduler.ts";
 import { skillLinks } from "../skills.ts";
 import type { Job, State } from "../jobs.ts";
 import type { Finding } from "../findings/index.ts";
-import {
-  CommandTimedOut,
-  HostError,
-  StageFailure,
-  WorktreeBroken,
-} from "./errors.ts";
+import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
+import { HostError } from "../host-error.ts";
 import type { Timing } from "../timing.ts";
 
 export type SandcastleApi = Pick<
@@ -700,8 +696,6 @@ export class Stage implements StageRunner {
     signal: AbortSignal,
     repo?: string,
   ): Promise<Finding[]> {
-    // Loaded on use: replay.ts imports this file.
-    const { replayFindings } = await import("../findings/index.ts");
     const host = repo ? { ...this.host, root: repo } : this.host;
     return replayFindings(host, findings, state, baseBranch, signal);
   }

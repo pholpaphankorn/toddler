@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { machineDir, settingsFile } from "./machine.ts";
 import { command, type Command } from "./process.ts";
-import { HostError } from "./stage/index.ts";
+import { HostError } from "./host-error.ts";
 
 // Server mode: the forge token comes from the environment (or a *_FILE path) and reaches git only
 // through a credential helper, in the environment of the one git process that talks to the remote.

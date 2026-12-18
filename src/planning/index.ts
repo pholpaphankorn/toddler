@@ -1,7 +1,7 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
 import { createHash } from "node:crypto";
 import type { Issue } from "../issues/index.ts";
-import type { Repair } from "./format.ts";
+import type { Plan, PlanEntry, Repair } from "../plan-record.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 
 export interface PlanInput {
@@ -23,25 +23,6 @@ export interface PlanInput {
     // The label that already marks an issue as able to run beside others.
     parallelLabel?: string;
   };
-}
-
-export interface PlanEntry {
-  issue: number;
-  priority: number;
-  dependencies: number[];
-  parallelSafe: boolean;
-  // Why it may run beside other issues: required when parallelSafe. Evidence of no conflict, not just different file names.
-  parallelBasis?: string;
-  reason: string;
-  // An estimate, not a promise; say so in the text.
-  estimate?: string;
-  // What the estimate rests on (e.g. "similar"), when known.
-  estimateBasis?: string;
-}
-export interface Plan {
-  order: PlanEntry[];
-  // Format corrections the role proposes; the host applies only the safe ones.
-  repairs?: Repair[];
 }
 
 // Runs the planning agent on the input and returns its text; it is given nothing but the input.

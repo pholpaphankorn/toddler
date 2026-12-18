@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Finding } from "../../src/findings/index.ts";
-import { replayFindings } from "../../src/findings/replay.ts";
+import { replayFindings } from "../../src/stage/replay.ts";
 import type { State } from "../../src/jobs.ts";
 import type { SandboxHost } from "../../src/stage/sandbox.ts";
 import { command } from "../../src/process.ts";

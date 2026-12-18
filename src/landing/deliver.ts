@@ -12,7 +12,7 @@ import {
 import { CloseRefused } from "../tracker/index.ts";
 import type { Issue } from "../issues/index.ts";
 import { AttentionError, type Job } from "../jobs.ts";
-import { HostError } from "../stage/index.ts";
+import { HostError } from "../host-error.ts";
 import { modelList } from "../config/index.ts";
 import type { HostMergeDeps } from "./host-merge.ts";
 import type { LandingDeps } from "./index.ts";

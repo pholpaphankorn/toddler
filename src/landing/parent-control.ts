@@ -1,3 +1,4 @@
+// Owns the check whether a change touches the committed Parent Controls config, and the hold reason it gives; leaves merging and holding to the Landing.
 import { isDeepStrictEqual } from "node:util";
 
 export const holdReason = "Parent Controls rules are waiting for phol to merge";

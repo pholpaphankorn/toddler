@@ -829,6 +829,8 @@ too. Run `scripts/vendor-skills.sh` (network access is needed for the upstream
 repositories), review the diff, and commit it.
 Vendored files are copies of upstream files and should not be edited locally.
 
+Toddler also keeps its own skills in `skills/`, one folder each, which `scripts/vendor-skills.sh` does not touch. `vendor/skills/` holds the unedited upstream copies, and `skills/` holds toddler's own. Both load into one name index in `src/skills.ts`, so a skill name must be unique across the two; a duplicate stops the run. Add a toddler skill under `skills/`, and change an upstream skill only by refreshing it from upstream.
+
 ## Verification
 
 ```sh
