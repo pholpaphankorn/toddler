@@ -104,7 +104,6 @@ import {
   Finders,
   FINDER_ISSUE,
   fillReserveMinutes,
-  type FinderDeps,
   type RoleList,
 } from "../finder/index.ts";
 import { HostError } from "../host-error.ts";
@@ -139,8 +138,6 @@ export const httpsProbe = (host: string) => async (): Promise<boolean> => {
 };
 
 export interface RunnerOptions {
-  // The host-side security scans; a test replaces them. Default: the scanners run on the host.
-  securityScan?: FinderDeps["securityScan"];
   // The finder roles a run asks, in order; default: the built-in roles.
   finderRoles?: RoleList;
   // Whether the forge's host answers; none for forge `none`, which has nothing to probe.
@@ -404,7 +401,6 @@ export class Runner {
     planner,
     planTiming,
     cleanOld,
-    securityScan,
     finderRoles,
     freeSpace = async (path) => {
       const disk = await statfs(path);
@@ -490,9 +486,6 @@ export class Runner {
         },
         get gitCommand() {
           return runner.gitCommand;
-        },
-        get securityScan() {
-          return securityScan;
         },
         save: () => runner.store.save(),
         wrote: (role) => runner.wrote(role),

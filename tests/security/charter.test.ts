@@ -52,23 +52,9 @@ test("the real security pass refuses a prompt carrying a forbidden class", async
   let called = 0;
   const deps: any = {
     state: {},
-    scan: async () => ({
-      alerts: [
-        {
-          scanner: "s",
-          rule: "r",
-          file: "f",
-          symbol: "y",
-          message: "x",
-          published: true,
-        },
-      ],
-      failed: [],
-    }),
+    clock: () => 1,
+    pick: { session: { reason: "threat-model" }, key: "threat-model" },
     commit: "c",
-    changed: [],
-    sensitive: [],
-    now: 1,
     vault: new PrivateVault(),
     to: {},
     agent: async () => (called++, ""),

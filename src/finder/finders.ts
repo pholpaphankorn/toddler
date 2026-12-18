@@ -1,39 +1,37 @@
-// Owns the finder module the run builds: the registry of roles in their order, the one slot a session holds, and what the last session found. Leaves each role's steps to its own file and the run loop's fill to runner/index.ts.
-import type { Finding } from "../findings/index.ts";
+// Owns the finder module the run builds: the registry of roles in run order, the Finders that start the first due role, and the busy flag. Leaves each role's steps to its own file and the run loop's fill to runner/index.ts.
 import { FINDER_MINUTES } from "../stage/index.ts";
 import type { FinderDeps, FinderRole, RoleHost, Track } from "./contract.ts";
 import { openSession, type Slot } from "./frame.ts";
 import { refactoringRole } from "./refactoring.ts";
-import { securityRole } from "./security.ts";
+import { securityRole, type SecurityScan } from "./security.ts";
 import { testingRole } from "./testing.ts";
-import type { Charter } from "./testing-prompt.ts";
 
 // The roles a run asks, in order: the first one with a session due starts, and the rest wait for the next look.
 export type RoleList = (host: RoleHost) => FinderRole[];
 
-export const defaultRoles: RoleList = (host) => [
-  securityRole(host),
+// The built-in roles in run order. `securityScan` replaces the host's scanners in tests; a run leaves it unset.
+export const defaultRoles = (
+  host: RoleHost,
+  options: { securityScan?: SecurityScan } = {},
+): FinderRole[] => [
+  securityRole(host, options.securityScan),
   refactoringRole(host),
   testingRole(host),
 ];
 
 export class Finders {
-  // What the last session found, and the charter it named.
-  found: Finding[] = [];
-  charter?: Charter | "red base";
   private readonly slot: Slot = {};
   private readonly roles: FinderRole[];
   private readonly deps: FinderDeps;
 
-  constructor(deps: FinderDeps, roles: RoleList = defaultRoles) {
+  constructor(
+    deps: FinderDeps,
+    roles: RoleList = (host) => defaultRoles(host),
+  ) {
     this.deps = deps;
     const host: RoleHost = {
       deps,
       session: (spec, track) => openSession(deps, this.slot, spec, track),
-      report: (patch) => {
-        if (patch.found) this.found = patch.found;
-        if ("charter" in patch) this.charter = patch.charter;
-      },
     };
     this.roles = roles(host);
   }

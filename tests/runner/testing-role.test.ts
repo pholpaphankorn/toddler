@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "../runner-fixture.ts";
+import { recordFindings } from "../fakes.ts";
 import {
   charters,
   checkTestingRules,
@@ -32,7 +33,7 @@ const report = (charter: string, ...findings: object[]) =>
 async function session(answer: string, state?: object) {
   const promises: Promise<void>[] = [];
   const prompts: string[] = [];
-  const { runner, events } = fixture(
+  const { runner, events, tracker } = fixture(
     { loops: ["testing"] },
     {
       state: state as never,
@@ -61,9 +62,10 @@ async function session(answer: string, state?: object) {
       },
     },
   );
+  const written = recordFindings(tracker);
   await runner.fill("main", (p) => void promises.push(p));
   await Promise.all(promises);
-  return { runner, events, prompts };
+  return { runner, events, prompts, written };
 }
 
 test("the prompt makes the session run the suite first and file only a red-base issue when red", () => {
@@ -121,20 +123,16 @@ test("checkTestingRules keeps one red-base finding and drops bugs without the re
   assert.equal(dropped, 1);
 });
 
-test("a session through the runner records its charter and findings, and saves when it ran", async () => {
-  const { runner, prompts } = await session(
+test("a session through the runner writes its findings, and saves when it ran", async () => {
+  const { runner, prompts, written } = await session(
     report(charters[0], finding("one")),
   );
-  assert.equal(runner.finders.charter, charters[0]);
   assert.deepEqual(
-    runner.finders.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["one"],
   );
-  assert.equal(runner.finders.found[0].acceptance[0], REPRODUCE_THEN_PASS);
-  assert.equal(
-    runner.finders.found[0].expected.quote,
-    "export const ok = true;",
-  );
+  assert.equal(written[0].acceptance[0], REPRODUCE_THEN_PASS);
+  assert.equal(written[0].expected, "export const ok = true;");
   assert.match(prompts[0], /No earlier session is known/);
   assert.ok(runner.state.lastFinderSession);
 });
@@ -142,12 +140,11 @@ test("a session through the runner records its charter and findings, and saves w
 test("a charter line after prose is still read, so the session time is saved and a red base is capped", async () => {
   const prose = (r: string) => `\nThe base suite is green.\n${r}`;
   const ok = await session(prose(report(charters[1], finding("one"))));
-  assert.equal(ok.runner.finders.charter, charters[1]);
   assert.ok(ok.runner.state.lastFinderSession);
   const red = await session(
     prose(report("red base", finding("a"), finding("b"))),
   );
-  assert.equal(red.runner.finders.found.length, 1);
+  assert.equal(red.written.length, 1);
 });
 
 test("the next session's prompt carries the saved time of the last one", async () => {
@@ -160,23 +157,22 @@ test("the next session's prompt carries the saved time of the last one", async (
   assert.doesNotMatch(prompts[0], /No earlier session/);
 });
 
-test("a red base yields one issue and no charter, however many the agent writes", async () => {
-  const { runner } = await session(
+test("a red base yields one issue, however many the agent writes", async () => {
+  const { written } = await session(
     report("red base", finding("red base"), finding("other")),
   );
-  assert.equal(runner.finders.charter, "red base");
   assert.deepEqual(
-    runner.finders.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["red base"],
   );
 });
 
 test("a bug without the reproduce sentence first is dropped and counted", async () => {
-  const { runner } = await session(
+  const { runner, written } = await session(
     report(charters[1], finding("bad", ["it works"]), finding("good")),
   );
   assert.deepEqual(
-    runner.finders.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["good"],
   );
   assert.equal(runner.state.droppedFindings, 1);
@@ -187,11 +183,11 @@ test("a non-bug finding without the reproduce sentence first is dropped too", as
     ...finding(t, a),
     kind: "improvement",
   });
-  const { runner } = await session(
+  const { written } = await session(
     report(charters[1], other("bad", ["it works"]), other("good")),
   );
   assert.deepEqual(
-    runner.finders.found.map((f) => f.title),
+    written.map((f) => f.title),
     ["good"],
   );
 });

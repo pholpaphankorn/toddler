@@ -71,12 +71,9 @@ export function securityDecide(
 
 export interface PassDeps {
   state: State;
-  // The host's scan results; no agent ran them. Read only when no pick is given.
-  scan: () => Promise<{ alerts: Alert[]; failed: string[] }>;
+  // Read when the session completes, so its mark is the completion time.
+  clock: () => number;
   commit: string;
-  changed: string[];
-  sensitive: string[];
-  now: number;
   vault: PrivateVault;
   to: Destinations;
   // The read-only finder session; it receives only the vault-guarded prompt.
@@ -85,8 +82,8 @@ export interface PassDeps {
   classes?: DataClass[];
   // The host's own check that a finding is real (a replay); never a model.
   verify: (finding: Finding) => Promise<boolean>;
-  // The session the run's decision chose; absent, the pass decides it from `scan`.
-  pick?: SecurityPick;
+  // The session the run's decision chose, before the session took its slot.
+  pick: SecurityPick;
   // The red team's scratch repository, required when the pick is the red team.
   scratch?: string;
   // Receives what routing shared, after the log is masked and before the session is marked done.
@@ -94,29 +91,14 @@ export interface PassDeps {
 }
 
 export interface PassResult {
-  due: SecuritySession | undefined;
-  failed: string[];
+  due: SecuritySession;
   shared: Finding[];
   stop?: string;
 }
 
 // One security session: its prompt, the agent, routing of the findings the host verified, and marking it done. Every security session runs through here.
 export async function securityPass(deps: PassDeps): Promise<PassResult> {
-  let pick = deps.pick;
-  let failed: string[] = [];
-  if (!pick) {
-    const scanned = await deps.scan();
-    failed = scanned.failed;
-    pick = securityDecide(
-      deps.state,
-      { alerts: scanned.alerts, changed: deps.changed },
-      deps.sensitive,
-      new Set(),
-      deps.now,
-    );
-    if (!pick) return { due: undefined, failed, shared: [] };
-  }
-  const { session } = pick;
+  const { session } = deps.pick;
   if (session.reason === "red-team" && !deps.scratch)
     throw new Error("The red team needs a scratch repository.");
   const prompt =
@@ -128,14 +110,21 @@ export async function securityPass(deps: PassDeps): Promise<PassResult> {
   );
   const routed = await routeOutput(output, deps);
   await deps.deliver?.(routed.shared);
+  const now = deps.clock();
   if (session.reason === "red-team")
-    deps.state.lastRedTeam = new Date(deps.now).toISOString();
-  else markSecuritySession(deps.state, session, deps.commit, deps.now);
-  return { due: session, failed, ...routed };
+    deps.state.lastRedTeam = new Date(now).toISOString();
+  else markSecuritySession(deps.state, session, deps.commit, now);
+  return { due: session, ...routed };
 }
 
+// The host's scans of a run: alerts and the scanners that failed. No agent runs them.
+export type SecurityScan = () => Promise<{ alerts: Alert[]; failed: string[] }>;
+
 // The security role. Scans run once per run on the host, with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. A session that failed is not retried in the run, and a stop holds until the run ends.
-export function securityRole(host: RoleHost): FinderRole {
+export function securityRole(
+  host: RoleHost,
+  scan: SecurityScan = () => runScans(scanners, hostExec, host.deps.root),
+): FinderRole {
   const { deps } = host;
   const tried = new Set<string>();
   let halted = false;
@@ -173,9 +162,7 @@ export function securityRole(host: RoleHost): FinderRole {
         }
       }
       if (!scanned) {
-        const { alerts, failed } = await (
-          deps.securityScan ?? (() => runScans(scanners, hostExec, deps.root))
-        )();
+        const { alerts, failed } = await scan();
         const since = deps.state.securityCommit;
         let changed: string[] = [];
         if (since)
@@ -229,76 +216,80 @@ export function securityRole(host: RoleHost): FinderRole {
           job,
           started: () => tried.add(pick.key),
           async body({ signal, reservation }) {
-            if (redTeam) {
-              scratch = createScratch();
-              assertDisposable(scratch, deps.root, (dir) =>
-                execFileSync("git", ["remote"], { cwd: dir, encoding: "utf8" })
-                  .split("\n")
-                  .filter(Boolean),
-              );
-            }
-            const result = await securityPass({
-              state: deps.state,
-              scan: async () => seen,
-              commit: baseSha,
-              changed: seen.changed,
-              sensitive: deps.config.securityPaths,
-              now: deps.clock.now(),
-              vault,
-              to: {
-                advisories: advisoriesSupported(deps.config.forge),
-                file,
-                isIgnored: ignored,
-                append: (path, text) => {
-                  mkdirSync(join(path, ".."), { recursive: true });
-                  appendFileSync(path, text, { mode: 0o600 });
-                },
+            try {
+              if (redTeam) {
+                scratch = createScratch();
+                assertDisposable(scratch, deps.root, (dir) =>
+                  execFileSync("git", ["remote"], {
+                    cwd: dir,
+                    encoding: "utf8",
+                  })
+                    .split("\n")
+                    .filter(Boolean),
+                );
+              }
+              const result = await securityPass({
+                state: deps.state,
+                clock: () => deps.clock.now(),
+                commit: baseSha,
                 vault,
-              },
-              agent: async (prompt) => {
-                const stage = await deps.stage(
-                  job,
-                  reservation.provider,
-                  "security",
-                  prompt,
-                  reservation,
-                  false,
-                  true,
-                  scratch,
-                );
-                log = stage.log;
-                deps.endStage(job, "completed");
-                return stage.stdout;
-              },
-              verify: async (finding) =>
-                ((
-                  await deps.stages.replay?.(
-                    [finding],
-                    deps.state,
-                    // A red-team finding reproduces in its scratch repository, which is gone afterwards.
-                    scratch ? "main" : baseBranch,
-                    signal,
+                to: {
+                  advisories: advisoriesSupported(deps.config.forge),
+                  file,
+                  isIgnored: ignored,
+                  append: (path, text) => {
+                    mkdirSync(join(path, ".."), { recursive: true });
+                    appendFileSync(path, text, { mode: 0o600 });
+                  },
+                  vault,
+                },
+                agent: async (prompt) => {
+                  const stage = await deps.stage(
+                    job,
+                    reservation.provider,
+                    "security",
+                    prompt,
+                    reservation,
+                    false,
+                    true,
                     scratch,
-                  )
-                )?.length ?? 1) > 0,
-              pick,
-              scratch,
-              deliver: async (shared) => {
-                // Only now do the details exist in the vault; mask the session's own log.
-                scrub(log);
-                await deliverFinding(
-                  { ...gateFor(deps, "security"), agent: shared },
-                  undefined,
-                  baseSha,
-                  baseBranch,
-                  signal,
-                );
-              },
-            });
-            deps.save();
-            if (result.stop) {
-              halted = true;
-              console.error(`[security] stopped: ${result.stop}`);
+                  );
+                  log = stage.log;
+                  deps.endStage(job, "completed");
+                  return stage.stdout;
+                },
+                verify: async (finding) =>
+                  ((
+                    await deps.stages.replay?.(
+                      [finding],
+                      deps.state,
+                      // A red-team finding reproduces in its scratch repository, which is gone afterwards.
+                      scratch ? "main" : baseBranch,
+                      signal,
+                      scratch,
+                    )
+                  )?.length ?? 1) > 0,
+                pick,
+                scratch,
+                deliver: async (shared) => {
+                  // Only now do the details exist in the vault; mask the session's own log.
+                  scrub(log);
+                  await deliverFinding(
+                    { ...gateFor(deps, "security"), agent: shared },
+                    undefined,
+                    baseSha,
+                    baseBranch,
+                    signal,
+                  );
+                },
+              });
+              deps.save();
+              if (result.stop) {
+                halted = true;
+                console.error(`[security] stopped: ${result.stop}`);
+              }
+            } finally {
+              if (scratch) rmSync(scratch, { recursive: true, force: true });
             }
           },
           failed(error, signal) {
@@ -308,9 +299,6 @@ export function securityRole(host: RoleHost): FinderRole {
             console.error(
               `[security] stopped: ${vault.redact((error as Error).message)}`,
             );
-          },
-          done() {
-            if (scratch) rmSync(scratch, { recursive: true, force: true });
           },
         },
         track,

@@ -39,7 +39,7 @@ const finding = (rule: string, extra: object = {}) => ({
 });
 
 // A scratch repository whose check.sh is seeded to fail, so the replay sees a real failure.
-function scratch() {
+function scratch(options: { liveTest?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "testing-e2e-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -52,7 +52,10 @@ function scratch() {
   );
   writeFileSync(join(root, "README.md"), `# Widgets\n\n${decided}\n`);
   mkdirSync(join(root, ".sandcastle"));
-  writeFileSync(join(root, ".sandcastle/config.json"), "{}");
+  writeFileSync(
+    join(root, ".sandcastle/config.json"),
+    JSON.stringify(options.liveTest ? { liveTest: options.liveTest } : {}),
+  );
   git("add", ".");
   git("commit", "-qm", "base");
   git("branch", "-M", "main");
@@ -131,7 +134,7 @@ test("a testing session writes one issue, and the same session again writes noth
   try {
     const first = sessions(repo);
     const runner = await first([finding("flaky")]);
-    assert.equal(runner.finders.charter, charters[0]);
+    assert.ok(runner.state.lastFinderSession, "a named charter saves its time");
     const issues = await read(repo).issues();
     assert.equal(issues.length, 1);
     const body = issues[0]!.body ?? "";
@@ -217,6 +220,26 @@ test("an undecided askBefore finding is one adult decision issue and one blocked
       follow,
       new RegExp(`^blocked_by: \\[${Number(number)}\\]`, "m"),
     );
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true });
+  }
+});
+
+test("a failed live test and an agent finding in one session file one issue each, and the session time is saved", async () => {
+  const repo = scratch({ liveTest: REPRO });
+  try {
+    const runner = await sessions(repo)([finding("flaky")]);
+    const titles = (await read(repo).issues()).map((i) => i.title);
+    assert.equal(titles.length, 2, titles.join(", "));
+    assert.ok(
+      titles.some((t) => /Live test failed/.test(t)),
+      titles.join(", "),
+    );
+    assert.ok(
+      titles.some((t) => /flaky/.test(t)),
+      titles.join(", "),
+    );
+    assert.ok(runner.state.lastFinderSession);
   } finally {
     rmSync(repo.root, { recursive: true, force: true });
   }

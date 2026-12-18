@@ -1,4 +1,4 @@
-// Owns the frame every finder session runs in: taking a slot, the session's stop at the deadline, its failure hook and giving the slot back, plus the stop line the roles share. Leaves what a role does inside its session to the role's file.
+// Owns the frame every finder session runs in: taking a slot, the fit check against the run's deadline, the session's stop when the run stops, its failure hook and giving the slot back, plus the stop line the roles share. Leaves what a role does inside its session to the role's file.
 import { execFileSync } from "node:child_process";
 import type { Issue } from "../issues/index.ts";
 import {
@@ -35,28 +35,12 @@ export function openSession(
   spec.started?.();
   const { job } = spec;
   slot.running = (async () => {
-    const ended = new AbortController();
-    const deadlineHit = new AbortController();
-    if (spec.deadlineAbort && deps.deadline !== undefined)
-      deps.clock
-        .wait(Math.max(0, deps.deadline - deps.clock.now()), ended.signal)
-        .then(
-          () => {
-            if (!ended.signal.aborted) deadlineHit.abort();
-          },
-          () => {},
-        );
-    const signal = spec.deadlineAbort
-      ? AbortSignal.any([deps.stopping, deadlineHit.signal])
-      : deps.stopping;
     try {
-      await spec.body({ signal, reservation });
+      await spec.body({ signal: deps.stopping, reservation });
     } catch (error) {
       deps.endStage(job, "failed");
-      spec.failed(error, signal);
+      spec.failed(error, deps.stopping);
     } finally {
-      spec.done?.();
-      ended.abort();
       reservation.release();
       slot.running = undefined;
     }

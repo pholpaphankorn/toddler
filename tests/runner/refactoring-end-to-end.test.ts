@@ -16,6 +16,8 @@ import {
 import type { State } from "../../src/jobs.ts";
 import type { Finding } from "../../src/findings/index.ts";
 import { captureConsole } from "../capture-console.ts";
+import { config } from "../runner-fixture.ts";
+import { StageFailure } from "../../src/stage/errors.ts";
 
 const finding = (title: string, over: Partial<Finding> = {}) => ({
   title,
@@ -207,4 +209,97 @@ test("through the runner, a refactoring session writes linked issues and leaves 
     readFileSync(join(r.root, "src/big.ts"), "utf8"),
     "export {};\n",
   );
+});
+
+// Ten landed issues since the last review: the landed trigger that starts one review.
+const landedJobs = (n: number): State["jobs"] =>
+  Object.fromEntries(
+    Array.from({ length: n }, (_, i) => [
+      i + 1,
+      {
+        number: i + 1,
+        branch: `toddler/issue-${i + 1}`,
+        baseBranch: "main",
+        baseSha: "base",
+        status: "landed",
+        reviewRounds: 0,
+        mergeFixRounds: 0,
+      },
+    ]),
+  );
+
+// One Runner holding the refactoring loop over `state`, whose agent returns one finding unless `fail` is set.
+function reviewRun(state: State, { fail = false, hold = false } = {}) {
+  const made = fixture(
+    { loops: ["refactoring"] },
+    { state, git: () => command },
+  );
+  const stages = { count: 0 };
+  made.fakeStage.run = async () => {
+    stages.count++;
+    if (fail) throw new StageFailure("agent failed");
+    return {
+      log: "",
+      sha: "base",
+      stdout: `<sandcastle-findings>${JSON.stringify({ findings: [finding("Split the parser")] })}</sandcastle-findings>`,
+      verification: "",
+    };
+  };
+  if (hold) made.stage.replay = async () => [];
+  return { ...made, stages };
+}
+
+test("ten landed issues start one review, and a replay that holds every finding still spends the trigger", async () => {
+  const first = reviewRun(
+    {
+      repository: config.repository,
+      jobs: landedJobs(10),
+      lastRefactoring: new Date(Date.now() - 1000).toISOString(),
+    },
+    { hold: true },
+  );
+  const quiet = captureConsole();
+  try {
+    const tracked: Promise<void>[] = [];
+    await first.runner.fillFinder("main", (p) => tracked.push(p));
+    await Promise.all(tracked);
+  } finally {
+    quiet.restore();
+  }
+  assert.equal(first.stages.count, 1);
+  assert.deepEqual(
+    first.runner.state.refactoredLanded,
+    Array.from({ length: 10 }, (_, i) => i + 1),
+  );
+  // A later run with the saved state finds the same ten issues already reviewed: no review starts.
+  const later = reviewRun(structuredClone(first.runner.state));
+  const tracked: Promise<void>[] = [];
+  await later.runner.fillFinder("main", (p) => tracked.push(p));
+  await Promise.all(tracked);
+  assert.equal(later.stages.count, 0);
+});
+
+test("a failed review keeps the landed trigger due for a later run", async () => {
+  const seeded = {
+    repository: config.repository,
+    jobs: landedJobs(10),
+    lastRefactoring: new Date(Date.now() - 1000).toISOString(),
+  };
+  const failed = reviewRun(structuredClone(seeded), { fail: true });
+  const quiet = captureConsole("error");
+  try {
+    const tracked: Promise<void>[] = [];
+    await failed.runner.fillFinder("main", (p) => tracked.push(p));
+    await Promise.all(tracked);
+  } finally {
+    quiet.restore();
+  }
+  assert.equal(failed.stages.count, 1);
+  assert.equal(failed.runner.state.refactoredLanded, undefined);
+  assert.equal(failed.runner.state.lastRefactoring, seeded.lastRefactoring);
+  const retry = reviewRun(structuredClone(failed.runner.state));
+  const tracked: Promise<void>[] = [];
+  await retry.runner.fillFinder("main", (p) => tracked.push(p));
+  await Promise.all(tracked);
+  assert.equal(retry.stages.count, 1);
 });

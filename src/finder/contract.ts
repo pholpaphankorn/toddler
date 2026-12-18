@@ -1,14 +1,11 @@
 // Owns the types one finder role and the finder module share: the collaborators the run hands the module, what a role may do through its host, the session a role describes and the role's own contract. Leaves every behaviour to the files that implement it.
 import type { Config, Provider, Role } from "../config/index.ts";
-import type { Finding } from "../findings/index.ts";
 import type { Forge } from "../forge/index.ts";
 import type { Job, State } from "../jobs.ts";
 import type { Command } from "../process.ts";
 import type { Clock, Reservation, Scheduler } from "../scheduler.ts";
 import type { StageResult, StageRunner } from "../stage/index.ts";
 import type { Tracker } from "../tracker/index.ts";
-import type { Alert } from "../security/index.ts";
-import type { Charter } from "./testing-prompt.ts";
 
 export type Track = (promise: Promise<void>) => void;
 
@@ -27,8 +24,6 @@ export interface FinderDeps {
   readonly loops: readonly string[];
   readonly findingRunId: string;
   readonly gitCommand: Command;
-  // The host-side security scans; the default runs the scanners on the host.
-  readonly securityScan?: () => Promise<{ alerts: Alert[]; failed: string[] }>;
   // Saves the run's state after a change the session made.
   save(): void;
   // Counts one issue a role wrote this run.
@@ -51,12 +46,11 @@ export interface FinderDeps {
   endStage(job: Job, outcome: string, reason?: string): void;
 }
 
-// What a role may do through its host: run one session in the shared frame, and report what it found.
+// What a role may do through its host: run one session in the shared frame.
 export interface RoleHost {
   readonly deps: FinderDeps;
   // Starts the session if a slot is free and the deadline allows it; false otherwise.
   session(spec: SessionSpec, track: Track): boolean;
-  report(patch: { found?: Finding[]; charter?: Charter | "red base" }): void;
 }
 
 // One session a role runs. The frame takes the slot, marks the attempt, runs the body and releases the slot.
@@ -66,16 +60,13 @@ export interface SessionSpec {
   job: Job;
   // Called once a slot is held: the role marks its attempt here, so a failed one is not retried in the run.
   started?: () => void;
-  // Whether the run's deadline ends the session at once (the testing session only).
-  deadlineAbort?: boolean;
+  // Runs the role's work with the run's stop signal; the role owns its own deadline and cleanup inside it.
   body(context: {
     signal: AbortSignal;
     reservation: Reservation;
   }): Promise<void>;
   // Called with the error the body threw, after the stage is marked failed. It logs, rethrows or masks as its role needs.
   failed(error: unknown, signal: AbortSignal): void;
-  // Called last, whatever happened: the role's own cleanup.
-  done?(): void;
 }
 
 // The contract every finder role meets. The run loop knows only the loop name and this call.

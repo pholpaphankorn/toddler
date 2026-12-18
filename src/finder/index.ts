@@ -17,6 +17,8 @@ export { deliverFinding, type GateDeps } from "./gate.ts";
 export {
   securityDecide,
   securityPass,
+  securityRole,
+  type SecurityScan,
   type PassDeps,
   type PassResult,
   type RedTeamDue,

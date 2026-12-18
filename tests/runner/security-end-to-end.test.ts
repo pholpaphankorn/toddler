@@ -18,6 +18,7 @@ import { NoneForge } from "../../src/forge/none.ts";
 import type { Config } from "../../src/config/index.ts";
 import type { State } from "../../src/jobs.ts";
 import { captureConsole } from "../capture-console.ts";
+import { defaultRoles } from "../../src/finder/index.ts";
 
 const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
 const private_ = {
@@ -94,7 +95,10 @@ function session(
         changed && args?.[0] === "diff"
           ? changed.join("\n")
           : command(file, args, options),
-      securityScan: async () => ({ alerts: [], failed: [] }),
+      finderRoles: (host) =>
+        defaultRoles(host, {
+          securityScan: async () => ({ alerts: [], failed: [] }),
+        }),
       tracker: new FilesTracker(r.root),
       forge: new NoneForge(r.root),
       sandcastle: {
@@ -237,6 +241,11 @@ test("the weekly red team runs in a scratch repository, never the project", asyn
   );
   assert.ok(s.runner.state.lastRedTeam);
   assert.ok(!s.prompts[0]!.includes(r.root));
+  const scratch = /(\/\S*toddler-redteam-[^\s`'"]*?)[.,;:]?(?=\s|$)/m.exec(
+    s.prompts[0]!,
+  )?.[1];
+  assert.ok(scratch, "the prompt names the scratch repository");
+  assert.equal(existsSync(scratch), false, "the scratch repository is removed");
   void logs;
 });
 

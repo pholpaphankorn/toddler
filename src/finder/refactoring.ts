@@ -83,7 +83,6 @@ export function refactoringRole(host: RoleHost): FinderRole {
               baseBranch,
               signal,
             );
-            host.report({ found: replayed });
           },
           failed: (error, signal) => stopped("refactoring", error, signal),
         },

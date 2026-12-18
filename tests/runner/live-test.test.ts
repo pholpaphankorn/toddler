@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { liveTest } from "../../src/finder/index.ts";
 import { fixture } from "../runner-fixture.ts";
-import { fakeClock } from "../fakes.ts";
+import { fakeClock, recordFindings } from "../fakes.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
@@ -280,10 +280,11 @@ test("an issue branch without a recorded base does not run its live command", as
       branch: "",
       ref: "refs/remotes/origin/renamed-issue",
     });
-    const { runner, fakeStage } = fixture(
+    const { runner, fakeStage, tracker } = fixture(
       { loops: ["testing"] },
       { root, git: () => command, forge },
     );
+    const written = recordFindings(tracker);
     let prompt = "";
     fakeStage.run = async (request) => {
       prompt = request.prompt;
@@ -299,7 +300,7 @@ test("an issue branch without a recorded base does not run its live command", as
     await Promise.all(tracked);
     assert.ok(prompt);
     assert.doesNotMatch(prompt, /unreviewed-output/);
-    assert.equal(runner.finders.found.length, 0);
+    assert.equal(written.length, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -670,26 +671,31 @@ test("a tracker error keeps the finding for a later run", async () => {
   const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const setLiveTest = (command: string) =>
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({ liveTest: command }),
+    );
   try {
     git("init", "-q");
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "Test");
     mkdirSync(join(root, ".sandcastle"));
-    writeFileSync(
-      join(root, ".sandcastle/config.json"),
-      JSON.stringify({ liveTest: "echo tracker-tail; exit 1" }),
-    );
+    setLiveTest("echo tracker-tail; exit 1");
     git("add", ".");
     git("commit", "-qm", "base");
     git("branch", "-M", "main");
     const sha = git("rev-parse", "HEAD");
-    let attempts = 0,
-      prompt = "";
     let carried: NonNullable<Parameters<typeof fixture>[1]>["state"];
-    let held: number | undefined;
     const start = Date.now();
+    const attempts: string[] = [];
+    const prompts: string[] = [];
+    const held: (number | undefined)[] = [];
     // Each run is a fresh Runner over the state the last one left, a day later, when the testing baseline is due again.
+    // The first run's live test fails, so its finding is written and refused; the second run's live test passes,
+    // so whatever it writes is the finding carried over from the first run.
     for (let run = 0; run < 2; run++) {
+      if (run === 1) setLiveTest("true");
       const { runner, tracker, fakeStage } = fixture(
         { loops: ["testing"] },
         {
@@ -700,12 +706,13 @@ test("a tracker error keeps the finding for a later run", async () => {
           clock: fakeClock({ now: () => start + run * DAY_MS }),
         },
       );
-      tracker.createFinding = async () => {
-        if (++attempts === 1) throw new Error("refused");
-        return { number: 1 };
+      tracker.createFinding = async (finding) => {
+        attempts.push(finding.actual);
+        if (attempts.length === 1) throw new Error("refused");
+        return { number: attempts.length };
       };
       fakeStage.run = async (request) => {
-        prompt = request.prompt;
+        prompts.push(request.prompt);
         return {
           log: "",
           sha,
@@ -717,11 +724,13 @@ test("a tracker error keeps the finding for a later run", async () => {
       await runner.fillFinder("main", (p) => tracked.push(p));
       await Promise.all(tracked);
       carried = runner.state;
-      held = runner.state.heldFindings?.length;
+      held.push(runner.state.heldFindings?.length);
     }
-    assert.match(prompt, /tracker-tail/);
-    assert.equal(attempts, 2);
-    assert.equal(held, 0);
+    assert.deepEqual(held, [1, 0]);
+    assert.equal(attempts.length, 2);
+    assert.match(attempts[0], /tracker-tail/);
+    assert.match(attempts[1], /tracker-tail/);
+    assert.match(prompts[0], /tracker-tail/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
