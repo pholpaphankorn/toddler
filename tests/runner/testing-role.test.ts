@@ -7,7 +7,7 @@ import {
   finderPrompt,
   parseCharter,
   REPRODUCE_THEN_PASS,
-} from "../../src/runner/prompts.ts";
+} from "../../src/finder/index.ts";
 
 const finding = (title: string, acceptance = [REPRODUCE_THEN_PASS]) => ({
   title,
@@ -125,13 +125,16 @@ test("a session through the runner records its charter and findings, and saves w
   const { runner, prompts } = await session(
     report(charters[0], finding("one")),
   );
-  assert.equal(runner.charter, charters[0]);
+  assert.equal(runner.finders.charter, charters[0]);
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["one"],
   );
-  assert.equal(runner.found[0].acceptance[0], REPRODUCE_THEN_PASS);
-  assert.equal(runner.found[0].expected.quote, "export const ok = true;");
+  assert.equal(runner.finders.found[0].acceptance[0], REPRODUCE_THEN_PASS);
+  assert.equal(
+    runner.finders.found[0].expected.quote,
+    "export const ok = true;",
+  );
   assert.match(prompts[0], /No earlier session is known/);
   assert.ok(runner.state.lastFinderSession);
 });
@@ -139,12 +142,12 @@ test("a session through the runner records its charter and findings, and saves w
 test("a charter line after prose is still read, so the session time is saved and a red base is capped", async () => {
   const prose = (r: string) => `\nThe base suite is green.\n${r}`;
   const ok = await session(prose(report(charters[1], finding("one"))));
-  assert.equal(ok.runner.charter, charters[1]);
+  assert.equal(ok.runner.finders.charter, charters[1]);
   assert.ok(ok.runner.state.lastFinderSession);
   const red = await session(
     prose(report("red base", finding("a"), finding("b"))),
   );
-  assert.equal(red.runner.found.length, 1);
+  assert.equal(red.runner.finders.found.length, 1);
 });
 
 test("the next session's prompt carries the saved time of the last one", async () => {
@@ -161,9 +164,9 @@ test("a red base yields one issue and no charter, however many the agent writes"
   const { runner } = await session(
     report("red base", finding("red base"), finding("other")),
   );
-  assert.equal(runner.charter, "red base");
+  assert.equal(runner.finders.charter, "red base");
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["red base"],
   );
 });
@@ -173,7 +176,7 @@ test("a bug without the reproduce sentence first is dropped and counted", async 
     report(charters[1], finding("bad", ["it works"]), finding("good")),
   );
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["good"],
   );
   assert.equal(runner.state.droppedFindings, 1);
@@ -188,7 +191,7 @@ test("a non-bug finding without the reproduce sentence first is dropped too", as
     report(charters[1], other("bad", ["it works"]), other("good")),
   );
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["good"],
   );
 });

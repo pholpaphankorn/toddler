@@ -64,10 +64,10 @@ test("a finder stage runs on the landed base branch with the review role's model
   assert.equal(seen[0].role, "review");
   assert.equal(seen[0].model, runner.config.roles.review.models.codex);
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["Broken thing"],
   );
-  assert.equal(runner.finding, undefined);
+  assert.equal(runner.finders.busy, false);
 });
 
 test("a malformed findings block is dropped by the shape check", async () => {
@@ -80,7 +80,7 @@ test("a malformed findings block is dropped by the shape check", async () => {
   });
   await runner.fill("main", track);
   await Promise.all(tracked);
-  assert.deepEqual(runner.found, []);
+  assert.deepEqual(runner.finders.found, []);
   assert.equal(runner.state.droppedFindings, 1);
 });
 
@@ -164,7 +164,7 @@ test("a running finder holds a slot, so a ready issue waits for it", async () =>
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   await runner.fill("main", track);
-  assert.ok(runner.finding);
+  assert.ok(runner.finders.busy);
   tracker.issues = async () => [issue(1)];
   await runner.fill("main", track);
   assert.equal(impls, 0);
@@ -271,7 +271,7 @@ test("a finder session that edits and commits leaves the base branch unchanged",
     ),
   );
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["Broken thing"],
   );
 });
@@ -293,7 +293,7 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
   assert.equal(finders, 1);
   assert.equal(impls, 0);
   assert.deepEqual(
-    runner.found.map((f) => f.title),
+    runner.finders.found.map((f) => f.title),
     ["Broken thing"],
   );
 });

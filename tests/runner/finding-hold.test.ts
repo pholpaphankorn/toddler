@@ -104,12 +104,12 @@ async function session(
     const tracked: Promise<void>[] = [];
     await runner.fillFinder("main", (p) => tracked.push(p));
     if (loops.includes("refactoring")) await reached;
-    const before = runner.finding !== undefined;
+    const before = runner.finders.busy;
     release();
     await Promise.all(tracked);
     return {
       before,
-      after: runner.finding !== undefined,
+      after: runner.finders.busy,
       issues: await tracker.issues(),
       sessions,
     };

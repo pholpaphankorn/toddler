@@ -6,7 +6,7 @@ import { AttentionError, type Job } from "../jobs.ts";
 import { fence } from "../logtail.ts";
 import { reviewReport, type ReviewReport } from "../review/index.ts";
 import type { Reservation } from "../scheduler.ts";
-import { StageFailure } from "../stage/index.ts";
+import { StageCancelled, StageFailure } from "../stage/index.ts";
 import { toddlerVersion } from "../timing.ts";
 import { RUBRIC_VERSION, scoreSimilar } from "../timing-score.ts";
 import { estimate, pooledHistory } from "../timing-model.ts";
@@ -22,7 +22,6 @@ import {
 } from "../timing-backtest.ts";
 import type { Runner } from "./index.ts";
 
-export class StageCancelled extends Error {}
 export async function workOnce(
   runner: Runner,
   issue: Issue,

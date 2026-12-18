@@ -1,4 +1,4 @@
-// Owns delivering a testing session's live findings: the caps, dedupe and labels, then landing each one; leaves the finding's shape to findings/ and following a request to follow.ts.
+// Owns the host gate every finder session's findings pass: the live test's failure, the caps, dedupe and labels, then landing each one; leaves the finding's shape to findings/ and following a request to landing/follow.ts.
 import {
   applyCaps,
   candidateFor,
@@ -9,30 +9,32 @@ import {
   type Finding,
 } from "../findings/index.ts";
 import { fence } from "../logtail.ts";
-import { landFinding } from "./index.ts";
+import { landFinding } from "../landing/index.ts";
 import type { State } from "../jobs.ts";
 import type { Config } from "../config/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 import type { Forge } from "../forge/index.ts";
 
-export async function deliverLiveFinding(
-  deps: {
-    state: State;
-    tracker: Tracker;
-    config: Config;
-    forge: Forge;
-    now: () => number;
-    runId: string;
-    save: () => void;
-    // Findings a testing session returned, already shape-checked and replayed.
-    agent?: Finding[];
-    // Reads a file as it is on the base commit, for the labelling rule.
-    read?: ReadBase;
-    // Called with the role once per issue written.
-    wrote?: (role: string) => void;
-    // The role the issues are filed under; testing when absent.
-    role?: string;
-  },
+export interface GateDeps {
+  state: State;
+  tracker: Tracker;
+  config: Config;
+  forge: Forge;
+  now: () => number;
+  runId: string;
+  save: () => void;
+  // Findings a session returned, already shape-checked and replayed.
+  agent?: Finding[];
+  // Reads a file as it is on the base commit, for the labelling rule.
+  read?: ReadBase;
+  // Called with the role once per issue written.
+  wrote?: (role: string) => void;
+  // The role the issues are filed under; the session's own role.
+  role: string;
+}
+
+export async function deliverFinding(
+  deps: GateDeps,
   live: { passed: boolean; tail: string } | undefined,
   liveBase: string,
   liveBranch: string,
@@ -166,11 +168,11 @@ export async function deliverLiveFinding(
           if (deps.tracker.createFinding) {
             const made = await deps.tracker.createFinding(
               item,
-              deps.role ?? "testing",
+              deps.role,
               candidate.labels[0]!,
             );
             written.set(norm(item.title), made.followUp ?? made.number);
-            deps.wrote?.(deps.role ?? "testing");
+            deps.wrote?.(deps.role);
           } else if (deps.tracker.writeFinding) {
             const { delivered, number } = await landFinding(
               {
@@ -179,7 +181,7 @@ export async function deliverLiveFinding(
                 config: deps.config,
               },
               item,
-              deps.role ?? "testing",
+              deps.role,
               candidate.labels[0]!,
               liveBranch,
               signal,
@@ -189,7 +191,7 @@ export async function deliverLiveFinding(
                 `Could not land live test finding: ${delivered.state}`,
               );
             written.set(norm(item.title), number);
-            deps.wrote?.(deps.role ?? "testing");
+            deps.wrote?.(deps.role);
           }
         } catch (error) {
           const unwritten = admitted.slice(index);

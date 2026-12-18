@@ -15,7 +15,7 @@ import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { dedupeFinding, readKey } from "../../src/findings/dedupe.ts";
-import { charters, REPRODUCE_THEN_PASS } from "../../src/runner/prompts.ts";
+import { charters, REPRODUCE_THEN_PASS } from "../../src/finder/index.ts";
 
 const REPRO = "sh check.sh";
 const decided = "Widgets must stay stable.";
@@ -131,7 +131,7 @@ test("a testing session writes one issue, and the same session again writes noth
   try {
     const first = sessions(repo);
     const runner = await first([finding("flaky")]);
-    assert.equal(runner.charter, charters[0]);
+    assert.equal(runner.finders.charter, charters[0]);
     const issues = await read(repo).issues();
     assert.equal(issues.length, 1);
     const body = issues[0]!.body ?? "";

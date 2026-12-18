@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { fixture } from "../runner-fixture.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
-import { deliverLiveFinding } from "../../src/landing/live-finding.ts";
+import { deliverFinding, securityPass } from "../../src/finder/index.ts";
 import { selectLoops } from "../../src/loops.ts";
 import type { Finding } from "../../src/findings/index.ts";
 import {
@@ -27,7 +27,6 @@ import {
   routeSecurity,
   runScans,
   scanners,
-  securityPass,
   securityPrompt,
   type Exec,
   type Scanner,
@@ -121,7 +120,7 @@ async function file(
       forge: new NoneForge(r.root),
     },
   ).runner;
-  await deliverLiveFinding(
+  await deliverFinding(
     {
       state: runner.state,
       tracker: runner.tracker,
@@ -131,6 +130,7 @@ async function file(
       runId: "run",
       save: () => {},
       agent: routed.shared,
+      role: "security",
     },
     undefined,
     r.git("rev-parse", "HEAD"),
@@ -307,6 +307,10 @@ async function pass(over: Record<string, unknown> = {}) {
   const r = repo();
   const calls: string[] = [];
   const f = fixture({ loops: ["security"] }, { root: r.root }).runner;
+  // The weekly red team is not due at the pass time, so a quiet run stays quiet.
+  f.state.lastRedTeam = new Date(
+    Date.parse("2026-01-10T00:00:00Z"),
+  ).toISOString();
   const base = {
     state: f.state,
     scan: () => runScans(scanners, exec, r.root),

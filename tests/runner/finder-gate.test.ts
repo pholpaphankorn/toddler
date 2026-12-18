@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fixture, parked, usage } from "../runner-fixture.ts";
 import { fakeClock } from "../fakes.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
-import { StageCancelled } from "../../src/runner/issue.ts";
+import { StageCancelled } from "../../src/stage/index.ts";
 import { HostError } from "../../src/host-error.ts";
 import { captureConsole } from "../capture-console.ts";
 
