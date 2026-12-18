@@ -1,4 +1,4 @@
-// Owns writing a finding that passed the gate as an issue file on a held branch, and the pending marks that keep its number. Leaves the text to finding-text.ts and the number to number.ts.
+// Owns writing a finding that passed the gate as an issue file on a held branch, the pending marks that keep its number, and dropping the branch once the base holds the finding. Leaves the text to finding-text.ts and the number to number.ts.
 import { existsSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -226,6 +226,82 @@ export async function markPending(
       ? ["update-ref", ref, `refs/heads/${branch}`]
       : ["update-ref", "-d", ref]),
   );
+}
+
+// Each finding's holding branch, its number and the commit it holds, read in one call: a branch deleted after this
+// read is still read through its commit.
+export async function findingBranches(
+  host: Repo,
+): Promise<{ branch: string; number: number; sha: string }[]> {
+  const listing = await gitIn(host.git, host.root)(
+    "for-each-ref",
+    "--format=%(refname) %(objectname)",
+    "refs/heads/toddler/",
+  );
+  return listing.split("\n").flatMap((line) => {
+    const [, branch, number, sha] =
+      /^refs\/heads\/(toddler\/finding-(\d+)) ([0-9a-f]+)$/.exec(line) ?? [];
+    return branch && sha ? [{ branch, number: Number(number), sha }] : [];
+  });
+}
+
+// Whether a finding is marked pending: its delivery failed, and a retry delivers this same commit.
+export function isPending(host: Repo, number: number): Promise<boolean> {
+  return gitIn(host.git, host.root)(
+    "show-ref",
+    "--verify",
+    "--quiet",
+    `refs/toddler/pending/finding-${number}`,
+  ).then(
+    () => true,
+    () => false,
+  );
+}
+
+// Whether `sha` is in the history of `ref`: a finding committed there has landed on that base.
+export function landedOn(
+  host: Repo,
+  sha: string,
+  ref: string,
+): Promise<boolean> {
+  return gitIn(host.git, host.root)(
+    "merge-base",
+    "--is-ancestor",
+    sha,
+    ref,
+  ).then(
+    () => true,
+    () => false,
+  );
+}
+
+// Deletes the branch of each finding `ref` holds that no pending mark keeps. The base then gives the finding's number
+// and issue, and knownIssues already leaves such a branch out, so the branch holds nothing more. A branch that moved
+// since it was listed is left alone. A failure is logged and leaves the branch for the next base read.
+export async function dropLandedFindings(
+  host: Repo,
+  ref: string,
+): Promise<void> {
+  try {
+    for (const held of await findingBranches(host)) {
+      if (await isPending(host, held.number)) continue;
+      if (!(await landedOn(host, held.sha, ref))) continue;
+      await gitIn(host.git, host.root)(
+        "update-ref",
+        "-d",
+        `refs/heads/${held.branch}`,
+        held.sha,
+      ).catch((error) =>
+        console.error(
+          `[cleanup] could not delete branch ${held.branch}: ${(error as Error).message}`,
+        ),
+      );
+    }
+  } catch (error) {
+    console.error(
+      `[cleanup] could not list finding branches: ${(error as Error).message}`,
+    );
+  }
 }
 
 // Drops a finding's holding branch after its commit was written on a base that moved, so the number is free again.

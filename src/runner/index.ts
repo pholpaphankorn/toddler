@@ -49,7 +49,7 @@ import {
   type Forge,
 } from "../forge/index.ts";
 import { trackerFacts } from "../tracker/index.ts";
-import type { Tracker } from "../tracker/index.ts";
+import type { Base, Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { workOnce, type IssueDeps } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
@@ -776,11 +776,17 @@ export class Runner {
   async base(key: string, branch?: string) {
     return (await this.guarded(key, () => this.forge.base(branch), true))!;
   }
+  private readBase?: Base;
+  // The base is kept so the run's end can read the same ref again with no forge call.
+  private async readFrom(base: Base): Promise<void> {
+    this.readBase = base;
+    await this.tracker.readFrom(async () => base);
+  }
   // The default branch a run starts from, found under the same retry policy as the run itself.
   async defaultBranch(plan = false): Promise<string> {
     this.retrying = !plan && !forgeFacts[this.config.forge].local;
     const base = await rulesForBase(() => this.base("base"), this.readRules);
-    await this.tracker.readFrom(async () => base);
+    await this.readFrom(base);
     // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
     this.config.parentControl = base.rules;
     return base.branch;
@@ -979,7 +985,7 @@ export class Runner {
       this.forge.base(baseBranch),
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
-    await this.tracker.readFrom(async () => base);
+    await this.readFrom(base);
     if (!this.planning.enabled)
       try {
         await this.planning.checkFormat(undefined);
@@ -1295,6 +1301,17 @@ export class Runner {
       // A promise settling here can still add another; wait until none is left.
       while (inflight.size) await Promise.all(inflight);
     }
+    // A finding landed since the last base read is still held by its branch. Reading that ref again, with no fetch,
+    // deletes the branch, so the run leaves no toddler/* branch (spec 12). A failed read leaves it to the next run's.
+    const last = this.readBase;
+    if (last)
+      try {
+        await this.tracker.readFrom(async () => last);
+      } catch (error) {
+        console.error(
+          `[cleanup] could not read the base again: ${(error as Error).message}`,
+        );
+      }
     this.offlineSpan?.({ result: "run ended" });
     this.offlineSpan = undefined;
     for (const end of this.quotaSpans.values()) end();
@@ -1318,7 +1335,7 @@ export class Runner {
   private async planNextBatch(baseBranch: string): Promise<void> {
     // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
     try {
-      await this.tracker.readFrom(() => this.forge.base(baseBranch));
+      await this.readFrom(await this.forge.base(baseBranch));
     } catch {}
     await this.planning.planFirst();
   }

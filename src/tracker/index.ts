@@ -69,6 +69,7 @@ export interface Tracker {
   // Open issue files without the toddler label: drafts that selection never sees, so the format check can report them.
   drafts(): Promise<Issue[]>;
   // Read issues and specs from this base (the base ref new worktrees start from), never the working tree. A forge reads its own.
+  // Files: the branch of each written finding this base holds is deleted, as the base now gives its number and issue.
   readFrom(base: BaseOf): Promise<void>;
   blocked(issue: Issue, done?: (number: number) => boolean): Promise<boolean>;
   comments(issue: Issue): Promise<string[]>;

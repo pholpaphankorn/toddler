@@ -18,6 +18,7 @@ import { adultHistory } from "./history.ts";
 import { closeIssue } from "./close.ts";
 import {
   discardFinding as discard,
+  dropLandedFindings,
   markPending,
   writeFinding,
 } from "./finding.ts";
@@ -56,12 +57,14 @@ export class FilesTracker implements Tracker {
   private get at() {
     return { root: this.root, git: this.git, ref: this.ref };
   }
-  // Read issues and specs from this base: the commit it names, never the working tree.
+  // Read issues and specs from this base: the commit it names, never the working tree. The branches of findings this
+  // commit holds go: it gives their numbers and issues from now on.
   async readFrom(base: BaseOf): Promise<void> {
     this.ref = await gitIn(this.git, this.root)(
       "rev-parse",
       (await base()).ref,
     );
+    await dropLandedFindings(this.host, this.ref);
   }
   async discardFinding(branch: string): Promise<void> {
     await discard(this.host, branch);
