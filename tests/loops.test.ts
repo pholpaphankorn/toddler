@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loopFlags, loopsFor, selectLoops } from "../src/loops.ts";
+import { loopFlags, selectLoops } from "../src/loops.ts";
 import { fixture } from "./runner-fixture.ts";
 
 // A fake run with the loops the arguments select; reads back which loops started.
 async function started(argv: string[], enabled = ["implement-review"]) {
   const { runner } = fixture(
     { loops: enabled },
-    { loops: loopsFor(enabled, argv) },
+    { loops: selectLoops(enabled, loopFlags(argv)) },
   );
   return (await runner.run("main")).loops;
 }

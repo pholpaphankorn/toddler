@@ -22,7 +22,7 @@ import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
 import { serverGitCheck, withForgeCli } from "../gitauth.ts";
-import { serverGit } from "./run.ts";
+import { serverGit } from "./wiring.ts";
 import {
   configPath,
   machineRulesFile,
