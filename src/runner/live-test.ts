@@ -1,3 +1,4 @@
+// Owns running the configured live test in a detached worktree at the landed commit and capturing its output; leaves finding delivery and the testing session to other files.
 import { spawn, execFile as execFileCallback } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";

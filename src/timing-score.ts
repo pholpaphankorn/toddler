@@ -1,3 +1,4 @@
+// Owns the agent rubric scores for new issues: validating them, caching them by rubric version and the similarity estimates they feed; leaves recording history to timing.ts.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { Timing } from "./timing.ts";

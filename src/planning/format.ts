@@ -2,14 +2,8 @@
 import { createHash } from "node:crypto";
 import { findingKey } from "../findings/index.ts";
 import type { Issue } from "../issues/index.ts";
+import type { Repair } from "../plan-record.ts";
 import type { Finding } from "../tracker/index.ts";
-
-// A correction the role proposes. Only the issue label and an append-only body change can be applied.
-export interface Repair {
-  issue: number;
-  body?: string;
-  addLabels?: string[];
-}
 
 export interface Malformed {
   issue: number;

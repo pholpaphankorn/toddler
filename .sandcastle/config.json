@@ -4,7 +4,7 @@
   "repository": "pholpaphankorn/toddler",
   "install": "npm ci",
   "format": "npm run format",
-  "verify": "npm run format:check && npm test",
+  "verify": "npm run format:check && npm run typecheck && npm test",
   "liveTest": "if [ \"$(uname -s)\" = Darwin ]; then npm ci && npm run smoke:overnight; fi",
   "loops": ["implement-review", "testing"]
 }

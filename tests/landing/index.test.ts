@@ -23,7 +23,7 @@ import { Landing, type LandingDeps } from "../../src/landing/index.ts";
 import { command } from "../../src/process.ts";
 import { rebuild } from "../../src/landing/host-merge.ts";
 import { MergeFixNeeded } from "../../src/landing/merge-fix.ts";
-import { HostError } from "../../src/stage/errors.ts";
+import { HostError } from "../../src/host-error.ts";
 import type { Verified } from "../../src/stage/index.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { CloseRefused, type Tracker } from "../../src/tracker/index.ts";

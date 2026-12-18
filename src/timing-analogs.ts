@@ -1,3 +1,4 @@
+// Owns the analog estimate: an agent picks the past issues most like a new one from a shortlist, and their GitHub pull requests give the estimate; leaves the agent call and the GitHub read to the caller.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Timing } from "./timing.ts";

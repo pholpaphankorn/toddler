@@ -108,9 +108,9 @@ import {
   inputsKey,
   orphanedWork,
   planOnce,
-  type Plan,
   type Planner,
 } from "../planning/index.ts";
+import type { Plan } from "../plan-record.ts";
 import {
   attentionSummary,
   type RunOutcome,
@@ -135,7 +135,8 @@ import {
 } from "../refactoring/index.ts";
 import type { SlotWait } from "../session-cap.ts";
 import type { NightLog } from "../night-summary.ts";
-import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
+import { FINDER_MINUTES, StageFailure } from "../stage/index.ts";
+import { HostError } from "../host-error.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
 const FINDER_ISSUE: Issue = {
@@ -147,7 +148,7 @@ const FINDER_ISSUE: Issue = {
 import { AttentionError, JobStore, type Job, type State } from "../jobs.ts";
 import { type StageResult, type StageRunner } from "../stage/index.ts";
 
-export { HostError, StageFailure };
+export { StageFailure };
 export { loadState, saveState, type Job, type State } from "../jobs.ts";
 
 // Stands in when no Stage was given: `toddler plan` and tests that never run a stage.

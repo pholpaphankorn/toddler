@@ -1,3 +1,4 @@
+// Owns delivering a testing session's live findings: the caps, dedupe and labels, then landing each one; leaves the finding's shape to findings/ and following a request to follow.ts.
 import {
   applyCaps,
   candidateFor,

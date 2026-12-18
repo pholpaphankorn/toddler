@@ -1,4 +1,5 @@
 // Owns job and state records, loading and saving state.json, and attention errors. Leaves running jobs to other files.
+import type { Plan } from "./plan-record.ts";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import type { Provider } from "./config/index.ts";
 import type { ReviewReport } from "./review/index.ts";
@@ -73,7 +74,7 @@ export interface State {
   // The queue plan a person accepted, kept so a continued run uses it without asking again.
   approvedPlan?: {
     key: string;
-    plan: import("./planning/index.ts").Plan;
+    plan: Plan;
     // Fingerprint of the planner inputs it was made from; an unchanged one lets a resumed run keep the plan.
     inputs?: string;
   };

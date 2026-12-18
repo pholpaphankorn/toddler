@@ -1,36 +1,17 @@
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
-
-const IMPORT =
-  /(?:import|export)\s[^;]*?from\s+["'](\.[^"']*)["']|import\(\s*["'](\.[^"']*)["']\s*\)|import\s+["'](\.[^"']*)["']/g;
-
-function sources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory()
-      ? sources(join(dir, e.name))
-      : e.name.endsWith(".ts")
-        ? [join(dir, e.name)]
-        : [],
-  );
-}
+import { importsOf, repo, sources } from "./source.ts";
 
 /** Imports that reach a file inside a folder, other than its index.ts, from outside that folder. */
 function violations(root: string): string[] {
   const found: string[] = [];
   for (const file of sources(root)) {
-    for (const m of readFileSync(file, "utf8").matchAll(IMPORT)) {
-      const target = resolve(dirname(file), (m[1] ?? m[2] ?? m[3])!);
+    for (const target of importsOf(file)) {
       const folder = dirname(target);
       if (folder === resolve(root) || target.endsWith(`${sep}index.ts`))
         continue;
@@ -43,11 +24,11 @@ function violations(root: string): string[] {
 }
 
 test("outside code imports only each folder's index", () => {
-  assert.deepEqual(violations(resolve(import.meta.dirname, "../../src")), []);
+  assert.deepEqual(violations(join(repo, "src")), []);
 });
 
 test("every source module loads on its own, without a circular-import crash", async () => {
-  const root = resolve(import.meta.dirname, "../../src");
+  const root = join(repo, "src");
   // main.ts starts a sandbox as it loads.
   const files = sources(root).filter((f) => f !== join(root, "main.ts"));
   const failed: string[] = [];
