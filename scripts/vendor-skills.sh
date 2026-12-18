@@ -20,13 +20,23 @@ const safeName = (name) => typeof name === 'string' && name !== '.' && name !== 
 try {
   for (const [upstream, entry] of Object.entries(manifest)) {
     if (!safeName(upstream) || !entry || typeof entry.repo !== 'string' || typeof entry.ref !== 'string' ||
+        (entry.path !== undefined && (typeof entry.path !== 'string' || !entry.path.split('/').every(safeName))) ||
         !Array.isArray(entry.skills) || entry.skills.some((name) => !safeName(name)) || new Set(entry.skills).size !== entry.skills.length) {
       throw new Error(`Invalid manifest entry: ${upstream}`);
     }
     const clone = join(temp, upstream, 'clone');
-    execFileSync('git', ['clone', '--quiet', '--depth', '1', '--branch', entry.ref, '--', entry.repo, clone], { stdio: 'inherit' });
+    // clone --branch takes only branch and tag names, so a full commit id is fetched on its own.
+    if (/^[0-9a-f]{40}$/.test(entry.ref)) {
+      execFileSync('git', ['init', '--quiet', clone], { stdio: 'inherit' });
+      execFileSync('git', ['-C', clone, 'fetch', '--quiet', '--depth', '1', '--', entry.repo, entry.ref], { stdio: 'inherit' });
+      execFileSync('git', ['-C', clone, 'checkout', '--quiet', 'FETCH_HEAD'], { stdio: 'inherit' });
+    } else {
+      execFileSync('git', ['clone', '--quiet', '--depth', '1', '--branch', entry.ref, '--', entry.repo, clone], { stdio: 'inherit' });
+    }
     const commit = execFileSync('git', ['-C', clone, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const version = JSON.parse(readFileSync(join(clone, 'package.json'), 'utf8')).version;
+    const json = (file) => existsSync(join(clone, file)) ? JSON.parse(readFileSync(join(clone, file), 'utf8')) : undefined;
+    // A Claude Code plugin marketplace with no package.json declares its version in its marketplace file.
+    const version = json('package.json')?.version ?? json('.claude-plugin/marketplace.json')?.metadata?.version;
     if (typeof version !== 'string') throw new Error(`Missing version for ${upstream}`);
     const matches = new Map(entry.skills.map((name) => [name, []]));
     function visit(dir) {
@@ -37,7 +47,7 @@ try {
         visit(path);
       }
     }
-    visit(join(clone, 'skills'));
+    visit(join(clone, entry.path ?? 'skills'));
     const staged = join(temp, upstream, 'result');
     mkdirSync(staged);
     for (const [name, paths] of matches) {

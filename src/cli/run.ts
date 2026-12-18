@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { NightLog } from "../night-summary.ts";
 import { fileURLToPath } from "node:url";
 import { type Config } from "../config/index.ts";
 import { command, command as runCommand, type Command } from "../process.ts";
@@ -14,6 +15,8 @@ import {
   type SiteProxy,
 } from "../proxy.ts";
 import { providerAdapters } from "../providers/index.ts";
+import { systemMemoryGate } from "../memory-gate.ts";
+import { SessionCap, capSessions } from "../session-cap.ts";
 import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
 import { StreamQuota } from "../stream-quota.ts";
 import { Quotas } from "../quota/index.ts";
@@ -35,7 +38,7 @@ import { planJson, planText, previewFill } from "../plan.ts";
 import { pooledHistory, registerProject } from "../timing-model.ts";
 import { planTiming } from "../plan-estimates.ts";
 import { cachedBacktest } from "../timing-backtest.ts";
-import { defaultPlanner } from "../planning/index.ts";
+import { agentPlanner, skillText } from "../planning/index.ts";
 import { finishedIssues } from "../timing-similar.ts";
 import { calibration, calibrationText } from "../timing-calibration.ts";
 import {
@@ -165,11 +168,26 @@ export async function run(mode: string, root: string, config: Config) {
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const machine = new MachineStore();
+  const night = new NightLog(machine, root);
+  const sessions = new SessionCap({
+    store: machine,
+    cap: () => loadMachineSettings().sessionCap,
+    memory: systemMemoryGate(),
+    onStart: (what) => night.note({ session: what }),
+    onWait: (what, wait, detail) => night.note({ wait, what, detail }),
+  });
   // Other projects on this computer may borrow from this project's history.
   if (mode === "run")
     registerProject(join(root, ".sandcastle/logs/timing.jsonl"));
   const streams = new StreamQuota(machine);
-  const quotas = new Quotas(config, sharedUsage(machine), stopConditions);
+  const quotas = new Quotas(
+    config,
+    sharedUsage(machine, undefined, undefined, {
+      read: (provider) => night.note({ quotaRead: provider }),
+      backoff: () => night.note({ wait: "quota back-off", what: "usage read" }),
+    }),
+    stopConditions,
+  );
   quotas.stream = streams;
   const clock = { ...realClock };
   const server = loginMode() === "server";
@@ -196,14 +214,23 @@ export async function run(mode: string, root: string, config: Config) {
               caps: loadMachineSettings().forgeBudget,
               gh: forgeCli ?? command,
               cwd: root,
+              onCharge: (forge) => night.note({ forge }),
+              onHold: () =>
+                night.note({ wait: "forge budget", what: "forge call" }),
             })
           : undefined,
+      night,
       config,
       quotas,
       stage:
         mode === "run"
-          ? await sandboxedStage(config, root, clock, streams, proxy)
+          ? capSessions(
+              await sandboxedStage(config, root, clock, streams, proxy),
+              sessions,
+            )
           : undefined,
+      slotWaits: () => sessions.waits,
+      acquireSlot: (what, signal) => sessions.acquire(what, signal),
       clock,
       probe:
         config.forge === "none"
@@ -223,7 +250,17 @@ export async function run(mode: string, root: string, config: Config) {
       deadline,
       server,
       loops,
-      planner: mode === "run" ? defaultPlanner : undefined,
+      planner:
+        mode === "run"
+          ? agentPlanner(
+              (prompt) =>
+                runner.planAgent(
+                  prompt,
+                  AbortSignal.timeout(config.stageTimeoutMinutes * 60_000),
+                ),
+              skillText(config.roles.planning.skills),
+            )
+          : undefined,
       planTiming: async () => (await timingFor(runner, root, config)).timing,
       save: () => saveState(statePath, state),
     });
@@ -302,6 +339,7 @@ export async function run(mode: string, root: string, config: Config) {
     if (server || deadline !== undefined)
       console.log(`Summary written to ${writeSummary(outcome, root, stamp)}`);
   } finally {
+    await sessions.releaseAll();
     await control?.stop();
   }
 }

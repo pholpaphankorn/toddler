@@ -6,6 +6,12 @@ import { providerAdapters } from "../providers/index.ts";
 import { claudeLoginSource } from "../providers/claude/index.ts";
 import { codexLoginSource } from "../providers/codex/index.ts";
 import { MachineStore, loginMode } from "../machine.ts";
+import {
+  localDay,
+  readNight,
+  renderLimits,
+  renderNight,
+} from "../night-summary.ts";
 import { StreamQuota } from "../stream-quota.ts";
 import { loadStopConditions } from "../quota/index.ts";
 import { readUsage, type Reading, type Window } from "../quota/index.ts";
@@ -44,6 +50,11 @@ export async function doctor(config: Config, root: string) {
     return builtinRankers.includes(config.ranking)
       ? `${config.ranking} (built-in)`
       : config.ranking;
+  });
+  await check("Shared limits", async () => renderLimits());
+  await check("Night summary", async () => {
+    const day = localDay(Date.now());
+    return renderNight(await readNight(new MachineStore()), day).join("\n");
   });
   for (const name of config.stopConditions)
     await check(`Stop condition ${name}`, async () => {

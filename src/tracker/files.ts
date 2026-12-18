@@ -22,7 +22,7 @@ import {
   DECISION_MARKER,
   type KnownIssue,
 } from "../findings/index.ts";
-import { type Issue } from "../issues/index.ts";
+import { byPriority, type Issue } from "../issues/index.ts";
 import { command, type Command } from "../process.ts";
 import {
   CloseRefused,
@@ -210,7 +210,7 @@ export class FilesTracker implements Tracker {
       await writeFile(
         join(specs, file),
         [
-          `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: []\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+          `---\ntitle: ${JSON.stringify(finding.title.replace(/\s+/g, " "))}\nlabels: [${labels.join(", ")}]\nblocked_by: [${(finding.decision ? [] : (finding.blockedBy ?? [])).join(", ")}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
           `## Parent\n\n[${title} findings](../spec.md)`,
           `## What to build\n\n${finding.decision ? `${DECISION_MARKER}\n\n` : ""}### Steps to reproduce\n\n${finding.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n### Expected\n\n${finding.expected}\n\n### Actual\n\n${finding.actual}`,
           ...(finding.decision ? [decisionText(finding.decision)] : []),
@@ -235,7 +235,7 @@ export class FilesTracker implements Tracker {
             }.md`,
           ),
           [
-            `---\ntitle: ${JSON.stringify(follow)}\nlabels: [${this.issueLabel}, found-by-${role}]\nblocked_by: [${number}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
+            `---\ntitle: ${JSON.stringify(follow)}\nlabels: [${this.issueLabel}, found-by-${role}]\nblocked_by: [${[number, ...(finding.blockedBy ?? [])].join(", ")}]\nparent: ${Number(folder.split("-")[0])}\nstatus: open\n---`,
             `## Parent\n\n[${title} findings](../spec.md)`,
             `${followUpText(`issue ${number}`)}\n\n${followUpMarker(number)}`,
             `## Acceptance criteria\n\n${finding.acceptance.map((a) => `- [ ] ${a}`).join("\n")}\n`,
@@ -351,14 +351,14 @@ export class FilesTracker implements Tracker {
     // Unlabelled open files are drafts: never picked, but still in this.open as blockers.
     return [...this.open.values()]
       .filter((issue) => issue.labels.includes(this.issueLabel))
-      .sort((a, b) => a.number - b.number)
       .map(({ number, title, body, labels, priority }) => ({
         number,
         title,
         body,
         labels,
         ...(priority === undefined ? {} : { priority }),
-      }));
+      }))
+      .sort(byPriority);
   }
   // Open issue files without the toddler label: drafts that selection never sees, so the format check can report them.
   async drafts(): Promise<Issue[]> {

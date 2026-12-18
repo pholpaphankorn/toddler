@@ -3,7 +3,7 @@ title: Write one night summary across runs and show it in doctor
 labels: [toddler]
 blocked_by: [301, 302, 303, 304, 305, 306]
 parent: 21
-status: open
+status: closed
 ---
 
 ## Parent

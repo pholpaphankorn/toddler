@@ -2,6 +2,7 @@ import {
   applyCaps,
   candidateFor,
   dedupeFinding,
+  norm,
   labelFinding,
   type ReadBase,
   type Finding,
@@ -26,6 +27,8 @@ export async function deliverLiveFinding(
     agent?: Finding[];
     // Reads a file as it is on the base commit, for the labelling rule.
     read?: ReadBase;
+    // Called with the role once per issue written.
+    wrote?: (role: string) => void;
     // The role the issues are filed under; testing when absent.
     role?: string;
   },
@@ -123,6 +126,7 @@ export async function deliverLiveFinding(
         deps.now(),
         deps.runId,
       );
+      const written = new Map<string, number>();
       for (const [index, candidate] of admitted.entries()) {
         const duplicate = dedupeFinding(
           candidate.finding,
@@ -130,8 +134,27 @@ export async function deliverLiveFinding(
           deps.state,
           deps.now(),
         );
+        // A blocker is a sibling written earlier in this call or an open issue with that title; one that is neither is gone, so this issue is not written with a false link.
+        const blockedBy: number[] = [];
+        let unresolved: string | undefined;
+        for (const title of candidate.finding.blockedBy ?? []) {
+          const number =
+            written.get(norm(title)) ??
+            known.find(
+              (i) => i.state === "open" && norm(i.title) === norm(title),
+            )?.number;
+          if (number === undefined) unresolved = title;
+          else blockedBy.push(number);
+        }
+        if (unresolved !== undefined) {
+          console.error(
+            `[finder] dropped "${candidate.finding.title}": its blocker "${unresolved}" was not written`,
+          );
+          continue;
+        }
         const item = {
           ...candidate.finding,
+          blockedBy,
           expected: candidate.finding.expected.quote,
           actual: `${candidate.finding.actual}\n\n${fence(candidate.finding.evidence)}`,
           ...(duplicate.action === "regression"
@@ -140,13 +163,15 @@ export async function deliverLiveFinding(
         };
         try {
           if (deps.tracker.createFinding) {
-            await deps.tracker.createFinding(
+            const made = await deps.tracker.createFinding(
               item,
               deps.role ?? "testing",
               candidate.labels[0]!,
             );
+            written.set(norm(item.title), made.followUp ?? made.number);
+            deps.wrote?.(deps.role ?? "testing");
           } else if (deps.tracker.writeFinding) {
-            const { delivered } = await landFinding(
+            const { delivered, number } = await landFinding(
               {
                 tracker: deps.tracker,
                 forge: deps.forge,
@@ -162,6 +187,8 @@ export async function deliverLiveFinding(
               throw new Error(
                 `Could not land live test finding: ${delivered.state}`,
               );
+            written.set(norm(item.title), number);
+            deps.wrote?.(deps.role ?? "testing");
           }
         } catch (error) {
           const unwritten = admitted.slice(index);

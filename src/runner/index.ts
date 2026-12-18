@@ -125,6 +125,16 @@ import {
 } from "../leftovers.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
 import { markSession, testingDue, type TestingDue } from "./testing-cadence.ts";
+import {
+  checkRefactoring,
+  hostHotspots,
+  markRefactoring,
+  refactoringDue,
+  refactoringPrompt,
+  type RefactoringDue,
+} from "../refactoring/index.ts";
+import type { SlotWait } from "../session-cap.ts";
+import type { NightLog } from "../night-summary.ts";
 import { FINDER_MINUTES, HostError, StageFailure } from "../stage/index.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
@@ -170,6 +180,12 @@ export interface RunnerOptions {
   config: Config;
   quotas: Quotas;
   stage?: StageRunner;
+  // Waits for a machine session slot so far; the summary lists them.
+  slotWaits?: () => SlotWait[];
+  // Where waits and cleanup go for the night summary.
+  night?: NightLog;
+  /** Takes a machine session slot; a stage holds it from before its login renewal until it ends. */
+  acquireSlot?: (what: string, signal?: AbortSignal) => Promise<() => void>;
   state: State;
   save: () => void;
   git?: Command;
@@ -244,6 +260,12 @@ export class Runner {
   config: Config;
   scheduler: Scheduler;
   stages: StageRunner = unavailable;
+  private slotWaits?: () => SlotWait[];
+  private night?: NightLog;
+  private acquireSlot?: (
+    what: string,
+    signal?: AbortSignal,
+  ) => Promise<() => void>;
   store: JobStore;
   pids: Pids;
   private sweepLeftovers: boolean;
@@ -345,6 +367,8 @@ export class Runner {
       set diskLow(value: boolean) {
         runner.diskLow = value;
       },
+      onDiskWait: () =>
+        runner.night?.note({ wait: "disk floor", what: "low disk" }),
       sweep: () => runner.sweep(),
       removeLeftovers: () => runner.removeLeftovers(),
       waitPolling: (ms, signal) => runner.waitPolling(ms, signal),
@@ -384,6 +408,9 @@ export class Runner {
     config,
     quotas,
     stage,
+    slotWaits,
+    night,
+    acquireSlot,
     state,
     save,
     git = command,
@@ -409,6 +436,7 @@ export class Runner {
     },
   }: RunnerOptions) {
     this.freeSpace = freeSpace;
+    this.night = night;
     this.diskFloor = diskFloor;
     this.deadline = deadline;
     this.server = server;
@@ -424,6 +452,8 @@ export class Runner {
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
     if (stage) this.stages = stage;
+    this.slotWaits = slotWaits;
+    this.acquireSlot = acquireSlot;
     this.store = new JobStore(state, save);
     this.gitCommand = git;
     this.ghCommand = gh;
@@ -712,6 +742,34 @@ export class Runner {
       ? found.filter((i) => !this.heldForFormat.has(i.number))
       : found;
   }
+  // One read-only agent call for the planning role on the landed base. Undefined when no provider can run it now: only codex has a read-only mode, and it must be configured with quota left.
+  async planAgent(
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const provider = "codex";
+    const model = this.scheduler.modelFor("planning", provider);
+    if (
+      !this.config.providers.includes(provider) ||
+      model === undefined ||
+      !this.stages.score
+    )
+      return undefined;
+    const base = await this.forge.base(this.baseBranch);
+    const sha = await this.git(["rev-parse", base.ref]);
+    const reservation = this.scheduler.reserve(provider, model);
+    try {
+      return await this.stages.score(
+        sha,
+        provider,
+        model,
+        prompt,
+        AbortSignal.any([signal, reservation.signal, this.stopping.signal]),
+      );
+    } finally {
+      reservation.release();
+    }
+  }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(
     job: Job,
@@ -721,6 +779,36 @@ export class Runner {
     reservation: Reservation,
     resumed = false,
     finder = false,
+    repo?: string,
+  ): Promise<StageResult> {
+    // The machine slot comes first, so the wait is outside the timing span, the deadline check and the login renewal.
+    const release = await this.acquireSlot?.(
+      finder ? `finder ${role}` : `#${job.number} ${role}`,
+      this.stopping.signal,
+    );
+    try {
+      return await this.stageInSlot(
+        job,
+        provider,
+        role,
+        prompt,
+        reservation,
+        resumed,
+        finder,
+        repo,
+      );
+    } finally {
+      release?.();
+    }
+  }
+  private async stageInSlot(
+    job: Job,
+    provider: Provider,
+    role: Role,
+    prompt: string,
+    reservation: Reservation,
+    resumed: boolean,
+    finder: boolean,
     repo?: string,
   ): Promise<StageResult> {
     let renewed = false;
@@ -1103,6 +1191,7 @@ export class Runner {
   ): Promise<void> {
     if (this.finding) return;
     if (await this.startDueSecurity(baseBranch, baseSha, track)) return;
+    if (this.startDueRefactoring(baseBranch, baseSha, track)) return;
     if (!this.loops.includes("testing")) return;
     const open = await this.forgeRead("fill testing", () =>
       this.tracker.issues(),
@@ -1120,6 +1209,115 @@ export class Runner {
     this.startFinder(baseBranch, baseSha, track, due, key);
   }
   private readonly attemptedTriggers = new Set<string>();
+  // Refactoring loop: a review after 10 landed issues or 7 days. A failed session is not retried within this run.
+  private refactoringTried = false;
+  private startDueRefactoring(
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): boolean {
+    if (!this.loops.includes("refactoring") || this.refactoringTried)
+      return false;
+    const due = refactoringDue(this.state, this.clock.now());
+    if (!due) return false;
+    return this.startRefactoring(due, baseBranch, baseSha, track);
+  }
+  // One read-only finder session. The agent gets only a prompt; the host measured the hotspots, replays repros and writes any issues.
+  private startRefactoring(
+    due: RefactoringDue,
+    baseBranch: string,
+    baseSha: string,
+    track: (promise: Promise<void>) => void,
+  ): boolean {
+    if (this.finding || this.pastDeadlineIn(FINDER_MINUTES)) return false;
+    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
+    if (!reservation) return false;
+    this.refactoringTried = true;
+    const job = {
+      number: 0,
+      branch: `toddler/refactoring-${this.clock.now()}`,
+      baseBranch,
+      baseSha,
+      status: "implementation",
+      reviewRounds: 0,
+      mergeFixRounds: 0,
+    } satisfies Job;
+    const signal = this.stopping.signal;
+    this.finding = (async () => {
+      try {
+        const result = await this.stage(
+          job,
+          reservation.provider,
+          "review",
+          refactoringPrompt(
+            baseBranch,
+            baseSha,
+            hostHotspots(this.root, baseSha),
+          ),
+          reservation,
+          false,
+          true,
+        );
+        this.endStage(job, "completed");
+        const checked = checkRefactoring(
+          checkFindings(result.stdout, this.state),
+        );
+        this.state.droppedFindings =
+          (this.state.droppedFindings ?? 0) + checked.dropped;
+        // The shared replay gate keeps the order, so blockers stay ahead of what they block.
+        const replayed =
+          (await this.stages.replay?.(
+            checked.kept,
+            this.state,
+            baseBranch,
+            signal,
+          )) ?? checked.kept;
+        markRefactoring(this.state, due, this.clock.now());
+        this.store.save();
+        await deliverLiveFinding(
+          {
+            state: this.state,
+            tracker: this.tracker,
+            config: this.config,
+            forge: this.forge,
+            now: () => this.clock.now(),
+            runId: this.findingRunId,
+            wrote: this.wrote,
+            save: () => this.store.save(),
+            agent: replayed,
+            role: "refactoring",
+            read: (path) => {
+              try {
+                return execFileSync("git", ["show", `${baseSha}:${path}`], {
+                  cwd: this.root,
+                  encoding: "utf8",
+                  stdio: ["ignore", "pipe", "ignore"],
+                });
+              } catch {
+                return undefined;
+              }
+            },
+          },
+          undefined,
+          baseSha,
+          baseBranch,
+          signal,
+        );
+        this.found = replayed;
+      } catch (error) {
+        this.endStage(job, "failed");
+        if (signal.aborted) return;
+        if (!(error instanceof StageCancelled || error instanceof StageFailure))
+          throw error;
+        console.error(`[refactoring] stopped: ${(error as Error).message}`);
+      } finally {
+        reservation.release();
+        this.finding = undefined;
+      }
+    })();
+    track(this.finding);
+    return true;
+  }
   // Security loop, per run: scans are read once, a session that failed is not retried, and a stop holds until the run ends.
   // The host-side scans; tests replace them.
   securityScan = () => runScans(scanners, hostExec, this.root);
@@ -1202,7 +1400,7 @@ export class Runner {
     track: (promise: Promise<void>) => void,
   ): boolean {
     if (this.finding || this.pastDeadlineIn(FINDER_MINUTES)) return false;
-    const reservation = this.scheduler.pickSpare("review", FINDER_ISSUE);
+    const reservation = this.scheduler.pickSpare("security", FINDER_ISSUE);
     if (!reservation) return false;
     this.securityTried.add(key);
     const redTeam = session === "red-team";
@@ -1243,7 +1441,7 @@ export class Runner {
         const result = await this.stage(
           job,
           reservation.provider,
-          "review",
+          "security",
           prompt,
           reservation,
           false,
@@ -1286,6 +1484,7 @@ export class Runner {
             forge: this.forge,
             now: () => this.clock.now(),
             runId: this.findingRunId,
+            wrote: this.wrote,
             save: () => this.store.save(),
             agent: routed.shared,
             role: "security",
@@ -1321,6 +1520,11 @@ export class Runner {
     track(this.finding);
     return true;
   }
+  // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
+  private readonly roleIssues = new Map<string, number>();
+  private waitedMs = 0;
+  private readonly wrote = (role: string) =>
+    void this.roleIssues.set(role, (this.roleIssues.get(role) ?? 0) + 1);
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
   // The finder stage running now; only one runs at a time.
   finding?: Promise<void>;
@@ -1418,6 +1622,7 @@ export class Runner {
             forge: this.forge,
             now: () => this.clock.now(),
             runId: this.findingRunId,
+            wrote: this.wrote,
             save: () => this.store.save(),
           },
           live,
@@ -1469,6 +1674,7 @@ export class Runner {
               forge: this.forge,
               now: () => this.clock.now(),
               runId: this.findingRunId,
+              wrote: this.wrote,
               save: () => this.store.save(),
               agent: replayed,
               read: (path) => {
@@ -1539,6 +1745,8 @@ export class Runner {
     if (!this.sweepLeftovers) return;
     try {
       const report = await this.cleanOld();
+      if (report.removed.length || report.needsDecision.length)
+        this.night?.note({ cleanup: report });
       // Later passes find less; keep what every pass reported.
       this.leftovers = {
         removed: [...(this.leftovers?.removed ?? []), ...report.removed],
@@ -2139,6 +2347,11 @@ export class Runner {
             }
             continue;
           }
+          // Idle except for a role session: the run waits for role work, then checks the backlog again.
+          const roleWaitFrom =
+            this.finding && !this.working.size && !this.landingJobs.size
+              ? this.clock.now()
+              : undefined;
           // The one wait: a slot or landing finishing, or the quota poll falling due.
           const due = this.scheduler.nextPollAt();
           const cancel = new AbortController();
@@ -2167,6 +2380,8 @@ export class Runner {
             );
           const woke = await Promise.race(waits);
           cancel.abort();
+          if (roleWaitFrom !== undefined)
+            this.waitedMs += this.clock.now() - roleWaitFrom;
           if (woke === "poll") {
             if (this.interrupted) continue;
             if (this.clock.now() >= due!) await this.scheduler.poll();
@@ -2209,6 +2424,12 @@ export class Runner {
       }),
       ...(this.resumed && { resumed: this.resumed }),
       sleptMs: slept,
+      ...(this.waitedMs > 0 && {
+        roleWait: {
+          ms: this.waitedMs,
+          wrote: Object.fromEntries(this.roleIssues),
+        },
+      }),
       ...(this.diskLow && { diskLow: true }),
       offlineMs:
         this.offlineMs +
@@ -2218,6 +2439,9 @@ export class Runner {
       rateLimitedMs: this.rateLimitedMs,
       landed: [...this.landedThisRun],
       quotaHeld: [...this.heldIssues],
+      ...(this.slotWaits?.().length && {
+        slotWaits: this.slotWaits().map((w) => ({ ...w })),
+      }),
       loginStopped: this.scheduler.quotas.loginStops(),
       quotaBackoff: this.config.providers.filter(
         (provider) => this.scheduler.quotas.retryAt(provider) !== undefined,

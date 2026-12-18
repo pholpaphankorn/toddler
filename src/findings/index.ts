@@ -18,6 +18,8 @@ export interface Finding {
   decision?: { question: string; options: string[]; recommendation: string };
   private?: boolean;
   repro?: string;
+  // Titles of other findings in the same block that must land first (refactoring role).
+  blockedBy?: string[];
 }
 
 const nonempty = (value: unknown): value is string =>
@@ -66,6 +68,7 @@ function valid(value: unknown): value is Finding {
     (fingerprint.role !== "security" || typeof value.private === "boolean") &&
     (value.private === undefined || typeof value.private === "boolean") &&
     (value.repro === undefined || typeof value.repro === "string") &&
+    (value.blockedBy === undefined || strings(value.blockedBy, 0)) &&
     (decision === undefined ||
       (record(decision) &&
         nonempty(decision.question) &&

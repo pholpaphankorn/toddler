@@ -47,6 +47,10 @@ export function renderSummary(outcome: RunOutcome): string {
         (n) => `#${n}: landing cut off (${cutOffCause(outcome.stop.kind)})`,
       ),
       ...held.map((n) => `#${n}: waiting on quota`),
+      ...(outcome.slotWaits ?? []).map(
+        (w) =>
+          `machine slot: ${w.what} ${w.ms === undefined ? "is still waiting" : `waited ${Math.round(w.ms / 1000)}s`} for ${w.reason ?? "a free session slot"}`,
+      ),
       ...(outcome.stop.kind === "waiting-on-quota" && !held.length
         ? ["quota: no provider has quota; run again after it resets"]
         : []),

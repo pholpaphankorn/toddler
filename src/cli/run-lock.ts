@@ -4,6 +4,8 @@ import { open } from "node:fs/promises";
 import type { Pids } from "../machine.ts";
 import type { RunLog } from "./run-log.ts";
 
+export class LockHeldError extends Error {}
+
 // Takes the lock. A lock whose pid is alive with the recorded start time refuses;
 // a dead pid, or one reused by another process, is cleared as stale.
 export async function takeLock(path: string, pids: Pids, log: RunLog) {
@@ -19,7 +21,7 @@ export async function takeLock(path: string, pids: Pids, log: RunLog) {
     const now =
       Number.isInteger(pid) && pid > 0 ? await pids.startTime(pid) : "";
     if (now === "" || (now !== undefined && (!started || now === started)))
-      throw new Error(
+      throw new LockHeldError(
         `Runner lock held by run ${first.trim() || "unknown"} (.sandcastle/runner.lock)`,
       );
     rmSync(path, { force: true });

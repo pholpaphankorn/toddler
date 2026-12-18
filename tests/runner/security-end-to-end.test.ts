@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, realStage } from "../runner-fixture.ts";
+import { config, fixture, realStage } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
 import { FilesTracker } from "../../src/tracker/files.ts";
 import { NoneForge } from "../../src/forge/none.ts";
@@ -62,15 +62,19 @@ function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
   let agentRuns = 0;
   const prompts: string[] = [];
   const commands: string[] = [];
+  const agents: { model: string; effort?: string }[] = [];
   const runner = fixture({ loops: ["security"], ...over }, r.root).runner;
   runner.gitCommand = command;
   runner.tracker = new FilesTracker(r.root);
   runner.forge = new NoneForge(r.root);
   runner.securityScan = async () => ({ alerts: [], failed: [] });
-  const cli = (model: string) => ({
-    model,
-    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-  });
+  const cli = (model: string, options?: { effort?: string }) => {
+    agents.push({ model, effort: options?.effort });
+    return {
+      model,
+      buildPrintCommand: () => ({ command: "cli", stdin: "" }),
+    };
+  };
   realStage(runner, {
     codex: cli,
     claudeCode: cli,
@@ -109,7 +113,7 @@ function session(r: ReturnType<typeof repo>, over: Partial<Config> = {}) {
     }
     return out.join("\n");
   };
-  return { runner, run, runs: () => agentRuns, prompts, commands };
+  return { runner, run, runs: () => agentRuns, prompts, commands, agents };
 }
 
 const tracked = (r: ReturnType<typeof repo>) =>
@@ -207,4 +211,28 @@ test("a sensitive session does not block the due threat model and red team", asy
   await s.run();
   await s.run();
   assert.ok(s.runs() >= 2);
+});
+
+// A security session gets the security role's skills, model and effort (spec 20), never the testing role's skills or a pin set only on the review role.
+test("a security session links the security role's skills and runs on its model and effort", async () => {
+  const r = repo();
+  const s = session(r, {
+    providers: ["claude"],
+    roles: {
+      ...config.roles,
+      security: {
+        ...config.roles.security,
+        models: { ...config.roles.security.models, claude: "security-pin" },
+        efforts: { claude: "high" },
+      },
+    },
+  });
+  await s.run();
+  assert.equal(s.runs(), 1);
+  assert.deepEqual(s.agents, [{ model: "security-pin", effort: "high" }]);
+  const setup = s.commands.find((c) => c.startsWith("umask"))!;
+  const linked = [...setup.matchAll(/\.claude\/skills\/"'([^']+)'/g)].map(
+    (m) => m[1],
+  );
+  assert.deepEqual(linked, config.roles.security.skills);
 });

@@ -71,6 +71,8 @@ Models (in preference order)
   testing claude: ${defaults.roles.testing.models.claude} (in use)
   planning codex: ${defaults.roles.planning.models.codex} (in use)
   planning claude: ${defaults.roles.planning.models.claude} (in use)
+  security codex: ${defaults.roles.security.models.codex} (in use)
+  security claude: ${defaults.roles.security.models.claude} (in use)
 
 Slots
   0 of 2 free (held by #1, #2)

@@ -58,6 +58,7 @@ export function applyCaps(
   const write: Candidate[] = [];
   const held: Candidate[] = [];
   const blockedRoles = new Set<string>();
+  const heldTitles = new Set<string>();
   const seen = new Set(
     known.filter((i) => i.state === "open" && i.key).map((i) => i.key),
   );
@@ -89,7 +90,11 @@ export function applyCaps(
     // A held finding keeps its place ahead of newer ones from the same role.
     // Only one that needs the same allowance waits: a held adult finding does not stop a toddler one.
     const behind = c.labels.some((l) => blockedRoles.has(`${role}/${l}`));
-    if (fits && !behind) {
+    // A dependent waits with a held blocker, so it is never written with a missing link.
+    const onHeld = (c.finding.blockedBy ?? []).some((t) =>
+      heldTitles.has(norm(t)),
+    );
+    if (fits && !behind && !onHeld) {
       write.push(c);
       for (const label of c.labels) {
         const entry = { role, label, at: now, run };
@@ -99,6 +104,7 @@ export function applyCaps(
     } else {
       for (const label of failed) blockedRoles.add(`${role}/${label}`);
       held.push(c);
+      heldTitles.add(norm(c.finding.title));
     }
   }
   state.heldFindings = held;

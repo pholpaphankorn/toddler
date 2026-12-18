@@ -89,7 +89,11 @@ export async function createFindingIssue(
       body: findingBody(finding),
       labels: [label, foundBy],
     }));
-  if (!finding.decision) return { number };
+  if (!finding.decision) {
+    for (const blocker of finding.blockedBy ?? [])
+      await io.block?.(number, blocker);
+    return { number };
+  }
   let followUp = items.find(
     (item) => readFollowUp(item.body) === number,
   )?.number;
@@ -106,6 +110,8 @@ export async function createFindingIssue(
   }
   // Always linked: a retry after a failed block call still blocks the follow-up (io.block is idempotent).
   await io.block?.(followUp, number);
+  for (const blocker of finding.blockedBy ?? [])
+    await io.block?.(followUp, blocker);
   return { number, followUp };
 }
 

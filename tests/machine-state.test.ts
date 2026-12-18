@@ -14,6 +14,7 @@ import {
   MachineStore,
   loadMachineSettings,
   machineDefaults,
+  writeMachineDefaults,
 } from "../src/machine.ts";
 import { loadConfig } from "../src/config/index.ts";
 
@@ -118,4 +119,16 @@ test("a write that stops part way leaves the previous file intact", async () => 
     v: 1,
   });
   assert.deepEqual(readdirSync(dir), ["s.json"]);
+});
+
+test("writeMachineDefaults writes the config's defaults once and keeps an existing file", () => {
+  const dir = join(tmp(), "toddler");
+  assert.equal(writeMachineDefaults(dir), true);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")),
+    machineDefaults,
+  );
+  writeFileSync(join(dir, "settings.json"), '{"sessionCap":3}');
+  assert.equal(writeMachineDefaults(dir), false);
+  assert.equal(loadMachineSettings(dir).sessionCap, 3);
 });

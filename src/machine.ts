@@ -93,6 +93,22 @@ export function loadMachineSettings(dir = machineDir()): MachineSettings {
   };
 }
 
+// Writes the defaults to the machine settings file when it is missing; an existing file is left as it is. Returns whether it wrote.
+export function writeMachineDefaults(dir = machineDir()): boolean {
+  mkdirSync(dir, { recursive: true });
+  try {
+    writeFileSync(
+      settingsFile(dir),
+      `${JSON.stringify(machineDefaults, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
 export interface MachineIo {
   writeFile(path: string, data: string): void;
 }
@@ -109,8 +125,8 @@ export interface MachineStoreOptions {
 // The shared folder: every read and write holds one machine-wide lock, and each file is written whole then renamed into place.
 export class MachineStore {
   readonly dir: string;
-  private pids: Pids;
-  private pid: number;
+  readonly pids: Pids;
+  readonly pid: number;
   private io: MachineIo;
   private timeoutMs: number;
 

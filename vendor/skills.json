@@ -8,5 +8,11 @@
     "repo": "https://github.com/DietrichGebert/ponytail",
     "ref": "v5.3.3",
     "skills": ["ponytail", "ponytail-review"]
+  },
+  "trailofbits-skills": {
+    "repo": "https://github.com/trailofbits/skills",
+    "ref": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+    "path": "plugins",
+    "skills": ["fp-check", "differential-review", "supply-chain-risk-auditor"]
   }
 }

@@ -24,6 +24,8 @@ export interface RunOutcome {
   loops?: string[];
   // Milliseconds spent sleeping across the run.
   sleptMs: number;
+  // Set only for a run that sat idle waiting for role loops: the time, and the issues each role wrote.
+  roleWait?: { ms: number; wrote: Record<string, number> };
   // Milliseconds the forge was unreachable across the run.
   offlineMs: number;
   // Providers whose quota could not be read when the run ended.
@@ -47,6 +49,8 @@ export interface RunOutcome {
   // What a run on a fresh checkout rebuilt from the forge: adopted requests, deleted branches, issues started again.
   resumed?: { adopted: number[]; deleted: string[]; restarted: number[] };
   attention: { number: number; reason: string; detail: string; log?: string }[];
+  // Each wait for a machine session slot; `ms` is absent for one still waiting.
+  slotWaits?: { what: string; ms?: number; reason?: string }[];
   // Issues held back for quota when the run ended.
   quotaHeld?: number[];
   // Leftovers older than a week: paths removed, and preserved worktrees with uncommitted edits kept for a person to decide.
@@ -92,6 +96,15 @@ export function summarize(outcome: RunOutcome): {
       stopLine(outcome.stop),
       ...(outcome.sleptMs
         ? [`Slept: ${Math.round(outcome.sleptMs / 60_000)} min in total`]
+        : []),
+      ...(outcome.roleWait
+        ? [
+            `Waited for roles: ${Math.round(outcome.roleWait.ms / 60_000)} min; issues written: ${
+              Object.entries(outcome.roleWait.wrote)
+                .map(([role, n]) => `${role} ${n}`)
+                .join(", ") || "none"
+            }`,
+          ]
         : []),
       ...(outcome.offlineMs
         ? [`Offline: ${Math.round(outcome.offlineMs / 60_000)} min in total`]
