@@ -5,27 +5,22 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
+import { providerAdapters } from "../providers/index.ts";
+import { forgeTokenNames } from "../forge/index.ts";
 
 // Host-only variables, blanked in every sandbox environment (the sandbox
-// provider's env) and unset again in the agent's shell.
+// provider's env) and unset again in the agent's shell: each provider's and each
+// forge's, as their adapters state them. A function, since the adapters load
+// after this file when they import the sandbox.
 //
 // Rule for every secret: it reaches a sandbox only through the setup command's
 // stdin into a private 0600 file, never a command line, an environment export,
 // a toddler flag, a git remote URL or `.git/config`.
-export const hostOnlyVariables = [
-  "CODEX_HOME",
-  "CLAUDE_CONFIG_DIR",
-  "OPENAI_API_KEY",
-  "CODEX_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GITLAB_TOKEN",
-  "CODEX_USAGE_COMMAND",
-  "CLAUDE_USAGE_COMMAND",
-  "CLAUDE_USAGE_TOKEN_COMMAND",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN_FILE",
+export const hostOnlyVariables = (): string[] => [
+  ...Object.values(providerAdapters).flatMap(
+    (adapter) => adapter.hostVariables,
+  ),
+  ...forgeTokenNames(),
 ];
 // Every key in the project's .sandcastle/.env, which Sandcastle copies into each sandbox.
 export const envFileKeys = (root: string): string[] => {
@@ -39,7 +34,7 @@ export const envFileKeys = (root: string): string[] => {
 // key in the project's env file, all blank.
 export const blankedSandboxEnv = (root?: string) =>
   Object.fromEntries(
-    [...hostOnlyVariables, ...(root ? envFileKeys(root) : [])].map((name) => [
+    [...hostOnlyVariables(), ...(root ? envFileKeys(root) : [])].map((name) => [
       name,
       "",
     ]),
@@ -61,7 +56,7 @@ export function privateHomeAgent(
     ...baseAgent,
     buildPrintCommand(options) {
       const print = baseAgent.buildPrintCommand(options);
-      const clear = `unset ${hostOnlyVariables.join(" ")}${extra.clear ? ` ${extra.clear}` : ""}; `;
+      const clear = `unset ${hostOnlyVariables().join(" ")}${extra.clear ? ` ${extra.clear}` : ""}; `;
       const temp = extra.env ?? "";
       // stopAgent signals this shell's process group while the file exists.
       // The no-op trap keeps the shell alive until the agent has cleaned up,

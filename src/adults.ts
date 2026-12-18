@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { AdultHistory } from "./tracker/index.ts";
 import type { Timing } from "./timing.ts";
 import type { Issue } from "./issues/index.ts";
+import { providerAdapters } from "./providers/index.ts";
 
 // Where the agent CLIs keep their sessions; only timestamps are read from them.
 export interface SessionRoots {
@@ -20,8 +21,8 @@ export interface SessionRoots {
   codex: string;
 }
 export const homeSessions = (): SessionRoots => ({
-  claude: join(homedir(), ".claude/projects"),
-  codex: join(homedir(), ".codex/sessions"),
+  claude: providerAdapters.claude.sessionRoot(),
+  codex: providerAdapters.codex.sessionRoot(),
 });
 
 const MINUTE = 60_000;

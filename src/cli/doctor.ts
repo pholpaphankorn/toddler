@@ -17,7 +17,7 @@ import { loadStopConditions } from "../quota/index.ts";
 import { readUsage, type Reading, type Window } from "../quota/index.ts";
 import { ScopeError } from "../providers/index.ts";
 import { builtinRankers, loadRanker } from "../rankers/index.ts";
-import { connect } from "../forge/index.ts";
+import { connect, forgeFacts } from "../forge/index.ts";
 import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
@@ -81,7 +81,7 @@ export async function doctor(config: Config, root: string) {
       );
   }
   const doctorGh =
-    loginMode() === "server" && config.forge !== "none"
+    loginMode() === "server" && !forgeFacts[config.forge].local
       ? withForgeCli(runCommand, config.forge)
       : undefined;
   const forge = connect(root, config, serverGit(config), doctorGh).forge;
@@ -181,12 +181,10 @@ export async function doctor(config: Config, root: string) {
         ...buckets,
       ].join("; ");
     });
-    if (provider === "claude") {
-      const lifetime = await providerAdapters.claude
-        .loginLifetime()
-        .catch(() => undefined);
-      if (lifetime) console.log(lifetime);
-    }
+    const lifetime = await providerAdapters[provider]
+      .loginLifetime()
+      .catch(() => undefined);
+    if (lifetime) console.log(lifetime);
     await check(`${provider} CLI`, () => providerAdapters[provider].version());
   }
   for (const provider of providers) {

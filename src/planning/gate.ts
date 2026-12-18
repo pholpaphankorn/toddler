@@ -9,6 +9,7 @@ import type { StageRunner } from "../stage/index.ts";
 import type { Scheduler } from "../scheduler.ts";
 import type { Tracker } from "../tracker/index.ts";
 import { providerAdapters } from "../providers/index.ts";
+import type { ProviderAdapter } from "../providers/index.ts";
 import { landFinding, landPlan } from "../landing/index.ts";
 import {
   intentProblems,
@@ -54,6 +55,14 @@ export interface PlanningDeps {
   now(): number;
 }
 
+// The first configured provider whose adapter states it can run read-only; undefined when none does.
+export function readOnlyProvider<P extends string>(
+  configured: readonly P[],
+  adapters: Record<string, ProviderAdapter>,
+): P | undefined {
+  return configured.find((name) => adapters[name]?.readOnly);
+}
+
 export class PlanningGate {
   // The validated plan from this run's planning stage; absent when none ran or its output was invalid.
   plan?: Plan;
@@ -96,8 +105,9 @@ export class PlanningGate {
     prompt: string,
     signal: AbortSignal,
   ): Promise<string | undefined> {
-    const provider = this.deps.config.providers.find(
-      (name) => providerAdapters[name].readOnly,
+    const provider = readOnlyProvider(
+      this.deps.config.providers,
+      providerAdapters,
     );
     if (provider === undefined) return undefined;
     const model = this.deps.scheduler.modelFor("planning", provider);

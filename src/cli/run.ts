@@ -1,5 +1,4 @@
 // Owns the sandboxed stage and the Runner wiring behind `toddler run` and `toddler plan`. Leaves the run loop to runner/index.ts and one run to run-session.ts.
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { NightLog } from "../night-summary.ts";
@@ -26,7 +25,7 @@ import { RunLog } from "./run-log.ts";
 import { runSession } from "./run-session.ts";
 import { loopsFor } from "../loops.ts";
 import { Runner, httpsProbe } from "../runner/index.ts";
-import { githubAccountBudget } from "../forge/index.ts";
+import { forgeFacts, githubAccountBudget } from "../forge/index.ts";
 import { writeSummary } from "../summary.ts";
 import { loadState, saveState } from "../jobs.ts";
 import { Stage } from "../stage/index.ts";
@@ -85,7 +84,7 @@ export async function sandboxedStage(
 
 // In server mode git gets the forge token through a credential helper; host mode is untouched.
 export const serverGit = (config: Config): Command =>
-  loginMode() === "server" && config.forge !== "none"
+  loginMode() === "server" && !forgeFacts[config.forge].local
     ? withCredentialHelper(runCommand, config.forge)
     : runCommand;
 
@@ -208,7 +207,7 @@ export async function run(mode: string, root: string, config: Config) {
       git: serverGit(config),
       gh: forgeCli,
       account:
-        mode === "run" && config.forge === "github"
+        mode === "run" && forgeFacts[config.forge].accountBudget
           ? await githubAccountBudget({
               store: machine,
               caps: loadMachineSettings().forgeBudget,
@@ -232,16 +231,9 @@ export async function run(mode: string, root: string, config: Config) {
       slotWaits: () => sessions.waits,
       acquireSlot: (what, signal) => sessions.acquire(what, signal),
       clock,
-      probe:
-        config.forge === "none"
-          ? undefined
-          : httpsProbe(
-              config.forge === "github"
-                ? "github.com"
-                : spawnSync("glab", ["config", "get", "host"], {
-                    encoding: "utf8",
-                  }).stdout?.trim() || "gitlab.com",
-            ),
+      probe: forgeFacts[config.forge].local
+        ? undefined
+        : httpsProbe(forgeFacts[config.forge].probeHost()),
       ranker,
       state,
       timingPath: join(root, ".sandcastle/logs/timing.jsonl"),
@@ -318,8 +310,8 @@ export async function run(mode: string, root: string, config: Config) {
       baseBranch: () => runner.defaultBranch(),
       // A provider with no login is stopped until a host login check passes; the other carries on.
       prepare: async () => {
-        if (config.providers.includes("claude")) {
-          const warning = await providerAdapters.claude
+        for (const provider of config.providers) {
+          const warning = await providerAdapters[provider]
             .loginWarning()
             .catch(() => undefined);
           if (warning) console.log(`[login] WARN ${warning}`);

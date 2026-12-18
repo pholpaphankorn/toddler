@@ -1,4 +1,6 @@
 // Owns the Codex ProviderAdapter that the providers table uses; leaves login, RPC and usage parsing to sibling files.
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Reading } from "../../usage.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";
 import { command } from "../../process.ts";
@@ -10,9 +12,9 @@ import {
   type BuiltAgent,
   type StreamLimit,
 } from "../shared.ts";
-import type { LimitSignal } from "../adapter.ts";
+import type { LimitSignal, ProviderAdapter } from "../adapter.ts";
 import { codexUsage, type CodexRateLimits } from "./usage.ts";
-import { codexAuth, codexLoginLeft } from "./login.ts";
+import { codexAuth, codexLoginLeft, codexServerSetup } from "./login.ts";
 import { codexRpc } from "./rpc.ts";
 // Runs inside a sandbox with the login on stdin. A command run on the host by a
 // fake sandbox must not reach the account's own ~/.codex/auth.json, so it
@@ -40,9 +42,36 @@ export const codexAdapter = (
   // Under the machine lock, so two runs never refresh at once.
   lock: <T>(fn: () => Promise<T>) => Promise<T> = (fn) =>
     new MachineStore().withLock(fn),
-) => ({
+): ProviderAdapter => ({
+  label: "Codex",
   // A session that only reads can run here: the planning agent is asked on the first configured provider that states it.
   readOnly: true,
+  readOnlyScoring: true,
+  readOnlyFlags: {
+    bypass: "--dangerously-bypass-approvals-and-sandbox",
+    readOnly: "--sandbox read-only",
+  },
+  // A failed renewal before a stage stops Codex, since its stage timeout is what the renewal must cover.
+  failedRenewalStops: true,
+  loginNeedMs: (stageTimeoutMinutes: number) => stageTimeoutMinutes * 60_000,
+  timingFeature: 1,
+  hosts: ["chatgpt.com", "auth.openai.com"],
+  sessionRoot: () => join(homedir(), ".codex/sessions"),
+  hostVariables: [
+    "CODEX_HOME",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "CODEX_USAGE_COMMAND",
+  ],
+  // Codex's login has no stop case of its own: a failed login stops it with the default reason.
+  stopCase: async (): Promise<undefined> => undefined,
+  loginWarning: async (): Promise<undefined> => undefined,
+  loginLifetime: async (): Promise<undefined> => undefined,
+  signInWith(host) {
+    if (loginMode() === "server") codexServerSetup();
+    else host(this.signIn);
+  },
+  signInVerb: () => "run ",
   // With minLeftMs, a login that already has that much left (renewed by another run while this one waited for the lock) is not refreshed again.
   async renewLogin(minLeftMs?: number): Promise<boolean> {
     return lock(async () => {

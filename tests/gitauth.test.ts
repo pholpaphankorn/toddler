@@ -152,7 +152,7 @@ test("the token variables are blanked for sandboxes", () => {
     "GITLAB_TOKEN_FILE",
     "TODDLER_PUSH_TOKEN",
   ])
-    assert.ok(forgeTokenVariables.includes(name), name);
+    assert.ok(forgeTokenVariables().includes(name), name);
 });
 
 const settings = () => {

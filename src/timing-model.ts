@@ -8,6 +8,8 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { machineDir } from "./machine.ts";
+import { providerAdapters } from "./providers/index.ts";
+import type { Provider } from "./config/index.ts";
 import {
   finishedIssues,
   similarIssues,
@@ -41,6 +43,13 @@ export interface Estimate {
 
 const TASK_TYPES = ["docs", "chore", "test", "fix", "refactor", "feature"];
 
+// The provider's one regression input, as its adapter states it; no provider or none gives 0.
+function providerFeature(provider: string | undefined): number {
+  return provider !== undefined && Object.hasOwn(providerAdapters, provider)
+    ? providerAdapters[provider as Provider].timingFeature
+    : 0;
+}
+
 // Lines starting a checkbox: the acceptance criteria.
 export function criteriaCount(text: string): number {
   return (text.match(/^\s*[-*]\s*\[[ xX]\]/gm) ?? []).length;
@@ -60,7 +69,7 @@ export function features(
     Math.max(0, TASK_TYPES.indexOf(i.taskType)),
     criteriaCount(i.text),
     i.labels.includes(parallelLabel) ? 1 : 0,
-    i.provider === "codex" ? 1 : 0,
+    providerFeature(i.provider),
   ];
 }
 

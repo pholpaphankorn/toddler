@@ -1,4 +1,5 @@
 // Owns where a security finding may go: public tracker, an adult hand-off with no details, or a private advisory draft / gitignored local file. Leaves the tracker write to the shared gate.
+import { forgeFacts, type ForgeKind } from "../forge/index.ts";
 import { createHash } from "node:crypto";
 import type { Finding } from "../findings/index.ts";
 
@@ -69,7 +70,8 @@ export const isPublic = (finding: Finding) =>
   ["public-vulnerability", "hardening"].includes(finding.kind);
 
 // Private advisories exist on GitHub only; GitLab and local files have none.
-export const advisoriesSupported = (forge: string) => forge === "github";
+export const advisoriesSupported = (forge: ForgeKind) =>
+  forgeFacts[forge].advisories;
 
 const ID = (finding: Finding) =>
   createHash("sha256")

@@ -5,9 +5,9 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { configPath, loadConfig, providers } from "../config/index.ts";
 import { providerAdapters } from "../providers/index.ts";
-import { codexLoginSource, holdsLogin } from "../providers/codex/index.ts";
-import { loginMode, settingsFile, writeMachineDefaults } from "../machine.ts";
+import { settingsFile, writeMachineDefaults } from "../machine.ts";
 import { connect } from "../forge/index.ts";
+import { trackerFacts } from "../tracker/index.ts";
 import { writeKit } from "../kit/index.ts";
 import { doctor } from "./doctor.ts";
 
@@ -35,15 +35,6 @@ export function signIn(cli: string, status: string[], login: string[]) {
   console.log(`${cli}: ${ok ? "signed in" : "not signed in"}`);
 }
 
-// Server mode keeps Codex's login in the toddler home, so setup checks that, never ~/.codex.
-function codexServerSetup() {
-  if (holdsLogin()) console.log(`codex: signed in (${codexLoginSource()})`);
-  else
-    console.log(
-      "codex: no login in the toddler home; run toddler login codex (or set CODEX_AUTH_JSON_FILE to seed it)",
-    );
-}
-
 export async function setup(root: string) {
   if (!existsSync(configPath(root)))
     throw new Error("No .sandcastle/config.json: run `toddler init` first");
@@ -61,11 +52,11 @@ export async function setup(root: string) {
     if (!config.providers.includes(provider))
       console.log(`${provider}: skipped (no role uses it)`);
     else {
-      const entry = providerAdapters[provider].signIn;
-      if (provider === "codex" && loginMode() === "server") codexServerSetup();
-      else signIn(entry.command, entry.status, entry.login);
+      providerAdapters[provider].signInWith((entry) =>
+        signIn(entry.command, entry.status, entry.login),
+      );
     }
-  if (config.issues === "forge")
+  if (trackerFacts[config.issues].onForge)
     for (const label of (await forge.setupLabels?.()) ?? [])
       console.log(
         label.operation === "conflict"

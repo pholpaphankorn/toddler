@@ -33,6 +33,15 @@ export const codexLoginSource = () =>
   loginMode() === "server"
     ? `toddler home (${codexHome()}; ${holdsLogin() ? "holds a login" : "holds no login"})`
     : "host auth.json";
+// Server mode keeps Codex's login in the toddler home, so setup checks that, never ~/.codex.
+export function codexServerSetup() {
+  if (holdsLogin()) console.log(`codex: signed in (${codexLoginSource()})`);
+  else
+    console.log(
+      "codex: no login in the toddler home; run toddler login codex (or set CODEX_AUTH_JSON_FILE to seed it)",
+    );
+}
+
 // The server home: private folder, Codex's file store pinned.
 export function ensureServerHome(): string {
   const home = codexHome();
