@@ -58,7 +58,12 @@ export class Landing {
     const waiting: { end?: () => void } = {};
     try {
       return await follow(
-        this,
+        {
+          deps: this.deps,
+          uncommitted: this.uncommitted,
+          serial: (action) => this.serial(action),
+          noteLanded: (job) => this.noteLanded(job),
+        },
         issue,
         this.deps.store.state.jobs[issue.number],
         signal,

@@ -10,6 +10,7 @@ import { codexSignIn, codexSignOut } from "../providers/codex/index.ts";
 import { init } from "./init.ts";
 import { doctor } from "./doctor.ts";
 import { setup } from "./setup.ts";
+import { plan } from "./plan.ts";
 import { run } from "./run.ts";
 import { lockRefusedExit, projectsUnder, runParent } from "./parent-run.ts";
 import { LockHeldError } from "./run-lock.ts";
@@ -83,8 +84,11 @@ export async function main() {
   }
   const config = loadConfig(root, { checkSkillNames: mode !== "doctor" });
   if (mode === "doctor") return doctor(config, root);
+  const args = process.argv.slice(3);
   try {
-    return await run(mode, root, config);
+    return await (mode === "plan"
+      ? plan(root, config, args)
+      : run(root, config, args));
   } catch (error) {
     // A parent run reads this exit code as "refused".
     if (error instanceof LockHeldError) process.exitCode = lockRefusedExit;
