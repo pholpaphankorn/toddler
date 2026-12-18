@@ -819,6 +819,14 @@ test("a live pid with the same start time refuses the run", async () => {
   assert.ok(existsSync(s.lockPath));
 });
 
+// Intent: where `ps` cannot start, a running pid reads as "" (no start time), and a live run's lock still refuses.
+test("a live pid whose start time cannot be read refuses the run", async () => {
+  const s = setup(undefined, undefined, { pids: pidsWith999("") });
+  writeLock(s.lockPath);
+  await assert.rejects(s.start(), /lock held by run 999/);
+  assert.ok(existsSync(s.lockPath));
+});
+
 test("a dead pid lock is cleared and logged", async () => {
   const s = setup(undefined, undefined, { pids: pidsWith999(undefined) });
   writeLock(s.lockPath);

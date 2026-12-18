@@ -103,6 +103,29 @@ test("a stop releases every slot the run held and ends a wait", async () => {
   c();
 });
 
+// Intent: toddler run works where `ps` cannot start, and the machine cap still holds there: a run that reads every
+// running pid's start time as "" still counts a slot another live run recorded with its start time.
+test("a run that cannot read start times still counts another live run's slot", async () => {
+  const d = dir();
+  const a = run(d, 1, 1);
+  await a.acquire("#1 implementer");
+  const b = new SessionCap({
+    store: new MachineStore({
+      dir: d,
+      pids: { startTime: async () => "" },
+      pid: 2,
+    }),
+    cap: () => 1,
+    pollMs: 2,
+  });
+  const stopped = new AbortController();
+  const pending = b.acquire("#2 implementer", stopped.signal);
+  await new Promise((r) => setTimeout(r, 20));
+  stopped.abort();
+  await assert.rejects(pending);
+  assert.deepEqual(b.waits, [{ what: "#2 implementer" }]);
+});
+
 test("the summary records each wait", () => {
   const text = renderSummary({
     stop: { kind: "idle" },

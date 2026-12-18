@@ -1,7 +1,7 @@
 // Owns taking the runner lock and clearing a stale one; leaves the run log and the run itself to other files.
 import { readFileSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
-import type { Pids } from "../machine.ts";
+import { sameProcess, type Pids } from "../machine.ts";
 import type { RunLog } from "./run-log.ts";
 
 export class LockHeldError extends Error {}
@@ -20,7 +20,7 @@ export async function takeLock(path: string, pids: Pids, log: RunLog) {
     const pid = Number(first);
     const now =
       Number.isInteger(pid) && pid > 0 ? await pids.startTime(pid) : "";
-    if (now === "" || (now !== undefined && (!started || now === started)))
+    if (sameProcess(now, started))
       throw new LockHeldError(
         `Runner lock held by run ${first.trim() || "unknown"} (.sandcastle/runner.lock)`,
       );

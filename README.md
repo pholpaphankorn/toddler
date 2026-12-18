@@ -592,6 +592,8 @@ Logs are in `.sandcastle/logs/`. Inspect preserved changes before retrying a tas
 
 Only one coordinator may run in this checkout. `.sandcastle/runner.lock` holds the PID and start time; a lock left by a dead run (or a reused PID)
 is cleared at the next start and logged, and a previous log with no `run ended:` line is reported.
+toddler reads the start time with `ps`. Where `ps` cannot start, as inside any macOS sandbox, toddler reads only
+whether the PID runs, so a reused PID keeps the lock until that process ends.
 A crash (or a second Ctrl-C) can also leave a stage's processes running;
 `lsof +D .sandcastle/worktrees` lists them.
 To retry a deliberately closed PR, stop the runner and remove only that issue's job

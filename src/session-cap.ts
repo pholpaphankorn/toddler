@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MemoryGate } from "./memory-gate.ts";
-import type { MachineStore } from "./machine.ts";
+import { sameProcess, type MachineStore } from "./machine.ts";
 import type { StageRunner } from "./stage/index.ts";
 
 const FILE = "sessions.json";
@@ -80,9 +80,7 @@ export class SessionCap {
         const times = new Map<number, string | undefined>();
         for (const e of this.store.readLocked<Entry[]>(FILE) ?? []) {
           if (!times.has(e.pid)) times.set(e.pid, await pids.startTime(e.pid));
-          const now = times.get(e.pid);
-          if (now !== undefined && (!e.started || now === e.started))
-            live.push(e);
+          if (sameProcess(times.get(e.pid), e.started)) live.push(e);
         }
         const free = live.length < this.cap();
         if (free) live.push({ id, pid, started });
