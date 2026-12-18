@@ -74,8 +74,8 @@ function repo() {
   return { root, git };
 }
 
-// A runner holding only the security loop over `r`, with no host scanners and a fake agent that reports `answer`.
-// `changed` is what `git diff --name-only` reports as changed since the last security commit; `state` seeds the run's state.
+// A runner holding only the security loop over `r`, with no host scanners and a fake agent that reports the private finding.
+// `changed` is what `git diff --name-only` reports as changed since the last security commit; `state` seeds the run's state; `crashes` makes the agent exit with an error after its report.
 function session(
   r: ReturnType<typeof repo>,
   over: Partial<Config> = {},
