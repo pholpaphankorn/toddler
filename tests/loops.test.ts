@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loopFlags, selectLoops } from "../src/loops.ts";
+import { loopFlags, loopsFor, selectLoops } from "../src/loops.ts";
 import { fixture } from "./runner-fixture.ts";
 
 // A fake run with the loops the arguments select; reads back which loops started.
 async function started(argv: string[], enabled = ["implement-review"]) {
   const { runner } = fixture(
     { loops: enabled },
-    { loops: selectLoops(enabled, loopFlags(argv)) },
+    { loops: loopsFor(enabled, argv) },
   );
   return (await runner.run("main")).loops;
 }
@@ -23,6 +23,10 @@ test("--loop runs the named loop alone, and repeating it runs each", async () =>
   assert.deepEqual(
     await started(["--loop", "implement-review", "--loop=implement-review"]),
     ["implement-review"],
+  );
+  assert.deepEqual(
+    await started(["--loop=testing"], ["implement-review", "testing"]),
+    ["testing"],
   );
   assert.deepEqual(loopFlags(["--loop", "a", "--loop=b"]), ["a", "b"]);
 });

@@ -21,7 +21,11 @@ import {
   type Seams,
 } from "../runner-fixture.ts";
 import type { Config } from "../../src/config/index.ts";
-import { runSession, type Proc } from "../../src/cli/run-session.ts";
+import {
+  runSession,
+  type Proc,
+  type SessionOptions,
+} from "../../src/cli/run-session.ts";
 import { RunLog } from "../../src/cli/run-log.ts";
 import { notifyTerminal } from "../../src/terminal-notify.ts";
 import { GitHubForge, GitLabForge, NoneForge } from "../../src/forge/index.ts";
@@ -39,16 +43,18 @@ test("failed lock initialization releases the lock before waiting and allows res
       },
     },
   });
-  h.runner.waitForLockDisk = async () => {
-    assert.equal(existsSync(h.lockPath), false);
-    return true;
+  const hooks = {
+    waitForLockDisk: async () => {
+      assert.equal(existsSync(h.lockPath), false);
+      return true;
+    },
+    recoverDisk: async () => {
+      assert.equal(existsSync(h.lockPath), false);
+      return true;
+    },
   };
-  h.runner.recoverDisk = async () => {
-    assert.equal(existsSync(h.lockPath), false);
-    return true;
-  };
-  await h.start();
-  await h.start();
+  await h.start(hooks);
+  await h.start(hooks);
   assert.equal(existsSync(h.lockPath), false);
 });
 
@@ -58,10 +64,11 @@ test("a normal session sweeps once before looking up the base", async () => {
     assert.equal(sweeps, 1);
     return "main";
   });
-  h.runner.sweep = async () => {
-    sweeps++;
-  };
-  await h.start();
+  await h.start({
+    sweep: async () => {
+      sweeps++;
+    },
+  });
   assert.equal(sweeps, 1);
 });
 
@@ -111,6 +118,21 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 });
 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
+// The Runner as the session sees it, with some of its calls replaced; everything else, and every assignment, reaches the real Runner.
+type SessionRunner = SessionOptions["runner"];
+function sessionRunner(
+  runner: SessionRunner,
+  calls: Partial<SessionRunner>,
+): SessionRunner {
+  return new Proxy(runner, {
+    get: (target, key) =>
+      key in calls
+        ? calls[key as keyof SessionRunner]
+        : Reflect.get(target, key, target),
+    set: (target, key, value) => Reflect.set(target, key, value, target),
+  });
+}
+
 function setup(
   baseBranch: () => Promise<string> = async () => "main",
   notify: () => void | Promise<void> = () => {},
@@ -140,9 +162,9 @@ function setup(
   f.tracker.issues = async () => [issue(1)];
   const lockPath = join(dir, "runner.lock");
   const logPath = join(dir, "run.log");
-  const start = () =>
+  const start = (calls: Partial<SessionRunner> = {}) =>
     runSession({
-      runner: f.runner,
+      runner: sessionRunner(f.runner, calls),
       quotas: f.quotas,
       lockPath,
       log: new RunLog(logPath),
@@ -215,11 +237,15 @@ test("startup sweeps after locking even when the base lookup fails", async () =>
     () => new RunLog(h.logPath).line("terminal notification: refused"),
   );
   let swept = false;
-  h.runner.sweep = async () => {
-    assert.ok(existsSync(h.lockPath));
-    swept = true;
-  };
-  await assert.rejects(h.start(), /base unavailable/);
+  await assert.rejects(
+    h.start({
+      sweep: async () => {
+        assert.ok(existsSync(h.lockPath));
+        swept = true;
+      },
+    }),
+    /base unavailable/,
+  );
   assert.match(
     readFileSync(h.logPath, "utf8"),
     /terminal notification: refused\n.*run ended: base unavailable\n$/,

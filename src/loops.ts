@@ -20,6 +20,14 @@ export function selectLoops(
   return [...new Set(requested.length ? requested : enabled)] as LoopName[];
 }
 
+// The loops a command line selects: the --loop flags in its arguments over those the config enables.
+export function loopsFor(
+  enabled: readonly string[],
+  argv: readonly string[],
+): LoopName[] {
+  return selectLoops(enabled, loopFlags(argv));
+}
+
 // Every --loop <name> or --loop=<name> in the arguments.
 export function loopFlags(argv: readonly string[]): string[] {
   const names: string[] = [];
