@@ -218,6 +218,68 @@ test("the vault keeps private details out of prompts and logs", () => {
   );
 });
 
+// Spec 20: an unpublished vulnerability's details stay out of logs, including where it is and how its fix is checked.
+test("the vault masks a private finding's file, symbol and acceptance in logs, as whole names", () => {
+  const vault = new PrivateVault();
+  vault.add(finding());
+  assert.equal(
+    vault.redact(
+      "Read(./src/blob.ts:12) parseBlob(x) parseBlob rejects crafted input",
+    ),
+    "Read(./[private]:12) [private](x) [private]",
+  );
+  // Another file or name that merely starts the same way is left alone.
+  assert.equal(
+    vault.redact("src/blob.tsx parseBlobs myparseBlob"),
+    "src/blob.tsx parseBlobs myparseBlob",
+  );
+  // The sort of flaw stays.
+  assert.equal(
+    vault.redact(`"kind":"vulnerability","severity":"high","rule":"deser"`),
+    `"kind":"vulnerability","severity":"high","rule":"deser"`,
+  );
+});
+
+test("a line naming the symbol is masked whole, even inside the JSON of a findings block", () => {
+  const vault = new PrivateVault();
+  const quoted = finding({ title: 'Unsafe "eval" in parseBlob handler' });
+  vault.add(quoted);
+  const log = `<sandcastle-findings>${JSON.stringify({ findings: [quoted] })}</sandcastle-findings>`;
+  const masked = vault.redact(log);
+  for (const piece of ["eval", "handler", "executes attacker", "rejects"])
+    assert.ok(!masked.includes(piece), `the log kept ${piece}`);
+});
+
+test("prompts may still name the file and symbol, but never an acceptance line", () => {
+  const vault = new PrivateVault();
+  vault.add(finding());
+  assert.doesNotThrow(() =>
+    securityPrompt(
+      { reason: "sensitive", files: ["src/blob.ts", "src/parseBlob.ts"] },
+      vault,
+    ),
+  );
+  assert.throws(
+    () => vault.guard("make sure parseBlob rejects crafted input"),
+    /Private/,
+  );
+});
+
+test("a one- or two-letter symbol is not masked across the log", () => {
+  const vault = new PrivateVault();
+  vault.add(
+    finding({
+      fingerprint: {
+        role: "security",
+        rule: "r",
+        file: "src/a.ts",
+        symbol: "x",
+      },
+    }),
+  );
+  assert.equal(vault.redact("x = 1 in src/a.ts"), "x = 1 in [private]");
+});
+
 test("the weekly prompt covers the four questions, STRIDE and the data flows", () => {
   const prompt = securityPrompt({ reason: "threat-model" }, new PrivateVault());
   for (const text of [...THREAT_QUESTIONS, ...STRIDE, "Forge credentials"])

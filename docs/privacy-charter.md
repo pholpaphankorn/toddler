@@ -11,7 +11,7 @@ Used by the security role's threat model. The source of truth is `src/security/c
 
 ## Unpublished vulnerability details
 
-Excluded from model input. They are kept only in the gitignored `.sandcastle/security/private.jsonl` until a person clears it. They may reach a provider only if this charter says so for that use and a person has approved it; today the charter allows no such use.
+Excluded from model input. They are kept only in the gitignored `.sandcastle/security/private.jsonl` until a person clears it. Run logs are masked of a private finding's file, its symbol and every line of 12 characters or more of its free text, such as its title, steps, evidence and acceptance. Only its kind, severity and rule name stay, since they say what sort of flaw it is but not where it is or how to reach it. They may reach a provider only if this charter says so for that use and a person has approved it; today the charter allows no such use.
 
 ## Review
 
