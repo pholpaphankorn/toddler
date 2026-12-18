@@ -41,6 +41,8 @@ export const codexAdapter = (
   lock: <T>(fn: () => Promise<T>) => Promise<T> = (fn) =>
     new MachineStore().withLock(fn),
 ) => ({
+  // A session that only reads can run here: the planning agent is asked on the first configured provider that states it.
+  readOnly: true,
   // With minLeftMs, a login that already has that much left (renewed by another run while this one waited for the lock) is not refreshed again.
   async renewLogin(minLeftMs?: number): Promise<boolean> {
     return lock(async () => {

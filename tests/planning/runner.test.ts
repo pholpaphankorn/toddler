@@ -60,7 +60,7 @@ test("a throwing or invalid planner leaves selection unchanged", async () => {
     );
     tracker.issues = async () => [issue(1)];
     await runner.run("main");
-    assert.equal(runner.plan, undefined);
+    assert.equal(runner.planning.plan, undefined);
     assert.ok(events.some((e) => e[0] === "stage"));
   }
 });
@@ -97,12 +97,12 @@ test("a plan with priority changes is not used while pending, and is asked about
   const pending = setup(() => [
     { number: 9, title: "t", state: "open", key: planKey() },
   ]);
-  await pending.runner.planFirst();
-  assert.equal(pending.runner.plan, undefined);
+  await pending.runner.planning.planFirst();
+  assert.equal(pending.runner.planning.plan, undefined);
   assert.equal(pending.filed.length, 0);
   const first = setup(() => []);
-  await first.runner.planFirst();
-  assert.equal(first.runner.plan, undefined);
+  await first.runner.planning.planFirst();
+  assert.equal(first.runner.planning.plan, undefined);
   assert.equal(first.filed.length, 1);
   assert.equal(first.filed[0]?.[2], "adult");
 });
@@ -111,8 +111,8 @@ test("a rejected plan leaves the queue as it is", async () => {
   const { runner, state, filed } = setup(() => [
     { number: 9, title: "t", state: "closed", wontfix: true, key: planKey() },
   ]);
-  await runner.planFirst();
-  assert.equal(runner.plan, undefined);
+  await runner.planning.planFirst();
+  assert.equal(runner.planning.plan, undefined);
   assert.equal((state as State).approvedPlan, undefined);
   assert.equal(filed.length, 0);
 });
@@ -121,8 +121,8 @@ test("an accepted plan is used and recorded", async () => {
   const { runner, state, filed } = setup(() => [
     { number: 9, title: "t", state: "closed", key: planKey() },
   ]);
-  await runner.planFirst();
-  assert.equal(runner.plan?.order.length, 2);
+  await runner.planning.planFirst();
+  assert.equal(runner.planning.plan?.order.length, 2);
   assert.equal((state as State).approvedPlan?.key, planKey());
   assert.equal(filed.length, 0);
 });
@@ -136,7 +136,7 @@ test("an accepted plan is applied by the host; a failed apply leaves it unrecord
   ok.t.applyPlan = async (changes: unknown) => {
     got.push(changes);
   };
-  await ok.runner.planFirst();
+  await ok.runner.planning.planFirst();
   assert.equal(got.length, 1);
   assert.deepEqual(got[0], [
     { issue: 1, priority: 2 },
@@ -147,8 +147,8 @@ test("an accepted plan is applied by the host; a failed apply leaves it unrecord
   bad.t.applyPlan = async () => {
     throw new Error("no");
   };
-  await bad.runner.planFirst();
-  assert.equal(bad.runner.plan, undefined);
+  await bad.runner.planning.planFirst();
+  assert.equal(bad.runner.planning.plan, undefined);
   assert.equal((bad.state as State).approvedPlan, undefined);
 });
 
@@ -181,10 +181,10 @@ test("an accepted plan that only grants parallel-safety is recorded without a tr
   t.applyPlan = async () => {
     writes++;
   };
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(writes, 0);
   assert.ok((state as State).approvedPlan);
-  assert.equal(runner.plan?.order[0]?.parallelSafe, true);
+  assert.equal(runner.planning.plan?.order[0]?.parallelSafe, true);
 });
 
 test("an applied plan with a dependency change stays approved on the next run", async () => {
@@ -220,10 +220,10 @@ test("an applied plan with a dependency change stays approved on the next run", 
   t.applyPlan = async () => {
     blockers = [2];
   };
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.ok((state as State).approvedPlan);
-  await runner.planFirst();
-  assert.equal(runner.plan?.order.length, 2);
+  await runner.planning.planFirst();
+  assert.equal(runner.planning.plan?.order.length, 2);
   assert.equal(filed.length, 0);
 });
 
@@ -253,7 +253,7 @@ test("a resumed run keeps its approved plan while inputs are unchanged, and repl
     { number: 9, title: "t", state: "closed", key: planKey() },
   ];
   const first = setup(accepted);
-  await first.runner.planFirst();
+  await first.runner.planning.planFirst();
   assert.ok((first.state as State).approvedPlan?.inputs);
   let calls = 0;
   const counting = async () => {
@@ -262,14 +262,14 @@ test("a resumed run keeps its approved plan while inputs are unchanged, and repl
   };
   const again = setup(accepted, counting);
   (again.state as State).approvedPlan = (first.state as State).approvedPlan;
-  await again.runner.planFirst();
+  await again.runner.planning.planFirst();
   assert.equal(calls, 0);
-  assert.equal(again.runner.plan?.order.length, 2);
+  assert.equal(again.runner.planning.plan?.order.length, 2);
   // A relevant input changed: the planner runs again.
   const changed = setup(accepted, counting);
   (changed.state as State).approvedPlan = (first.state as State).approvedPlan;
   changed.t.issues = async () => [issue(1), issue(2, ["extra"])];
-  await changed.runner.planFirst();
+  await changed.runner.planning.planFirst();
   assert.equal(calls, 1);
 });
 
@@ -287,9 +287,9 @@ test("an approved job held with a PR is not unresolved while its issue is open",
     status: "approved",
     pr: "https://example/pr/2",
   } as never;
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(calls, 1);
-  assert.deepEqual(runner.unresolved, []);
+  assert.deepEqual(runner.planning.unresolved, []);
 });
 
 test("an approved job with a PR whose issue closed (merged by hand) is not unresolved", async () => {
@@ -306,9 +306,9 @@ test("an approved job with a PR whose issue closed (merged by hand) is not unres
     status: "approved",
     pr: "https://example/pr/9",
   } as never;
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(calls, 1);
-  assert.deepEqual(runner.unresolved, []);
+  assert.deepEqual(runner.planning.unresolved, []);
 });
 
 test("unfinished work outside the queue is surfaced without planning or state changes", async () => {
@@ -322,10 +322,10 @@ test("unfinished work outside the queue is surfaced without planning or state ch
   );
   (state as State).jobs[7] = { number: 7, status: "review" } as never;
   const before = JSON.stringify(state);
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(calls, 0);
-  assert.deepEqual(runner.unresolved, [7]);
-  assert.equal(runner.plan, undefined);
+  assert.deepEqual(runner.planning.unresolved, [7]);
+  assert.equal(runner.planning.plan, undefined);
   assert.equal(JSON.stringify(state), before);
 });
 
@@ -340,11 +340,11 @@ test("a refresh replans only when the queue changed, and a new accepted finding 
       return swap;
     },
   );
-  await runner.planFirst();
-  await runner.planFirst();
+  await runner.planning.planFirst();
+  await runner.planning.planFirst();
   assert.equal(calls, 1);
   t.issues = async () => [issue(1), issue(2), issue(3)];
-  await runner.planFirst();
+  await runner.planning.planFirst();
   assert.equal(calls, 2);
   assert.ok(seen.includes(3));
 });
@@ -353,17 +353,17 @@ test("a failed tracker read during a refresh recovers the saved plan on the next
   const { runner, t } = setup(() => [
     { number: 9, title: "t", state: "closed", key: planKey() },
   ]);
-  await runner.planFirst();
-  assert.ok(runner.plan);
+  await runner.planning.planFirst();
+  assert.ok(runner.planning.plan);
   const read = t.issues;
   t.issues = async () => {
     throw new Error("transient");
   };
-  await runner.planFirst();
-  assert.equal(runner.plan, undefined);
+  await runner.planning.planFirst();
+  assert.equal(runner.planning.plan, undefined);
   t.issues = read;
-  await runner.planFirst();
-  assert.ok(runner.plan);
+  await runner.planning.planFirst();
+  assert.ok(runner.planning.plan);
 });
 
 test("a tracker change while an issue is running does not replan until the work finishes", async () => {
@@ -449,4 +449,66 @@ test("a tracker that reads a fixed commit sees a landed finding in the plan befo
   };
   await runner.run("main");
   assert.equal(started[2], 2);
+});
+
+// The planning agent call is the one read-only session before selection: codex, on the landed base, when codex is configured and has a planning model left.
+test("the planning agent is asked read-only on codex, on the landed base, with its prompt", async () => {
+  const asked: unknown[][] = [];
+  const { runner, fakeStage } = fixture(
+    {},
+    {
+      // Before a run sets its base, the base is origin/HEAD; the agent reads that commit.
+      git: (next) => async (file, args, options) =>
+        args?.[0] === "rev-parse" && args[1] === "origin/HEAD"
+          ? "base-sha"
+          : next(file, args, options),
+    },
+  );
+  fakeStage.score = (async (...args: unknown[]) => {
+    asked.push(args);
+    return "the answer";
+  }) as never;
+  const answer = await runner.planning.agent(
+    "PROMPT",
+    new AbortController().signal,
+  );
+  assert.equal(answer, "the answer");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]?.[0], "base-sha");
+  assert.equal(asked[0]?.[1], "codex");
+  assert.equal(asked[0]?.[2], runner.scheduler.modelFor("planning", "codex"));
+  assert.equal(asked[0]?.[3], "PROMPT");
+});
+
+test("no planning agent call without codex among the configured providers", async () => {
+  const asked: unknown[] = [];
+  const { runner, fakeStage } = fixture({ providers: ["claude"] }, {});
+  fakeStage.score = (async () => {
+    asked.push(true);
+    return "the answer";
+  }) as never;
+  const answer = await runner.planning.agent(
+    "PROMPT",
+    new AbortController().signal,
+  );
+  assert.equal(answer, undefined);
+  assert.deepEqual(asked, []);
+});
+
+test("no planning agent call when codex has no planning model left", async () => {
+  const asked: unknown[] = [];
+  const { runner, fakeStage } = fixture(
+    {},
+    { quotas: { available: (name: string) => name !== "codex" } },
+  );
+  fakeStage.score = (async () => {
+    asked.push(true);
+    return "the answer";
+  }) as never;
+  const answer = await runner.planning.agent(
+    "PROMPT",
+    new AbortController().signal,
+  );
+  assert.equal(answer, undefined);
+  assert.deepEqual(asked, []);
 });

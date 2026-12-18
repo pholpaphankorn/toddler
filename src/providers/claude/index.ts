@@ -57,6 +57,8 @@ export const claudeAdapter = (
   readCredentials: () => Promise<ClaudeCredentials | undefined> = () =>
     claudeCredentials(),
 ) => ({
+  // Claude has no read-only session the planning agent can use, so the planning agent never runs on it.
+  readOnly: false,
   async readUsage(config: Defaults, renewed = false): Promise<Reading> {
     const token = await claudeUsageToken(readLogin);
     const response = await fetch("https://api.anthropic.com/api/oauth/usage", {

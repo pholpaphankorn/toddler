@@ -135,8 +135,8 @@ const approvalKey = proposal(substantiveChanges(queue, proposed)).key;
 test("planning runs before selection; the blocked issue is held back and independent work is identified", async () => {
   const s = scenario("accepted");
   s.setKey(approvalKey);
-  await s.runner.planFirst();
-  const plan = s.runner.plan;
+  await s.runner.planning.planFirst();
+  const plan = s.runner.planning.plan;
   assert.ok(plan);
   const byIssue = new Map(plan.order.map((e) => [e.issue, e]));
   assert.deepEqual(byIssue.get(12)?.dependencies, []);
@@ -179,8 +179,8 @@ test("planning runs before selection; the blocked issue is held back and indepen
 
 test("without approval the plan is asked for once and nothing is written", async () => {
   const s = scenario("pending");
-  await s.runner.planFirst();
-  assert.equal(s.runner.plan, undefined);
+  await s.runner.planning.planFirst();
+  assert.equal(s.runner.planning.plan, undefined);
   assert.equal(s.filed.length, 1);
   assert.equal(s.filed[0]?.[2], "adult");
   assert.equal(s.writes.length, 0);
@@ -189,8 +189,8 @@ test("without approval the plan is asked for once and nothing is written", async
 test("a rejected plan leaves tracker priority and dependencies unchanged", async () => {
   const s = scenario("rejected");
   s.setKey(approvalKey);
-  await s.runner.planFirst();
-  assert.equal(s.runner.plan, undefined);
+  await s.runner.planning.planFirst();
+  assert.equal(s.runner.planning.plan, undefined);
   assert.equal(s.writes.length, 0);
   assert.equal(s.filed.length, 0);
   assert.equal(s.state.approvedPlan, undefined);
@@ -199,7 +199,7 @@ test("a rejected plan leaves tracker priority and dependencies unchanged", async
 test("a resumed run keeps the approved plan, asks for no new approval and writes nothing", async () => {
   const first = scenario("accepted");
   first.setKey(approvalKey);
-  await first.runner.planFirst();
+  await first.runner.planning.planFirst();
   const approved = first.state.approvedPlan;
   assert.ok(approved);
   assert.equal(first.writes.length, 1);
@@ -213,20 +213,20 @@ test("a resumed run keeps the approved plan, asks for no new approval and writes
   // Resumed against the tracker the first run wrote to: #12 now sorts before #10, so the inputs
   // changed and the planner is asked again; the saved plan still stands, with no approval or write.
   const resumed = resume(true, true);
-  await resumed.runner.planFirst();
+  await resumed.runner.planning.planFirst();
   assert.equal(resumed.calls(), 1);
   assert.equal(resumed.writes.length, 0);
   assert.equal(resumed.filed.length, 0);
   // A tracker that reports no priority leaves the queue unlike the plan. Only the saved plan
   // keeps the run from planning and writing the approved changes again.
   const kept = resume(true, false);
-  await kept.runner.planFirst();
+  await kept.runner.planning.planFirst();
   assert.equal(kept.calls(), 0);
   assert.equal(kept.writes.length, 0);
   assert.equal(kept.filed.length, 0);
   const lost = resume(false, false);
-  await lost.runner.planFirst();
+  await lost.runner.planning.planFirst();
   assert.equal(lost.calls(), 1);
   assert.equal(lost.writes.length, 1);
-  assert.deepEqual(resumed.runner.plan, first.runner.plan);
+  assert.deepEqual(resumed.runner.planning.plan, first.runner.planning.plan);
 });
