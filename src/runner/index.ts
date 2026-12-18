@@ -402,7 +402,7 @@ export class Runner {
     const shared = this.budgeted();
     this.tracker = shared.tracker;
     this.forge = shared.forge;
-    // Live views, so a collaborator replaced on the Runner (a test double) is the one Landing uses.
+    // Live views, so a collaborator replaced on the Runner (a test double) is the one the stage calls, the finders and Landing use.
     const runner = this;
     this.stageCalls = new StageCalls({
       get stageTimeoutMinutes() {

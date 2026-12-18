@@ -1,4 +1,4 @@
-// Owns renewing a provider login on the host and turning a failed stage into a StageFailure, stopping the provider on a limit. Leaves deciding when to renew and what a failure ends to index.ts.
+// Owns renewing a provider login on the host and turning a failed stage into a StageFailure, stopping the provider on a limit. Leaves deciding when to renew and what a failure ends to stage-call.ts.
 import { providerAdapters } from "../providers/index.ts";
 import type { Provider } from "../config/index.ts";
 import type { Reservation, Scheduler } from "../scheduler.ts";
