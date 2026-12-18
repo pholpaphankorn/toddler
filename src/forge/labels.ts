@@ -1,5 +1,5 @@
-// Owns the label setup and spec-children check both forges share; leaves each forge's API calls to its own file.
-import { type Issue, ready } from "../issues/index.ts";
+// Owns the label setup, the spec-children check, doctor's issue checks and the priority field both forges share; leaves each forge's API calls to its own file.
+import { type Issue, priorityOf, ready } from "../issues/index.ts";
 import { type Config } from "../config/index.ts";
 export const toddlerLabels = (config: Config) => [
   ...new Set([
@@ -55,6 +55,31 @@ export async function setupLabels(
   }
   return failed;
 }
+// An issue's priority, present only when a `priority:<n>` label says so.
+export function priorityField(labels: string[]) {
+  const priority = priorityOf(labels);
+  return priority === undefined ? {} : { priority };
+}
+
+// Doctor's checks for issues on the forge: the issue label, the spec children and each toddler label. None when issues live in files.
+export function forgeIssueChecks(
+  config: Config,
+  checkLabel: (name: string) => Promise<string>,
+  specChildrenCheck: () => Promise<string>,
+): [string, () => Promise<string>][] {
+  if (config.issues !== "forge") return [];
+  return [
+    ["Issue label", () => checkLabel(config.issueLabel)],
+    ["Spec children", specChildrenCheck],
+    ...toddlerLabels(config)
+      .filter((name) => name !== config.issueLabel)
+      .map((name): [string, () => Promise<string>] => [
+        `Label ${name}`,
+        () => checkLabel(name),
+      ]),
+  ];
+}
+
 // Open spec children toddler would never pick: no issueLabel, and not adult/blocked on purpose.
 export function specChildren(
   config: Config,
