@@ -26,7 +26,7 @@ import { MergeFixNeeded } from "../../src/landing/merge-fix.ts";
 import { verifyTail } from "../../src/logtail.ts";
 import { HostError } from "../../src/host-error.ts";
 import type { Verified } from "../../src/stage/index.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { CloseRefused, type Tracker } from "../../src/tracker/index.ts";
 import {
   hostMerge,

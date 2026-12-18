@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture } from "../runner-fixture.ts";
 import { command } from "../../src/process.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { dedupeFinding, readKey } from "../../src/findings/dedupe.ts";
 import { charters, REPRODUCE_THEN_PASS } from "../../src/finder/index.ts";

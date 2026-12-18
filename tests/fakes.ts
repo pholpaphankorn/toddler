@@ -28,8 +28,13 @@ export function fakeTracker(
 ): Tracker & Record<string, unknown> {
   return {
     issues: async () => [],
+    drafts: async () => [],
+    readFrom: async () => undefined,
     blocked: async () => false,
     comments: async () => [],
+    lineage: async () => ({ blockers: [] }),
+    adultHistory: async () => [],
+    knownIssues: async () => [],
     spec: async () => {
       throw new Error("unused");
     },
@@ -38,6 +43,12 @@ export function fakeTracker(
         ? { ref: `local issue ${item.number}`, closes: "" }
         : { ref: `#${item.number}`, closes: `Closes #${item.number}\n\n` },
     branch: (number) => `toddler/${local ? "local" : "issue"}-${number}`,
+    writePlan: async () => "applied",
+    writeRepair: async () => "applied",
+    writeFinding: async () => ({ number: 0, landed: "applied" }),
+    closeWontfixFollowUps: async () => [],
+    discardFinding: async () => undefined,
+    markFindingPending: async () => undefined,
     close: async () => undefined,
     ...overrides,
   } as Tracker & Record<string, unknown>;
@@ -120,12 +131,12 @@ export function fakeSandbox(overrides: Record<string, unknown> = {}) {
   };
 }
 
-// Records each finding the host writes as a forge issue through createFinding, in write order.
+// Records each finding the host writes as a forge issue through writeFinding, in write order.
 export function recordFindings(tracker: Tracker) {
-  const written: Parameters<NonNullable<Tracker["createFinding"]>>[0][] = [];
-  tracker.createFinding = async (finding) => {
+  const written: Parameters<Tracker["writeFinding"]>[0][] = [];
+  tracker.writeFinding = async (finding) => {
     written.push(finding);
-    return { number: written.length };
+    return { number: written.length, landed: "applied" };
   };
   return written;
 }

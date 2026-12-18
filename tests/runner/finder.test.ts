@@ -356,9 +356,9 @@ const waitingRun = (writes: boolean) => {
     built.push(job.number);
     return { sha: "x", stdout: "", verification: "" };
   };
-  tracker.createFinding = async () => {
+  tracker.writeFinding = async () => {
     written = true;
-    return { number: 1 };
+    return { number: 1, landed: "applied" };
   };
   tracker.issues = async () => (written ? [issue(1)] : []);
   const original = fakeStage.run.bind(fakeStage);

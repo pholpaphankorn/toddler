@@ -7,7 +7,7 @@ import type { Plan } from "../plan-record.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 import type { StageRunner } from "../stage/index.ts";
 import type { Scheduler } from "../scheduler.ts";
-import type { Tracker } from "../tracker/index.ts";
+import { once, type Tracker } from "../tracker/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import type { ProviderAdapter } from "../providers/index.ts";
 import { landFinding, landPlan } from "../landing/index.ts";
@@ -143,8 +143,7 @@ export class PlanningGate {
     // Blockers outside the queue (closed ones) are not the plan's to change; they travel with every change set.
     const outside = new Map<number, number[]>();
     for (const [index, issue] of issues.entries()) {
-      const blockers =
-        (await this.deps.tracker.lineage?.(issue))?.blockers ?? [];
+      const blockers = (await this.deps.tracker.lineage(issue)).blockers;
       outside.set(
         issue.number,
         blockers.filter((b) => !queued.has(b)),
@@ -180,7 +179,7 @@ export class PlanningGate {
       }
       return approved.plan;
     }
-    const seen = verdict((await this.deps.tracker.knownIssues?.()) ?? [], key);
+    const seen = verdict(await this.deps.tracker.knownIssues(), key);
     if (seen === "accepted") {
       // The host, not the planner, writes the approved changes; a rejected set changes nothing and the queue stays as it is.
       try {
@@ -195,16 +194,14 @@ export class PlanningGate {
               }
             : c,
         );
-        if (!applied.length) {
-          // Only a parallel-safety grant: nothing to write to the tracker.
-        } else if (this.deps.tracker.writePlan)
+        // Only a parallel-safety grant leaves nothing to write to the tracker.
+        if (applied.length)
           await landPlan(
             { tracker: this.deps.tracker, forge: this.deps.forge },
             applied,
             this.deps.baseBranch(),
             this.deps.stopSignal(),
           );
-        else await this.deps.tracker.applyPlan?.(applied);
       } catch (error) {
         console.error(`[planning] not applied: ${(error as Error).message}`);
         return undefined;
@@ -213,31 +210,26 @@ export class PlanningGate {
       this.deps.save();
       return plan;
     }
-    if (seen === "unasked") {
-      const label = "adult";
-      if (this.deps.tracker.createFinding)
-        await this.deps.tracker.createFinding(finding, "planning", label);
-      else if (this.deps.tracker.writeFinding)
-        await landFinding(
-          {
-            tracker: this.deps.tracker,
-            forge: this.deps.forge,
-            config: this.deps.config,
-          },
-          finding,
-          "planning",
-          label,
-          this.deps.baseBranch(),
-          this.deps.stopSignal(),
-        );
-    }
+    if (seen === "unasked")
+      await landFinding(
+        {
+          tracker: this.deps.tracker,
+          forge: this.deps.forge,
+          config: this.deps.config,
+        },
+        finding,
+        "planning",
+        "adult",
+        this.deps.baseBranch(),
+        this.deps.stopSignal(),
+      );
     return undefined;
   }
 
   // Before selection: report malformed issues, apply the role's safe format repairs through the tracker, and ask an adult issue for any intent that is missing, blocking the malformed issue on it.
   async checkFormat(plan: Plan | undefined, reportOnly = false): Promise<void> {
     const queued = await this.deps.candidates();
-    const drafts = (await this.deps.tracker.drafts?.()) ?? [];
+    const drafts = await this.deps.tracker.drafts();
     const issues = [...queued, ...drafts];
     const found = malformed(issues, this.deps.config);
     const isQueued = (n: number) => queued.some((i) => i.number === n);
@@ -260,23 +252,21 @@ export class PlanningGate {
       // Drafts are reported without making them eligible for selection.
       if (!isQueued(m.issue)) continue;
       const issue = issues.find((i) => i.number === m.issue)!;
-      const repair =
-        tracker.repairIssue || tracker.writeRepair
-          ? plan?.repairs
-              ?.filter((r) => r.issue === m.issue)
-              .map((r) => safeRepair(issue, r, this.deps.config))
-              .find(Boolean)
-          : undefined;
+      const repair = plan?.repairs
+        ?.filter((r) => r.issue === m.issue)
+        .map((r) => safeRepair(issue, r, this.deps.config))
+        .find(Boolean);
       if (repair) {
         const { issue: n, ...fields } = repair;
-        await this.writeRepair(n, fields);
-        if (!tracker.writeRepair) this.heldForFormat.delete(n);
+        // Only a forge applies the repair at once; a file's repair lands on the base first.
+        if ((await this.writeRepair(n, fields)) === "applied")
+          this.heldForFormat.delete(n);
         continue;
       }
       // A missing label alone is only reported: it says nothing about what is wanted.
       const wanted = intentProblems(m, this.deps.config);
       if (!wanted.length) continue;
-      const known = (await tracker.knownIssues?.()) ?? [];
+      const known = await tracker.knownIssues();
       let question = intentQuestion({ ...m, problems: wanted });
       let prior = known.find((k) => k.key === question.key);
       while (prior?.state === "closed") {
@@ -285,46 +275,38 @@ export class PlanningGate {
       }
       const { finding } = question;
       let asked = prior?.number;
-      if (!prior) {
-        if (tracker.createFinding)
-          asked = (await tracker.createFinding(finding, "planning", "adult"))
-            .number;
-        else if (tracker.writeFinding)
-          asked = (
-            await landFinding(
-              { tracker, forge: this.deps.forge, config: this.deps.config },
-              finding,
-              "planning",
-              "adult",
-              this.deps.baseBranch(),
-              this.deps.stopSignal(),
-            )
-          )?.number;
-      }
+      if (!prior)
+        asked = (
+          await landFinding(
+            { tracker, forge: this.deps.forge, config: this.deps.config },
+            finding,
+            "planning",
+            "adult",
+            this.deps.baseBranch(),
+            this.deps.stopSignal(),
+          )
+        ).number;
       if (asked !== undefined)
         await this.writeRepair(m.issue, { blockedBy: [asked] });
     }
   }
 
-  // A repair goes through the tracker: committed on the base and delivered when the tracker reads from the base, else written directly.
+  // A repair goes through the tracker: a forge applies it at once ("applied"); a file's commit on the base is delivered here.
   private async writeRepair(
     number: number,
     repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
-  ): Promise<void> {
+  ): Promise<"applied" | undefined> {
     const tracker = this.deps.tracker;
-    if (!tracker.writeRepair) {
-      await tracker.repairIssue?.(number, repair);
-      return;
-    }
-    const base = await this.deps.forge.base(this.deps.baseBranch());
-    const written = await tracker.writeRepair(number, repair, base.ref);
-    if (!written) return;
+    const base = once(() => this.deps.forge.base(this.deps.baseBranch()));
+    const landed = await tracker.writeRepair(number, repair, base);
+    if (landed === "applied") return "applied";
+    if (!landed) return undefined;
     try {
       const delivered = await this.deps.forge.deliver({
         signal: this.deps.stopSignal(),
-        branch: written.branch,
-        sha: written.sha,
-        base: base.branch,
+        branch: landed.branch,
+        sha: landed.sha,
+        base: (await base()).branch,
         issue: number,
         title: `Repair format of issue ${number}`,
         body: `## Summary\n\ntoddler's host repaired the format of issue ${number} before selection.\n`,
@@ -334,8 +316,9 @@ export class PlanningGate {
           `[format] repair of issue #${number} was not delivered (${delivered.state})`,
         );
     } finally {
-      await tracker.discardFinding?.(written.branch);
+      await tracker.discardFinding(landed.branch);
     }
+    return undefined;
   }
 
   // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.

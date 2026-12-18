@@ -1,4 +1,5 @@
 import test from "node:test";
+import { baseAt } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -362,7 +363,7 @@ test("a hosted finding request is submitted and the testing session starts", asy
         .filter(Boolean).length,
       1,
     );
-    tracker.readFrom?.(submitted);
+    await tracker.readFrom(baseAt(submitted));
     const filed = await tracker.issues();
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.body ?? "", /hosted-tail/);
@@ -406,7 +407,7 @@ test("a limited run reserves time for the testing session after a live timeout",
         }),
       },
     );
-    tracker.createFinding = async () => ({ number: 1 });
+    tracker.writeFinding = async () => ({ number: 1, landed: "applied" });
     let prompt = "";
     fakeStage.run = async (request) => {
       prompt = request.prompt;
@@ -597,9 +598,9 @@ test("a failed live test with blank output still files a finding", async () => {
       { root, git: () => command, forge: new NoneForge(root) },
     );
     const filed: { actual: string }[] = [];
-    tracker.createFinding = async (finding) => {
+    tracker.writeFinding = async (finding) => {
       filed.push(finding);
-      return { number: 1 };
+      return { number: 1, landed: "applied" };
     };
     fakeStage.run = async () => ({
       log: "",
@@ -711,10 +712,10 @@ test("a tracker error keeps the finding for a later run", async () => {
           clock: fakeClock({ now: () => start + run * DAY_MS }),
         },
       );
-      tracker.createFinding = async (finding) => {
+      tracker.writeFinding = async (finding) => {
         attempts.push(finding.actual);
         if (attempts.length === 1) throw new Error("refused");
-        return { number: attempts.length };
+        return { number: attempts.length, landed: "applied" };
       };
       fakeStage.run = async (request) => {
         prompts.push(request.prompt);

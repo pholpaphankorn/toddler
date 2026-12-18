@@ -1,0 +1,242 @@
+import { test } from "node:test";
+import { writeFindingFile } from "../tracker-base.ts";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { landingRepo } from "../landing-repo.ts";
+import { command } from "../../src/process.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
+import type { NewIssue } from "../../src/tracker/index.ts";
+
+// Direct tests of the files tracker's finding writes and adult history, read straight from git, with no Runner.
+
+const finding = (
+  title: string,
+  fingerprint?: NewIssue["fingerprint"],
+): NewIssue => ({
+  title,
+  steps: ["run doctor", "read output"],
+  expected: "no crash",
+  actual: "crash",
+  acceptance: ["doctor exits 0"],
+  fingerprint,
+});
+
+const crash = {
+  role: "testing",
+  rule: "crash",
+  file: "src/doctor.ts",
+  symbol: "run",
+};
+
+// A repository with one issue (41) under spec 3, read from main.
+function findingRepo() {
+  const repo = landingRepo();
+  mkdirSync(join(repo.root, ".sandcastle/specs/3-other/issues"), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(repo.root, ".sandcastle/specs/3-other/issues/41-x.md"),
+    "---\ntitle: X\n---\n",
+  );
+  repo.git("add", ".");
+  repo.git("commit", "-qm", "specs");
+  const base = repo.git("rev-parse", "HEAD");
+  return { repo, base, tracker: new FilesTracker(repo.root, command) };
+}
+
+const refExists = (root: string, ref: string) =>
+  spawnSync("git", ["show-ref", "--verify", "--quiet", ref], { cwd: root })
+    .status === 0;
+
+test("a finding is written as an issue file on the base, numbered above every issue, held by its own branch", async () => {
+  const { repo, base, tracker } = findingRepo();
+  const written = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  assert.equal(written.number, 42);
+  assert.equal(written.branch, "toddler/finding-42");
+  assert.equal(repo.git("rev-parse", written.branch), written.sha);
+  assert.equal(
+    repo.git("rev-parse", "HEAD"),
+    base,
+    "the checkout's HEAD is untouched",
+  );
+  assert.equal(
+    written.file,
+    ".sandcastle/specs/4-testing-findings/issues/42-doctor-crashes.md",
+  );
+  const text = repo.git("show", `${written.sha}:${written.file}`);
+  assert.match(
+    text,
+    /^---\ntitle: "Doctor crashes"\nlabels: \[toddler, found-by-testing\]\n/,
+  );
+  assert.match(
+    text,
+    /### Steps to reproduce\n\n1\. run doctor\n2\. read output/,
+  );
+});
+
+test("a finding is numbered above a finding still held by another branch", async () => {
+  const { base, tracker } = findingRepo();
+  const first = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  const second = await writeFindingFile(
+    tracker,
+    finding("Doctor hangs"),
+    "testing",
+    "toddler",
+    base,
+  );
+  assert.equal(first.number, 42);
+  assert.equal(second.number, 43);
+  assert.equal(second.branch, "toddler/finding-43");
+});
+
+test("a pending finding is not a known issue until it is unmarked", async () => {
+  const { repo, base, tracker } = findingRepo();
+  const written = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  await tracker.markFindingPending(written.branch, true);
+  assert.ok(refExists(repo.root, "refs/toddler/pending/finding-42"));
+  const known = async () =>
+    (await tracker.knownIssues())
+      .filter((k) => k.number === 42)
+      .map((k) => [k.number, k.state, k.title]);
+  assert.deepEqual(await known(), []);
+  await tracker.markFindingPending(written.branch, false);
+  assert.ok(!refExists(repo.root, "refs/toddler/pending/finding-42"));
+  assert.deepEqual(await known(), [[42, "open", "Doctor crashes"]]);
+});
+
+test("a pending finding with the same fingerprint is returned again, not written under a second number", async () => {
+  const { base, tracker } = findingRepo();
+  const first = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes", crash),
+    "testing",
+    "toddler",
+    base,
+  );
+  await tracker.markFindingPending(first.branch, true);
+  const again = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes", crash),
+    "testing",
+    "toddler",
+    base,
+  );
+  assert.deepEqual(again, first);
+});
+
+test("discarding a finding drops its branch and pending mark, so its number is free to take again", async () => {
+  const { repo, base, tracker } = findingRepo();
+  const first = await writeFindingFile(
+    tracker,
+    finding("Doctor crashes"),
+    "testing",
+    "toddler",
+    base,
+  );
+  await tracker.markFindingPending(first.branch, true);
+  await tracker.discardFinding(first.branch);
+  assert.ok(!refExists(repo.root, "refs/heads/toddler/finding-42"));
+  assert.ok(!refExists(repo.root, "refs/toddler/pending/finding-42"));
+  const next = await writeFindingFile(
+    tracker,
+    finding("Doctor hangs"),
+    "testing",
+    "toddler",
+    base,
+  );
+  assert.equal(next.number, 42);
+});
+
+// A repository whose one adult issue file has the given history: each step is [epoch seconds, file text or undefined
+// for a deletion]. Commits carry those times, so the tracker's git reads see real dates.
+const T0 = 1_700_000_000;
+const MIN = 60;
+function adultRepo(steps: [number, string | undefined][]) {
+  const root = mkdtempSync(join(tmpdir(), "tracker-history-"));
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  const dir = join(root, ".sandcastle/specs/1-spec/issues");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "7-adult-thing.md");
+  for (const [seconds, text] of steps) {
+    if (text === undefined)
+      git("rm", "-q", "-f", ".sandcastle/specs/1-spec/issues/7-adult-thing.md");
+    else writeFileSync(file, text);
+    git("add", "-A");
+    spawnSync("git", ["commit", "-qm", "step", "--allow-empty"], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: `${seconds} +0000`,
+        GIT_COMMITTER_DATE: `${seconds} +0000`,
+      },
+    });
+  }
+  return root;
+}
+
+const labels = "labels: [toddler, adult]";
+
+test("an adult issue reports when it opened, was first assigned and closed, from its file's commits", async () => {
+  const root = adultRepo([
+    [T0, `---\n${labels}\n---\nbody`],
+    [T0 + 30 * MIN, `---\n${labels}\nassignee: sam\n---\nbody`],
+    [T0 + 90 * MIN, `---\n${labels}\nassignee: sam\nstatus: closed\n---\nbody`],
+  ]);
+  const tracker = new FilesTracker(root);
+  assert.deepEqual(await tracker.adultHistory("adult"), [
+    {
+      number: 7,
+      opened: T0 * 1000,
+      assigned: (T0 + 30 * MIN) * 1000,
+      closed: (T0 + 90 * MIN) * 1000,
+    },
+  ]);
+});
+
+test("only issues carrying the asked label are adult history", async () => {
+  const root = adultRepo([[T0, "---\nlabels: [toddler]\n---\nbody"]]);
+  assert.deepEqual(await new FilesTracker(root).adultHistory("adult"), []);
+});
+
+test("an adult issue whose file was deleted is closed when it went; one recorded as closed is not read again", async () => {
+  const root = adultRepo([
+    [T0, `---\n${labels}\n---\nbody`],
+    [T0 + 60 * MIN, undefined],
+  ]);
+  const tracker = new FilesTracker(root);
+  assert.deepEqual(await tracker.adultHistory("adult"), [
+    { number: 7, opened: T0 * 1000, closed: (T0 + 60 * MIN) * 1000 },
+  ]);
+  assert.deepEqual(
+    await tracker.adultHistory("adult", () => new Set(["closed"])),
+    [],
+  );
+});

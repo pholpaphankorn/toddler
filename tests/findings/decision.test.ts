@@ -1,10 +1,11 @@
 import { test } from "node:test";
+import { baseAt, writeFindingFile } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { landingRepo } from "../landing-repo.ts";
 import { command } from "../../src/process.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { GitHubForge } from "../../src/forge/github.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import {
@@ -44,7 +45,8 @@ test("files tracker: a decision issue and its blocked toddler follow-up read bac
   repo.git("add", ".");
   repo.git("commit", "-qm", "specs");
   const tracker = new FilesTracker(repo.root, command);
-  const written = await tracker.writeFinding!(
+  const written = await writeFindingFile(
+    tracker,
     finding,
     "testing",
     "adult",
@@ -54,7 +56,8 @@ test("files tracker: a decision issue and its blocked toddler follow-up read bac
   assert.equal(written.number, 43);
   await tracker.markFindingPending!(written.branch, true);
   assert.equal(
-    (await tracker.writeFinding!(finding, "testing", "adult", "main")).branch,
+    (await writeFindingFile(tracker, finding, "testing", "adult", "main"))
+      .branch,
     written.branch,
   );
   await tracker.markFindingPending!(written.branch, false);
@@ -212,8 +215,13 @@ test("github: a decision issue and a blocked follow-up are created once; won't f
     repository: "o/r",
   } as Config;
   const { tracker } = new GitHubForge(".", config, async () => "", run);
-  const first = await tracker.createFinding!(finding, "testing", "adult");
-  assert.deepEqual(first, { number: 7, followUp: 8 });
+  const first = await tracker.writeFinding(
+    finding,
+    "testing",
+    "adult",
+    baseAt("main"),
+  );
+  assert.equal(first.number, 8);
   // Read back: labels and the blocked_by edge.
   assert.deepEqual(
     stored.map((i) => i.labels.map((l) => l.name)),
@@ -229,7 +237,7 @@ test("github: a decision issue and a blocked follow-up are created once; won't f
   assert.ok(edge.includes("issue_id=700"));
   // Again: nothing new.
   assert.deepEqual(
-    await tracker.createFinding!(finding, "testing", "adult"),
+    await tracker.writeFinding(finding, "testing", "adult", baseAt("main")),
     first,
   );
   assert.equal(stored.length, 2);

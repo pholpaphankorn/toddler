@@ -1,3 +1,4 @@
+import { baseAt } from "../tracker-base.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -12,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command } from "../../src/process.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { CloseRefused } from "../../src/tracker/index.ts";
 
 test("files tracker reads a spec and its issues", async () => {
@@ -306,7 +307,7 @@ test("writeRepair commits a format-only repair on the base, read from it, leavin
     git("commit", "-qm", "issues");
     const base = git("rev-parse", "HEAD");
     const tracker = new FilesTracker(root, command);
-    tracker.readFrom(base);
+    await tracker.readFrom(baseAt(base));
     assert.deepEqual(
       (await tracker.drafts()).map((i) => i.number),
       [5],
@@ -318,16 +319,17 @@ test("writeRepair commits a format-only repair on the base, read from it, leavin
         addLabels: ["toddler"],
         blockedBy: [9, 2],
       },
-      base,
+      baseAt(base),
     );
-    assert.ok(written);
+    if (written === undefined)
+      throw new Error("a files tracker commits its repair");
     assert.equal(git("status", "--porcelain"), "");
     assert.equal(git("rev-parse", "HEAD"), base);
     assert.equal(
       git("show", `${written.sha}:${dir}/5-draft.md`),
       "---\ntitle: Draft\nassignee: sam\nblocked_by: [2, 9]\nlabels: [toddler]\n---\nOriginal body\n\n## What to build\nmore",
     );
-    tracker.readFrom(written.sha);
+    await tracker.readFrom(baseAt(written.sha));
     assert.equal((await tracker.drafts()).length, 0);
     assert.deepEqual(
       (await tracker.issues()).find((i) => i.number === 5)?.labels,
@@ -337,7 +339,7 @@ test("writeRepair commits a format-only repair on the base, read from it, leavin
       await tracker.writeRepair(
         5,
         { addLabels: ["toddler"], blockedBy: [9] },
-        written.sha,
+        baseAt(written.sha),
       ),
       undefined,
     );

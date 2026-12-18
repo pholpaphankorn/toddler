@@ -1,3 +1,4 @@
+import type { AdultHistory } from "../src/tracker/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -110,9 +111,27 @@ test("forge adult issues write opened and closed; files issues write none withou
     });
     let open = [issue(7, ["toddler", "adult"])];
     tracker.issues = async () => open;
+    if (issues === "forge") {
+      // A forge answers each adult issue's opened and closed times from its own history.
+      const seen = new Map<number, AdultHistory>();
+      tracker.adultHistory = async () => {
+        for (const item of open)
+          if (!seen.has(item.number))
+            seen.set(item.number, { number: item.number, opened: clock.now() });
+        for (const [number, entry] of seen)
+          if (
+            entry.closed === undefined &&
+            !open.some((i) => i.number === number)
+          )
+            seen.set(number, { ...entry, closed: clock.now() });
+        return [...seen.values()];
+      };
+    }
     await runner.candidates();
     await runner.candidates();
     open = [];
+    // The forge history is read at most every five minutes, so the close is read a little later.
+    await clock.wait(5 * 60_000);
     await runner.candidates();
     if (issues === "files") {
       assert.equal(existsSync(path), false);

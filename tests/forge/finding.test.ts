@@ -1,3 +1,4 @@
+import { baseAt } from "../tracker-base.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GitHubForge } from "../../src/forge/github.ts";
@@ -53,7 +54,12 @@ for (const forge of ["github", "gitlab"] as const)
   ] as const)
     test(`${forge}: a ${label} finding becomes one labelled issue with a marker`, async () => {
       const { tracker, calls } = fake(forge);
-      const first = await tracker.createFinding!(finding, "testing", label);
+      const first = await tracker.writeFinding(
+        finding,
+        "testing",
+        label,
+        baseAt("main"),
+      );
       const post = calls.filter((c) => c.includes("POST"));
       assert.equal(post.length, 1);
       const labels =
@@ -73,7 +79,8 @@ for (const forge of ["github", "gitlab"] as const)
       assert.equal(first.number, 7);
       // The same finding again files nothing new.
       assert.equal(
-        (await tracker.createFinding!(finding, "testing", label)).number,
+        (await tracker.writeFinding(finding, "testing", label, baseAt("main")))
+          .number,
         7,
       );
       assert.equal(calls.filter((c) => c.includes("POST")).length, 1);
@@ -82,7 +89,7 @@ for (const forge of ["github", "gitlab"] as const)
 test("a failed write throws and files nothing", async () => {
   const { tracker } = fake("github", true);
   await assert.rejects(
-    tracker.createFinding!(finding, "testing", "toddler"),
+    tracker.writeFinding(finding, "testing", "toddler", baseAt("main")),
     /boom/,
   );
 });
@@ -90,16 +97,31 @@ test("a failed write throws and files nothing", async () => {
 test("a regression creates a new issue and retries reuse it", async () => {
   const { tracker } = fake("github");
   assert.equal(
-    (await tracker.createFinding!(finding, "testing", "toddler")).number,
+    (await tracker.writeFinding(finding, "testing", "toddler", baseAt("main")))
+      .number,
     7,
   );
   const regression = { ...finding, regressionOf: 7 };
   assert.equal(
-    (await tracker.createFinding!(regression, "testing", "toddler")).number,
+    (
+      await tracker.writeFinding(
+        regression,
+        "testing",
+        "toddler",
+        baseAt("main"),
+      )
+    ).number,
     8,
   );
   assert.equal(
-    (await tracker.createFinding!(regression, "testing", "toddler")).number,
+    (
+      await tracker.writeFinding(
+        regression,
+        "testing",
+        "toddler",
+        baseAt("main"),
+      )
+    ).number,
     8,
   );
 });
@@ -141,15 +163,16 @@ for (const forge of ["github", "gitlab"] as const)
       forge === "github"
         ? new GitHubForge(".", config, async () => "", run)
         : new GitLabForge(".", config, async () => "", run);
-    const out = await instance.tracker.createFinding!(
+    const out = await instance.tracker.writeFinding(
       {
         ...finding,
         decision: { question: "Q?", options: ["a", "b"], recommendation: "a" },
       },
       "testing",
       "adult",
+      baseAt("main"),
     );
-    assert.deepEqual(out, { number: 7, followUp: 8 });
+    assert.equal(out.number, 8);
     assert.match(stored[0]!.body, /## Options/);
     if (forge === "gitlab") {
       const link = calls.find((c) =>

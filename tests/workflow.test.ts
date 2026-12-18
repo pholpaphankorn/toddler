@@ -1,3 +1,4 @@
+import { fakeTracker } from "./fakes.ts";
 import {
   fixture,
   scripted,
@@ -12,7 +13,7 @@ import {
   type Seams,
 } from "./runner-fixture.ts";
 import { GitHubForge, NoneForge, type Polled } from "../src/forge/index.ts";
-import { FilesTracker } from "../src/tracker/files.ts";
+import { FilesTracker } from "../src/tracker/index.ts";
 import { CloseRefused } from "../src/tracker/index.ts";
 import { AttentionError } from "../src/jobs.ts";
 import test from "node:test";
@@ -2583,6 +2584,7 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
     {},
     {
       tracker: {
+        ...fakeTracker(false),
         issues: async () => [1, 2, 3, 4, 5, 6].map((number) => issue(number)),
         blocked: async (item) => {
           checked.push(item.number);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitHubForge, GitLabForge } from "../../src/forge/index.ts";
 import { ready } from "../../src/issues/index.ts";
-import { FilesTracker } from "../../src/tracker/files.ts";
+import { FilesTracker } from "../../src/tracker/index.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 
 const config = {

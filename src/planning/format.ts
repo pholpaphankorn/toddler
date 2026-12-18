@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { findingKey } from "../findings/index.ts";
 import type { Issue } from "../issues/index.ts";
 import type { Repair } from "../plan-record.ts";
-import type { Finding } from "../tracker/index.ts";
+import type { NewIssue } from "../tracker/index.ts";
 
 export interface Malformed {
   issue: number;
@@ -102,7 +102,7 @@ export function intentQuestion(
   item: Malformed,
   previous?: number,
 ): {
-  finding: Finding;
+  finding: NewIssue;
   key: string;
 } {
   const fingerprint = {

@@ -1,6 +1,7 @@
 // Owns `toddler plan`: printing the next stages and their estimates, starting nothing. Leaves what it shares with `toddler run` to wiring.ts and what a plan says to ../plan.ts.
 import { adultMinutes, estimateAdults } from "../adult-estimate.ts";
 import { type Config } from "../config/index.ts";
+import { trackerFacts } from "../tracker/index.ts";
 import { planJson, planText, previewFill } from "../plan.ts";
 import { calibration, calibrationText } from "../timing-calibration.ts";
 import { deadlineFor, runnerFor, timingFor, wire } from "./wiring.ts";
@@ -15,7 +16,8 @@ export async function plan(
   try {
     const runner = runnerFor(wired, { deadline });
     await wired.quotas.refresh();
-    if (runner.tracker.readFrom) await runner.defaultBranch(true);
+    // Only the files tracker reads issues from the base; a forge's issues are its own.
+    if (!trackerFacts[config.issues].onForge) await runner.defaultBranch(true);
     const pass = previewFill(
       runner.scheduler,
       await runner.candidates(true),

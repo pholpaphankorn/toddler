@@ -4,7 +4,6 @@ import { changesParentControl, holdReason } from "../landing/index.ts";
 import { psPids, type Pids } from "../machine.ts";
 import {
   diskFailure,
-  PROBE_EVERY_MS,
   recoverDisk,
   waitForDisk,
   waitForLockDisk,
@@ -35,17 +34,7 @@ import { StageCalls } from "./stage-call.ts";
 import { Timing } from "../timing.ts";
 import type { PlanTiming } from "../plan-estimates.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../adults.ts";
-import { readFile, statfs } from "node:fs/promises";
-import {
-  appendFileSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { statfs } from "node:fs/promises";
 import { type Config, type Provider, type Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";
 import { type Ranker, RankingError } from "../rankers/index.ts";
@@ -60,7 +49,7 @@ import {
   type Forge,
 } from "../forge/index.ts";
 import { trackerFacts } from "../tracker/index.ts";
-import { LocalInputError, type Tracker } from "../tracker/index.ts";
+import type { Tracker } from "../tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
 import { workOnce, type IssueDeps } from "./issue.ts";
 import { fillPass } from "../fill-pass.ts";
@@ -739,15 +728,13 @@ export class Runner {
     try {
       const files = !trackerFacts[this.config.issues].onForge;
       // A forge answers with real times, and the files tracker reads git for them: not more than every five minutes.
-      if (this.tracker.adultHistory) {
-        if (
-          this.adultsAt !== undefined &&
-          this.clock.now() - this.adultsAt < 300_000
-        )
-          return;
-        this.adultsAt = this.clock.now();
-      }
-      const history = await this.tracker.adultHistory?.(label, (number) =>
+      if (
+        this.adultsAt !== undefined &&
+        this.clock.now() - this.adultsAt < 300_000
+      )
+        return;
+      this.adultsAt = this.clock.now();
+      const history = await this.tracker.adultHistory(label, (number) =>
         this.adults!.recorded(number),
       );
       // Without any history the open list stands in; files issues are never read from it.
@@ -761,7 +748,7 @@ export class Runner {
   // Spec and blockers as the tracker knows them; a failed read leaves them out.
   async lineage(issue: Issue): Promise<{ spec?: number; blockers?: number[] }> {
     try {
-      return (await this.tracker.lineage?.(issue)) ?? {};
+      return await this.tracker.lineage(issue);
     } catch {
       return {};
     }
@@ -787,7 +774,7 @@ export class Runner {
   async defaultBranch(plan = false): Promise<string> {
     this.retrying = !plan && !forgeFacts[this.config.forge].local;
     const base = await rulesForBase(() => this.base("base"), this.readRules);
-    this.tracker.readFrom?.(await this.git(["rev-parse", base.ref]));
+    await this.tracker.readFrom(async () => base);
     // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
     this.config.parentControl = base.rules;
     return base.branch;
@@ -986,7 +973,7 @@ export class Runner {
       this.forge.base(baseBranch),
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
-    this.tracker.readFrom?.(baseSha);
+    await this.tracker.readFrom(async () => base);
     if (!this.planning.enabled)
       try {
         await this.planning.checkFormat(undefined);
@@ -1317,11 +1304,9 @@ export class Runner {
   }
   private async planNextBatch(baseBranch: string): Promise<void> {
     // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
-    if (this.tracker.readFrom)
-      try {
-        const base = await this.forge.base(baseBranch);
-        this.tracker.readFrom(await this.git(["rev-parse", base.ref]));
-      } catch {}
+    try {
+      await this.tracker.readFrom(() => this.forge.base(baseBranch));
+    } catch {}
     await this.planning.planFirst();
   }
   // The slots are filled only while the shortest session this run could start still fits before the deadline.

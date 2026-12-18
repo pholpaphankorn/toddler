@@ -43,9 +43,9 @@ function night(reply: () => string = () => answer()) {
     running--;
     return { log: "", sha: "base", stdout: reply(), verification: "" };
   };
-  tracker.createFinding = async (item, role, label) => {
+  tracker.writeFinding = async (item, role, label) => {
     written.push({ title: item.title, role, label });
-    return { number: written.length };
+    return { number: written.length, landed: "applied" };
   };
   const fill = async () => {
     const tracked: Promise<void>[] = [];

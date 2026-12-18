@@ -138,11 +138,14 @@ const setup = (seams: Seams = {}) => {
     { ...issue(2, ["toddler"]), body: good },
   ];
   t.knownIssues = async () => [];
-  t.createFinding = async (...args: unknown[]) => {
+  t.writeFinding = async (...args: unknown[]) => {
     filed.push(args);
-    return { number: 9 };
+    return { number: 9, landed: "applied" };
   };
-  t.repairIssue = async (...args: unknown[]) => void repairs.push(args);
+  t.writeRepair = async (number: number, repair: unknown) => {
+    repairs.push([number, repair]);
+    return "applied";
+  };
   return { runner, t, tracker, filed, repairs, events };
 };
 
@@ -253,7 +256,7 @@ test("a malformed draft is only reported; a malformed queued issue is held from 
 test("a tracker failure during a fill is reported without stopping selection", async (test) => {
   const { runner, t, tracker } = setup();
   t.issues = async () => [{ ...issue(1), body: "vague" }];
-  t.createFinding = async () => {
+  t.writeFinding = async () => {
     throw new Error("tracker unavailable");
   };
   const errors: string[] = [];
