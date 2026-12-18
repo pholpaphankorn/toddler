@@ -22,7 +22,7 @@ import {
   DECISION_MARKER,
   type KnownIssue,
 } from "../findings/index.ts";
-import { type Issue } from "../issues/index.ts";
+import { byPriority, type Issue } from "../issues/index.ts";
 import { command, type Command } from "../process.ts";
 import {
   CloseRefused,
@@ -351,14 +351,14 @@ export class FilesTracker implements Tracker {
     // Unlabelled open files are drafts: never picked, but still in this.open as blockers.
     return [...this.open.values()]
       .filter((issue) => issue.labels.includes(this.issueLabel))
-      .sort((a, b) => a.number - b.number)
       .map(({ number, title, body, labels, priority }) => ({
         number,
         title,
         body,
         labels,
         ...(priority === undefined ? {} : { priority }),
-      }));
+      }))
+      .sort(byPriority);
   }
   // Open issue files without the toddler label: drafts that selection never sees, so the format check can report them.
   async drafts(): Promise<Issue[]> {

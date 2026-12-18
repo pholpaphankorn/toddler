@@ -742,6 +742,34 @@ export class Runner {
       ? found.filter((i) => !this.heldForFormat.has(i.number))
       : found;
   }
+  // One read-only agent call for the planning role on the landed base. Undefined when no provider can run it now: only codex has a read-only mode, and it must be configured with quota left.
+  async planAgent(
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const provider = "codex";
+    const model = this.scheduler.modelFor("planning", provider);
+    if (
+      !this.config.providers.includes(provider) ||
+      model === undefined ||
+      !this.stages.score
+    )
+      return undefined;
+    const base = await this.forge.base(this.baseBranch);
+    const sha = await this.git(["rev-parse", base.ref]);
+    const reservation = this.scheduler.reserve(provider, model);
+    try {
+      return await this.stages.score(
+        sha,
+        provider,
+        model,
+        prompt,
+        AbortSignal.any([signal, reservation.signal, this.stopping.signal]),
+      );
+    } finally {
+      reservation.release();
+    }
+  }
   // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
   async stage(
     job: Job,

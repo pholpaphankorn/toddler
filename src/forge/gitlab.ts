@@ -1,6 +1,11 @@
 // Owns the GitLab forge: merge requests, delivery and polling CI; leaves the shared forge types and other forges to other files.
 import { spawnSync } from "node:child_process";
-import { type Issue } from "../issues/index.ts";
+import { byPriority, priorityOf, type Issue } from "../issues/index.ts";
+
+const priorityField = (labels: string[]) => {
+  const priority = priorityOf(labels);
+  return priority === undefined ? {} : { priority };
+};
 import { command, type Command } from "../process.ts";
 import { type Config } from "../config/index.ts";
 import { logTails } from "../logtail.ts";
@@ -260,8 +265,9 @@ export class GitLabForge implements Forge {
             body: item.description,
             labels: item.labels,
             assignees: (item.assignees ?? []).map((who: any) => who.username),
+            ...priorityField(item.labels),
           }))
-          .sort((a: Issue, b: Issue) => a.number - b.number),
+          .sort(byPriority),
       knownIssues: async () =>
         (await this.list(`${this.project}/issues?state=all&per_page=100`)).map(
           (item: any) => {

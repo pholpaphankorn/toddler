@@ -302,3 +302,4 @@ export async function planOnce(
 }
 export * from "./approval.ts";
 export * from "./format.ts";
+export * from "./agent.ts";

@@ -1,4 +1,5 @@
 // Owns the GitHub forge: requests, delivery and polling CI; leaves the shared forge types and other forges to other files.
+import { byPriority, priorityOf } from "../issues/index.ts";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -332,14 +333,19 @@ export class GitHubForge implements Forge {
           .filter((item) =>
             item.labels.some((label) => label.name === config.issueLabel),
           )
-          .sort((a, b) => a.number - b.number)
-          .map(({ number, title, body, labels, assignees }) => ({
-            number,
-            title,
-            body,
-            labels: labels.map((label) => label.name),
-            assignees: (assignees ?? []).map((who) => who.login),
-          }));
+          .map(({ number, title, body, labels, assignees }) => {
+            const names = labels.map((label) => label.name);
+            const priority = priorityOf(names);
+            return {
+              number,
+              title,
+              body,
+              labels: names,
+              assignees: (assignees ?? []).map((who) => who.login),
+              ...(priority === undefined ? {} : { priority }),
+            };
+          })
+          .sort(byPriority);
       },
       lineage: async (issue) => {
         const get = async (path: string) => {
