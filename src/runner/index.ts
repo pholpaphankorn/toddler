@@ -452,6 +452,7 @@ export class Runner {
     this.root = root;
     this.config = config;
     this.scheduler = new Scheduler({ config, quotas, ranker, clock });
+    this.startedAt = this.clock.now();
     if (stage) this.stages = stage;
     this.slotWaits = slotWaits;
     this.acquireSlot = acquireSlot;
@@ -575,6 +576,7 @@ export class Runner {
     return waitOnline(this.outageDeps);
   }
   sweepPending = false;
+  readonly startedAt: number;
   private sweeping?: Promise<void>;
   // Live views for the sweep, so a test double set on the Runner is the one used.
   private get sweepDeps(): SweepDeps {
@@ -601,6 +603,7 @@ export class Runner {
       get landingJobs() {
         return runner.landingJobs;
       },
+      startedAt: runner.startedAt,
       get sweepPending() {
         return runner.sweepPending;
       },
