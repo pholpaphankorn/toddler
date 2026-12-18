@@ -629,8 +629,8 @@ export class Stage implements StageRunner {
           undefined,
           true,
         );
-      // The testing finder runs as the review role, on its models and effort with the testing role's skills; a security session is its own role for all three.
-      const finder = role === "security" ? "security" : "testing";
+      // The testing finder runs as the review role, on its models and effort with the testing role's skills; a security or refactoring session is its own role for all three.
+      const finder = role === "review" ? "testing" : role;
       const model =
         reserved ?? modelList(config.roles[role].models[provider])[0];
       const effort = config.roles[role].efforts[provider];

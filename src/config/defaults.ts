@@ -81,6 +81,16 @@ export const defaults = {
       models: { codex: "gpt-6.2-sol", claude: "claude-opus-5-5" },
       efforts: { codex: "medium", claude: "medium" } as Efforts,
     },
+    refactoring: {
+      skills: [
+        "codebase-design",
+        "to-tickets",
+        "ponytail",
+        "improve-codebase-architecture",
+      ],
+      models: { codex: "gpt-6.2-sol", claude: "claude-opus-5-5" },
+      efforts: { codex: "medium", claude: "medium" } as Efforts,
+    },
   } satisfies Record<
     Role,
     { skills: string[]; models: Record<Provider, string>; efforts: Efforts }

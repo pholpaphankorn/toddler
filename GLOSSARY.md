@@ -9,7 +9,7 @@ _Avoid_: skill profile, allowlist
 **Provider**: a coding-agent CLI and the subscription that pays for it, e.g. Claude Code or Codex. Each provider has its own usage limits.
 _Avoid_: agent, vendor, model
 
-**Role**: a job in toddler's workflow (implementation, review, testing, planning, security). A role decides what a provider is asked to do in a stage and with which prompt, skill set and model.
+**Role**: a job in toddler's workflow (implementation, review, testing, planning, security, refactoring). A role decides what a provider is asked to do in a stage and with which prompt, skill set and model.
 _Avoid_: agent, persona
 
 **Role prompt**: the instructions for how a role does its job. Toddler ships one per role; a project may replace it for any role.
@@ -108,7 +108,7 @@ _Avoid_: down, disconnected, idle
 **Needs attention**: an issue toddler has given up on until phol looks at it, because only a person can fix what stopped it, with the reason why (too many review or merge fix rounds, a required human review, a request that waited too long to land (CI that never finishes, auto-merge that never fires), the same issue failing 6 stages in a row (by default) after toddler sent each failure back to the agent). A failure an agent or toddler can get past within the run is not one. A later run phol starts tries it again. Never caused by a provider running out of quota or losing its local login.
 _Avoid_: paused, stuck, failed
 
-**Loop**: a repeating cycle of roles that one run keeps going, named in `loops` or by `--loop`: `implement-review`, `testing` and `security`.
+**Loop**: a repeating cycle of roles that one run keeps going, named in `loops` or by `--loop`: `implement-review`, `testing`, `security` and `refactoring`.
 _Avoid_: pipeline, mode
 
 **Finding**: a problem a finder stage reports, with steps, expected, actual and a failing repro. One that passes the gate becomes an issue (or, when undecided, a decision issue plus a follow-up).

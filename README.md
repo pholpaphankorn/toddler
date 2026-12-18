@@ -372,7 +372,7 @@ and worktrees are ignored by Git.
 
 ## Loops, findings and caps
 
-A **loop** is a repeating cycle of roles that a run keeps going. There are three:
+A **loop** is a repeating cycle of roles that a run keeps going. There are four:
 
 - `implement-review`: the queue described below (implement, review, land).
 - `testing`: a finder loop. Its finder stage runs the testing role against the landed
@@ -384,6 +384,13 @@ A **loop** is a repeating cycle of roles that a run keeps going. There are three
   `threat-model`, `security-triage`, `fp-check`, `differential-review` and
   `supply-chain-risk-auditor`. Its default models and effort are the same as the
   review role's defaults; `roles.security` changes them.
+- `refactoring`: a finder loop. A session runs after every 10 landed issues or 7 days,
+  whichever comes first. It starts from the hotspots of the landed base (files that
+  change often and by a lot) and reports each finding as one small, reversible
+  refactoring step, linking a step to the steps that must land first. Its sessions run
+  the `refactoring` role, with the skills `codebase-design`, `to-tickets`, `ponytail`
+  and `improve-codebase-architecture`. Its default models and effort are the same as
+  the review role's defaults; `roles.refactoring` changes them.
 
 `toddler run` starts the loops in `loops` in the config (default `["implement-review"]`).
 `--loop <name>` (or `--loop=<name>`, repeatable) picks loops for that run instead of the
@@ -391,7 +398,7 @@ config; an unknown name is refused.
 
 ```sh
 toddler run                                          # the loops the config enables
-toddler run --loop implement-review --loop testing   # every loop
+toddler run --loop implement-review --loop testing   # these two loops only
 toddler run --loop implement-review                  # only implement-review: no finder stage, no new issues
 ```
 
