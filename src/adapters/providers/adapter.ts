@@ -1,5 +1,5 @@
 // Owns the ProviderAdapter interface every provider implements and the LimitSignal type it reports; leaves each provider's calls and parsing to its own folder.
-import type { Reading } from "../../infrastructure/utils/index.ts";
+import type { Prompt, Reading } from "../../infrastructure/utils/index.ts";
 import type { Defaults } from "../../domain/config/index.ts";
 import type { AgentRequest, BuiltAgent, StreamLimit } from "./shared.ts";
 
@@ -76,7 +76,7 @@ export interface ProviderAdapter {
   limitSignal(line: string, now?: number): LimitSignal | undefined;
   limitModel(type: string | undefined, model: string): string | undefined;
   loginSignal(line: string): boolean;
-  skillLoadLine(names: string[], index?: Map<string, string>): string;
+  skillLoadLine(names: string[], index?: Map<string, string>): Prompt;
   doctorChecks(models: string[]): [string, () => Promise<string>][];
   doctorNotes(models: string[]): string[];
 }

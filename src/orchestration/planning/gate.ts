@@ -7,6 +7,7 @@ import type { Plan } from "../../domain/jobs/index.ts";
 import type { PlanTiming } from "../estimates/index.ts";
 import type { StageRunner } from "../stage/index.ts";
 import type { Scheduler } from "../scheduler/index.ts";
+import type { Prompt } from "../../infrastructure/utils/index.ts";
 import { once, type Tracker } from "../../adapters/tracker/index.ts";
 import { providerAdapters } from "../../adapters/providers/index.ts";
 import type { ProviderAdapter } from "../../adapters/providers/index.ts";
@@ -102,7 +103,7 @@ export class PlanningGate {
 
   // One read-only agent call for the planning role on the landed base. Undefined when no provider can run it now: a provider must state it can run read-only, be configured, and have quota left.
   async agent(
-    prompt: string,
+    prompt: Prompt,
     signal: AbortSignal,
   ): Promise<string | undefined> {
     const provider = readOnlyProvider(

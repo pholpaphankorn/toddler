@@ -2,7 +2,12 @@
 export { claudeCredentials, claudeLoginSource } from "./login.ts";
 export { claudeStreamReading } from "./usage.ts";
 import { loginMode } from "../../../infrastructure/utils/index.ts";
-import type { Reading } from "../../../infrastructure/utils/index.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+  type Reading,
+} from "../../../infrastructure/utils/index.ts";
 import type { Defaults, Efforts } from "../../../domain/config/index.ts";
 import { command, adapter } from "../../../infrastructure/utils/index.ts";
 import { createHash } from "node:crypto";
@@ -242,11 +247,11 @@ export const claudeAdapter = (
     const bucket = /^seven_day_(?!overage)(\w+)$/.exec(type ?? "")?.[1];
     return bucket && model.toLowerCase().includes(bucket) ? model : undefined;
   },
-  skillLoadLine(names: string[], index?: Map<string, string>): string {
+  skillLoadLine(names: string[], index?: Map<string, string>): Prompt {
     const paths = skillPaths(names, index);
     return paths.length
-      ? `\nBefore doing anything else, read and follow these skill files: ${paths.join(", ")}\n`
-      : "";
+      ? prompt("shared-skill-files#claude", { paths: paths.join(", ") })
+      : joinPrompts([]);
   },
   doctorChecks(_models: string[]): [string, () => Promise<string>][] {
     return [];

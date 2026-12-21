@@ -1,6 +1,7 @@
 // Owns the checks made after an agent finishes: dirty tree, reviewer commits, merge fix ancestry; leaves running the agent and the stage order to the Stage.
 import type { Role } from "../../domain/config/index.ts";
 import type { StageJob } from "./index.ts";
+import { prompt } from "../../infrastructure/utils/index.ts";
 import { StageFailure } from "./errors.ts";
 import { git, type SandboxHost } from "./sandbox.ts";
 
@@ -27,7 +28,7 @@ export async function checkReviewer(
       log,
       undefined,
       true,
-      `Your last review committed to the branch; the host reset it to ${before}. Do not commit; report findings only.`,
+      prompt("shared-retry-notes#reviewer-committed", { head: before }),
     );
 }
 
@@ -52,7 +53,9 @@ export async function checkDirtyTree(
       log,
       undefined,
       true,
-      `You left uncommitted files in the worktree. Commit them if they belong to the change, or delete them:\n${paths.join("\n")}`,
+      prompt("shared-retry-notes#uncommitted-files", {
+        paths: paths.join("\n"),
+      }),
     );
   }
 }
@@ -75,7 +78,7 @@ export async function checkMergeFix(
       log,
       undefined,
       true,
-      `Your last merge fix round failed a host check: ${check}. The host reset the branch to where the round began; try again.`,
+      prompt("shared-retry-notes#merge-fix-check", { check }),
     );
   };
   const contains = (commit: string) =>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import { test } from "node:test";
 import {
   proposal,
@@ -485,7 +486,7 @@ test("the planning agent is asked read-only on codex, on the landed base, with i
     return "the answer";
   }) as never;
   const answer = await runner.planning.agent(
-    "PROMPT",
+    savedPrompt("PROMPT"),
     new AbortController().signal,
   );
   assert.equal(answer, "the answer");
@@ -504,7 +505,7 @@ test("no planning agent call without codex among the configured providers", asyn
     return "the answer";
   }) as never;
   const answer = await runner.planning.agent(
-    "PROMPT",
+    savedPrompt("PROMPT"),
     new AbortController().signal,
   );
   assert.equal(answer, undefined);
@@ -522,7 +523,7 @@ test("no planning agent call when codex has no planning model left", async () =>
     return "the answer";
   }) as never;
   const answer = await runner.planning.agent(
-    "PROMPT",
+    savedPrompt("PROMPT"),
     new AbortController().signal,
   );
   assert.equal(answer, undefined);

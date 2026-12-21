@@ -152,7 +152,7 @@ test("skill load line and model matching", () => {
   const index = new Map([["canary", "/fixture/canary"]]);
   assert.equal(
     claude.skillLoadLine(["canary"], index),
-    "\nBefore doing anything else, read and follow these skill files: /fixture/canary/SKILL.md\n",
+    "Before doing anything else, read and follow these skill files: /fixture/canary/SKILL.md",
   );
   assert.equal(claude.skillLoadLine([], index), "");
   assert.equal(claude.modelMatches("Fable 5", "claude-fable-5"), true);

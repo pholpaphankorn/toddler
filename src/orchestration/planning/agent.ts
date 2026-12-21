@@ -1,7 +1,12 @@
 // Owns turning the planning role into a Planner: the skills and input become one prompt, and the agent's answer is kept only when it is a valid plan. Leaves running the agent to the caller.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indexSkills } from "../../infrastructure/utils/index.ts";
+import {
+  indexSkills,
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 import {
   checkPlan,
   defaultPlanner,
@@ -22,14 +27,11 @@ export function skillText(names: string[], index = indexSkills()): string {
     .join("\n\n");
 }
 
-export function planPrompt(skills: string, input: PlanInput): string {
-  return `You are the planning role. Order the queued issues below into a plan. Do not modify files.
-
-${skills}
-
-Return the plan as JSON in a <toddler-plan> block: {"order":[{"issue":number,"priority":number,"dependencies":[number],"parallelSafe":boolean,"parallelBasis":string,"reason":string}],"repairs":[]}. Give every queued issue one entry, with distinct priorities from 1. Issues the person wrote and issues found by toddler's finder roles are weighed together: urgency and unblocking decide, not who filed it.
-
-${JSON.stringify(input)}`;
+export function planPrompt(skills: string, input: PlanInput) {
+  return joinPrompts([
+    prompt("planning/instructions", { skills }),
+    prompt("planning/rules", { input: JSON.stringify(input) }),
+  ]);
 }
 
 function extract(reply: string): string {
@@ -41,7 +43,7 @@ function extract(reply: string): string {
 
 // `ask` answers a prompt with the agent's text, or undefined when no agent can run now. Any failure, or an answer that is not a valid plan for this input, gives the built-in queue order instead, so the queue never stops for planning.
 export function agentPlanner(
-  ask: (prompt: string) => Promise<string | undefined>,
+  ask: (prompt: Prompt) => Promise<string | undefined>,
   skills: string,
   fallback: Planner = defaultPlanner,
 ): Planner {

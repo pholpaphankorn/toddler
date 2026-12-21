@@ -48,7 +48,12 @@ import {
 
 import type { Command } from "../../infrastructure/utils/index.ts";
 import type { Clock } from "../scheduler/index.ts";
-import { skillLinks } from "../../infrastructure/utils/index.ts";
+import {
+  joinPrompts,
+  prompt,
+  skillLinks,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 import type { Job, State } from "../../domain/jobs/index.ts";
 import type { Finding } from "../../domain/findings/index.ts";
 import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
@@ -84,7 +89,7 @@ export interface StageRequest {
   // The reserved model; the role's first when absent.
   model?: string;
   role: Role;
-  prompt: string;
+  prompt: Prompt;
   signal: AbortSignal;
   // First stage of a job a dead run left mid-stage: git operations it left half-done are aborted first.
   resumed?: boolean;
@@ -104,7 +109,7 @@ export interface StageRunner {
     sha: string,
     provider: Provider,
     model: string,
-    prompt: string,
+    prompt: Prompt,
     signal: AbortSignal,
   ): Promise<string>;
   run(request: StageRequest): Promise<StageResult>;
@@ -145,17 +150,19 @@ export interface StageOptions {
 export const INIT_FIELDS = ["install", "format", "verify"] as const;
 export type InitField = (typeof INIT_FIELDS)[number];
 const proposePrompt = (fields: readonly InitField[]) =>
-  `Read this codebase and propose shell commands for: ${fields.join(", ")}.
-install installs dependencies from the committed lockfile in a fresh checkout (e.g. "npm ci"); format formats the code in place (e.g. "npm run format"); verify checks the project and exits 0 when it is healthy (e.g. "npm test").
-Each command must be ONE line and run from the repository root. Leave out a field you cannot find a real command for. Do not modify files or commit.
-End with exactly one block, for example:
-<toddler-commands>{"install": "npm ci", "format": "npm run format", "verify": "npm test"}</toddler-commands>`;
+  joinPrompts(
+    [
+      prompt("init/instructions", { fields: fields.join(", ") }),
+      prompt("init/rules"),
+    ],
+    "\n",
+  );
 export class Stage implements StageRunner {
   async score(
     sha: string,
     provider: Provider,
     model: string,
-    prompt: string,
+    task: Prompt,
     signal: AbortSignal,
   ): Promise<string> {
     const adapter = this.providers[provider];
@@ -195,7 +202,7 @@ export class Stage implements StageRunner {
       try {
         const result = await sandbox.run({
           agent,
-          prompt,
+          prompt: task,
           maxIterations: 1,
           completionSignal: randomUUID(),
           name: `score-${provider}`,
@@ -287,7 +294,7 @@ export class Stage implements StageRunner {
           seen.log,
           seen.limit,
           true,
-          `Your last run was stopped after ${limit}. Finish in smaller steps: commit what works, and do less per run.`,
+          prompt("shared-retry-notes#stage-too-long", { limit }),
         );
       } else if (error instanceof CommandTimedOut)
         // Install or setup: the same stage may simply run again.
@@ -324,7 +331,7 @@ export class Stage implements StageRunner {
       provider,
       model: reserved,
       role,
-      prompt,
+      prompt: task,
       signal,
       resumed,
       timing,
@@ -338,7 +345,7 @@ export class Stage implements StageRunner {
     signal.throwIfAborted();
     if (finder)
       return this.findIn(
-        { job, provider, model: reserved, role, prompt, signal, repo },
+        { job, provider, model: reserved, role, prompt: task, signal, repo },
         seen,
       );
     const sandbox = await createSandbox(this.host, job.branch, job.baseSha);
@@ -435,7 +442,7 @@ export class Stage implements StageRunner {
         agent,
         adapter,
         sandbox,
-        prompt,
+        prompt: task,
         role,
         job,
         provider,
@@ -464,7 +471,7 @@ export class Stage implements StageRunner {
           log,
           undefined,
           true,
-          `Your last run switched branches. The host checked out \`${job.branch}\` again; stay on it.`,
+          prompt("shared-retry-notes#switched-branch", { branch: job.branch }),
         );
       }
       if (role === "review") {
@@ -487,7 +494,7 @@ export class Stage implements StageRunner {
           log,
           undefined,
           true,
-          `${message}. Implement the issue and commit your work.`,
+          prompt("shared-retry-notes#no-commits", { message }),
         );
       }
       // Format deterministically before verify and review instead of trusting the agent to remember.
@@ -507,7 +514,12 @@ export class Stage implements StageRunner {
             log,
             undefined,
             true,
-            `${message}\n${fence(logTail(joined(formatted.stdout, formatted.stderr)))}`,
+            prompt("shared-retry-notes#formatter-failed", {
+              message,
+              output: fence(
+                logTail(joined(formatted.stdout, formatted.stderr)),
+              ),
+            }),
           );
         }
         if (await git(this.host, ["status", "--porcelain"], cwd)) {
@@ -557,7 +569,10 @@ export class Stage implements StageRunner {
             log,
             undefined,
             true,
-            `Host-required verification passed on this same head after implementation and failed after review, so the failing test is likely flaky or load- or environment-dependent. Make that test deterministic rather than changing the feature to suit it. Verify output: ${config.verify}\n${fence(tail)}`,
+            prompt("shared-retry-notes#verify-after-review", {
+              command: config.verify,
+              output: fence(tail),
+            }),
           );
           failure.reviewStdout = result.stdout;
           throw failure;
@@ -568,7 +583,10 @@ export class Stage implements StageRunner {
           log,
           undefined,
           true,
-          `Host-required verification failed: ${config.verify}\n${fence(tail)}`,
+          prompt("shared-retry-notes#verify-failed", {
+            command: config.verify,
+            output: fence(tail),
+          }),
         );
       }
       return {

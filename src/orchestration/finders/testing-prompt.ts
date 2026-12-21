@@ -1,5 +1,6 @@
-// Owns the testing role's prompt and its rules: the charters, the charter line, the host's rule check and the reproduce sentence. Leaves running the session and filing its findings to other files.
+// Owns putting the testing role's prompt together and its rules: the charters, the charter line, the host's rule check and the reproduce sentence. Leaves running the session and filing its findings to other files.
 import type { Finding } from "../../domain/findings/index.ts";
+import { joinPrompts, prompt } from "../../infrastructure/utils/index.ts";
 
 // The testing role's charters, in the order a session picks one: the first that applies wins.
 export const charters = [
@@ -38,20 +39,22 @@ export function finderPrompt(
   baseBranch: string,
   baseSha: string,
   lastSession?: string,
-): string {
-  return (
-    `You are the testing role. Explore this repository at \`${baseSha}\` (\`${baseBranch}\`) for real defects, within one session of at most 90 minutes.\n` +
-    `Write no code, create no branch and commit nothing: whatever you change in this worktree is thrown away. You have no forge token.\n` +
-    `Start by running the test suite on the base branch, before you pick a charter. If the base is red, report exactly one finding about the red base and stop: no other finding, no charter.\n` +
-    `Otherwise pick one charter, the first that applies, in this order:\n` +
-    charters.map((charter, i) => `${i + 1}. ${charter}\n`).join("") +
-    (lastSession
-      ? `The last session ran at ${lastSession}.\n`
-      : `No earlier session is known, so every spec whose issues have all landed counts as landed since the last session.\n`) +
-    `Name the charter you chose in the first line of your report, exactly \`Charter: <charter as listed above>\`, or \`Charter: red base\` when the base is red.\n` +
-    `Every finding's first acceptance criterion reads exactly: "${REPRODUCE_THEN_PASS}".\n` +
-    `Each finding quotes the exact base line its expected behaviour rests on (expected.path, expected.quote), or says none exists.\n` +
-    `Mark a finding adult when a person must do it. For a decision you cannot settle from a quoted line, give the question, the options and your recommendation in askBefore.\n` +
-    `End with exactly one block: <sandcastle-findings>{"findings":[...]}</sandcastle-findings>, each finding with title, kind, severity, fingerprint {role, rule, file, symbol}, steps, expected {path, quote}, actual, environment {commit, node, git, macos}, evidence, acceptance, handsOn, adult, askBefore, and a repro command that fails on this base. An empty list is a fine answer.\n`
+) {
+  return joinPrompts(
+    [
+      prompt("testing/instructions", {
+        baseSha,
+        baseBranch,
+        charters: charters
+          .map((charter, i) => `${i + 1}. ${charter}`)
+          .join("\n"),
+      }),
+      lastSession
+        ? prompt("testing/rules#last-session", { lastSession })
+        : prompt("testing/rules#first-session"),
+      prompt("testing/rules", { reproduce: REPRODUCE_THEN_PASS }),
+    ],
+    "\n",
+    "\n",
   );
 }

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -28,8 +29,6 @@ import { selectLoops } from "../../../src/domain/config/index.ts";
 import type { Finding } from "../../../src/domain/findings/index.ts";
 import {
   PrivateVault,
-  STRIDE,
-  THREAT_QUESTIONS,
   assertDisposable,
   createScratch,
   routeSecurity,
@@ -217,7 +216,10 @@ test("a finding not marked public is never public, whatever else it says", () =>
 test("the vault keeps private details out of prompts and logs", () => {
   const vault = new PrivateVault();
   vault.add(finding());
-  assert.throws(() => vault.guard(`please look at ${SECRET}`), /Private/);
+  assert.throws(
+    () => vault.guard(savedPrompt(`please look at ${SECRET}`)),
+    /Private/,
+  );
   assert.equal(vault.redact(`log: ${SECRET}`), "log: [private]");
   assert.throws(
     () =>
@@ -268,7 +270,7 @@ test("prompts may still name the file and symbol, but never an acceptance line",
     ),
   );
   assert.throws(
-    () => vault.guard("make sure parseBlob rejects crafted input"),
+    () => vault.guard(savedPrompt("make sure parseBlob rejects crafted input")),
     /Private/,
   );
 });
@@ -290,8 +292,24 @@ test("a one- or two-letter symbol is not masked across the log", () => {
 
 test("the weekly prompt covers the four questions, STRIDE and the data flows", () => {
   const prompt = securityPrompt({ reason: "threat-model" }, new PrivateVault());
-  for (const text of [...THREAT_QUESTIONS, ...STRIDE, "Forge credentials"])
-    assert.ok(prompt.includes(text), text);
+  const expected = [
+    "What are we working on?",
+    "What can go wrong?",
+    "What are we going to do about it?",
+    "Did we do a good enough job?",
+    "Spoofing",
+    "Tampering",
+    "Repudiation",
+    "Information disclosure",
+    "Denial of service",
+    "Elevation of privilege",
+    "Issue text and comments: tracker → host → agent prompts",
+    "Run logs and verify output: sandbox → host logs → later prompts",
+    "Timing history: host → local files",
+    "Findings: agent output → host gate → tracker or forge",
+    "Forge credentials: host → push and pull request calls",
+  ];
+  for (const text of expected) assert.ok(prompt.includes(text), text);
 });
 
 const exec: Exec = async (command) => ({
@@ -518,7 +536,7 @@ test("a rule or path name alone never blocks a prompt, but a stored private deta
   );
   const later = new PrivateVault();
   later.load(`${JSON.stringify(finding())}\nnot json\n`);
-  assert.throws(() => later.guard(`see ${SECRET}`), /Private/);
+  assert.throws(() => later.guard(savedPrompt(`see ${SECRET}`)), /Private/);
 });
 
 test("sensitive changes seen alongside new alerts are still reviewed on a later session", async () => {

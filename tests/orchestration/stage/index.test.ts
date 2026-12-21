@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { command } from "../../../src/infrastructure/utils/index.ts";
+import {
+  command,
+  savedPrompt,
+} from "../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import {
@@ -66,7 +69,7 @@ const go = (
   job: Job,
   provider: (typeof providers)[number],
   role: "implementation" | "review",
-  prompt = "task",
+  prompt = savedPrompt("task"),
 ) =>
   stage.run({
     job,
@@ -106,7 +109,7 @@ test("stage preserves a disk-full error from the agent", async () => {
 test("implementation workflow rules state the final completion line", async () => {
   const { runner } = fixture();
   assert.match(
-    await runner.prompt("implementation"),
+    await runner.rolePrompt("implementation"),
     /SANDCASTLE_IMPLEMENTATION_COMPLETE/,
   );
 });
@@ -154,7 +157,7 @@ test("implementation stages run the formatter and commit its changes before veri
     branch: "toddler/issue-1",
     baseSha: "base",
   });
-  const result = await go(runner, job, "codex", "implementation", "task");
+  const result = await go(runner, job, "codex", "implementation");
   assert.equal(result.sha, "formatted");
   assert.deepEqual(
     commands.filter((cmd) => cmd === "npm run format" || cmd === "make check"),
@@ -168,12 +171,12 @@ test("implementation stages run the formatter and commit its changes before veri
   );
   commands.length = 0;
   head = "reviewed";
-  await go(runner, job, "codex", "review", "task");
+  await go(runner, job, "codex", "review");
   assert.ok(!commands.includes("npm run format"));
   formatExit = 1;
   head = "implemented";
   await assert.rejects(
-    go(runner, job, "codex", "implementation", "task"),
+    go(runner, job, "codex", "implementation"),
     /Formatter failed: npm run format/,
   );
 });
@@ -294,7 +297,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
       provider,
       "review",
-      "task",
     );
     assert.equal(captured.agent.model, config.roles.review.models[provider]);
     assert.equal(captured.agent.captureSessions, false);
@@ -326,7 +328,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
       provider,
       "review",
-      "task",
     );
     assert.equal(
       commands.filter(({ options }) => options?.stdin === undefined)[0].cmd,
@@ -344,7 +345,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
         fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
         provider,
         "review",
-        "task",
       ),
       /Sandbox install failed: npm ci/,
     );
@@ -361,7 +361,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
       provider,
       "review",
-      "task",
     );
     assert.ok(
       !commands.some(
@@ -410,7 +409,6 @@ test("reviewer commit mutation is rejected and sandbox is closed", async () => {
       fake<Job>({ number: 1, branch: "codex/fixture" }),
       "claude",
       "review",
-      "task",
     ),
     /Reviewer modified commits/,
   );
@@ -513,7 +511,7 @@ test("a stage runs on the reserved model from the provider's list", async () => 
       job,
       provider: "codex",
       role: "implementation",
-      prompt: "task",
+      prompt: savedPrompt("task"),
       model: "m2",
       signal: new AbortController().signal,
     })

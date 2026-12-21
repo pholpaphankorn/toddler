@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { Timing } from "./history.ts";
 import { finishedIssues, similarIssues } from "./similar.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 
 export const RUBRIC_VERSION = "3";
 export interface Score {
@@ -86,7 +91,7 @@ export async function scoreSimilar({
   text: string;
   timingPath: string;
   model: string;
-  run: (prompt: string, signal: AbortSignal) => Promise<string>;
+  run: (prompt: Prompt, signal: AbortSignal) => Promise<string>;
   signal?: AbortSignal;
   rubricVersion?: string;
 }) {
@@ -160,7 +165,20 @@ export async function scoreSimilar({
         }),
       };
     });
-    const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues and complexity examples. Never estimate time. Return JSON in a <toddler-score> block: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history, anchors })}`;
+    const task = joinPrompts(
+      [
+        prompt("estimates/instructions#score"),
+        prompt("estimates/rules#score", {
+          count: Math.min(5, shortlist.length),
+          data: JSON.stringify({
+            issue: { issue, text },
+            finished: history,
+            anchors,
+          }),
+        }),
+      ],
+      " ",
+    );
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 300_000);
@@ -177,7 +195,7 @@ export async function scoreSimilar({
           ),
         );
         const reply = await Promise.race([
-          Promise.resolve().then(() => run(prompt, callSignal)),
+          Promise.resolve().then(() => run(task, callSignal)),
           aborted,
         ]);
         callSignal.throwIfAborted();

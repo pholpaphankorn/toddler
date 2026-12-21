@@ -6,6 +6,7 @@ import type { ProviderAdapters } from "../../adapters/providers/index.ts";
 import type { LimitSignal } from "../../adapters/providers/index.ts";
 import type { StreamLimit } from "../../adapters/providers/index.ts";
 import type { Clock } from "../scheduler/index.ts";
+import type { Prompt } from "../../infrastructure/utils/index.ts";
 import { StageFailure } from "./errors.ts";
 import type { Sandbox } from "./sandbox.ts";
 
@@ -41,7 +42,7 @@ export interface AgentRunRequest {
   agent: AgentProvider;
   adapter: ProviderAdapters[Provider];
   sandbox: Sandbox;
-  prompt: string;
+  prompt: Prompt;
   role: Role;
   job: { number: number };
   provider: Provider;

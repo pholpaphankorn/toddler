@@ -1,4 +1,5 @@
 import { summarize } from "../../../src/domain/outcome/index.ts";
+import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "../../runner-fixture.ts";
@@ -122,7 +123,7 @@ test("shutdown during a disk read prevents the reserved stage from starting", as
     { number: 1 } as Job,
     "codex",
     "implementation",
-    "",
+    savedPrompt(""),
     reservation,
   );
   while (!resolve) await new Promise((r) => setImmediate(r));

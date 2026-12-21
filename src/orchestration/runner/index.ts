@@ -4,7 +4,11 @@ import {
   rulesForBase,
 } from "../../domain/config/index.ts";
 import { changesParentControl, holdReason } from "../landing/index.ts";
-import { psPids, type Pids } from "../../infrastructure/utils/index.ts";
+import {
+  psPids,
+  type Pids,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 import {
   diskFailure,
   recoverDisk,
@@ -32,7 +36,7 @@ import {
   worktreeOf,
   type SweepDeps,
 } from "./sweep.ts";
-import { prompt } from "./prompts.ts";
+import { rolePrompt } from "./prompts.ts";
 import { StageCalls } from "./stage-call.ts";
 import { Timing } from "../../domain/timing/index.ts";
 import type { PlanTiming } from "../estimates/index.ts";
@@ -790,8 +794,8 @@ export class Runner {
   stage(...args: Parameters<StageCalls["run"]>): Promise<StageResult> {
     return this.stageCalls.run(...args);
   }
-  prompt(role: Role): Promise<string> {
-    return prompt({ root: this.root, config: this.config }, role);
+  rolePrompt(role: "implementation" | "review"): Promise<Prompt> {
+    return rolePrompt({ root: this.root, config: this.config }, role);
   }
   // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
   async base(key: string, branch?: string) {
@@ -849,7 +853,7 @@ export class Runner {
       git: (args) => runner.git(args),
       base: (key, branch) => runner.base(key, branch),
       lineage: (issue) => runner.lineage(issue),
-      prompt: (role) => runner.prompt(role),
+      rolePrompt: (role) => runner.rolePrompt(role),
       stage: (...args) => runner.stage(...args),
       endStage: (job, outcome, reason) => runner.endStage(job, outcome, reason),
       attend: (issue, job, action) => runner.attend(issue, job, action),

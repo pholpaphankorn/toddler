@@ -22,14 +22,14 @@ import {
 } from "../src/domain/config/index.ts";
 import type { Reading } from "../src/domain/quota/reading.ts";
 import { Quotas } from "../src/domain/quota/index.ts";
-import type { Command } from "../src/infrastructure/utils/index.ts";
+import type { Command, Prompt } from "../src/infrastructure/utils/index.ts";
 import type { Delivery, Forge } from "../src/adapters/forge/index.ts";
 import type { Tracker } from "../src/adapters/tracker/index.ts";
 import type { Clock } from "../src/orchestration/scheduler/index.ts";
 import { codexAdapter } from "../src/adapters/providers/codex/index.ts";
 import { claudeAdapter } from "../src/adapters/providers/claude/index.ts";
 import { providerAdapters } from "../src/adapters/providers/index.ts";
-import { prompt } from "../src/orchestration/runner/prompts.ts";
+import { rolePrompt } from "../src/orchestration/runner/prompts.ts";
 import { fakeClock, fakeForge, fakeTracker, report } from "./fakes.ts";
 
 // Test doubles implement only what each test exercises.
@@ -70,9 +70,9 @@ export const config: Config = {
 // The shipped role prompts, read once so a scenario's stage path reads no file. While a file read is in flight, the
 // run loop's poll wait moves the fake clock two minutes every event-loop turn: on a busy machine an hour passed before
 // the stage started, and a --for deadline cancelled it.
-const shipped: Partial<Record<Role, string>> = {
-  implementation: await prompt({ root: "", config }, "implementation"),
-  review: await prompt({ root: "", config }, "review"),
+const shipped: Partial<Record<Role, Prompt>> = {
+  implementation: await rolePrompt({ root: "", config }, "implementation"),
+  review: await rolePrompt({ root: "", config }, "review"),
 };
 
 export const usage = (remainingPercent: number): Reading => ({
@@ -280,8 +280,8 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     forge,
     clock,
   });
-  const read = runner.prompt.bind(runner);
-  runner.prompt = async (role) =>
+  const read = runner.rolePrompt.bind(runner);
+  runner.rolePrompt = async (role) =>
     runner.config.roles[role].prompt
       ? read(role)
       : (shipped[role] ?? read(role));

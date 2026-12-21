@@ -2,6 +2,7 @@
 import { forgeFacts, type ForgeKind } from "../../adapters/forge/index.ts";
 import { createHash } from "node:crypto";
 import type { Finding } from "../../domain/findings/index.ts";
+import type { Prompt } from "../../infrastructure/utils/index.ts";
 
 // How a detail can appear in a log: as written, and inside the JSON of the session's findings block.
 const forms = (text: string) => [text, JSON.stringify(text).slice(1, -1)];
@@ -41,7 +42,7 @@ export class PrivateVault {
       } catch {}
   }
   // Throws before the text can reach a model.
-  guard(text: string): string {
+  guard(text: Prompt): Prompt {
     if ([...this.pieces].some((p) => text.includes(p)))
       throw new Error("Private vulnerability details may not enter a prompt");
     return text;

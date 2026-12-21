@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../domain/findings/index.ts";
-import { HostError } from "../../infrastructure/utils/index.ts";
+import { HostError, type Prompt } from "../../infrastructure/utils/index.ts";
 import type { Job, State } from "../../domain/jobs/index.ts";
 import {
   PrivateVault,
@@ -77,7 +77,7 @@ export interface PassDeps {
   vault: PrivateVault;
   to: Destinations;
   // The read-only finder session; it receives only the vault-guarded prompt.
-  agent: (prompt: string) => Promise<string>;
+  agent: (prompt: Prompt) => Promise<string>;
   // Data classes the prompt carries beyond the threat-model text; each must be allowed by the charter, or nothing is sent.
   classes?: DataClass[];
   // The host's own check that a finding is real (a replay); never a model.

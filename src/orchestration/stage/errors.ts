@@ -1,5 +1,6 @@
 // Owns the errors a stage raises: host failures, stage failures, timeouts, a broken worktree and an interrupted stage; leaves raising and handling them to the Stage.
 import type { LimitSignal } from "../../adapters/providers/index.ts";
+import type { Prompt } from "../../infrastructure/utils/index.ts";
 
 // Git failed inside an issue's worktree, so the agent broke its state: the worktree is rebuilt from the branch.
 export class WorktreeBroken extends Error {
@@ -21,7 +22,7 @@ export class StageFailure extends Error {
   // Install, setup, idle timeout or agent error: the same stage may simply run again, within the failure budget.
   plain: boolean;
   // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
-  note?: string;
+  note?: Prompt;
   // Set when verify failed after a review: the reviewer's own output, kept so its report is not lost.
   reviewStdout?: string;
   // Tokens and context size, when the agent finished before the stage failed.
@@ -31,7 +32,7 @@ export class StageFailure extends Error {
     log?: string,
     limit?: LimitSignal,
     plain = false,
-    note?: string,
+    note?: Prompt,
   ) {
     super(message);
     this.note = note;

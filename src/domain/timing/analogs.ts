@@ -4,6 +4,11 @@ import { readFileSync } from "node:fs";
 import { Timing } from "./history.ts";
 import { percentile } from "./model.ts";
 import type { Finished, Neighbour } from "./similar.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 
 interface Analog {
   url: string;
@@ -29,7 +34,7 @@ export async function analogEstimate(args: {
   pooled?: Finished[][];
   shortlist: Neighbour[];
   taskType: string;
-  run: (prompt: string) => Promise<string>;
+  run: (prompt: Prompt) => Promise<string>;
   github: (url: string) => Promise<GithubPull>;
 }) {
   const {
@@ -86,7 +91,13 @@ export async function analogEstimate(args: {
   if (!candidates) {
     try {
       const reply = await run(
-        `Search GitHub for up to five merged pull requests comparable to this issue in the same programming language as this project. Do not modify files. Return JSON only: [{"url":"https://github.com/owner/repo/pull/number","why":"similarity","files":number,"added":number,"removed":number,"hours":number}]. Issue: ${JSON.stringify(text)}`,
+        joinPrompts(
+          [
+            prompt("estimates/instructions#analogs"),
+            prompt("estimates/rules#analogs", { issue: JSON.stringify(text) }),
+          ],
+          " ",
+        ),
       );
       const json = reply.match(/\[[\s\S]*\]/)?.[0];
       const parsed = JSON.parse(json ?? "null");

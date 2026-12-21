@@ -1,4 +1,5 @@
 import test from "node:test";
+import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ for (const { what, finder, needs } of [
         job,
         "codex",
         "implementation",
-        "",
+        savedPrompt(""),
         reservation,
         false,
         finder,
@@ -81,7 +82,13 @@ test("a stage that ends cancelled, at a usage limit or on a failed login closes 
       };
       const reservation = runner.scheduler.reserve("codex", "test");
       await assert.rejects(
-        runner.stage(job, "codex", "implementation", "", reservation),
+        runner.stage(
+          job,
+          "codex",
+          "implementation",
+          savedPrompt(""),
+          reservation,
+        ),
       );
       reservation.release();
     }

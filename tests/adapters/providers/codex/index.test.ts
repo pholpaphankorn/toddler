@@ -94,7 +94,7 @@ test("skill load line and model matching", () => {
   const index = new Map([["canary", "/fixture/canary"]]);
   assert.equal(
     codex.skillLoadLine(["canary"], index),
-    "\nLoad these skills: [$canary](/fixture/canary/SKILL.md)\n",
+    "Load these skills: [$canary](/fixture/canary/SKILL.md)",
   );
   assert.equal(codex.skillLoadLine([], index), "");
   assert.equal(codex.modelMatches("GPT-X", "gpt-x"), true);

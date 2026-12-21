@@ -1,4 +1,5 @@
 import { issueOneBranch } from "../orchestration/landing/fixture.ts";
+import { savedPrompt } from "../../src/infrastructure/utils/index.ts";
 import { fakeTracker } from "../fakes.ts";
 import {
   turn,
@@ -808,14 +809,14 @@ test("same provider/role stages for different issues overlap", async () => {
     fake<Job>({ number: 1 }),
     "codex",
     "implementation",
-    "task",
+    savedPrompt("task"),
     reserve(),
   );
   const second = runner.stage(
     fake<Job>({ number: 2 }),
     "codex",
     "implementation",
-    "task",
+    savedPrompt("task"),
     reserve(),
   );
   await new Promise<void>((resolve) => setImmediate(resolve));

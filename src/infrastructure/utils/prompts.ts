@@ -1,0 +1,83 @@
+// Owns reading the Markdown prompts in prompts/, filling their placeholders and joining them, and the Prompt type that only these functions make. Leaves choosing which prompt a stage gets to its caller.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+declare const made: unique symbol;
+// Text handed to an agent. Only this file makes one, so inline text cannot reach an agent call.
+export type Prompt = string & { readonly [made]: true };
+
+const folder = fileURLToPath(new URL("../../../prompts/", import.meta.url));
+const loaded = new Map<string, Map<string, string>>();
+
+// A file is its text above the first "## " heading (key ""), then one text per heading. A text ends at the next heading; the newline that ends the file, or the one blank line before the next heading, is not part of it, so one more blank line keeps a final newline.
+function sectionsOf(file: string): Map<string, string> {
+  const known = loaded.get(file);
+  if (known) return known;
+  let text: string;
+  try {
+    text = readFileSync(`${folder}${file}.md`, "utf8");
+  } catch {
+    throw new Error(`No prompt file prompts/${file}.md`);
+  }
+  const sections = new Map<string, string>();
+  let name = "";
+  let lines: string[] = [];
+  const end = () => {
+    if (lines.at(-1) === "") lines.pop();
+    sections.set(name, lines.join("\n"));
+  };
+  for (const line of text.split("\n")) {
+    const heading = /^## (\S+)$/.exec(line);
+    if (!heading) {
+      lines.push(line);
+      continue;
+    }
+    end();
+    name = heading[1]!;
+    lines = [];
+  }
+  end();
+  loaded.set(file, sections);
+  return sections;
+}
+
+// "role/file" is the text above a file's first heading; "role/file#section" is one section. {{key}} takes its value; a placeholder without a value, or a value without a placeholder, throws.
+export function prompt(
+  name: string,
+  values: Record<string, string | number> = {},
+): Prompt {
+  const [file, section = ""] = name.split("#") as [string, string?];
+  const text = sectionsOf(file).get(section);
+  if (text === undefined) throw new Error(`No prompt ${name}`);
+  const used = new Set<string>();
+  const filled = text.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+    if (!(key in values))
+      throw new Error(`Prompt ${name} has no value for {{${key}}}`);
+    used.add(key);
+    return String(values[key]);
+  });
+  const unused = Object.keys(values).filter((key) => !used.has(key));
+  if (unused.length)
+    throw new Error(`Prompt ${name} has no {{${unused[0]}}} for its value`);
+  return filled as Prompt;
+}
+
+// Parts in order, skipping empty ones. `end` follows the last part.
+export function joinPrompts(
+  parts: readonly (Prompt | undefined)[],
+  separator = "\n\n",
+  end = "",
+): Prompt {
+  const kept = parts.filter((part) => part);
+  return (kept.length ? kept.join(separator) + end : "") as Prompt;
+}
+
+// A project's own prompt file (roles.<role>.prompt) is the project's text, read as it is.
+export function projectPrompt(text: string): Prompt {
+  return text as Prompt;
+}
+
+// A note the host saved in run state after a failed stage and now hands the agent again.
+export function savedPrompt(text: string): Prompt {
+  return text as Prompt;
+}

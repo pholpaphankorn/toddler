@@ -13,5 +13,6 @@ toddler builds this repo's issues. When you write a spec or break one into issue
 - Every source file starts with a `//` purpose line saying what it owns and what it leaves to other files (`src/main.ts` keeps its `#!` line first).
 - Code outside a job folder imports only that folder's `index.ts`. Entry files may import any layer, and Orchestration files any layer but Entry. Domain, Adapters and Infrastructure files may use one another but never import an Entry or Orchestration file.
 - Tests sit under `tests/` in the same layer and job folder as the code they cover, such as `tests/domain/timing/`. The `tests/` root holds the single-file tests that have no folder of their own and the shared helpers. The map's test folders table lists them. Helpers used by many tests stay in the `tests/` root.
+- Text toddler sends an agent lives in `prompts/` as Markdown, never inline in source: code fills a prompt's `{{placeholders}}` and joins prompts, and every function that hands text to an agent takes a `Prompt`, which only `src/infrastructure/utils/prompts.ts` makes.
 - `tests/arch/` checks these rules on every `npm test`. File size is a review guideline, not a rule the build enforces.
 - Test repositories set their own git identity, and `npm test` gives each test a 60-second limit.
