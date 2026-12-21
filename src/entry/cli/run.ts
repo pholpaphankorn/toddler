@@ -25,7 +25,7 @@ import { forgeFacts, githubAccountBudget } from "../../adapters/forge/index.ts";
 import { writeSummary } from "../../domain/outcome/index.ts";
 import { Stage } from "../../orchestration/stage/index.ts";
 import { type Clock } from "../../orchestration/scheduler/index.ts";
-import { bundledSkillsPath } from "../../infrastructure/utils/index.ts";
+import { skillMounts } from "../../infrastructure/utils/index.ts";
 import { registerProject } from "../../domain/timing/index.ts";
 import { agentPlanner, skillText } from "../../orchestration/planning/index.ts";
 import {
@@ -46,13 +46,7 @@ export async function sandboxedStage(
   // Sandcastle imports declared .env keys into the sandbox. These belong to
   // the host only; agents use their private homes and subscription credentials.
   const provider = await sandboxProvider({
-    mounts: [
-      {
-        hostPath: bundledSkillsPath,
-        sandboxPath: bundledSkillsPath,
-        readonly: true,
-      },
-    ],
+    mounts: skillMounts(),
     env: stageEnvironment(root, proxy),
   });
   return new Stage({
