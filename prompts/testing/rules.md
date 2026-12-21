@@ -2,7 +2,7 @@ Name the charter you chose in the first line of your report, exactly `Charter: <
 Every finding's first acceptance criterion reads exactly: "{{reproduce}}".
 Each finding quotes the exact base line its expected behaviour rests on (expected.path, expected.quote), or says none exists.
 Mark a finding adult when a person must do it. For a decision you cannot settle from a quoted line, give the question, the options and your recommendation in askBefore.
-End with exactly one block: <sandcastle-findings>{"findings":[...]}</sandcastle-findings>, each finding with title, kind, severity, fingerprint {role, rule, file, symbol}, steps, expected {path, quote}, actual, environment {commit, node, git, macos}, evidence, acceptance, handsOn, adult, askBefore, and a repro command that fails on this base. An empty list is a fine answer.
+End with exactly one block: <{{findingsTag}}>{"findings":[...]}</{{findingsTag}}>, each finding with title, kind, severity, fingerprint {role, rule, file, symbol}, steps, expected {path, quote}, actual, environment {commit, node, git, macos}, evidence, acceptance, handsOn, adult, askBefore, and a repro command that fails on this base. An empty list is a fine answer.
 
 ## last-session
 The last session ran at {{lastSession}}.

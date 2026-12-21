@@ -10,6 +10,8 @@ import {
 } from "../../infrastructure/utils/index.ts";
 
 export const RUBRIC_VERSION = "3";
+// The tag of the block the scorer ends with.
+const SCORE_TAG = "toddler-score";
 export interface Score {
   similar: { issue: number; score: number }[];
   taskType: string;
@@ -138,48 +140,49 @@ export async function scoreSimilar({
         changedFiles: f.changedFiles,
       };
     });
-    const examples = finished
-      .filter((f) => f.issue !== issue && f.changedFiles?.length)
-      .sort((a, b) => a.changedFiles!.length - b.changedFiles!.length);
-    const definitions = [
-      "a tiny isolated change",
-      "a small localized change",
-      "a moderate change across several files",
-      "a broad change with significant interactions",
-      "a large cross-cutting change with substantial uncertainty",
-    ];
-    const anchors = [1, 2, 3, 4, 5].map((level) => {
-      const example =
-        finished.find((f) => f.issue !== issue && f.complexity === level) ??
-        (examples.length
-          ? examples[Math.round(((level - 1) * (examples.length - 1)) / 4)]
-          : undefined);
-      return {
-        level,
-        definition: definitions[level - 1],
-        ...(example && {
-          issue: example.issue,
-          text: example.text,
-          spec: example.specText,
-          changedFiles: example.changedFiles,
-        }),
-      };
-    });
-    const task = joinPrompts(
-      [
-        prompt("estimates/instructions#score"),
-        prompt("estimates/rules#score", {
-          count: Math.min(5, shortlist.length),
-          data: JSON.stringify({
-            issue: { issue, text },
-            finished: history,
-            anchors,
-          }),
-        }),
-      ],
-      " ",
-    );
     try {
+      const definitions = [
+        prompt("estimates/rules#complexity-1"),
+        prompt("estimates/rules#complexity-2"),
+        prompt("estimates/rules#complexity-3"),
+        prompt("estimates/rules#complexity-4"),
+        prompt("estimates/rules#complexity-5"),
+      ];
+      const examples = finished
+        .filter((f) => f.issue !== issue && f.changedFiles?.length)
+        .sort((a, b) => a.changedFiles!.length - b.changedFiles!.length);
+      const anchors = [1, 2, 3, 4, 5].map((level) => {
+        const example =
+          finished.find((f) => f.issue !== issue && f.complexity === level) ??
+          (examples.length
+            ? examples[Math.round(((level - 1) * (examples.length - 1)) / 4)]
+            : undefined);
+        return {
+          level,
+          definition: definitions[level - 1],
+          ...(example && {
+            issue: example.issue,
+            text: example.text,
+            spec: example.specText,
+            changedFiles: example.changedFiles,
+          }),
+        };
+      });
+      const task = joinPrompts(
+        [
+          prompt("estimates/instructions#score"),
+          prompt("estimates/rules#score", {
+            scoreTag: SCORE_TAG,
+            count: Math.min(5, shortlist.length),
+            data: JSON.stringify({
+              issue: { issue, text },
+              finished: history,
+              anchors,
+            }),
+          }),
+        ],
+        " ",
+      );
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 300_000);
       try {
@@ -202,7 +205,7 @@ export async function scoreSimilar({
         replied = true;
         const json =
           reply.match(
-            /<toddler-score>\s*([\s\S]*?)\s*<\/toddler-score>/,
+            new RegExp(`<${SCORE_TAG}>\\s*([\\s\\S]*?)\\s*</${SCORE_TAG}>`),
           )?.[1] ?? reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1);
         score = parseScore(JSON.parse(json), candidates);
       } finally {

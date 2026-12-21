@@ -11,11 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { parseSections } from "../../src/infrastructure/utils/prompts.ts";
 import { repo, repoPath, sources } from "./source.ts";
 
 const LOADER = "src/infrastructure/utils/prompts.ts";
 // A call of the loader's own `prompt`, not a method of that name and not its definition.
-const CALL = /(?<![\w.$])prompt\(\s*(["'`])?([^"'`)]*)/g;
+const CALL = /(?<![\w.$])prompt\(\s*(?:"([^"$`]*)"\s*[,)])?/g;
 
 function markdown(dir: string, base = dir): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -28,28 +29,29 @@ function markdown(dir: string, base = dir): string[] {
 }
 
 // The names a prompt file offers: the file itself when it has text above its first heading, and file#section for each heading.
-function offered(root: string): string[] {
+function offered(root: string, problems: string[]): string[] {
   const folder = join(root, "prompts");
   return markdown(folder).flatMap((file) => {
-    const lines = readFileSync(join(folder, `${file}.md`), "utf8").split("\n");
-    const first = lines.findIndex((line) => /^## \S+$/.test(line));
-    const top = (first < 0 ? lines : lines.slice(0, first)).some((line) =>
-      line.trim(),
-    );
-    return [
-      ...(top ? [file] : []),
-      ...lines.flatMap((line) => {
-        const heading = /^## (\S+)$/.exec(line);
-        return heading ? [`${file}#${heading[1]}`] : [];
-      }),
-    ];
+    try {
+      return [
+        ...parseSections(
+          readFileSync(join(folder, `${file}.md`), "utf8"),
+          file,
+        ),
+      ].flatMap(([section, text]) =>
+        section ? [`${file}#${section}`] : text.trim() ? [file] : [],
+      );
+    } catch (error) {
+      problems.push((error as Error).message);
+      return [];
+    }
   });
 }
 
 export function promptProblems(root: string): string[] {
   const problems: string[] = [];
   const files = markdown(join(root, "prompts"));
-  const available = new Set(offered(root));
+  const available = new Set(offered(root, problems));
   const used = new Set<string>();
   for (const dir of ["src", "scripts"]) {
     for (const file of sources(join(root, dir))) {
@@ -58,13 +60,13 @@ export function promptProblems(root: string): string[] {
       for (const match of text.matchAll(CALL)) {
         const before = text.slice(0, match.index);
         if (/function\s+$/.test(before)) continue;
-        if (match[1] !== '"' || match[2]!.includes("${")) {
+        if (match[1] === undefined) {
           problems.push(
             `${path} calls prompt with a name that is not a literal`,
           );
           continue;
         }
-        const name = match[2]!;
+        const name = match[1];
         used.add(name);
         if (!files.includes(name.split("#")[0]!))
           problems.push(
@@ -104,6 +106,7 @@ test("a missing file, a missing section, an unused text, a computed name and a c
     "Top.\n\n## kept\nKept.\n\n## spare\nSpare.\n",
   );
   write("prompts/orphan.md", "Orphan.\n");
+  write("prompts/twice.md", "## a\nOne.\n\n## a\nTwo.\n");
   write(
     "src/domain/x/index.ts",
     [
@@ -113,6 +116,7 @@ test("a missing file, a missing section, an unused text, a computed name and a c
       'prompt("role/rules#gone");',
       'prompt("nowhere");',
       "prompt(`role/${name}`);",
+      'prompt("role/rules#kept" + suffix);',
       "const forged = text as Prompt;",
       "",
     ].join("\n"),
@@ -124,8 +128,10 @@ test("a missing file, a missing section, an unused text, a computed name and a c
   write("scripts/run.ts", "// Owns a script.\nthis.prompt(1);\n");
   write("tests/x.test.ts", "// A test.\n");
   assert.deepEqual(promptProblems(root), [
+    "Prompt file prompts/twice.md repeats ## a",
     "prompts/orphan is never used",
     "prompts/role/rules#spare is never used",
+    "src/domain/x/index.ts calls prompt with a name that is not a literal",
     "src/domain/x/index.ts calls prompt with a name that is not a literal",
     "src/domain/x/index.ts makes a Prompt outside the loader",
     "src/domain/x/index.ts names nowhere, but that prompt file does not exist",

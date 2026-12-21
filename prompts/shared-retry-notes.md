@@ -37,7 +37,7 @@ Host-required verification failed: {{command}}
 {{output}}
 
 ## review-unparsed
-Your last review report could not be parsed: {{message}}. End your reply with exactly one <sandcastle-review>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</sandcastle-review> block; approved has no findings, changes_requested has at least one.
+Your last review report could not be parsed: {{message}}. End your reply with exactly one <{{reviewTag}}>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</{{reviewTag}}> block; approved has no findings, changes_requested has at least one.
 
 ## review-head
 Do not commit; report findings only.

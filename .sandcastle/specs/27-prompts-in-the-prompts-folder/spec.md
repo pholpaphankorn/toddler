@@ -18,7 +18,7 @@ Every text toddler sends an agent lives in `prompts/` as Markdown. Code only fil
 
 - `prompts/` holds one folder per role with `instructions.md` and `rules.md`, plus `shared-<what>.md` files at the top. A round's line is a `## ` section in the role's `rules.md`.
 - A loader in the infrastructure utilities reads a prompt by name, fills `{{placeholders}}` in one pass, and throws on a missing or unused value. `file#section` names one section.
-- The loader also joins prompts, and wraps a project's own rules file and a saved note as prompts.
+- The loader also joins prompts, and wraps a project's own role instructions file and a saved note as prompts.
 - Values the host checks, such as completion markers, stay in code and are passed in as placeholder values.
 - `prompts/`, `skills/` and `vendor/skills/` stay at the repository root: they are content, not source, and the runtime finds them by repository-relative path.
 

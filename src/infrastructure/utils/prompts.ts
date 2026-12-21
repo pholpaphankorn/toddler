@@ -7,22 +7,15 @@ declare const made: unique symbol;
 export type Prompt = string & { readonly [made]: true };
 
 const folder = fileURLToPath(new URL("../../../prompts/", import.meta.url));
-const loaded = new Map<string, Map<string, string>>();
 
-// A file is its text above the first "## " heading (key ""), then one text per heading. A text ends at the next heading; the newline that ends the file, or the one blank line before the next heading, is not part of it, so one more blank line keeps a final newline.
-function sectionsOf(file: string): Map<string, string> {
-  const known = loaded.get(file);
-  if (known) return known;
-  let text: string;
-  try {
-    text = readFileSync(`${folder}${file}.md`, "utf8");
-  } catch {
-    throw new Error(`No prompt file prompts/${file}.md`);
-  }
+// A file is its text above the first "## " heading (key ""), then one text per heading. A text ends at the next heading; the newline that ends the file, or the one blank line before the next heading, is not part of it, so one more blank line keeps a final newline. A heading repeated in one file throws, since the later text would hide the earlier one.
+export function parseSections(text: string, file: string): Map<string, string> {
   const sections = new Map<string, string>();
   let name = "";
   let lines: string[] = [];
   const end = () => {
+    if (sections.has(name))
+      throw new Error(`Prompt file prompts/${file}.md repeats ## ${name}`);
     if (lines.at(-1) === "") lines.pop();
     sections.set(name, lines.join("\n"));
   };
@@ -37,8 +30,20 @@ function sectionsOf(file: string): Map<string, string> {
     lines = [];
   }
   end();
-  loaded.set(file, sections);
   return sections;
+}
+
+// Read on every call, not cached: an edit to a shipped prompt reaches the next stage.
+function sectionsOf(file: string): Map<string, string> {
+  let text: string;
+  try {
+    text = readFileSync(`${folder}${file}.md`, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      throw new Error(`No prompt file prompts/${file}.md`, { cause: error });
+    throw error;
+  }
+  return parseSections(text, file);
 }
 
 // "role/file" is the text above a file's first heading; "role/file#section" is one section. {{key}} takes its value; a placeholder without a value, or a value without a placeholder, throws.
@@ -51,7 +56,7 @@ export function prompt(
   if (text === undefined) throw new Error(`No prompt ${name}`);
   const used = new Set<string>();
   const filled = text.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    if (!(key in values))
+    if (!Object.hasOwn(values, key))
       throw new Error(`Prompt ${name} has no value for {{${key}}}`);
     used.add(key);
     return String(values[key]);

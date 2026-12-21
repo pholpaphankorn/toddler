@@ -52,6 +52,7 @@ test("the scoring prompt asks for the score block the scorer reads and carries t
       run: async (p) => {
         prompt = p;
         const tag = /in a <([\w-]+)> block/.exec(p)?.[1];
+        assert.equal(tag, "toddler-score");
         return `<${tag}>${JSON.stringify(score)}</${tag}>`;
       },
     });

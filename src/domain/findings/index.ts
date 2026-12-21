@@ -77,13 +77,16 @@ function valid(value: unknown): value is Finding {
   );
 }
 
+// The tag of the block a finder ends with; the finder prompts take it from here.
+export const FINDINGS_TAG = "sandcastle-findings";
+
 // A malformed block is discarded as a whole and counted once, without retaining its contents.
 export function checkFindings(text: string, state: State): Finding[] {
   try {
-    const open = "<sandcastle-findings>";
-    const close = "</sandcastle-findings>";
+    const open = `<${FINDINGS_TAG}>`;
+    const close = `</${FINDINGS_TAG}>`;
     // Only a tag whose body starts with "{" is a block; prose mentions are ignored.
-    const real = /<sandcastle-findings>\s*\{/;
+    const real = new RegExp(`<${FINDINGS_TAG}>\\s*\\{`);
     const found = real.exec(text);
     if (!found) throw new Error("Invalid findings block");
     const payload = text.slice(found.index + open.length).trimStart();

@@ -12,6 +12,8 @@ import {
   prompt,
   type Prompt,
 } from "../../infrastructure/utils/index.ts";
+import { REVIEW_TAG } from "../../domain/review/index.ts";
+import { IMPLEMENTATION_DONE } from "../stage/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";
 
 // Role instructions (the project's own file when it sets one), then the shared workflow rules, then the role's rules.
@@ -25,11 +27,14 @@ export async function rolePrompt(
     : role === "review"
       ? prompt("review/instructions")
       : prompt("implementation/instructions");
-  return joinPrompts([
-    instructions,
+  const workflow = joinPrompts([
     prompt("shared-rules"),
-    role === "review" ? prompt("review/rules") : prompt("implementation/rules"),
+    role === "review"
+      ? prompt("review/rules", { reviewTag: REVIEW_TAG })
+      : prompt("implementation/rules", { doneMarker: IMPLEMENTATION_DONE }),
   ]);
+  // A project's file keeps its own final newline, which already ends a line, so one more newline separates it from the workflow rules.
+  return joinPrompts([instructions, workflow], override ? "\n" : "\n\n");
 }
 export function skillInstructions(
   { config }: { config: Config },

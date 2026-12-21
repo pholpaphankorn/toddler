@@ -6,6 +6,7 @@ import {
   prompt,
   savedPrompt,
 } from "../../../src/infrastructure/utils/index.ts";
+import { parseSections } from "../../../src/infrastructure/utils/prompts.ts";
 
 // Spec 27: the loader reads the prompts in prompts/, so these tests read the shipped files.
 test("a plain name is the file's text above its first heading, without the final newline", () => {
@@ -13,8 +14,8 @@ test("a plain name is the file's text above its first heading, without the final
     prompt("review/instructions"),
     "Review the issue's complete diff against the exact base SHA supplied below.\n\nApprove only when the issue is met and verification is adequate. Report\nactionable correctness and regression findings.",
   );
-  const rules = prompt("implementation/rules");
-  assert.ok(rules.endsWith("SANDCASTLE_IMPLEMENTATION_COMPLETE"));
+  const rules = prompt("implementation/rules", { doneMarker: "DONE" });
+  assert.ok(rules.endsWith("DONE"));
   assert.ok(!rules.includes("Resolve these review findings"));
 });
 
@@ -78,4 +79,34 @@ test("joinPrompts skips empty parts and puts the end after the last one", () => 
 test("a project's file and a saved note are read as they are", () => {
   assert.equal(projectPrompt("Own rules.\n"), "Own rules.\n");
   assert.equal(savedPrompt("Try again."), "Try again.");
+});
+
+test("a value the caller inherits is not a value it supplied", () => {
+  const inherited = Object.create({ branch: "main" }) as Record<string, string>;
+  assert.throws(
+    () => prompt("shared-retry-notes#switched-branch", inherited),
+    /no value for \{\{branch\}\}/,
+  );
+});
+
+test("a file read that fails for another reason than a missing file keeps its own error", () => {
+  assert.throws(
+    () => prompt("review/instructions.md/below"),
+    (error: NodeJS.ErrnoException) => error.code === "ENOTDIR",
+  );
+});
+
+test("a heading repeated in one file throws instead of hiding the earlier text", () => {
+  assert.throws(
+    () => parseSections("## a\nOne.\n\n## a\nTwo.\n", "twice"),
+    /prompts\/twice\.md repeats ## a/,
+  );
+  assert.deepEqual(
+    [...parseSections("Top.\n\n## a\nOne.\n\n## b\nTwo.\n", "x")],
+    [
+      ["", "Top."],
+      ["a", "One."],
+      ["b", "Two."],
+    ],
+  );
 });

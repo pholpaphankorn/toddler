@@ -15,7 +15,11 @@ import {
   savedPrompt,
   type Prompt,
 } from "../../infrastructure/utils/index.ts";
-import { reviewReport, type ReviewReport } from "../../domain/review/index.ts";
+import {
+  REVIEW_TAG,
+  reviewReport,
+  type ReviewReport,
+} from "../../domain/review/index.ts";
 import type { Reservation, Scheduler } from "../scheduler/index.ts";
 import {
   StageCancelled,
@@ -169,14 +173,13 @@ export async function workOnce(
           const reservation = reserve("implementation");
           if (!reservation) return;
           const provider = reservation.provider;
-          const role = await deps.rolePrompt("implementation");
           try {
             const result = await deps.stage(
               job,
               provider,
               "implementation",
               joinPrompts([
-                role,
+                await deps.rolePrompt("implementation"),
                 skillInstructions(deps, provider, "implementation", job),
                 issueContext,
                 job.feedback
@@ -240,7 +243,6 @@ export async function workOnce(
           const reservation = reserve("review");
           if (!reservation) return;
           const provider = reservation.provider;
-          const role = await deps.rolePrompt("review");
           let result;
           try {
             result = await deps.stage(
@@ -249,7 +251,7 @@ export async function workOnce(
               "review",
               joinPrompts(
                 [
-                  role,
+                  await deps.rolePrompt("review"),
                   skillInstructions(deps, provider, "review", job),
                   issueContext,
                   // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
@@ -337,7 +339,10 @@ export async function workOnce(
                 result.log,
                 undefined,
                 true,
-                prompt("shared-retry-notes#review-unparsed", { message }),
+                prompt("shared-retry-notes#review-unparsed", {
+                  message,
+                  reviewTag: REVIEW_TAG,
+                }),
               ),
             );
             continue;

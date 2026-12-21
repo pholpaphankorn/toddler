@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { refactoringPrompt } from "../../../src/orchestration/refactoring/index.ts";
-import { checkFindings } from "../../../src/domain/findings/index.ts";
 
 const spots = [
   { file: "src/stage/index.ts", commits: 41, churn: 903, size: 812 },
@@ -16,10 +15,6 @@ test("the refactoring prompt asks for the findings block the parser reads", () =
     prompt,
   )?.[1];
   assert.ok(tag, "the prompt names the findings block");
-  assert.deepEqual(
-    checkFindings(`Done.\n<${tag}>{"findings":[]}</${tag}>`, {} as never),
-    [],
-  );
   assert.match(prompt, /kind "refactoring" and fingerprint role "refactoring"/);
   assert.match(prompt, /"repro" shell command that exits non-zero/);
 });

@@ -1,5 +1,6 @@
 // Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
 export * from "./errors.ts";
+export { IMPLEMENTATION_DONE } from "./agent-run.ts";
 export {
   createSandbox,
   discardSandbox,
@@ -149,11 +150,13 @@ export interface StageOptions {
 // Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
 export const INIT_FIELDS = ["install", "format", "verify"] as const;
 export type InitField = (typeof INIT_FIELDS)[number];
+// The tag of the block the proposal ends with.
+const COMMANDS_TAG = "toddler-commands";
 const proposePrompt = (fields: readonly InitField[]) =>
   joinPrompts(
     [
       prompt("init/instructions", { fields: fields.join(", ") }),
-      prompt("init/rules"),
+      prompt("init/rules", { commandsTag: COMMANDS_TAG }),
     ],
     "\n",
   );
@@ -807,9 +810,9 @@ export class Stage implements StageRunner {
       return undefined;
     });
     if (proposed === undefined) return { commands, notes };
-    const found = /<toddler-commands>([\s\S]*?)<\/toddler-commands>/.exec(
-      proposed,
-    );
+    const found = new RegExp(
+      `<${COMMANDS_TAG}>([\\s\\S]*?)</${COMMANDS_TAG}>`,
+    ).exec(proposed);
     let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(found?.[1] ?? "");

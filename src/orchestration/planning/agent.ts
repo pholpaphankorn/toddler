@@ -27,15 +27,23 @@ export function skillText(names: string[], index = indexSkills()): string {
     .join("\n\n");
 }
 
+// The tag of the block the plan ends with.
+const PLAN_TAG = "toddler-plan";
+
 export function planPrompt(skills: string, input: PlanInput) {
   return joinPrompts([
     prompt("planning/instructions", { skills }),
-    prompt("planning/rules", { input: JSON.stringify(input) }),
+    prompt("planning/rules", {
+      input: JSON.stringify(input),
+      planTag: PLAN_TAG,
+    }),
   ]);
 }
 
 function extract(reply: string): string {
-  const block = /<toddler-plan>\s*([\s\S]*?)\s*<\/toddler-plan>/.exec(reply);
+  const block = new RegExp(
+    `<${PLAN_TAG}>\\s*([\\s\\S]*?)\\s*</${PLAN_TAG}>`,
+  ).exec(reply);
   return block
     ? block[1]
     : reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1);

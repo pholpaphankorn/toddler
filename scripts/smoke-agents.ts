@@ -8,7 +8,7 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import type { Sandbox } from "@ai-hero/sandcastle";
 const { createSandbox } = sandcastle;
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
-import { command } from "../src/infrastructure/utils/index.ts";
+import { command, prompt } from "../src/infrastructure/utils/index.ts";
 import { Quotas } from "../src/domain/quota/index.ts";
 import { providerAdapters } from "../src/adapters/providers/index.ts";
 import { Scheduler } from "../src/orchestration/scheduler/index.ts";
@@ -95,9 +95,9 @@ try {
           maxIterations: 1,
           signal,
           name: `${provider}-${role}-smoke`,
-          prompt:
-            providerAdapters[provider].skillLoadLine(["canary"], index) +
-            "Reply with READY and the code in the skill, then end your turn.",
+          prompt: prompt("smoke-agents", {
+            skills: providerAdapters[provider].skillLoadLine(["canary"], index),
+          }),
           logging: {
             type: "file",
             path: join(root, ".sandcastle/logs", `${provider}-${role}.log`),

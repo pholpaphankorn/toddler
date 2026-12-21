@@ -1,6 +1,10 @@
 // The refactoring finder role: when a review is due, which files it should look at, what it is told, and the host's check of what it returns. The session itself is read-only; the host writes any issues through the shared finding gate.
 import { execFileSync } from "node:child_process";
-import { norm, type Finding } from "../../domain/findings/index.ts";
+import {
+  FINDINGS_TAG,
+  norm,
+  type Finding,
+} from "../../domain/findings/index.ts";
 import type { State } from "../../domain/jobs/index.ts";
 import { joinPrompts, prompt } from "../../infrastructure/utils/index.ts";
 
@@ -114,7 +118,10 @@ export function refactoringPrompt(
   return joinPrompts(
     [
       joinPrompts(
-        [prompt("refactoring/instructions"), prompt("refactoring/rules")],
+        [
+          prompt("refactoring/instructions"),
+          prompt("refactoring/rules", { findingsTag: FINDINGS_TAG }),
+        ],
         "\n",
       ),
       prompt("refactoring/rules#session", {

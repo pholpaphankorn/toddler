@@ -1,5 +1,5 @@
 // Owns putting the testing role's prompt together and its rules: the charters, the charter line, the host's rule check and the reproduce sentence. Leaves running the session and filing its findings to other files.
-import type { Finding } from "../../domain/findings/index.ts";
+import { FINDINGS_TAG, type Finding } from "../../domain/findings/index.ts";
 import { joinPrompts, prompt } from "../../infrastructure/utils/index.ts";
 
 // The testing role's charters, in the order a session picks one: the first that applies wins.
@@ -52,7 +52,10 @@ export function finderPrompt(
       lastSession
         ? prompt("testing/rules#last-session", { lastSession })
         : prompt("testing/rules#first-session"),
-      prompt("testing/rules", { reproduce: REPRODUCE_THEN_PASS }),
+      prompt("testing/rules", {
+        reproduce: REPRODUCE_THEN_PASS,
+        findingsTag: FINDINGS_TAG,
+      }),
     ],
     "\n",
     "\n",
