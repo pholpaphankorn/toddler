@@ -8,8 +8,18 @@ import {
   type Job,
   type JobStore,
 } from "../../domain/jobs/index.ts";
-import { fence } from "../../infrastructure/utils/index.ts";
-import { reviewReport, type ReviewReport } from "../../domain/review/index.ts";
+import {
+  fence,
+  joinPrompts,
+  prompt,
+  savedPrompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
+import {
+  REVIEW_TAG,
+  reviewReport,
+  type ReviewReport,
+} from "../../domain/review/index.ts";
 import type { Reservation, Scheduler } from "../scheduler/index.ts";
 import {
   StageCancelled,
@@ -40,7 +50,7 @@ export interface IssueDeps {
   git(args: string[]): Promise<string>;
   base(key: string, branch?: string): ReturnType<Forge["base"]>;
   lineage(issue: Issue): Promise<{ spec?: number; blockers?: number[] }>;
-  prompt(role: Role): Promise<string>;
+  rolePrompt(role: "implementation" | "review"): Promise<Prompt>;
   stage: StageCalls["run"];
   // Closes the timing record of the job's last stage.
   endStage(job: Job, outcome: string, reason?: string): void;
@@ -138,8 +148,7 @@ export async function workOnce(
       const issueContext = await context(deps, issue, job);
       if (issueContext === undefined) return; // The run loop wakes when the backoff ends.
       // What the host tells the re-run of a stage that failed fixably; it lasts until a stage passes.
-      let note = "";
-      const noted = () => (note ? `\n${note}\n` : "");
+      let note: Prompt | undefined;
       const retry = (error: unknown) => {
         const why = (error as Error).message;
         try {
@@ -149,7 +158,7 @@ export async function workOnce(
           throw capped;
         }
         deps.endStage(job, "failed", why);
-        note = (error as StageFailure).note ?? "";
+        note = (error as StageFailure).note;
       };
       while (
         !deps.stopping.aborted &&
@@ -164,25 +173,30 @@ export async function workOnce(
           const reservation = reserve("implementation");
           if (!reservation) return;
           const provider = reservation.provider;
-          const prompt = await deps.prompt("implementation");
           try {
             const result = await deps.stage(
               job,
               provider,
               "implementation",
-              prompt +
-                skillInstructions(deps, provider, "implementation", job) +
-                issueContext +
-                (job.feedback
-                  ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
-                  : "") +
-                mergeFixNote(deps, job) +
-                (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
-                "\nContinue any existing changes on this branch; do not discard prior progress.",
+              joinPrompts([
+                await deps.rolePrompt("implementation"),
+                skillInstructions(deps, provider, "implementation", job),
+                issueContext,
+                job.feedback
+                  ? prompt("implementation/rules#findings", {
+                      findings: JSON.stringify(job.feedback),
+                    })
+                  : undefined,
+                mergeFixNote(deps, job),
+                job.implementerNote
+                  ? savedPrompt(job.implementerNote)
+                  : undefined,
+                prompt("implementation/rules#continue"),
+              ]),
               reservation,
               takeResumed(),
             );
-            note = "";
+            note = undefined;
             deps.endStage(job, "passed");
             deps.store.persist(job, {
               implementerNote: undefined,
@@ -229,21 +243,42 @@ export async function workOnce(
           const reservation = reserve("review");
           if (!reservation) return;
           const provider = reservation.provider;
-          const prompt = await deps.prompt("review");
           let result;
           try {
             result = await deps.stage(
               job,
               provider,
               "review",
-              prompt +
-                skillInstructions(deps, provider, "review", job) +
-                issueContext +
-                // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
-                (job.mergeFix
-                  ? `\nMerge fix round ${job.mergeFixRounds} (trigger: ${job.mergeFix.trigger}): the complete diff was approved at ${job.reviewedSha}; review only this delta to ${job.branch}, merges shown as remerge diffs:\n${fence(await deps.git(["log", "-p", "--remerge-diff", `${job.reviewedSha}..${job.branch}`, ...[job.mergeFix.base, job.mergeFix.from].filter(Boolean).map((sha) => `^${sha}`)]))}\n`
-                  : "") +
-                noted(),
+              joinPrompts(
+                [
+                  await deps.rolePrompt("review"),
+                  skillInstructions(deps, provider, "review", job),
+                  issueContext,
+                  // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
+                  job.mergeFix
+                    ? prompt("review/rules#merge-fix-delta", {
+                        round: job.mergeFixRounds,
+                        trigger: job.mergeFix.trigger,
+                        reviewed: job.reviewedSha!,
+                        branch: job.branch,
+                        diff: fence(
+                          await deps.git([
+                            "log",
+                            "-p",
+                            "--remerge-diff",
+                            `${job.reviewedSha}..${job.branch}`,
+                            ...[job.mergeFix.base, job.mergeFix.from]
+                              .filter(Boolean)
+                              .map((sha) => `^${sha}`),
+                          ]),
+                        ),
+                      })
+                    : undefined,
+                  note,
+                ],
+                "\n\n",
+                "\n",
+              ),
               reservation,
               takeResumed(),
             );
@@ -304,7 +339,10 @@ export async function workOnce(
                 result.log,
                 undefined,
                 true,
-                `Your last review report could not be parsed: ${message}. End your reply with exactly one <sandcastle-review>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</sandcastle-review> block; approved has no findings, changes_requested has at least one.`,
+                prompt("shared-retry-notes#review-unparsed", {
+                  message,
+                  reviewTag: REVIEW_TAG,
+                }),
               ),
             );
             continue;
@@ -321,12 +359,12 @@ export async function workOnce(
                 result.log,
                 undefined,
                 true,
-                "Do not commit; report findings only.",
+                prompt("shared-retry-notes#review-head"),
               ),
             );
             continue;
           }
-          note = "";
+          note = undefined;
           if (report.verdict === "approved") {
             deps.endStage(job, "approved");
             deps.store.persist(job, {

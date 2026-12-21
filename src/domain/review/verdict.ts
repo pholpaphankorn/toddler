@@ -6,11 +6,14 @@ export interface ReviewReport {
   validation: string;
 }
 
+// The tag of the block a review ends with; the review prompts take it from here.
+export const REVIEW_TAG = "sandcastle-review";
+
 export function reviewReport(text: string): ReviewReport {
   const matches = [
     // body must start with "{" (after whitespace) so a prose mention of the tag is not taken as the verdict
     ...text.matchAll(
-      /<sandcastle-review>\s*(\{[\s\S]*?)<\/sandcastle-review>/g,
+      new RegExp(`<${REVIEW_TAG}>\\s*(\\{[\\s\\S]*?)</${REVIEW_TAG}>`, "g"),
     ),
   ];
   if (matches.length !== 1)

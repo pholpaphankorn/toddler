@@ -6,7 +6,13 @@ import type { ProviderAdapters } from "../../adapters/providers/index.ts";
 import type { LimitSignal } from "../../adapters/providers/index.ts";
 import type { StreamLimit } from "../../adapters/providers/index.ts";
 import type { Clock } from "../scheduler/index.ts";
+import type { Prompt } from "../../infrastructure/utils/index.ts";
+import { FINDINGS_TAG } from "../../domain/findings/index.ts";
+import { REVIEW_TAG } from "../../domain/review/index.ts";
 import { StageFailure } from "./errors.ts";
+
+// The line an implementation session ends with; the implementation rules take it from here.
+export const IMPLEMENTATION_DONE = "SANDCASTLE_IMPLEMENTATION_COMPLETE";
 import type { Sandbox } from "./sandbox.ts";
 
 // The token counts and context size the agent reported, under the names the timing history keeps.
@@ -41,7 +47,7 @@ export interface AgentRunRequest {
   agent: AgentProvider;
   adapter: ProviderAdapters[Provider];
   sandbox: Sandbox;
-  prompt: string;
+  prompt: Prompt;
   role: Role;
   job: { number: number };
   provider: Provider;
@@ -92,12 +98,12 @@ export async function runAgent({
         else finalOutput = text;
         const found =
           role === "review"
-            ? text.includes("</sandcastle-review>")
+            ? text.includes(`</${REVIEW_TAG}>`)
             : role === "testing" ||
                 role === "security" ||
                 role === "refactoring"
-              ? text.includes("</sandcastle-findings>")
-              : /(?:^|\n)SANDCASTLE_IMPLEMENTATION_COMPLETE(?:\r?\n|$)/.test(
+              ? text.includes(`</${FINDINGS_TAG}>`)
+              : new RegExp(`(?:^|\\n)${IMPLEMENTATION_DONE}(?:\\r?\\n|$)`).test(
                   text,
                 );
         if (found && !timer) {

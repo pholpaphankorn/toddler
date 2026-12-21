@@ -1,6 +1,6 @@
 // Owns one stage call under a reservation: the machine slot, the login renewals around it, the deadline check, the stage's timing record, and stopping the provider when its login or limit fails. Leaves the stage itself to stage/, the renewal and the limit stop to logins.ts, and choosing the stage and reading its result to issue.ts and the finders.
 import type { Provider, Role } from "../../domain/config/index.ts";
-import { HostError } from "../../infrastructure/utils/index.ts";
+import { HostError, type Prompt } from "../../infrastructure/utils/index.ts";
 import type { Job } from "../../domain/jobs/index.ts";
 import { providerAdapters } from "../../adapters/providers/index.ts";
 import type { Reservation, Scheduler } from "../scheduler/index.ts";
@@ -48,7 +48,7 @@ export class StageCalls {
     job: Job,
     provider: Provider,
     role: Role,
-    prompt: string,
+    prompt: Prompt,
     reservation: Reservation,
     resumed = false,
     finder = false,
@@ -78,7 +78,7 @@ export class StageCalls {
     job: Job,
     provider: Provider,
     role: Role,
-    prompt: string,
+    prompt: Prompt,
     reservation: Reservation,
     resumed: boolean,
     finder: boolean,

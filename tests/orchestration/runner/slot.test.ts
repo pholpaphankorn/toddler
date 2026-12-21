@@ -1,4 +1,5 @@
 import test from "node:test";
+import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { fixture } from "../../runner-fixture.ts";
 
@@ -27,7 +28,7 @@ for (const finder of [false, true]) {
           { number: 7 } as never,
           "codex",
           "implementation",
-          "",
+          savedPrompt(""),
           reservation,
           false,
           finder,

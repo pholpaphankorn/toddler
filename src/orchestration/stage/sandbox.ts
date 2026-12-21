@@ -4,7 +4,7 @@ import type { WriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Config } from "../../domain/config/index.ts";
-import { fence, logTail } from "../../infrastructure/utils/index.ts";
+import { fence, logTail, prompt } from "../../infrastructure/utils/index.ts";
 import type { Command } from "../../infrastructure/utils/index.ts";
 import type { Clock } from "../scheduler/index.ts";
 import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
@@ -168,8 +168,17 @@ export async function check(
       undefined,
       true,
       error.tail
-        ? `${what} ${error.reason}: ${command}. Print less. The end of its output:\n${fence(logTail(error.tail))}`
-        : `${what} ${error.reason}: ${command}. Make it finish faster.`,
+        ? prompt("shared-retry-notes#command-printed", {
+            what,
+            reason: error.reason,
+            command,
+            tail: fence(logTail(error.tail)),
+          })
+        : prompt("shared-retry-notes#command-slow", {
+            what,
+            reason: error.reason,
+            command,
+          }),
     );
   }
 }

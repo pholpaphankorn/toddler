@@ -1,7 +1,12 @@
 // Owns the Codex ProviderAdapter that the providers table uses; leaves login, RPC and usage parsing to sibling files.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Reading } from "../../../infrastructure/utils/index.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+  type Reading,
+} from "../../../infrastructure/utils/index.ts";
 import type { Defaults, Efforts } from "../../../domain/config/index.ts";
 import { command } from "../../../infrastructure/utils/index.ts";
 import {
@@ -179,11 +184,13 @@ export const codexAdapter = (
   },
   limitModel: (_type: string | undefined, _model: string): string | undefined =>
     undefined,
-  skillLoadLine(names: string[], index?: Map<string, string>): string {
+  skillLoadLine(names: string[], index?: Map<string, string>): Prompt {
     const paths = skillPaths(names, index);
     return paths.length
-      ? `\nLoad these skills: ${names.map((name, i) => `[$${name}](${paths[i]})`).join(" ")}\n`
-      : "";
+      ? prompt("shared-skill-files#codex", {
+          skills: names.map((name, i) => `[$${name}](${paths[i]})`).join(" "),
+        })
+      : joinPrompts([]);
   },
   doctorChecks(models: string[]): [string, () => Promise<string>][] {
     return [

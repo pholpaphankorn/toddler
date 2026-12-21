@@ -1,4 +1,5 @@
 import test from "node:test";
+import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { runAgent } from "../../../src/orchestration/stage/agent-run.ts";
 import { realClock } from "../../../src/orchestration/scheduler/index.ts";
@@ -38,7 +39,7 @@ test("a finder session ends on its findings block while its agent keeps running"
       } as never,
       adapter: { streamQuota: false } as never,
       sandbox: lingeringSandbox(5_000) as never,
-      prompt: "find",
+      prompt: savedPrompt("find"),
       role,
       job: { number: 0 },
       provider: "claude",

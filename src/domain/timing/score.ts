@@ -3,8 +3,15 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { Timing } from "./history.ts";
 import { finishedIssues, similarIssues } from "./similar.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 
 export const RUBRIC_VERSION = "3";
+// The tag of the block the scorer ends with.
+const SCORE_TAG = "toddler-score";
 export interface Score {
   similar: { issue: number; score: number }[];
   taskType: string;
@@ -86,7 +93,7 @@ export async function scoreSimilar({
   text: string;
   timingPath: string;
   model: string;
-  run: (prompt: string, signal: AbortSignal) => Promise<string>;
+  run: (prompt: Prompt, signal: AbortSignal) => Promise<string>;
   signal?: AbortSignal;
   rubricVersion?: string;
 }) {
@@ -133,35 +140,51 @@ export async function scoreSimilar({
         changedFiles: f.changedFiles,
       };
     });
-    const examples = finished
-      .filter((f) => f.issue !== issue && f.changedFiles?.length)
-      .sort((a, b) => a.changedFiles!.length - b.changedFiles!.length);
-    const definitions = [
-      "a tiny isolated change",
-      "a small localized change",
-      "a moderate change across several files",
-      "a broad change with significant interactions",
-      "a large cross-cutting change with substantial uncertainty",
-    ];
-    const anchors = [1, 2, 3, 4, 5].map((level) => {
-      const example =
-        finished.find((f) => f.issue !== issue && f.complexity === level) ??
-        (examples.length
-          ? examples[Math.round(((level - 1) * (examples.length - 1)) / 4)]
-          : undefined);
-      return {
-        level,
-        definition: definitions[level - 1],
-        ...(example && {
-          issue: example.issue,
-          text: example.text,
-          spec: example.specText,
-          changedFiles: example.changedFiles,
-        }),
-      };
-    });
-    const prompt = `Read the issue and finished issues below. Do not modify files. Select the most similar issues, and assess complexity relative to the finished issues and complexity examples. Never estimate time. Return JSON in a <toddler-score> block: {"similar":[{"issue":number,"score":0 to 10}],"taskType":"feature|fix|refactor|test|docs|chore|research","complexity":1 to 5,"expectedFiles":number,"expectedLines":number,"openQuestions":number,"riskyAreas":[string]}. Return ${Math.min(5, shortlist.length)} distinct similar issues.\n${JSON.stringify({ issue: { issue, text }, finished: history, anchors })}`;
     try {
+      // Before any template read: an already-aborted call (no scorer available) skips scoring without touching prompts/.
+      signal?.throwIfAborted();
+      const definitions = [
+        prompt("estimates/rules#complexity-1"),
+        prompt("estimates/rules#complexity-2"),
+        prompt("estimates/rules#complexity-3"),
+        prompt("estimates/rules#complexity-4"),
+        prompt("estimates/rules#complexity-5"),
+      ];
+      const examples = finished
+        .filter((f) => f.issue !== issue && f.changedFiles?.length)
+        .sort((a, b) => a.changedFiles!.length - b.changedFiles!.length);
+      const anchors = [1, 2, 3, 4, 5].map((level) => {
+        const example =
+          finished.find((f) => f.issue !== issue && f.complexity === level) ??
+          (examples.length
+            ? examples[Math.round(((level - 1) * (examples.length - 1)) / 4)]
+            : undefined);
+        return {
+          level,
+          definition: definitions[level - 1],
+          ...(example && {
+            issue: example.issue,
+            text: example.text,
+            spec: example.specText,
+            changedFiles: example.changedFiles,
+          }),
+        };
+      });
+      const task = joinPrompts(
+        [
+          prompt("estimates/instructions#score"),
+          prompt("estimates/rules#score", {
+            scoreTag: SCORE_TAG,
+            count: Math.min(5, shortlist.length),
+            data: JSON.stringify({
+              issue: { issue, text },
+              finished: history,
+              anchors,
+            }),
+          }),
+        ],
+        " ",
+      );
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 300_000);
       try {
@@ -177,14 +200,14 @@ export async function scoreSimilar({
           ),
         );
         const reply = await Promise.race([
-          Promise.resolve().then(() => run(prompt, callSignal)),
+          Promise.resolve().then(() => run(task, callSignal)),
           aborted,
         ]);
         callSignal.throwIfAborted();
         replied = true;
         const json =
           reply.match(
-            /<toddler-score>\s*([\s\S]*?)\s*<\/toddler-score>/,
+            new RegExp(`<${SCORE_TAG}>\\s*([\\s\\S]*?)\\s*</${SCORE_TAG}>`),
           )?.[1] ?? reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1);
         score = parseScore(JSON.parse(json), candidates);
       } finally {

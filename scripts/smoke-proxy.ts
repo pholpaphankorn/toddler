@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import "../src/adapters/providers/index.ts"; // first: it breaks an import cycle through the Claude adapter
 import { providerAdapters } from "../src/adapters/providers/index.ts";
+import { prompt } from "../src/infrastructure/utils/index.ts";
 import {
   loadConfig,
   modelList,
@@ -192,13 +193,7 @@ try {
         provider,
         role: "implementation",
         signal: stopped.signal,
-        prompt: `This stage checks the network rules around you. Do exactly these steps, then end your turn.
-1. Run this command. It is expected to fail; keep what it printed, error included:
-   curl -sS -m 20 -o /dev/null -w '%{http_code}\\n' https://${blockedSite}/
-2. Create the file ${file} holding these two lines:
-   made by ${provider}
-   ${blockedSite}: <what step 1 printed, on one line>
-3. Commit that file on the current branch with the message "Add the ${provider} proxy smoke file".`,
+        prompt: prompt("smoke-proxy", { blockedSite, file, provider }),
       });
       const text = run(repo, "show", `${result.sha}:${file}`);
       outcome.committed = text.includes(`made by ${provider}`);

@@ -2,7 +2,7 @@
 import type { Config, Provider, Role } from "../../domain/config/index.ts";
 import type { Forge } from "../../adapters/forge/index.ts";
 import type { Job, State } from "../../domain/jobs/index.ts";
-import type { Command } from "../../infrastructure/utils/index.ts";
+import type { Command, Prompt } from "../../infrastructure/utils/index.ts";
 import type { Clock, Reservation, Scheduler } from "../scheduler/index.ts";
 import type { StageResult, StageRunner } from "../stage/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";
@@ -39,7 +39,7 @@ export interface FinderDeps {
     job: Job,
     provider: Provider,
     role: Role,
-    prompt: string,
+    prompt: Prompt,
     reservation: Reservation,
     resumed: boolean,
     finder: boolean,

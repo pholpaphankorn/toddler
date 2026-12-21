@@ -92,8 +92,8 @@ test("a role prompt override replaces only that role and keeps workflow context"
       }),
     );
     const { runner } = fixture(loadConfig(root), { root });
-    const implementation = await runner.prompt("implementation");
-    const review = await runner.prompt("review");
+    const implementation = await runner.rolePrompt("implementation");
+    const review = await runner.rolePrompt("review");
     assert.ok(implementation.includes("Implement exactly"));
     assert.ok(!implementation.includes("Custom review marker"));
     assert.ok(!review.includes("Review the issue's complete diff"));
