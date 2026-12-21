@@ -3,6 +3,7 @@ import { checkFindings } from "../../domain/findings/index.ts";
 import {
   fence,
   joinPrompts,
+  projectInstructions,
   prompt,
 } from "../../infrastructure/utils/index.ts";
 import type { Job } from "../../domain/jobs/index.ts";
@@ -145,6 +146,10 @@ function startTesting(
             joinPrompts(
               [
                 finderPrompt(
+                  await projectInstructions(
+                    deps.root,
+                    deps.config.roles.testing.prompt,
+                  ),
                   job.baseBranch,
                   job.baseSha,
                   deps.state.lastFinderSession,

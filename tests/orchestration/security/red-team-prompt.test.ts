@@ -8,7 +8,11 @@ test("the red-team prompt names its scratch folder, asks for the findings block 
   const vault = {
     guard: (text: string) => (guarded.push(text), `guarded:${text}`),
   };
-  const prompt = redTeamPrompt("/scratch/red-team-1", vault as never);
+  const prompt = redTeamPrompt(
+    undefined,
+    "/scratch/red-team-1",
+    vault as never,
+  );
   assert.equal(guarded.length, 1);
   assert.ok(prompt.startsWith("guarded:"));
   assert.ok(

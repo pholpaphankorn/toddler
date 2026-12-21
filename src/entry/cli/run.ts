@@ -27,7 +27,7 @@ import { Stage } from "../../orchestration/stage/index.ts";
 import { type Clock } from "../../orchestration/scheduler/index.ts";
 import { skillMounts } from "../../infrastructure/utils/index.ts";
 import { registerProject } from "../../domain/timing/index.ts";
-import { agentPlanner, skillText } from "../../orchestration/planning/index.ts";
+import { rolePlanner } from "../../orchestration/planning/index.ts";
 import {
   gitIdentity,
   identityEnv,
@@ -140,13 +140,11 @@ export async function run(
       ),
       cleanLeftovers: true,
       deadline,
-      planner: agentPlanner(
-        (prompt) =>
-          runner.planning.agent(
-            prompt,
-            AbortSignal.timeout(config.stageTimeoutMinutes * 60_000),
-          ),
-        skillText(config.roles.planning.skills),
+      planner: rolePlanner({ root, config }, (prompt) =>
+        runner.planning.agent(
+          prompt,
+          AbortSignal.timeout(config.stageTimeoutMinutes * 60_000),
+        ),
       ),
     });
     await runner.forge.validatePushRemote?.(command);

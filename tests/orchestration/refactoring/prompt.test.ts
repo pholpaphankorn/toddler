@@ -10,7 +10,7 @@ const sha = "b".repeat(40);
 
 // Spec 20, the refactoring role: a read-only finder whose reply the host's findings parser reads, working from the host's hotspots.
 test("the refactoring prompt asks for the findings block the parser reads", () => {
-  const prompt = refactoringPrompt("main", sha, spots);
+  const prompt = refactoringPrompt(undefined, "main", sha, spots);
   const tag = /<(sandcastle-findings)>\{"findings":\[\.\.\.\]\}/.exec(
     prompt,
   )?.[1];
@@ -20,7 +20,7 @@ test("the refactoring prompt asks for the findings block the parser reads", () =
 });
 
 test("the refactoring prompt carries the base and every hotspot it was given", () => {
-  const prompt = refactoringPrompt("main", sha, spots);
+  const prompt = refactoringPrompt(undefined, "main", sha, spots);
   assert.ok(prompt.includes(`Review \`${sha}\` (\`main\`).`));
   assert.ok(
     prompt.includes(

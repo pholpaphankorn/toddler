@@ -1,6 +1,4 @@
 // Owns assembling what an agent is handed beyond the stage's own call: the role prompt, the skill lines, the issue context and the merge fix note. Leaves running the agent to stage-call.ts and choosing the stage to issue.ts; the texts themselves live in prompts/.
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { providerAdapters } from "../../adapters/providers/index.ts";
 import type { Config, Provider, Role } from "../../domain/config/index.ts";
 import type { Issue } from "../../domain/issues/index.ts";
@@ -8,7 +6,7 @@ import type { Job } from "../../domain/jobs/index.ts";
 import {
   fence,
   joinPrompts,
-  projectPrompt,
+  projectInstructions,
   prompt,
   type Prompt,
 } from "../../infrastructure/utils/index.ts";
@@ -21,20 +19,18 @@ export async function rolePrompt(
   { root, config }: { root: string; config: Config },
   role: "implementation" | "review",
 ): Promise<Prompt> {
-  const override = config.roles[role].prompt;
-  const instructions = override
-    ? projectPrompt(await readFile(join(root, override), "utf8"))
-    : role === "review"
+  const instructions =
+    (await projectInstructions(root, config.roles[role].prompt)) ??
+    (role === "review"
       ? prompt("review/instructions")
-      : prompt("implementation/instructions");
-  const workflow = joinPrompts([
+      : prompt("implementation/instructions"));
+  return joinPrompts([
+    instructions,
     prompt("shared-rules"),
     role === "review"
       ? prompt("review/rules", { reviewTag: REVIEW_TAG })
       : prompt("implementation/rules", { doneMarker: IMPLEMENTATION_DONE }),
   ]);
-  // A project's file keeps its own final newline, which already ends a line, so one more newline separates it from the workflow rules.
-  return joinPrompts([instructions, workflow], override ? "\n" : "\n\n");
 }
 export function skillInstructions(
   { config }: { config: Config },

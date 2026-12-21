@@ -1,5 +1,7 @@
-// Owns reading the Markdown prompts in prompts/, filling their placeholders and joining them, and the Prompt type that only these functions make. Leaves choosing which prompt a stage gets to its caller.
+// Owns reading the Markdown prompts in prompts/ and a project's own role instructions file, filling their placeholders and joining them, and the Prompt type that only these functions make. Leaves choosing which prompt a stage gets to its caller.
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 declare const made: unique symbol;
@@ -77,9 +79,16 @@ export function joinPrompts(
   return (kept.length ? kept.join(separator) + end : "") as Prompt;
 }
 
-// A project's own prompt file (roles.<role>.prompt) is the project's text, read as it is.
-export function projectPrompt(text: string): Prompt {
-  return text as Prompt;
+// The project's own instructions for a role: the file roles.<role>.prompt names, relative to the project root, or undefined when it names none. The file takes the place of the role's bundled instructions.md, so, as with that file, its final newline is not part of the text; nothing in it is filled. Read on every call, like the bundled prompts.
+export async function projectInstructions(
+  root: string,
+  file: string | undefined,
+): Promise<Prompt | undefined> {
+  if (!file) return undefined;
+  return (await readFile(join(root, file), "utf8")).replace(
+    /\r?\n$/,
+    "",
+  ) as Prompt;
 }
 
 // A note the host saved in run state after a failed stage and now hands the agent again.

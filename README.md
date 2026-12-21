@@ -186,12 +186,17 @@ the project's own `AGENTS.md` or `CLAUDE.md`; Claude Code and Codex read them fr
 the worktree. Toddler's workflow rules in the prompt take precedence over them.
 Set `roles.<role>.prompt` to a non-empty Markdown file path relative to the
 project root (for example, `".sandcastle/prompts/review.md"`) to replace that
-role's instructions. Unset roles use the bundled prompts. To customize one,
-copy [implementation/instructions.md](prompts/implementation/instructions.md) or
-[review/instructions.md](prompts/review/instructions.md) and edit it. Workflow
-rules are still appended.
-Shared workflow rules live in `prompts/shared-rules.md`, with role-specific rules in
-`prompts/implementation/rules.md` and `prompts/review/rules.md`.
+role's instructions; every role (`implementation`, `review`, `testing`,
+`planning`, `security` and `refactoring`) reads it. Unset roles use the bundled
+prompts. To customize one, copy the `instructions.md` in the role's folder under
+`prompts/` (for example
+[implementation/instructions.md](prompts/implementation/instructions.md) or
+[testing/instructions.md](prompts/testing/instructions.md)) and edit it. The
+file is sent as written. The role's workflow rules and what toddler fills in for
+each session (the base commit, the testing charters, the hotspots, the scanner
+alerts, the planning skills and queue) are still appended.
+Shared workflow rules live in `prompts/shared-rules.md`, with each role's own rules
+in the `rules.md` beside its instructions.
 
 The project's `.sandcastle/` also holds the ignored runtime files: `.env`, `state.json`,
 `logs/`, `worktrees/` and `runner.lock`.
