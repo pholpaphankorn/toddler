@@ -32,7 +32,7 @@ import {
 import { prompt } from "./prompts.ts";
 import { StageCalls } from "./stage-call.ts";
 import { Timing } from "../timing/index.ts";
-import type { PlanTiming } from "../timing/index.ts";
+import type { PlanTiming } from "../estimates/index.ts";
 import { AdultLog, homeSessions, type SessionRoots } from "../timing/index.ts";
 import { statfs } from "node:fs/promises";
 import { type Config, type Provider, type Role } from "../config/index.ts";
@@ -59,7 +59,7 @@ import {
   runOutcome,
   type RunOutcome,
   type StopReason,
-} from "./outcome.ts";
+} from "../outcome/index.ts";
 import { idleDecision, type IdleFacts } from "./idle.ts";
 import {
   cleanLeftovers,
@@ -70,14 +70,14 @@ import {
 } from "../sandbox/index.ts";
 import { Landing, type LandingEvent } from "../landing/index.ts";
 import type { SlotWait } from "../stage/index.ts";
-import type { NightLog } from "./night-summary.ts";
+import type { NightLog } from "../outcome/index.ts";
 import { StageFailure } from "../stage/index.ts";
 import {
   Finders,
   FINDER_ISSUE,
   fillReserveMinutes,
   type RoleList,
-} from "../finder/index.ts";
+} from "../finders/index.ts";
 import { HostError } from "../utils/index.ts";
 
 import {
@@ -1453,6 +1453,3 @@ export class Runner {
     });
   }
 }
-export * from "./outcome.ts";
-export * from "./summary.ts";
-export * from "./night-summary.ts";

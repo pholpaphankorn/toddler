@@ -17,12 +17,12 @@ import { fixture } from "../runner-fixture.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import {
-  deliverFinding,
   securityDecide,
   securityPass,
   securityRole,
   type SecurityPick,
-} from "../../src/finder/index.ts";
+} from "../../src/finders/index.ts";
+import { deliverFinding } from "../../src/finding-gate/index.ts";
 import { captureConsole } from "../capture-console.ts";
 import { selectLoops } from "../../src/config/index.ts";
 import type { Finding } from "../../src/findings/index.ts";

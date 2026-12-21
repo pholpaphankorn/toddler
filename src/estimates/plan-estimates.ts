@@ -1,10 +1,15 @@
-// Owns the estimates and the night forecast that `toddler plan` shows, as data and as text. Leaves making one estimate to model.ts and the simulation to simulate.ts.
+// Owns the estimates and the night forecast that `toddler plan` shows, as data and as text. Leaves making one estimate to timing/model.ts and the simulation to simulate.ts.
 import type { Issue } from "../issues/index.ts";
 import type { Scheduler } from "../scheduler/index.ts";
-import { chooseEstimate, type Backtest } from "./backtest.ts";
-import { estimate } from "./model.ts";
-import { RUBRIC_VERSION } from "./score.ts";
-import { similarIssues, type Finished } from "./similar.ts";
+import {
+  chooseEstimate,
+  type Backtest,
+  estimate,
+  RUBRIC_VERSION,
+  similarIssues,
+  type Finished,
+} from "../timing/index.ts";
+
 import {
   simulateQueue,
   type Finish,

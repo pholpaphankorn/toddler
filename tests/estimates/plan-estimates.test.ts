@@ -7,7 +7,7 @@ import { defaults } from "../../src/config/index.ts";
 import { Quotas } from "../../src/quota/index.ts";
 import { Scheduler } from "../../src/scheduler/index.ts";
 import { planJson, planText, previewFill } from "../../src/cli/index.ts";
-import { planTiming } from "../../src/timing/plan-estimates.ts";
+import { planTiming } from "../../src/estimates/plan-estimates.ts";
 import { estimateAdults } from "../../src/timing/adult-estimate.ts";
 import { backtest, modelScorer } from "../../src/timing/backtest.ts";
 import { finishedIssues } from "../../src/timing/similar.ts";

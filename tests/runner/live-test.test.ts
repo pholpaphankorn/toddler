@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { liveTest } from "../../src/finder/index.ts";
+import { liveTest } from "../../src/finders/index.ts";
 import { fixture } from "../runner-fixture.ts";
 import { fakeClock, recordFindings } from "../fakes.ts";
 import { NoneForge } from "../../src/forge/none.ts";

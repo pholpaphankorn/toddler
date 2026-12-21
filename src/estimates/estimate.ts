@@ -1,16 +1,22 @@
-// Owns the estimate recorded when a run picks an issue: the agent's score, the analog lookup, the model with its backtest, the `estimated` line and the log line saying which one stood. Leaves each estimator to score.ts, analogs.ts, model.ts and backtest.ts, and when an issue is picked to the issue pipeline.
+// Owns the estimate recorded when a run picks an issue: the agent's score, the analog lookup, the model with its backtest, the `estimated` line and the log line saying which one stood. Leaves each estimator to timing/score.ts, timing/analogs.ts, timing/model.ts and timing/backtest.ts, and when an issue is picked to the issue pipeline.
 import type { Config } from "../config/index.ts";
 import { withForgeCli } from "../forge/index.ts";
 import type { Issue } from "../issues/index.ts";
 import { command } from "../utils/index.ts";
 import type { Scheduler } from "../scheduler/index.ts";
 import type { StageRunner } from "../stage/index.ts";
-import type { Timing } from "./history.ts";
-import { analogEstimate } from "./analogs.ts";
-import { backtestText, cachedBacktest, chooseEstimate } from "./backtest.ts";
-import { estimate, pooledHistory } from "./model.ts";
-import { RUBRIC_VERSION, scoreSimilar } from "./score.ts";
-import { finishedIssues } from "./similar.ts";
+import type { Timing } from "../timing/index.ts";
+import {
+  analogEstimate,
+  backtestText,
+  cachedBacktest,
+  chooseEstimate,
+  estimate,
+  pooledHistory,
+  RUBRIC_VERSION,
+  scoreSimilar,
+  finishedIssues,
+} from "../timing/index.ts";
 
 // What the estimate uses of the run.
 export interface EstimateDeps {

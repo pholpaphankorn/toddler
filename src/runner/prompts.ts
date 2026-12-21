@@ -1,4 +1,4 @@
-// Owns the text handed to an agent: the role prompt, the skill lines, the issue context and the merge fix note. Leaves running the agent to stage-call.ts and choosing the stage to issue.ts; the testing role's prompt lives in src/finder/testing-prompt.ts.
+// Owns the text handed to an agent: the role prompt, the skill lines, the issue context and the merge fix note. Leaves running the agent to stage-call.ts and choosing the stage to issue.ts; the testing role's prompt lives in src/finders/testing-prompt.ts.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

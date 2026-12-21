@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { MachineStore } from "../../src/utils/index.ts";
 import { SessionCap, capSessions } from "../../src/stage/index.ts";
-import { renderSummary } from "../../src/runner/index.ts";
+import { renderSummary } from "../../src/outcome/index.ts";
 import type { StageRunner } from "../../src/stage/index.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "cap-"));

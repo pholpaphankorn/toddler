@@ -7,7 +7,7 @@ import {
   StageFailure,
 } from "../stage/index.ts";
 import type { FinderDeps, SessionSpec, Track } from "./contract.ts";
-import type { GateDeps } from "./gate.ts";
+import type { GateDeps } from "../finding-gate/index.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
 export const FINDER_ISSUE: Issue = {

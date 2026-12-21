@@ -174,7 +174,7 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
 });
 
 test("the summary lists removed leftovers and those with edits to decide", async () => {
-  const { summarize } = await import("../../src/runner/index.ts");
+  const { summarize } = await import("../../src/outcome/index.ts");
   const outcome = {
     stop: { kind: "no-available-issues" },
     landed: [],

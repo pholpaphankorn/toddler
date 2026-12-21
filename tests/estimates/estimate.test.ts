@@ -4,7 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Timing } from "../../src/timing/history.ts";
-import { estimateIssue, type EstimateDeps } from "../../src/timing/estimate.ts";
+import {
+  estimateIssue,
+  type EstimateDeps,
+} from "../../src/estimates/estimate.ts";
 import { config, fake, issue } from "../runner-fixture.ts";
 
 // Intent: the estimate made when a run picks an issue keeps its rules while it moves out of the issue pipeline

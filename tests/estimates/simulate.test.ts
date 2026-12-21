@@ -4,7 +4,7 @@ import { defaults } from "../../src/config/index.ts";
 import { Quotas } from "../../src/quota/index.ts";
 import type { Reading } from "../../src/quota/reading.ts";
 import { Scheduler, clock, localWhen } from "../../src/scheduler/index.ts";
-import { simulateQueue, type Queued } from "../../src/timing/simulate.ts";
+import { simulateQueue, type Queued } from "../../src/estimates/simulate.ts";
 
 const reading = (): Reading => ({
   observedAt: Date.now(),

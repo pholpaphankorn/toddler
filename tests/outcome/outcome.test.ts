@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarize, type RunOutcome } from "../../src/runner/index.ts";
+import { summarize, type RunOutcome } from "../../src/outcome/index.ts";
 
 const outcome = (over: Partial<RunOutcome> = {}): RunOutcome => ({
   stop: { kind: "no-available-issues" },

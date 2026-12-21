@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { notifyTerminal as notify } from "../../src/cli/index.ts";
+import { notifyTerminal as notify } from "../../src/terminal/index.ts";
 
 const notifyTerminal = notify;
 

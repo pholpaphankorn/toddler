@@ -8,7 +8,7 @@ import {
   finderPrompt,
   parseCharter,
   REPRODUCE_THEN_PASS,
-} from "../../src/finder/index.ts";
+} from "../../src/finders/index.ts";
 
 const finding = (title: string, acceptance = [REPRODUCE_THEN_PASS]) => ({
   title,

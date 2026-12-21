@@ -15,7 +15,7 @@ import {
   type PressureLevel,
 } from "../../src/stage/index.ts";
 import { SessionCap } from "../../src/stage/index.ts";
-import { renderSummary } from "../../src/runner/index.ts";
+import { renderSummary } from "../../src/outcome/index.ts";
 
 const cap = (memory: () => Promise<string | undefined>) =>
   new SessionCap({

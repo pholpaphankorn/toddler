@@ -1,5 +1,5 @@
 import test from "node:test";
-import { summarize } from "../../src/runner/index.ts";
+import { summarize } from "../../src/outcome/index.ts";
 import assert from "node:assert/strict";
 import { fixture, issue, parked, usage } from "../runner-fixture.ts";
 import { fakeClock, recordFindings } from "../fakes.ts";

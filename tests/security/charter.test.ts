@@ -48,7 +48,7 @@ test("flow review reports mismatches by class only", () => {
 });
 
 test("the real security pass refuses a prompt carrying a forbidden class", async () => {
-  const { securityPass } = await import("../../src/finder/index.ts");
+  const { securityPass } = await import("../../src/finders/index.ts");
   let called = 0;
   const deps: any = {
     state: {},

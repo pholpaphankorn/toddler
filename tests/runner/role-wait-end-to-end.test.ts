@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "../runner-fixture.ts";
-import { summarize } from "../../src/runner/index.ts";
+import { summarize } from "../../src/outcome/index.ts";
 
 const FINDER_DELAY = 6 * 60_000;
 const found = `<sandcastle-findings>${JSON.stringify({

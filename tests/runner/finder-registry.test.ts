@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { config, fixture } from "../runner-fixture.ts";
 import { command } from "../../src/utils/index.ts";
 import { loopNames } from "../../src/config/index.ts";
-import { defaultRoles, type FinderRole } from "../../src/finder/index.ts";
+import { defaultRoles, type FinderRole } from "../../src/finders/index.ts";
 import type { State } from "../../src/jobs/index.ts";
 import { captureConsole } from "../capture-console.ts";
 
