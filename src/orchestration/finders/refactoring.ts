@@ -1,6 +1,7 @@
 // Owns the refactoring role: when its review is due, the read-only session on the landed base and the host's check of what it returns. Leaves the cadence and hotspots to refactoring/, the frame to frame.ts and the host gate to finding-gate/index.ts.
 import { checkFindings } from "../../domain/findings/index.ts";
 import type { Job } from "../../domain/jobs/index.ts";
+import { projectInstructions } from "../../infrastructure/utils/index.ts";
 import {
   checkRefactoring,
   hostHotspots,
@@ -47,6 +48,10 @@ export function refactoringRole(host: RoleHost): FinderRole {
               reservation.provider,
               "refactoring",
               refactoringPrompt(
+                await projectInstructions(
+                  deps.root,
+                  deps.config.roles.refactoring.prompt,
+                ),
                 baseBranch,
                 baseSha,
                 hostHotspots(deps.root, baseSha),

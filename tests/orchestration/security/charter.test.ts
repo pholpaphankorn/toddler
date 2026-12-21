@@ -67,7 +67,11 @@ test("the real security pass refuses a prompt carrying a forbidden class", async
 });
 
 test("threat-model prompt carries the charter", () => {
-  const p = securityPrompt({ reason: "weekly" } as any, new PrivateVault());
+  const p = securityPrompt(
+    undefined,
+    { reason: "weekly" } as any,
+    new PrivateVault(),
+  );
   assert.match(p, /privacy charter/);
   assert.match(p, /timing-history: sent to providers no/);
 });

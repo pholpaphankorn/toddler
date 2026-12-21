@@ -69,7 +69,7 @@ async function session(answer: string, state?: object) {
 }
 
 test("the prompt makes the session run the suite first and file only a red-base issue when red", () => {
-  const prompt = finderPrompt("main", "abc");
+  const prompt = finderPrompt(undefined, "main", "abc");
   assert.ok(
     prompt.indexOf("running the test suite on the base branch") <
       prompt.indexOf("pick one charter"),
@@ -78,7 +78,7 @@ test("the prompt makes the session run the suite first and file only a red-base 
 });
 
 test("the prompt lists the charters in order", () => {
-  const prompt = finderPrompt("main", "abc");
+  const prompt = finderPrompt(undefined, "main", "abc");
   const at = charters.map((c) => prompt.indexOf(c));
   assert.deepEqual(
     at,
@@ -88,7 +88,7 @@ test("the prompt lists the charters in order", () => {
 });
 
 test("the prompt demands the reproduce sentence, the quote, adult and the decision shape, and no code", () => {
-  const prompt = finderPrompt("main", "abc", "2026-12-16T00:00:00Z");
+  const prompt = finderPrompt(undefined, "main", "abc", "2026-12-16T00:00:00Z");
   assert.ok(prompt.includes(`reads exactly: "${REPRODUCE_THEN_PASS}"`));
   assert.match(prompt, /exact base line its expected behaviour rests on/);
   assert.match(prompt, /or says none exists/);

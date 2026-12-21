@@ -3,18 +3,27 @@ import type { Alert, SecurityDue } from "./scan.ts";
 import type { PrivateVault } from "./disclosure.ts";
 import { FINDINGS_TAG } from "../../domain/findings/index.ts";
 import { CHARTER } from "./charter.ts";
-import { joinPrompts, prompt } from "../../infrastructure/utils/index.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 
-const rules = () =>
+// own is the project's own instructions (roles.security.prompt), which take the place of the bundled ones.
+const rules = (own: Prompt | undefined) =>
   joinPrompts(
     [
-      prompt("security/instructions"),
+      own ?? prompt("security/instructions"),
       prompt("security/rules", { findingsTag: FINDINGS_TAG }),
     ],
     "\n",
   );
 
-export function securityPrompt(due: SecurityDue, vault: PrivateVault) {
+export function securityPrompt(
+  own: Prompt | undefined,
+  due: SecurityDue,
+  vault: PrivateVault,
+) {
   const body =
     due.reason === "findings"
       ? prompt("security/rules#alerts", {
@@ -32,13 +41,17 @@ export function securityPrompt(due: SecurityDue, vault: PrivateVault) {
               )
               .join("\n"),
           });
-  return vault.guard(joinPrompts([rules(), body], "\n\n", "\n"));
+  return vault.guard(joinPrompts([rules(own), body], "\n\n", "\n"));
 }
 
-export const redTeamPrompt = (scratch: string, vault: PrivateVault) =>
+export const redTeamPrompt = (
+  own: Prompt | undefined,
+  scratch: string,
+  vault: PrivateVault,
+) =>
   vault.guard(
     joinPrompts(
-      [rules(), prompt("security/rules#red-team", { scratch })],
+      [rules(own), prompt("security/rules#red-team", { scratch })],
       "\n\n",
       "\n",
     ),

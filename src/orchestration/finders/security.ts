@@ -10,7 +10,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../domain/findings/index.ts";
-import { HostError, type Prompt } from "../../infrastructure/utils/index.ts";
+import {
+  HostError,
+  projectInstructions,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 import type { Job, State } from "../../domain/jobs/index.ts";
 import {
   PrivateVault,
@@ -76,6 +80,8 @@ export interface PassDeps {
   commit: string;
   vault: PrivateVault;
   to: Destinations;
+  // The project's own instructions (roles.security.prompt), which take the place of the bundled ones.
+  own: Prompt | undefined;
   // The read-only finder session; it receives only the vault-guarded prompt.
   agent: (prompt: Prompt) => Promise<string>;
   // Data classes the prompt carries beyond the threat-model text; each must be allowed by the charter, or nothing is sent.
@@ -103,8 +109,8 @@ export async function securityPass(deps: PassDeps): Promise<PassResult> {
     throw new Error("The red team needs a scratch repository.");
   const prompt =
     session.reason === "red-team"
-      ? redTeamPrompt(deps.scratch!, deps.vault)
-      : securityPrompt(session, deps.vault);
+      ? redTeamPrompt(deps.own, deps.scratch!, deps.vault)
+      : securityPrompt(deps.own, session, deps.vault);
   const output = await sendToProvider(deps.classes ?? [], () =>
     deps.agent(prompt),
   );
@@ -241,6 +247,10 @@ export function securityRole(
                 clock: () => deps.clock.now(),
                 commit: baseSha,
                 vault,
+                own: await projectInstructions(
+                  deps.root,
+                  deps.config.roles.security.prompt,
+                ),
                 to: {
                   advisories: advisoriesSupported(deps.config.forge),
                   file,

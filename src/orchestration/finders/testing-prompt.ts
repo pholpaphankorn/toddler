@@ -1,6 +1,10 @@
 // Owns putting the testing role's prompt together and its rules: the charters, the charter line, the host's rule check and the reproduce sentence. Leaves running the session and filing its findings to other files.
 import { FINDINGS_TAG, type Finding } from "../../domain/findings/index.ts";
-import { joinPrompts, prompt } from "../../infrastructure/utils/index.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 
 // The testing role's charters, in the order a session picks one: the first that applies wins.
 export const charters = [
@@ -34,15 +38,17 @@ export const REPRODUCE_THEN_PASS =
   "a test reproduces this and fails on the base branch, then passes";
 
 // The testing role's prompt for one finder session: read-only work on the landed base, ending in one findings block.
-// lastSession is the ISO time the previous session ran, if the host knows it.
+// own is the project's own instructions (roles.testing.prompt), which take the place of the bundled ones. lastSession is the ISO time the previous session ran, if the host knows it.
 export function finderPrompt(
+  own: Prompt | undefined,
   baseBranch: string,
   baseSha: string,
   lastSession?: string,
 ) {
   return joinPrompts(
     [
-      prompt("testing/instructions", {
+      own ?? prompt("testing/instructions"),
+      prompt("testing/rules#base", {
         baseSha,
         baseBranch,
         charters: charters

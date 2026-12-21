@@ -6,7 +6,11 @@ import {
   type Finding,
 } from "../../domain/findings/index.ts";
 import type { State } from "../../domain/jobs/index.ts";
-import { joinPrompts, prompt } from "../../infrastructure/utils/index.ts";
+import {
+  joinPrompts,
+  prompt,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
 
 export const REFACTOR_EVERY_LANDED = 10;
 const WEEK = 7 * 86_400_000;
@@ -110,7 +114,9 @@ export function hostHotspots(root: string, sha: string): Hotspot[] {
   }
 }
 
+// own is the project's own instructions (roles.refactoring.prompt), which take the place of the bundled ones.
 export function refactoringPrompt(
+  own: Prompt | undefined,
   baseBranch: string,
   baseSha: string,
   spots: Hotspot[],
@@ -119,7 +125,7 @@ export function refactoringPrompt(
     [
       joinPrompts(
         [
-          prompt("refactoring/instructions"),
+          own ?? prompt("refactoring/instructions"),
           prompt("refactoring/rules", { findingsTag: FINDINGS_TAG }),
         ],
         "\n",

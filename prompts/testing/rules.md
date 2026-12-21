@@ -4,6 +4,12 @@ Each finding quotes the exact base line its expected behaviour rests on (expecte
 Mark a finding adult when a person must do it. For a decision you cannot settle from a quoted line, give the question, the options and your recommendation in askBefore.
 End with exactly one block: <{{findingsTag}}>{"findings":[...]}</{{findingsTag}}>, each finding with title, kind, severity, fingerprint {role, rule, file, symbol}, steps, expected {path, quote}, actual, environment {commit, node, git, macos}, evidence, acceptance, handsOn, adult, askBefore, and a repro command that fails on this base. An empty list is a fine answer.
 
+## base
+The base is `{{baseSha}}` (`{{baseBranch}}`).
+Start by running the test suite on the base branch, before you pick a charter. If the base is red, report exactly one finding about the red base and stop: no other finding, no charter.
+Otherwise pick one charter, the first that applies, in this order:
+{{charters}}
+
 ## last-session
 The last session ran at {{lastSession}}.
 

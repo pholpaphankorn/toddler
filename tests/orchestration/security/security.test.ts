@@ -223,7 +223,11 @@ test("the vault keeps private details out of prompts and logs", () => {
   assert.equal(vault.redact(`log: ${SECRET}`), "log: [private]");
   assert.throws(
     () =>
-      securityPrompt({ reason: "sensitive", files: [`a/${SECRET}.ts`] }, vault),
+      securityPrompt(
+        undefined,
+        { reason: "sensitive", files: [`a/${SECRET}.ts`] },
+        vault,
+      ),
     /Private/,
   );
 });
@@ -265,6 +269,7 @@ test("prompts may still name the file and symbol, but never an acceptance line",
   vault.add(finding());
   assert.doesNotThrow(() =>
     securityPrompt(
+      undefined,
       { reason: "sensitive", files: ["src/blob.ts", "src/parseBlob.ts"] },
       vault,
     ),
@@ -291,7 +296,11 @@ test("a one- or two-letter symbol is not masked across the log", () => {
 });
 
 test("the weekly prompt covers the four questions, STRIDE and the data flows", () => {
-  const prompt = securityPrompt({ reason: "threat-model" }, new PrivateVault());
+  const prompt = securityPrompt(
+    undefined,
+    { reason: "threat-model" },
+    new PrivateVault(),
+  );
   const expected = [
     "What are we working on?",
     "What can go wrong?",
@@ -530,9 +539,15 @@ test("a rule or path name alone never blocks a prompt, but a stored private deta
       },
     }),
   );
-  assert.doesNotThrow(() => securityPrompt({ reason: "threat-model" }, vault));
   assert.doesNotThrow(() =>
-    securityPrompt({ reason: "sensitive", files: ["src/proxy.ts"] }, vault),
+    securityPrompt(undefined, { reason: "threat-model" }, vault),
+  );
+  assert.doesNotThrow(() =>
+    securityPrompt(
+      undefined,
+      { reason: "sensitive", files: ["src/proxy.ts"] },
+      vault,
+    ),
   );
   const later = new PrivateVault();
   later.load(`${JSON.stringify(finding())}\nnot json\n`);

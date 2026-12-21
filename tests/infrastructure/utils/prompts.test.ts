@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   joinPrompts,
-  projectPrompt,
+  projectInstructions,
   prompt,
   savedPrompt,
 } from "../../../src/infrastructure/utils/index.ts";
@@ -76,9 +79,27 @@ test("joinPrompts skips empty parts and puts the end after the last one", () => 
   assert.equal(joinPrompts([a, b]), "a\n\nb");
 });
 
-test("a project's file and a saved note are read as they are", () => {
-  assert.equal(projectPrompt("Own rules.\n"), "Own rules.\n");
+test("a saved note is read as it is", () => {
   assert.equal(savedPrompt("Try again."), "Try again.");
+});
+
+// The README: roles.<role>.prompt names a project file that replaces the role's bundled instructions.
+test("a project's instructions file is its text without the final newline, nothing in it filled, and none when the role sets no file", async () => {
+  const root = mkdtempSync(join(tmpdir(), "project-instructions-"));
+  try {
+    mkdirSync(join(root, ".sandcastle/prompts"), { recursive: true });
+    writeFileSync(
+      join(root, ".sandcastle/prompts/review.md"),
+      "Review against `{{baseSha}}` as written.\n\nKeep it short.\n",
+    );
+    assert.equal(
+      await projectInstructions(root, ".sandcastle/prompts/review.md"),
+      "Review against `{{baseSha}}` as written.\n\nKeep it short.",
+    );
+    assert.equal(await projectInstructions(root, undefined), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a value the caller inherits is not a value it supplied", () => {

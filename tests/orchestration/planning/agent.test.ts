@@ -30,6 +30,7 @@ test("the agent's valid plan is the plan, and the prompt carries the skill and t
       return `thinking...\n<toddler-plan>${JSON.stringify({ order: [entry(11, 1), entry(10, 2)] })}</toddler-plan>`;
     },
     skillText(["issue-planning"]),
+    async () => undefined,
   );
   const plan = await planOnce(planner, input);
   assert.deepEqual(
@@ -44,7 +45,11 @@ test("the agent's valid plan is the plan, and the prompt carries the skill and t
 });
 
 test("an invalid agent plan falls back to queue order", async () => {
-  const planner = agentPlanner(async () => '{"order":[{"issue":99}]}', "");
+  const planner = agentPlanner(
+    async () => '{"order":[{"issue":99}]}',
+    "",
+    async () => undefined,
+  );
   const plan = await planOnce(planner, input);
   assert.deepEqual(
     plan?.order.map((e) => e.issue),
@@ -59,7 +64,10 @@ test("a failed or unavailable agent falls back to queue order", async () => {
       throw new Error("quota");
     },
   ]) {
-    const plan = await planOnce(agentPlanner(ask, ""), input);
+    const plan = await planOnce(
+      agentPlanner(ask, "", async () => undefined),
+      input,
+    );
     assert.deepEqual(
       plan?.order.map((e) => e.issue),
       [10, 11],
