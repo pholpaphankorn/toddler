@@ -21,7 +21,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { notifyTerminal } from "../src/terminal-notify.ts";
+import { notifyTerminal } from "../src/cli/index.ts";
 
 const moments = ["a run ends", "an issue is newly marked as needing attention"];
 const self = fileURLToPath(import.meta.url);

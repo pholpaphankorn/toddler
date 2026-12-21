@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import * as sandcastle from "@ai-hero/sandcastle";
 import "../../src/quota/index.ts"; // loads before the providers it cycles with
 import { bubblewrapSkip as skip } from "../bubblewrap.ts";
-import { sandboxProvider } from "../../src/sandbox.ts";
+import { sandboxProvider } from "../../src/sandbox/index.ts";
 import { sweepSandbox } from "../../src/sandbox/sweep.ts";
 import { claudeAdapter } from "../../src/providers/claude/index.ts";
 

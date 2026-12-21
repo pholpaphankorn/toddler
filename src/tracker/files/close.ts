@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
 import { CloseRefused } from "../index.ts";
 import { commitSpecs, inWorktree } from "./commit.ts";
 import { editFrontmatter } from "./frontmatter.ts";

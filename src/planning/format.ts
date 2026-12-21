@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { findingKey } from "../findings/index.ts";
 import type { Issue } from "../issues/index.ts";
-import type { Repair } from "../plan-record.ts";
+import type { Repair } from "../jobs/index.ts";
 import type { NewIssue } from "../tracker/index.ts";
 
 export interface Malformed {

@@ -5,10 +5,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config, fixture } from "../runner-fixture.ts";
-import { command } from "../../src/process.ts";
-import { loopNames } from "../../src/loops.ts";
+import { command } from "../../src/utils/index.ts";
+import { loopNames } from "../../src/config/index.ts";
 import { defaultRoles, type FinderRole } from "../../src/finder/index.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 import { captureConsole } from "../capture-console.ts";
 
 // The run's finder registry is data: a role added to it starts its session at idle, with no change to the run loop.

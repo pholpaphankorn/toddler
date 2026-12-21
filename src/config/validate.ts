@@ -1,10 +1,10 @@
 // Owns the refusals for config values; leaves loading, merging with defaults and the config types to index.ts.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { indexSkills } from "../skills.ts";
-import { machineDir, settingsFile, sharedLimits } from "../machine.ts";
+import { indexSkills } from "../utils/index.ts";
+import { machineDir, settingsFile, sharedLimits } from "../utils/index.ts";
 import { defaults, efforts, providers } from "./defaults.ts";
-import { loopNames } from "../loops.ts";
+import { loopNames } from "./loops.ts";
 import { refusal } from "./combinations.ts";
 import type { Config, Provider } from "./index.ts";
 

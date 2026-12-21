@@ -1,8 +1,8 @@
-// Owns `toddler plan`: printing the next stages and their estimates, starting nothing. Leaves what it shares with `toddler run` to wiring.ts and what a plan says to ../plan.ts.
+// Owns `toddler plan`: printing the next stages and their estimates, starting nothing. Leaves what it shares with `toddler run` to wiring.ts and what a plan says to plan-preview.ts.
 import { adultMinutes, estimateAdults } from "../timing/index.ts";
 import { type Config } from "../config/index.ts";
 import { trackerFacts } from "../tracker/index.ts";
-import { planJson, planText, previewFill } from "../plan.ts";
+import { planJson, planText, previewFill } from "./plan-preview.ts";
 import { calibration, calibrationText } from "../timing/index.ts";
 import { deadlineFor, runnerFor, timingFor, wire } from "./wiring.ts";
 

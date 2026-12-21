@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Issue } from "../issues/index.ts";
 import type { Provider } from "../config/index.ts";
-import type { Job, State } from "../jobs.ts";
-import type { Command } from "../process.ts";
+import type { Job, State } from "../jobs/index.ts";
+import type { Command } from "../utils/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 import { forgeFacts, type ForgeKind } from "../forge/index.ts";
 

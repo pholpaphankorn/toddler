@@ -1,5 +1,5 @@
 // Owns the merge fix round: the error that asks for one and the round's cap and job state; leaves finding the trigger and the host merge to the host merge and Landing.
-import { AttentionError, type Job, type JobStore } from "../jobs.ts";
+import { AttentionError, type Job, type JobStore } from "../jobs/index.ts";
 import type { Config } from "../config/index.ts";
 import type { LandingEvent } from "./index.ts";
 

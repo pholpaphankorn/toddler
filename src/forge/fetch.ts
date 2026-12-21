@@ -1,7 +1,7 @@
 // Owns the locked, shared base fetch; leaves what is done with the fetched base to other files.
 import { stat, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { type Command } from "../process.ts";
+import { type Command } from "../utils/index.ts";
 import { errorText } from "./errors.ts";
 
 // One base fetch at a time per repo and branch: a caller asking while one is in flight shares its result.

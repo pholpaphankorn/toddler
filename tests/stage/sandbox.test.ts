@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { rmSync } from "node:fs";
 import * as sandcastle from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { createSandbox, type SandboxHost } from "../../src/stage/index.ts";
 import { landingRepo } from "../landing-repo.ts";
 import { halfAdd } from "../half-added.ts";

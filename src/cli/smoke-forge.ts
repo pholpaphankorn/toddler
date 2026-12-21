@@ -11,7 +11,7 @@ import {
   GitLabForge,
   validatePushRemote,
 } from "../forge/index.ts";
-import { command, type Command } from "../process.ts";
+import { command, type Command } from "../utils/index.ts";
 
 export const smokeForgeUsage =
   "Usage: toddler smoke forge <github|gitlab> <scratch-repository>  (a scratch repository you own: toddler opens, pushes to and closes a request there)";

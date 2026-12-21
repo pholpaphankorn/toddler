@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MachineStore } from "../../src/machine.ts";
+import { MachineStore } from "../../src/utils/index.ts";
 import { AccountBudget, type Live } from "../../src/forge/index.ts";
 
 const HOUR = 3_600_000;

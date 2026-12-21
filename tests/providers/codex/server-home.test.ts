@@ -1,4 +1,4 @@
-import { MachineStore as _ } from "../../../src/machine.ts";
+import { MachineStore as _ } from "../../../src/utils/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -155,7 +155,7 @@ test("toddler login codex runs device auth against the toddler home and shows th
       [
         "--input-type=module",
         "-e",
-        `import ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/machine.ts")).href)}; import { codexSignIn } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/providers/codex/login.ts")).href)}; process.exitCode = codexSignIn();`,
+        `import ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/utils/machine.ts")).href)}; import { codexSignIn } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/providers/codex/login.ts")).href)}; process.exitCode = codexSignIn();`,
       ],
       { env: { ...process.env, PATH: path }, encoding: "utf8" },
     );

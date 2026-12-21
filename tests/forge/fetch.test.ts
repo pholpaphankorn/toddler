@@ -5,7 +5,7 @@ import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { GitHubForge } from "../../src/forge/index.ts";
 import { fetchTiming } from "../../src/forge/fetch.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
-import { command, type Command } from "../../src/process.ts";
+import { command, type Command } from "../../src/utils/index.ts";
 import { landingRepo } from "../landing-repo.ts";
 
 const config = { ...defaults, repository: "o/r", remote: "origin" } as Config;

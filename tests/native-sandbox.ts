@@ -8,6 +8,6 @@ export const sandboxSkip: string | false =
 
 // Only call when sandboxSkip is false.
 export async function nativeSandbox(options: Record<string, unknown> = {}) {
-  const { sandboxProvider } = await import("../src/sandbox.ts");
+  const { sandboxProvider } = await import("../src/sandbox/index.ts");
   return sandboxProvider(options);
 }

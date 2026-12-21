@@ -15,7 +15,7 @@ import {
 
 import { FilesTracker } from "../../src/tracker/index.ts";
 
-import { AttentionError } from "../../src/jobs.ts";
+import { AttentionError } from "../../src/jobs/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";

@@ -1,4 +1,4 @@
-import type { Clock } from "../src/scheduler.ts";
+import type { Clock } from "../src/scheduler/index.ts";
 import type { Delivery, Forge, Polled } from "../src/forge/index.ts";
 import type { Tracker } from "../src/tracker/index.ts";
 

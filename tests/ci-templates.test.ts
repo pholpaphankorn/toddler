@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configCredentials } from "../src/gitauth.ts";
+import { configCredentials } from "../src/forge/index.ts";
 
 const github = readFileSync("docs/ci/github-actions.yml", "utf8");
 const gitlab = readFileSync("docs/ci/gitlab-ci.yml", "utf8");

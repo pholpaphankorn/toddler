@@ -5,7 +5,7 @@ import type { Provider, Role } from "../config/index.ts";
 import type { ProviderAdapters } from "../providers/index.ts";
 import type { LimitSignal } from "../providers/index.ts";
 import type { StreamLimit } from "../providers/index.ts";
-import type { Clock } from "../scheduler.ts";
+import type { Clock } from "../scheduler/index.ts";
 import { StageFailure } from "./errors.ts";
 import type { Sandbox } from "./sandbox.ts";
 

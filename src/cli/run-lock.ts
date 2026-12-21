@@ -1,7 +1,7 @@
 // Owns taking the runner lock and clearing a stale one; leaves the run log and the run itself to other files.
 import { readFileSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { sameProcess, type Pids } from "../machine.ts";
+import { sameProcess, type Pids } from "../utils/index.ts";
 import type { RunLog } from "./run-log.ts";
 
 export class LockHeldError extends Error {}

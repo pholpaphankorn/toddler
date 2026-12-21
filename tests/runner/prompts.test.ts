@@ -20,7 +20,7 @@ import {
   type Provider,
   modelList,
 } from "../../src/config/index.ts";
-import { indexSkills } from "../../src/skills.ts";
+import { indexSkills } from "../../src/utils/index.ts";
 
 test("stage prompts assemble role instructions, rules, skills, and issue in order, without project notes", async () => {
   const root = mkdtempSync(join(tmpdir(), "prompt-order-"));

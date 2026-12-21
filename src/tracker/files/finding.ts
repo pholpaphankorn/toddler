@@ -9,7 +9,7 @@ import {
   readFollowUp,
   readKey,
 } from "../../findings/index.ts";
-import type { Command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
 import { findingText } from "../finding-text.ts";
 import type { BaseOf, FiledIssue, NewIssue } from "../index.ts";
 import { commitSpecs, gitIn, inWorktree } from "./commit.ts";

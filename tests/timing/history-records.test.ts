@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { AdultLog, activeTime } from "../../src/timing/adults.ts";
 import { Timing } from "../../src/timing/history.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
 import { fixture, issue, report } from "../runner-fixture.ts";
 

@@ -8,9 +8,9 @@ import { liveTest } from "../../src/finder/index.ts";
 import { fixture } from "../runner-fixture.ts";
 import { fakeClock, recordFindings } from "../fakes.ts";
 import { NoneForge } from "../../src/forge/none.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
-import { findLeftovers } from "../../src/leftovers.ts";
+import { findLeftovers } from "../../src/sandbox/index.ts";
 
 test("invalid landed live test config is reported as a failure", async () => {
   const root = mkdtempSync(join(process.cwd(), "live-test-fixture-"));

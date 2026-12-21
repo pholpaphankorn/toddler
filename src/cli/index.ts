@@ -4,8 +4,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, loadConfig } from "../config/index.ts";
-import { command } from "../process.ts";
-import { loginMode } from "../machine.ts";
+import { command } from "../utils/index.ts";
+import { loginMode } from "../utils/index.ts";
 import { codexSignIn, codexSignOut } from "../providers/codex/index.ts";
 import { init } from "./init.ts";
 import { doctor } from "./doctor.ts";
@@ -95,3 +95,5 @@ export async function main() {
     throw error;
   }
 }
+export * from "./plan-preview.ts";
+export * from "./terminal-notify.ts";

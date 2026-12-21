@@ -1,10 +1,10 @@
 // Owns the Codex ProviderAdapter that the providers table uses; leaves login, RPC and usage parsing to sibling files.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Reading } from "../../usage.ts";
+import type { Reading } from "../../utils/index.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";
-import { command } from "../../process.ts";
-import { MachineStore, loginMode } from "../../machine.ts";
+import { command } from "../../utils/index.ts";
+import { MachineStore, loginMode } from "../../utils/index.ts";
 import { privateHomeAgent } from "../../sandbox/index.ts";
 import {
   skillPaths,

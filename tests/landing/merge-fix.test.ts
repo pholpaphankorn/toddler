@@ -9,7 +9,7 @@ import { reviewReport } from "../../src/review/verdict.ts";
 
 import { type Job } from "../../src/runner/index.ts";
 
-import { type Command } from "../../src/process.ts";
+import { type Command } from "../../src/utils/index.ts";
 
 import { writeFileSync, readFileSync, rmSync } from "node:fs";
 import "../../src/providers/index.ts";

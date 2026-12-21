@@ -7,7 +7,7 @@ import { Quotas } from "../../src/quota/index.ts";
 import { loadStopConditions } from "../../src/quota/engine.ts";
 import { readUsage } from "../../src/quota/reading.ts";
 
-import { Scheduler } from "../../src/scheduler.ts";
+import { Scheduler } from "../../src/scheduler/index.ts";
 
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import "../../src/providers/index.ts";

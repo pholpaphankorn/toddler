@@ -4,7 +4,7 @@ import { MergeFixNeeded, mergeFix } from "./merge-fix.ts";
 import { ancestor, base as forgeBase, prove } from "./host-merge.ts";
 import { deliver } from "./deliver.ts";
 import type { Issue } from "../issues/index.ts";
-import { AttentionError, type Job } from "../jobs.ts";
+import { AttentionError, type Job } from "../jobs/index.ts";
 import type { LandingDeps, LandingEvent } from "./index.ts";
 import type { HostMergeDeps } from "./host-merge.ts";
 

@@ -1,5 +1,5 @@
 // The forge interface, its delivery types and connect(); leaves each forge's API calls to other files.
-import { command, type Command } from "../process.ts";
+import { command, type Command } from "../utils/index.ts";
 import { type Config } from "../config/index.ts";
 import { type Tracker } from "../tracker/index.ts";
 import { FilesTracker } from "../tracker/index.ts";
@@ -119,3 +119,4 @@ export function connect(
       : forge.tracker!;
   return { forge, tracker };
 }
+export * from "./gitauth.ts";

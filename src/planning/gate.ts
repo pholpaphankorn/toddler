@@ -1,12 +1,12 @@
 // Owns the planning gate before selection: the format check and its safe repairs, the plan and its approval, and the one read-only planning agent call. Leaves the run loop and the candidate list to the Runner, the agent's session to the stage, and the writes themselves to the tracker and landing.
 import type { Config } from "../config/index.ts";
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import type { Issue } from "../issues/index.ts";
 import type { Forge } from "../forge/index.ts";
-import type { Plan } from "../plan-record.ts";
+import type { Plan } from "../jobs/index.ts";
 import type { PlanTiming } from "../timing/index.ts";
 import type { StageRunner } from "../stage/index.ts";
-import type { Scheduler } from "../scheduler.ts";
+import type { Scheduler } from "../scheduler/index.ts";
 import { once, type Tracker } from "../tracker/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import type { ProviderAdapter } from "../providers/index.ts";

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { writeFindingFile } from "../tracker-base.ts";
 import assert from "node:assert/strict";
 import { landingRepo } from "../landing-repo.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { defaults } from "../../src/config/index.ts";
 import {
@@ -14,7 +14,7 @@ import {
   type Limits,
 } from "../../src/findings/index.ts";
 import type { Finding } from "../../src/findings/index.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 
 const limits: Limits = {
   issueCap: defaults.issueCap,

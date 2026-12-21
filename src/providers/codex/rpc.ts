@@ -1,5 +1,5 @@
 // Owns the Codex app-server JSON-RPC client for account queries; leaves login files and usage parsing to other files.
-import { subscriptionEnv } from "../../process.ts";
+import { subscriptionEnv } from "../../utils/index.ts";
 import { spawn } from "node:child_process";
 import { codexHome } from "./login.ts";
 // Account queries do not start a model turn.

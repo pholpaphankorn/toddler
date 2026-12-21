@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture } from "../runner-fixture.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import {
@@ -19,7 +19,7 @@ import {
   hotspots,
   refactoringDue,
 } from "../../src/refactoring/index.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 import type { Finding } from "../../src/findings/index.ts";
 import { captureConsole } from "../capture-console.ts";
 import { config } from "../runner-fixture.ts";

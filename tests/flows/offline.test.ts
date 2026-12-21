@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fixture, issue } from "../runner-fixture.ts";
 import { fakeClock } from "../fakes.ts";
 import { StageFailure } from "../../src/runner/index.ts";
-import { summarize } from "../../src/outcome.ts";
+import { summarize } from "../../src/runner/index.ts";
 import { captureConsole } from "../capture-console.ts";
 
 // Captures the run log; `online` is flipped by the test, `probes` counts the checks.

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { forgeFacts, forgeTokenNames } from "../../src/forge/index.ts";
-import { forgeTokenVariables } from "../../src/gitauth.ts";
+import { forgeTokenVariables } from "../../src/forge/index.ts";
 import { advisoriesSupported } from "../../src/security/disclosure.ts";
 
 test("GitHub's token is GH_TOKEN or GITHUB_TOKEN for git's user x-access-token and the gh CLI; only GitHub files advisories and reads the token's login", () => {

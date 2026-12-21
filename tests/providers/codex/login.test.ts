@@ -13,7 +13,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { MachineStore } from "../../../src/machine.ts";
+import { MachineStore } from "../../../src/utils/index.ts";
 import {
   codexAuth,
   codexLoginLeft,

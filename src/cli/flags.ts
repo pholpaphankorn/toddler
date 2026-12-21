@@ -1,5 +1,5 @@
-// Owns reading the flags of `toddler run` and `toddler plan` from the command line, in one place. Leaves what each flag does to wiring.ts and the two commands, and the loop names to loops.ts.
-import { loopFlags } from "../loops.ts";
+// Owns reading the flags of `toddler run` and `toddler plan` from the command line, in one place. Leaves what each flag does to wiring.ts and the two commands, and the loop names to config/loops.ts.
+import { loopFlags } from "../config/index.ts";
 
 export interface Flags {
   // Every --loop name as written; the wiring refuses an unknown one.

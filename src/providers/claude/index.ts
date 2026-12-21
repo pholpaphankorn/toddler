@@ -1,10 +1,10 @@
 // Owns the Claude provider adapter; leaves login and usage parsing to sibling files.
 export { claudeCredentials, claudeLoginSource } from "./login.ts";
 export { claudeStreamReading } from "./usage.ts";
-import { loginMode } from "../../machine.ts";
-import type { Reading } from "../../usage.ts";
+import { loginMode } from "../../utils/index.ts";
+import type { Reading } from "../../utils/index.ts";
 import type { Defaults, Efforts } from "../../config/index.ts";
-import { command, adapter } from "../../process.ts";
+import { command, adapter } from "../../utils/index.ts";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";

@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { fixture, issue } from "../runner-fixture.ts";
 import { fakeClock } from "../fakes.ts";
 import type { Job } from "../../src/runner/index.ts";
-import type { Command } from "../../src/process.ts";
-import { MachineStore } from "../../src/machine.ts";
+import type { Command } from "../../src/utils/index.ts";
+import { MachineStore } from "../../src/utils/index.ts";
 import { AccountBudget } from "../../src/forge/index.ts";
 import { withConsole } from "../capture-console.ts";
 

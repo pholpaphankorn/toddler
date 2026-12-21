@@ -1,7 +1,7 @@
 // Owns turning the planning role into a Planner: the skills and input become one prompt, and the agent's answer is kept only when it is a valid plan. Leaves running the agent to the caller.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indexSkills } from "../skills.ts";
+import { indexSkills } from "../utils/index.ts";
 import {
   checkPlan,
   defaultPlanner,

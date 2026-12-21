@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { fixture, issue, report, type Seams } from "../runner-fixture.ts";
 import type { Job } from "../../src/runner/index.ts";
 import { fakeClock } from "../fakes.ts";
-import { renderSummary, writeSummary } from "../../src/summary.ts";
-import { summarize, type RunOutcome } from "../../src/outcome.ts";
+import { renderSummary, writeSummary } from "../../src/runner/index.ts";
+import { summarize, type RunOutcome } from "../../src/runner/index.ts";
 
 const MIN = 60_000;
 const stageMinutes = 180;

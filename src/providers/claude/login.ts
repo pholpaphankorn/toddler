@@ -1,6 +1,6 @@
 // Owns Claude login and credentials; leaves usage and agent construction to sibling files.
-import { loginMode } from "../../machine.ts";
-import { command } from "../../process.ts";
+import { loginMode } from "../../utils/index.ts";
+import { command } from "../../utils/index.ts";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";

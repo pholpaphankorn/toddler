@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fixture, issue, type Seams } from "../runner-fixture.ts";
 import { fakeClock } from "../fakes.ts";
 import { withConsole } from "../capture-console.ts";
-import { summarize } from "../../src/outcome.ts";
+import { summarize } from "../../src/runner/index.ts";
 import {
   idleDecision,
   type IdleDecision,

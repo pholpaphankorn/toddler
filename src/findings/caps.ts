@@ -1,6 +1,6 @@
 // Decides which findings that passed the gate are written now and which wait, by each role's caps and open-issue limits.
 import type { IssueCap } from "../config/index.ts";
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import type { Finding } from "./index.ts";
 import { findingKey, norm, type KnownIssue } from "./dedupe.ts";
 

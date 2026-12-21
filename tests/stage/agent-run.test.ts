@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runAgent } from "../../src/stage/agent-run.ts";
-import { realClock } from "../../src/scheduler.ts";
+import { realClock } from "../../src/scheduler/index.ts";
 
 const findings = '<sandcastle-findings>{"findings":[]}</sandcastle-findings>';
 

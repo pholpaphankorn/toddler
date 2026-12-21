@@ -3,29 +3,29 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config } from "../config/index.ts";
-import { command, type Command } from "../process.ts";
-import { sandboxProvider } from "../sandbox.ts";
+import { command, type Command } from "../utils/index.ts";
+import { sandboxProvider } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import {
   confineSandboxes,
   startSiteProxy,
   type ProxyDecision,
   type SiteProxy,
-} from "../proxy.ts";
+} from "../sandbox/index.ts";
 import { providerAdapters } from "../providers/index.ts";
-import { capSessions } from "../session-cap.ts";
-import { loginMode, loadMachineSettings } from "../machine.ts";
-import { StreamQuota } from "../stream-quota.ts";
+import { capSessions } from "../stage/index.ts";
+import { loginMode, loadMachineSettings } from "../utils/index.ts";
+import { StreamQuota } from "../quota/index.ts";
 import { RunLog } from "./run-log.ts";
 import { runSession } from "./run-session.ts";
 import { forgeFacts, githubAccountBudget } from "../forge/index.ts";
-import { writeSummary } from "../summary.ts";
+import { writeSummary } from "../runner/index.ts";
 import { Stage } from "../stage/index.ts";
-import { type Clock } from "../scheduler.ts";
-import { bundledSkillsPath } from "../skills.ts";
+import { type Clock } from "../scheduler/index.ts";
+import { bundledSkillsPath } from "../utils/index.ts";
 import { registerProject } from "../timing/index.ts";
 import { agentPlanner, skillText } from "../planning/index.ts";
-import { gitIdentity, identityEnv, serverStartup } from "../gitauth.ts";
+import { gitIdentity, identityEnv, serverStartup } from "../forge/index.ts";
 import { deadlineFor, runnerFor, serverGit, wire } from "./wiring.ts";
 
 // The sandbox every stage and verify runs in; only `toddler run` needs one.

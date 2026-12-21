@@ -1,7 +1,7 @@
 // Owns the planning stage's contract: the credential-free input, the validated plan, and one bounded call before selection. Leaves running the agent, approval and tracker writes to other code.
 import { createHash } from "node:crypto";
 import type { Issue } from "../issues/index.ts";
-import type { Plan, PlanEntry, Repair } from "../plan-record.ts";
+import type { Plan, PlanEntry, Repair } from "../jobs/index.ts";
 import type { PlanTiming } from "../timing/index.ts";
 
 export interface PlanInput {

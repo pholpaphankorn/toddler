@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { Command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
 
 export const SPECS = ".sandcastle/specs/";
 // An issue file: <spec>/issues/<file>.md, relative to SPECS.

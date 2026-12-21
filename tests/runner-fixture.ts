@@ -18,10 +18,10 @@ import {
 } from "../src/config/index.ts";
 import type { Reading } from "../src/quota/reading.ts";
 import { Quotas } from "../src/quota/index.ts";
-import type { Command } from "../src/process.ts";
+import type { Command } from "../src/utils/index.ts";
 import type { Delivery, Forge } from "../src/forge/index.ts";
 import type { Tracker } from "../src/tracker/index.ts";
-import type { Clock } from "../src/scheduler.ts";
+import type { Clock } from "../src/scheduler/index.ts";
 import { codexAdapter } from "../src/providers/codex/index.ts";
 import { claudeAdapter } from "../src/providers/claude/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";

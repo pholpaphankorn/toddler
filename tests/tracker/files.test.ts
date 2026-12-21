@@ -12,7 +12,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { CloseRefused } from "../../src/tracker/index.ts";
 

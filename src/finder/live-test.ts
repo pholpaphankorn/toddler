@@ -4,10 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { logTail } from "../logtail.ts";
-import { command as runCommand, type Command } from "../process.ts";
-import { realClock } from "../scheduler.ts";
-import { pastWorktreeAdds } from "../worktree-race.ts";
+import { logTail } from "../utils/index.ts";
+import { command as runCommand, type Command } from "../utils/index.ts";
+import { realClock } from "../scheduler/index.ts";
+import { pastWorktreeAdds } from "../utils/index.ts";
 
 const execFile = promisify(execFileCallback);
 

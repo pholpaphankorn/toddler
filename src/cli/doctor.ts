@@ -1,18 +1,18 @@
 // Owns `toddler doctor`: running and printing the health checks. Leaves what each check does to the config, sandbox, forge and provider modules.
 import { modelsForProvider, providers, type Config } from "../config/index.ts";
-import { command as runCommand } from "../process.ts";
-import { checkSandbox, sandboxOwnedEnvironmentKeys } from "../sandbox.ts";
+import { command as runCommand } from "../utils/index.ts";
+import { checkSandbox, sandboxOwnedEnvironmentKeys } from "../sandbox/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import { claudeLoginSource } from "../providers/claude/index.ts";
 import { codexLoginSource } from "../providers/codex/index.ts";
-import { MachineStore, loginMode } from "../machine.ts";
+import { MachineStore, loginMode } from "../utils/index.ts";
 import {
   localDay,
   readNight,
   renderLimits,
   renderNight,
-} from "../night-summary.ts";
-import { StreamQuota } from "../stream-quota.ts";
+} from "../runner/index.ts";
+import { StreamQuota } from "../quota/index.ts";
 import { loadStopConditions } from "../quota/index.ts";
 import { readUsage, type Reading, type Window } from "../quota/index.ts";
 import { ScopeError } from "../providers/index.ts";
@@ -21,7 +21,7 @@ import { connect, forgeFacts } from "../forge/index.ts";
 import { envFileKeys } from "../sandbox/index.ts";
 import { stageEnvironment } from "./sandbox-env.ts";
 import { join } from "node:path";
-import { serverGitCheck, withForgeCli } from "../gitauth.ts";
+import { serverGitCheck, withForgeCli } from "../forge/index.ts";
 import { serverGit } from "./wiring.ts";
 import {
   configPath,

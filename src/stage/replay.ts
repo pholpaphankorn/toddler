@@ -1,5 +1,5 @@
 // Replays a finding's repro command on the base branch, in a sandbox with no agent, before the finding is written.
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import type { Finding } from "../findings/index.ts";
 import { CommandTimedOut } from "./errors.ts";
 import {

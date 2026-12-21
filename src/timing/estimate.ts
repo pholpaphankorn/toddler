@@ -1,9 +1,9 @@
 // Owns the estimate recorded when a run picks an issue: the agent's score, the analog lookup, the model with its backtest, the `estimated` line and the log line saying which one stood. Leaves each estimator to score.ts, analogs.ts, model.ts and backtest.ts, and when an issue is picked to the issue pipeline.
 import type { Config } from "../config/index.ts";
-import { withForgeCli } from "../gitauth.ts";
+import { withForgeCli } from "../forge/index.ts";
 import type { Issue } from "../issues/index.ts";
-import { command } from "../process.ts";
-import type { Scheduler } from "../scheduler.ts";
+import { command } from "../utils/index.ts";
+import type { Scheduler } from "../scheduler/index.ts";
 import type { StageRunner } from "../stage/index.ts";
 import type { Timing } from "./history.ts";
 import { analogEstimate } from "./analogs.ts";

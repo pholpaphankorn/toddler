@@ -1,7 +1,7 @@
 // Owns the testing role: when its session is due, the live test it runs first, its deadline, and the host's check of what the session returns. Leaves the prompt and charters to testing-prompt.ts, the frame to frame.ts, the host gate to gate.ts and the cadence to testing-cadence.ts.
 import { checkFindings } from "../findings/index.ts";
-import { fence } from "../logtail.ts";
-import type { Job } from "../jobs.ts";
+import { fence } from "../utils/index.ts";
+import type { Job } from "../jobs/index.ts";
 import { FINDER_MINUTES } from "../stage/index.ts";
 import type { FinderRole, RoleHost, Track } from "./contract.ts";
 import { deliverFinding } from "./gate.ts";

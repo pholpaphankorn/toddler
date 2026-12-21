@@ -1,8 +1,8 @@
 // Owns the free-disk checks: telling a disk failure from another, waiting for space and recovering from a full disk. Leaves the gate that joins them to the online wait, the sweep and the leftovers cleanup to index.ts.
 import { RankingError } from "../rankers/index.ts";
-import { AttentionError } from "../jobs.ts";
-import { HostError } from "../host-error.ts";
-import type { Clock } from "../scheduler.ts";
+import { AttentionError } from "../jobs/index.ts";
+import { HostError } from "../utils/index.ts";
+import type { Clock } from "../scheduler/index.ts";
 
 export const PROBE_EVERY_MS = 5 * 60_000;
 

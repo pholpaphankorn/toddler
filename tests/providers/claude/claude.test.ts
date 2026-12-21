@@ -25,7 +25,7 @@ const fake = <T>(value: unknown) => value as T;
 const dir = fileURLToPath(new URL("../../fixtures/limits/", import.meta.url));
 const local = (a: number[]) =>
   new Date(a[0], a[1] - 1, a[2], a[3], a[4]).getTime();
-import type { Reading } from "../../../src/usage.ts";
+import type { Reading } from "../../../src/utils/index.ts";
 import { claudeAdapter } from "../../../src/providers/claude/index.ts";
 import { claudeUsage } from "../../../src/providers/claude/usage.ts";
 const claude = claudeAdapter(async () => "fake-oauth");

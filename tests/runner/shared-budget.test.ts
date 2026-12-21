@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "../runner-fixture.ts";
 import { fakeClock } from "../fakes.ts";
-import { forgeTokenVariables } from "../../src/gitauth.ts";
+import { forgeTokenVariables } from "../../src/forge/index.ts";
 import { stageEnvironment } from "../../src/cli/sandbox-env.ts";
 import { budgetedForge, budgetedTracker } from "../../src/runner/budget.ts";
 import { captureConsole } from "../capture-console.ts";

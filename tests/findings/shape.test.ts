@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadState, saveState } from "../../src/jobs.ts";
+import { loadState, saveState } from "../../src/jobs/index.ts";
 import { checkFindings } from "../../src/findings/index.ts";
 
 const finding = () => ({
@@ -57,7 +57,7 @@ test("required fields, fingerprint, evidence and decision are checked before acc
     },
     { ...base, fingerprint: { ...base.fingerprint, role: "security" } },
   ];
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };
@@ -102,7 +102,7 @@ test("required fields, fingerprint, evidence and decision are checked before acc
 });
 
 test("malformed or multiple blocks are discarded", () => {
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };
@@ -119,7 +119,7 @@ const block = (value: unknown) =>
   `<sandcastle-findings>${JSON.stringify({ findings: [value] })}</sandcastle-findings>`;
 
 test("finding blocks pass shape validation or are dropped and counted", () => {
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };
@@ -130,7 +130,7 @@ test("finding blocks pass shape validation or are dropped and counted", () => {
 });
 
 test("closing tags inside JSON strings do not end the findings block", () => {
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };
@@ -144,7 +144,7 @@ test("closing tags inside JSON strings do not end the findings block", () => {
 });
 
 test("prose mentioning the tag around a valid block does not drop it", () => {
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };
@@ -158,7 +158,7 @@ test("prose mentioning the tag around a valid block does not drop it", () => {
 });
 
 test("newline-terminated evidence counts actual lines including internal blanks", () => {
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };
@@ -178,7 +178,7 @@ test("newline-terminated evidence counts actual lines including internal blanks"
 });
 
 test("multiline expected quotes and nonboolean private flags are dropped", () => {
-  const state: import("../../src/jobs.ts").State = {
+  const state: import("../../src/jobs/index.ts").State = {
     repository: "repo",
     jobs: {},
   };

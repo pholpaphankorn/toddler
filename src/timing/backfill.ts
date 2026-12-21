@@ -10,7 +10,7 @@ import {
   statSync,
 } from "node:fs";
 import { join } from "node:path";
-import { command } from "../process.ts";
+import { command } from "../utils/index.ts";
 import { localIssue } from "../tracker/index.ts";
 import { defaults, modelList } from "../config/index.ts";
 import { Timing, toddlerVersion, type TimingLine } from "./history.ts";
