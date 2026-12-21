@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -56,6 +62,27 @@ test("every relative link and heading anchor in the README resolves", () => {
     return !anchors(readFileSync(file, "utf8")).has(anchor);
   });
   assert.deepEqual(broken, []);
+});
+
+// The README named `src/config.ts` for the config defaults after that file became the
+// src/config/ folder. A path in inline code whose first folder is one of this repository's
+// own must exist; dot folders such as `.sandcastle/` name the project toddler runs in.
+test("every repository path the README names in inline code exists", () => {
+  const folders = readdirSync(".", { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => entry.name);
+  const spans = [...split(readme).prose.matchAll(/`([^`\s]+)`/g)].map(
+    (m) => m[1]!,
+  );
+  const paths = spans.filter((span) => {
+    const [first, ...rest] = span.split("/");
+    return rest.length > 0 && folders.includes(first!);
+  });
+  assert.ok(paths.length > 0, "the README names repository paths");
+  assert.deepEqual(
+    paths.filter((path) => !existsSync(path)),
+    [],
+  );
 });
 
 // The CLI's own usage line, from an unknown command run outside any repository.
