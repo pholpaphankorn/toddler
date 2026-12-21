@@ -141,6 +141,8 @@ export async function scoreSimilar({
       };
     });
     try {
+      // Before any template read: an already-aborted call (no scorer available) skips scoring without touching prompts/.
+      signal?.throwIfAborted();
       const definitions = [
         prompt("estimates/rules#complexity-1"),
         prompt("estimates/rules#complexity-2"),

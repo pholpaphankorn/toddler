@@ -34,9 +34,9 @@ test("a placeholder takes its value, a number too, and a value is never read as 
   assert.equal(
     prompt("implementation/rules#merge-fix", {
       round: 2,
-      trigger: "{{trigger}}",
+      trigger: "{{round}}",
     }),
-    "Merge fix round 2 (trigger: {{trigger}}).",
+    "Merge fix round 2 (trigger: {{round}}).",
   );
 });
 
