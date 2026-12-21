@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { spawnSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import {
   chmodSync,
+  createReadStream,
   existsSync,
   mkdtempSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Quotas } from "../../../src/domain/quota/index.ts";
@@ -771,15 +773,33 @@ for (const mode of ["interrupt", "crash"]) {
   });
 }
 
-test("forced interrupt kills the pending terminal automation subprocess", () => {
+// Intent (issue 188): a second Ctrl+C that outlasts its half-second wait kills the osascript still running rather
+// than leaving it behind.
+test("forced interrupt kills the pending terminal automation subprocess", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "toddler-kill-notify-"));
   const device = join(dir, "device"),
-    pidFile = join(dir, "pid"),
+    held = join(dir, "held"),
+    started = join(dir, "started"),
     script = join(dir, "osascript"),
     child = join(dir, "child.mjs");
   writeFileSync(device, "");
-  writeFileSync(script, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`);
+  // Each fake osascript holds this pipe's write end until it exits, so the read below ends only once every one has
+  // exited, whoever collects it afterwards. The process table cannot tell this in time: a killed process stays listed
+  // after toddler exits, until the system's init process collects it.
+  execFileSync("mkfifo", [held]);
+  // The sleep outlasts the 60-second limit `npm test` gives each test, so a fake can exit within the test only if
+  // something kills it.
+  writeFileSync(
+    script,
+    `#!/bin/sh\n: > '${started}'\nexec sleep 90 3>'${held}'\n`,
+  );
   chmodSync(script, 0o755);
+  const reader = createReadStream(held).resume();
+  // The test's own write end keeps the read from ending before the first fake opens the pipe. Each open waits for the
+  // other end, so both run off the main thread.
+  const writer = await open(held, "w");
+  let ended = false;
+  const allExited = once(reader, "end").then(() => (ended = true));
   writeFileSync(
     child,
     `
@@ -788,22 +808,36 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
     import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/orchestration/run/run-log.ts")).href)};
     import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/adapters/terminal/index.ts")).href)};
     const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
-    const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
+    const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
     await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
   `,
   );
-  // A backstop only: a machine running other suites at once can take several seconds just to start the child.
-  const result = spawnSync(process.execPath, [child], {
-    encoding: "utf8",
-    timeout: 30000,
+  // Its own process group, which the fakes join, so a failed run can still kill a fake it left behind.
+  const session = spawn(process.execPath, [child], {
+    detached: true,
+    stdio: ["ignore", "ignore", "pipe"],
   });
-  assert.equal(result.status, 130, result.stderr);
+  t.after(async () => {
+    await writer.close();
+    if (!ended)
+      try {
+        process.kill(-session.pid!, "SIGKILL");
+      } catch (error) {
+        // ESRCH: every process in the group has already gone.
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    reader.destroy();
+  });
+  let stderr = "";
+  session.stderr.on("data", (chunk) => (stderr += chunk));
+  const [status] = await once(session, "close");
+  await writer.close();
+  assert.equal(status, 130, stderr);
   assert.match(
     readFileSync(join(dir, "run.log"), "utf8"),
     /terminal notification:.*timed out/,
   );
-  const pid = Number(readFileSync(pidFile, "utf8"));
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await allExited;
   assert.equal(readFileSync(device, "utf8"), "\x07");
 });
 
