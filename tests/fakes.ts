@@ -1,6 +1,6 @@
-import type { Clock } from "../src/scheduler/index.ts";
-import type { Delivery, Forge, Polled } from "../src/forge/index.ts";
-import type { Tracker } from "../src/tracker/index.ts";
+import type { Clock } from "../src/orchestration/scheduler/index.ts";
+import type { Delivery, Forge, Polled } from "../src/adapters/forge/index.ts";
+import type { Tracker } from "../src/adapters/tracker/index.ts";
 
 // The shared fakes, one per seam: the clock, the forge, the tracker and the sandbox. A test passes an object of its
 // own overrides and the fake keeps everything else, so each test states only what it scripts. The runner fixture

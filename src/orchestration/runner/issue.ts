@@ -1,0 +1,377 @@
+// Owns one issue's pipeline through its stages up to approval, and counting a failed stage against the budget. Leaves the stage itself, landing and the run loop to stage/, landing/ and index.ts, and the estimate made when an issue is picked to estimates/estimate.ts.
+import { createHash } from "node:crypto";
+import type { Config, Role } from "../../domain/config/index.ts";
+import type { Forge } from "../../adapters/forge/index.ts";
+import type { Issue } from "../../domain/issues/index.ts";
+import {
+  AttentionError,
+  type Job,
+  type JobStore,
+} from "../../domain/jobs/index.ts";
+import { fence } from "../../infrastructure/utils/index.ts";
+import { reviewReport, type ReviewReport } from "../../domain/review/index.ts";
+import type { Reservation, Scheduler } from "../scheduler/index.ts";
+import {
+  StageCancelled,
+  StageFailure,
+  type StageRunner,
+} from "../stage/index.ts";
+import { toddlerVersion, type Timing } from "../../domain/timing/index.ts";
+import { estimateIssue } from "../estimates/index.ts";
+import type { Tracker } from "../../adapters/tracker/index.ts";
+import { context, mergeFixNote, skillInstructions } from "./prompts.ts";
+import type { StageCalls } from "./stage-call.ts";
+
+// What one issue's pipeline uses of the run.
+export interface IssueDeps {
+  config: Config;
+  store: JobStore;
+  scheduler: Scheduler;
+  stages: StageRunner;
+  tracker: Tracker;
+  timing?: Timing;
+  // Aborted on interrupt.
+  stopping: AbortSignal;
+  // Issues this run has already taken up.
+  retried: Set<number>;
+  // Issues open when a resumed run began, and the record of those it started again.
+  resumeKnown?: Set<number>;
+  resumed?: { restarted: number[] };
+  git(args: string[]): Promise<string>;
+  base(key: string, branch?: string): ReturnType<Forge["base"]>;
+  lineage(issue: Issue): Promise<{ spec?: number; blockers?: number[] }>;
+  prompt(role: Role): Promise<string>;
+  stage: StageCalls["run"];
+  // Closes the timing record of the job's last stage.
+  endStage(job: Job, outcome: string, reason?: string): void;
+  // Runs the pipeline under the run's attention handling: a failure pauses the issue.
+  attend(issue: Issue, job: Job, action: () => Promise<void>): Promise<void>;
+  guarded<T>(key: string, call: () => Promise<T>): Promise<T | undefined>;
+  waitOnline(): Promise<void>;
+  offlineAfter(error: unknown): Promise<boolean>;
+  waitForDisk(): Promise<boolean>;
+  diskFailure(error: unknown): Promise<boolean>;
+  recoverDisk(error: unknown): Promise<boolean>;
+}
+
+export async function workOnce(
+  deps: IssueDeps,
+  issue: Issue,
+  baseBranch: string,
+  baseRef?: string,
+  first?: Reservation,
+): Promise<void> {
+  await deps.waitForDisk();
+  if (deps.stopping.aborted) {
+    first?.release();
+    return;
+  }
+  let job = deps.store.state.jobs[issue.number];
+  // Saved mid-stage by an earlier run with no pause recorded: a dead run. Its first stage here aborts what was left half-done; a paused job keeps its worktree as the agent left it.
+  let resumed = !!job && !job.attention && !deps.retried.has(issue.number);
+  if (!job) {
+    job = {
+      number: issue.number,
+      branch: deps.tracker.branch(issue.number),
+      baseBranch,
+      baseSha: await deps.git([
+        "rev-parse",
+        baseRef ?? (await deps.base(`base #${issue.number}`, baseBranch)).ref,
+      ]),
+      status: "implementation",
+      reviewRounds: 0,
+      failedStages: 0,
+      mergeFixRounds: 0,
+    };
+    deps.store.state.jobs[issue.number] = job;
+    if (deps.resumeKnown?.has(issue.number))
+      deps.resumed?.restarted.push(issue.number);
+    try {
+      deps.store.save();
+    } catch (error) {
+      delete deps.store.state.jobs[issue.number];
+      if (deps.resumeKnown?.has(issue.number)) deps.resumed?.restarted.pop();
+      throw error;
+    }
+  }
+  const lineage = await deps.lineage(issue);
+  if (lineage.spec !== undefined && job.spec !== lineage.spec) {
+    job.spec = lineage.spec;
+    deps.store.save();
+  }
+  const spec =
+    lineage.spec === undefined
+      ? undefined
+      : await deps.tracker.spec(lineage.spec).catch(() => undefined);
+  deps.timing?.pick(issue.number, {
+    issueHash: createHash("sha256")
+      .update(`${issue.title}\0${issue.body ?? ""}`)
+      .digest("hex"),
+    issueText: `${issue.title}\n${issue.body ?? ""}`,
+    labels: issue.labels,
+    ...lineage,
+    ...(spec && { specText: `${spec.title}\n${spec.body}` }),
+    baseSha: job.baseSha,
+    version: toddlerVersion(),
+  });
+  try {
+    if (deps.timing) await estimateIssue(deps, deps.timing, issue, job.baseSha);
+  } catch (error) {
+    first?.release();
+    throw error;
+  }
+  let held = first;
+  const takeResumed = () => {
+    const taken = resumed;
+    resumed = false;
+    return taken;
+  };
+  // The first stage uses fill's reservation; later ones pick their own.
+  const reserve = (role: Role) => {
+    const taken = held;
+    held = undefined;
+    return taken ?? deps.scheduler.pick(role, issue, job);
+  };
+  // Ends at approved; the run loop then hands the job to landing, outside the slot.
+  try {
+    await deps.attend(issue, job, async () => {
+      const issueContext = await context(deps, issue, job);
+      if (issueContext === undefined) return; // The run loop wakes when the backoff ends.
+      // What the host tells the re-run of a stage that failed fixably; it lasts until a stage passes.
+      let note = "";
+      const noted = () => (note ? `\n${note}\n` : "");
+      const retry = (error: unknown) => {
+        const why = (error as Error).message;
+        try {
+          failStage(deps, job, error);
+        } catch (capped) {
+          deps.endStage(job, "needs attention", why);
+          throw capped;
+        }
+        deps.endStage(job, "failed", why);
+        note = (error as StageFailure).note ?? "";
+      };
+      while (
+        !deps.stopping.aborted &&
+        (job.status === "implementation" || job.status === "review")
+      ) {
+        await deps.waitOnline();
+        if (deps.stopping.aborted) return;
+        await deps.waitForDisk();
+        if (deps.stopping.aborted) return;
+        await deps.scheduler.refresh();
+        if (job.status === "implementation") {
+          const reservation = reserve("implementation");
+          if (!reservation) return;
+          const provider = reservation.provider;
+          const prompt = await deps.prompt("implementation");
+          try {
+            const result = await deps.stage(
+              job,
+              provider,
+              "implementation",
+              prompt +
+                skillInstructions(deps, provider, "implementation", job) +
+                issueContext +
+                (job.feedback
+                  ? `\nResolve these review findings:\n${JSON.stringify(job.feedback)}\n`
+                  : "") +
+                mergeFixNote(deps, job) +
+                (job.implementerNote ? `\n${job.implementerNote}\n` : "") +
+                "\nContinue any existing changes on this branch; do not discard prior progress.",
+              reservation,
+              takeResumed(),
+            );
+            note = "";
+            deps.endStage(job, "passed");
+            deps.store.persist(job, {
+              implementerNote: undefined,
+              status: "review",
+              implementer: provider,
+              implementationSha: result.sha,
+              verification: result.verification,
+              // The round has used the verify output.
+              ...(job.mergeFix && {
+                mergeFix: { ...job.mergeFix, output: undefined },
+              }),
+            });
+          } catch (error) {
+            if (error instanceof StageCancelled || deps.stopping.aborted) {
+              deps.endStage(job, "interrupted");
+              return;
+            }
+            if (await deps.diskFailure(error)) {
+              deps.endStage(job, "disk");
+              await deps.recoverDisk(error);
+              continue;
+            }
+            const note = (error as StageFailure).note;
+            if (note) deps.store.persist(job, { implementerNote: note });
+            if (
+              deps.scheduler.modelFor("implementation", provider) !==
+              reservation.model
+            ) {
+              deps.endStage(job, "handed over");
+              continue; // Resume with the remaining provider.
+            }
+            if (await deps.offlineAfter(error)) {
+              deps.endStage(job, "offline");
+              continue; // Not the stage's fault: re-run as it was.
+            }
+            retry(error);
+            continue; // Re-run the same stage.
+          } finally {
+            reservation.release();
+          }
+        }
+        if (job.status === "review") {
+          if (!(await deps.waitForDisk())) return;
+          const reservation = reserve("review");
+          if (!reservation) return;
+          const provider = reservation.provider;
+          const prompt = await deps.prompt("review");
+          let result;
+          try {
+            result = await deps.stage(
+              job,
+              provider,
+              "review",
+              prompt +
+                skillInstructions(deps, provider, "review", job) +
+                issueContext +
+                // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
+                (job.mergeFix
+                  ? `\nMerge fix round ${job.mergeFixRounds} (trigger: ${job.mergeFix.trigger}): the complete diff was approved at ${job.reviewedSha}; review only this delta to ${job.branch}, merges shown as remerge diffs:\n${fence(await deps.git(["log", "-p", "--remerge-diff", `${job.reviewedSha}..${job.branch}`, ...[job.mergeFix.base, job.mergeFix.from].filter(Boolean).map((sha) => `^${sha}`)]))}\n`
+                  : "") +
+                noted(),
+              reservation,
+              takeResumed(),
+            );
+          } catch (error) {
+            if (error instanceof StageCancelled || deps.stopping.aborted) {
+              deps.endStage(job, "interrupted");
+              return;
+            }
+            if (await deps.diskFailure(error)) {
+              deps.endStage(job, "disk");
+              await deps.recoverDisk(error);
+              continue;
+            }
+            if (
+              deps.scheduler.modelFor("review", provider) !== reservation.model
+            ) {
+              deps.endStage(job, "handed over");
+              continue;
+            }
+            if (await deps.offlineAfter(error)) {
+              deps.endStage(job, "offline");
+              continue;
+            }
+            const failure = error as StageFailure;
+            if (failure.reviewStdout !== undefined) {
+              // Verify failed after review: no verdict, so it counts a stage failure and goes back to the implementer.
+              try {
+                failStage(deps, job, error);
+              } catch (capped) {
+                deps.endStage(job, "needs attention", failure.message);
+                throw capped;
+              }
+              deps.endStage(job, "failed", failure.message);
+              let findings: string[] | undefined;
+              try {
+                findings = reviewReport(failure.reviewStdout).findings;
+              } catch {}
+              deps.store.persist(job, {
+                status: "implementation",
+                feedback: findings?.length ? findings : undefined,
+                implementerNote: failure.note,
+              });
+              continue;
+            }
+            retry(error);
+            continue; // Re-run the same stage.
+          } finally {
+            reservation.release();
+          }
+          let report: ReviewReport;
+          try {
+            report = reviewReport(result.stdout);
+          } catch (error) {
+            const message = (error as Error).message;
+            retry(
+              new StageFailure(
+                message,
+                result.log,
+                undefined,
+                true,
+                `Your last review report could not be parsed: ${message}. End your reply with exactly one <sandcastle-review>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</sandcastle-review> block; approved has no findings, changes_requested has at least one.`,
+              ),
+            );
+            continue;
+          }
+          // Only the implementation head that was reviewed may land.
+          if (
+            report.verdict === "approved" &&
+            job.implementationSha &&
+            result.sha !== job.implementationSha
+          ) {
+            retry(
+              new StageFailure(
+                `Reviewed head ${result.sha} is not the implementation head ${job.implementationSha}`,
+                result.log,
+                undefined,
+                true,
+                "Do not commit; report findings only.",
+              ),
+            );
+            continue;
+          }
+          note = "";
+          if (report.verdict === "approved") {
+            deps.endStage(job, "approved");
+            deps.store.persist(job, {
+              status: "approved",
+              reviewedSha: result.sha,
+              mergeFix: undefined,
+              reviewer: provider,
+              reviewerModel: reservation.model,
+              report,
+              failedStages: 0,
+              verification: result.verification,
+            });
+          } else {
+            deps.store.persist(job, {
+              status: "implementation",
+              reviewRounds: job.reviewRounds + 1,
+              feedback: report.findings,
+              failedStages: 0,
+            });
+            deps.endStage(
+              job,
+              job.reviewRounds >= deps.config.maxReviewRounds
+                ? "needs attention"
+                : "changes requested",
+            );
+            if (job.reviewRounds >= deps.config.maxReviewRounds)
+              throw new AttentionError(
+                "review-cap",
+                "Review round limit reached; needs human attention",
+              );
+          }
+        }
+      }
+    });
+  } finally {
+    held?.release();
+  }
+}
+// Counts a plain stage failure against the budget; at the cap, and for every other kind, it is rethrown and the issue needs attention.
+function failStage(
+  deps: Pick<IssueDeps, "store" | "config">,
+  job: Job,
+  error: unknown,
+): void {
+  if (!(error instanceof StageFailure) || !error.plain) throw error;
+  deps.store.persist(job, { failedStages: (job.failedStages ?? 0) + 1 });
+  if (job.failedStages! >= deps.config.maxFailedStages) throw error;
+}

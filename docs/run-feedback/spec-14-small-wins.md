@@ -211,7 +211,7 @@ and a suggestion.
   The agent runs model-driven commands with network access, so an agent misled by text in
   an issue or a dependency could read that variable and send the token out. The refresh
   token stays on the host, so a leaked token works only until it expires.
-- **Evidence:** `buildAgent` in `src/providers/claude.ts`.
+- **Evidence:** `buildAgent` in `src/adapters/providers/claude/index.ts`.
 - **Suggestion:** document the exposure next to the Seatbelt notes, and look at whether
   the sandbox can restrict outbound network access to the model provider's hosts.
 

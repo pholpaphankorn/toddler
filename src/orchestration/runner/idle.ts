@@ -1,0 +1,64 @@
+// Owns the idle decision: with nothing running, whether a run stops, waits for a forge retry or sleeps until quota returns. Leaves reading the facts and acting on the answer to the run loop, and the wake time to the scheduler.
+import type { StopReason } from "../../domain/outcome/index.ts";
+
+// What the run knows when nothing is working, landing or finding.
+export interface IdleFacts {
+  interrupted: boolean;
+  // A stage would no longer fit before the deadline.
+  pastDeadline: boolean;
+  // The last moment a stage could still start; Infinity without a deadline.
+  lastStart: number;
+  // The last fill held work back for quota.
+  heldByQuota: boolean;
+  // Server mode: quota running out ends the run instead of sleeping.
+  server: boolean;
+  // When the soonest backed-off forge call may run again, if one is owed a retry.
+  retryAt?: number;
+  // When quota is due back and the line that says so; none when nothing is held or no reset is known.
+  quotaSleep?: { at: number; detail: string };
+  // Some provider has quota left.
+  anyAvailable: boolean;
+}
+
+export type IdleDecision =
+  // `say` is a line to log before stopping.
+  | { do: "stop"; stop: StopReason; say?: string }
+  // A quiet wait for a forge retry: not logged and not counted as slept.
+  | { do: "wait"; until: number }
+  // The quota sleep: logged, timed and counted.
+  | { do: "sleep"; until: number; detail: string };
+
+const stop = (
+  kind: Exclude<StopReason, { error: Error }>["kind"],
+): IdleDecision & { do: "stop" } => ({ do: "stop", stop: { kind } });
+
+export function idleDecision(facts: IdleFacts): IdleDecision {
+  if (facts.interrupted) return stop("interrupted");
+  // No stage can start, or none before the run would wake: work held for quota makes it a quota stop.
+  const outOfTime = stop(facts.heldByQuota ? "waiting-on-quota" : "deadline");
+  if (facts.pastDeadline) return outOfTime;
+  const quota = facts.quotaSleep;
+  if (facts.retryAt !== undefined) {
+    // A server run ends rather than spend hosted minutes asleep, backoff or not.
+    if (facts.server && quota) return stop("waiting-on-quota");
+    // Wake at the earlier of the forge retry and a quota hold's end, never past the last moment a stage could start.
+    const until = Math.min(facts.retryAt, quota?.at ?? facts.retryAt);
+    return until > facts.lastStart ? outOfTime : { do: "wait", until };
+  }
+  if (!quota)
+    return stop(
+      facts.anyAvailable
+        ? "no-available-issues"
+        : facts.server
+          ? "waiting-on-quota"
+          : "no-provider-quota",
+    );
+  // A server run ends rather than spend hosted minutes asleep.
+  if (facts.server)
+    return {
+      ...stop("waiting-on-quota"),
+      say: `[run] ${quota.detail.replace(/^sleeping/, "not sleeping (server mode); would wake")}`,
+    };
+  if (quota.at > facts.lastStart) return outOfTime;
+  return { do: "sleep", until: quota.at, detail: quota.detail };
+}

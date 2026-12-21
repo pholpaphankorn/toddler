@@ -1,6 +1,6 @@
 # Privacy charter
 
-Used by the security role's threat model. The source of truth is `src/security/charter.ts`; this page mirrors it.
+Used by the security role's threat model. The source of truth is `src/orchestration/security/charter.ts`; this page mirrors it.
 
 | Data class                      | Source                                                                                          | Storage                                                                         | Retention                                           | Purpose                              | Sent to a model provider / leaves the Mac                                     |
 | ------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------- |

@@ -65,7 +65,7 @@ test("every relative link and heading anchor in the README resolves", () => {
 });
 
 // The README named `src/config.ts` for the config defaults after that file became the
-// src/config/ folder. A path in inline code whose first folder is one of this repository's
+// src/domain/config/ folder. A path in inline code whose first folder is one of this repository's
 // own must exist; dot folders such as `.sandcastle/` name the project toddler runs in.
 test("every repository path the README names in inline code exists", () => {
   const folders = readdirSync(".", { withFileTypes: true })

@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue, report } from "../runner-fixture.ts";
 import { fakeSandbox } from "../fakes.ts";
-import { GitHubForge, PushFailed } from "../../src/forge/index.ts";
-import { StageFailure, type Job } from "../../src/runner/index.ts";
-import { defaults, type Config } from "../../src/config/index.ts";
+import { GitHubForge, PushFailed } from "../../src/adapters/forge/index.ts";
+import {
+  StageFailure,
+  type Job,
+} from "../../src/orchestration/runner/index.ts";
+import { defaults, type Config } from "../../src/domain/config/index.ts";
 
 // The real GitHub deliver, with only the git push scripted: failures go through the real classification.
 const realDeliver = (push: (n: number) => void) => {

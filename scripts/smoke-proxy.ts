@@ -16,20 +16,23 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import "../src/providers/index.ts"; // first: it breaks an import cycle through the Claude adapter
-import { providerAdapters } from "../src/providers/index.ts";
+import "../src/adapters/providers/index.ts"; // first: it breaks an import cycle through the Claude adapter
+import { providerAdapters } from "../src/adapters/providers/index.ts";
 import {
   loadConfig,
   modelList,
   providers as allProviders,
   type Provider,
-} from "../src/config/index.ts";
-import { machineRulesFile } from "../src/config/parent-control.ts";
-import { sandboxedStage, startSiteControl } from "../src/cli/run.ts";
-import type { ProxyDecision } from "../src/sandbox/index.ts";
-import { realClock } from "../src/scheduler/index.ts";
-import { renewBeforeStage, type Renewals } from "../src/runner/logins.ts";
-import { StageFailure } from "../src/stage/index.ts";
+} from "../src/domain/config/index.ts";
+import { machineRulesFile } from "../src/domain/config/parent-control.ts";
+import { sandboxedStage, startSiteControl } from "../src/entry/cli/run.ts";
+import type { ProxyDecision } from "../src/infrastructure/sandbox/index.ts";
+import { realClock } from "../src/orchestration/scheduler/index.ts";
+import {
+  renewBeforeStage,
+  type Renewals,
+} from "../src/orchestration/runner/logins.ts";
+import { StageFailure } from "../src/orchestration/stage/index.ts";
 
 const blockedSite = "example.com";
 const names: Record<Provider, string> = { claude: "Claude", codex: "Codex" };

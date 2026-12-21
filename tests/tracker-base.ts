@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import type { BaseOf, NewIssue, Tracker } from "../src/tracker/index.ts";
+import type {
+  BaseOf,
+  NewIssue,
+  Tracker,
+} from "../src/adapters/tracker/index.ts";
 
 // A base a tracker write reads from: the commit `ref` names, asked for at most when the write needs it.
 export const baseAt =

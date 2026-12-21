@@ -8,7 +8,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, issue, report } from "./runner-fixture.ts";
 import { landingRepo, type LandingRepo } from "./landing-repo.ts";
-import { command } from "../src/utils/index.ts";
+import { command } from "../src/infrastructure/utils/index.ts";
 import { withConsole } from "./capture-console.ts";
 
 // What the agent found when its implementation stage started.

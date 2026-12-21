@@ -71,7 +71,7 @@ test("an import of a folder's internal file is caught", () => {
 
 // The run loop asks the finder registry for sessions; it names no finder loop and reaches no role's folder.
 test("the run loop names no finder loop and imports no role's folder", () => {
-  const loop = join(repo, "src", "runner", "index.ts");
+  const loop = join(repo, "src", "orchestration", "runner", "index.ts");
   const loopNames = /["'`](testing|refactoring|security)["'`]/;
   assert.doesNotMatch(readFileSync(loop, "utf8"), loopNames);
   const reached = importsOf(loop).filter((target) =>

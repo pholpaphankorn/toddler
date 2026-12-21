@@ -2,7 +2,7 @@
 
 Research for [ticket 18](../../.sandcastle/specs/4-quota-aware-scheduling/issues/18-weekly-usage-data.md) (spec 4, quota-aware scheduling). Researched 2026-11-06.
 
-Question: what weekly quota data can toddler read from the sources it already uses ([src/quota/](../../src/quota/)): Codex app-server `account/rateLimits/read` and Claude's `GET https://api.anthropic.com/api/oauth/usage`? Which window/key is weekly, is it always present, are there per-model weekly buckets, reset units, staleness.
+Question: what weekly quota data can toddler read from the sources it already uses ([src/domain/quota/](../../src/domain/quota/)): Codex app-server `account/rateLimits/read` and Claude's `GET https://api.anthropic.com/api/oauth/usage`? Which window/key is weekly, is it always present, are there per-model weekly buckets, reset units, staleness.
 
 Method: official docs, the open-source Codex repo (`openai/codex` at commit `ddd1812a51f4aded35c3ec5446672474d5cb546b`, 2026-11-06), and the shipped Claude Code 2.1.306 binary (Claude Code is not open source; strings in the bundled JS were read locally, nothing was executed against the live endpoint). No live usage endpoint was called.
 

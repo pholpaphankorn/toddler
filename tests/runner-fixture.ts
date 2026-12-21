@@ -2,30 +2,34 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Runner, type Job, type RunnerOptions } from "../src/runner/index.ts";
+import {
+  Runner,
+  type Job,
+  type RunnerOptions,
+} from "../src/orchestration/runner/index.ts";
 import {
   Stage,
   type StageRequest,
   type StageResult,
   type StageRunner,
   type Verified,
-} from "../src/stage/index.ts";
+} from "../src/orchestration/stage/index.ts";
 import {
   defaults,
   type Config,
   type Provider,
   type Role,
-} from "../src/config/index.ts";
-import type { Reading } from "../src/quota/reading.ts";
-import { Quotas } from "../src/quota/index.ts";
-import type { Command } from "../src/utils/index.ts";
-import type { Delivery, Forge } from "../src/forge/index.ts";
-import type { Tracker } from "../src/tracker/index.ts";
-import type { Clock } from "../src/scheduler/index.ts";
-import { codexAdapter } from "../src/providers/codex/index.ts";
-import { claudeAdapter } from "../src/providers/claude/index.ts";
-import { providerAdapters } from "../src/providers/index.ts";
-import { prompt } from "../src/runner/prompts.ts";
+} from "../src/domain/config/index.ts";
+import type { Reading } from "../src/domain/quota/reading.ts";
+import { Quotas } from "../src/domain/quota/index.ts";
+import type { Command } from "../src/infrastructure/utils/index.ts";
+import type { Delivery, Forge } from "../src/adapters/forge/index.ts";
+import type { Tracker } from "../src/adapters/tracker/index.ts";
+import type { Clock } from "../src/orchestration/scheduler/index.ts";
+import { codexAdapter } from "../src/adapters/providers/codex/index.ts";
+import { claudeAdapter } from "../src/adapters/providers/claude/index.ts";
+import { providerAdapters } from "../src/adapters/providers/index.ts";
+import { prompt } from "../src/orchestration/runner/prompts.ts";
 import { fakeClock, fakeForge, fakeTracker, report } from "./fakes.ts";
 
 // Test doubles implement only what each test exercises.

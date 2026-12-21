@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "../runner-fixture.ts";
 import { fakeClock } from "../fakes.ts";
-import { StageFailure } from "../../src/runner/index.ts";
-import { summarize } from "../../src/outcome/index.ts";
+import { StageFailure } from "../../src/orchestration/runner/index.ts";
+import { summarize } from "../../src/domain/outcome/index.ts";
 import { captureConsole } from "../capture-console.ts";
 
 // Captures the run log; `online` is flipped by the test, `probes` counts the checks.
