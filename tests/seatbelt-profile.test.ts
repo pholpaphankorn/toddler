@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createSandbox } from "@ai-hero/sandcastle";
-import type { ParentControl } from "../src/config/index.ts";
+import type { ParentControl } from "../src/domain/config/index.ts";
 import {
   confineProfile,
   confineSandboxes,
@@ -16,7 +16,7 @@ import {
   siteProxyEnv,
   startSiteProxy,
   type ProfileRules,
-} from "../src/sandbox/index.ts";
+} from "../src/infrastructure/sandbox/index.ts";
 import { nativeSandbox, sandboxSkip } from "./native-sandbox.ts";
 
 const skip =

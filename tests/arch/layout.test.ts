@@ -67,6 +67,36 @@ export function rowProblems(root: string, rows: Row[]): string[] {
       .map(
         (r) => `${r.file} names layer ${r.layer}, which is not one of the five`,
       ),
+    ...files
+      .filter(
+        (f) =>
+          f !== "src/main.ts" &&
+          !LAYERS.some((layer) => f.startsWith(`src/${layer.toLowerCase()}/`)),
+      )
+      .map((f) => `${f} is not under a layer folder`),
+    ...files
+      .filter(
+        (f) =>
+          f !== "src/main.ts" &&
+          LAYERS.some(
+            (layer) =>
+              f.startsWith(`src/${layer.toLowerCase()}/`) &&
+              f.slice(`src/${layer.toLowerCase()}/`.length).split("/").length <
+                2,
+          ),
+      )
+      .map((f) => `${f} is loose in its layer folder`),
+    ...rows
+      .filter((r) => r.file !== "src/main.ts")
+      .filter(
+        (r) =>
+          LAYERS.find(
+            (layer) => layer.toLowerCase() === r.file.split("/")[1],
+          ) !== r.layer,
+      )
+      .map(
+        (r) => `${r.file} names layer ${r.layer}, which differs from its path`,
+      ),
   ];
 }
 
@@ -115,8 +145,14 @@ test("a file imports no file in a layer its own layer forbids: leaves reach no t
   assert.deepEqual(directionProblems(repo, rows), []);
 });
 
-test("every folder under src/ carries one layer label", () => {
-  assert.deepEqual(mixedFolderProblems(rows), []);
+// Spec 26's approved change 2 makes the source path authoritative for layer membership.
+test("every source file is nested in its layer and job folders, and map labels match paths", () => {
+  assert.deepEqual(
+    rowProblems(repo, rows).filter((problem) =>
+      /layer folder|loose in|differs from its path/.test(problem),
+    ),
+    [],
+  );
 });
 
 /** A throwaway source tree with the given files, relative to `src/`. */
@@ -130,24 +166,62 @@ function tree(files: Record<string, string>): string {
   return root;
 }
 
+test("a file outside a layer, loose inside a layer, or mapped to another layer is caught", () => {
+  const root = mkdtempSync(join(tmpdir(), "layout-paths-"));
+  const paths = [
+    "src/main.ts",
+    "src/loose.ts",
+    "src/domain/timing/index.ts",
+    "src/domain/loose.ts",
+    "src/orchestration/runner/index.ts",
+  ];
+  for (const path of paths) {
+    const full = join(root, path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, "// Owns a test fixture.\\n");
+  }
+  assert.deepEqual(
+    rowProblems(root, [
+      { file: "src/main.ts", layer: "Entry" },
+      { file: "src/loose.ts", layer: "Entry" },
+      { file: "src/domain/timing/index.ts", layer: "Domain" },
+      { file: "src/domain/loose.ts", layer: "Domain" },
+      { file: "src/orchestration/runner/index.ts", layer: "Domain" },
+    ]).filter((problem) =>
+      /layer folder|loose in|differs from its path/.test(problem),
+    ),
+    [
+      "src/loose.ts is not under a layer folder",
+      "src/domain/loose.ts is loose in its layer folder",
+      "src/loose.ts names layer Entry, which differs from its path",
+      "src/orchestration/runner/index.ts names layer Domain, which differs from its path",
+    ],
+  );
+});
+
 test("a source file without a row is caught", () => {
-  const root = tree({ "a.ts": "// Owns a.\n", "b.ts": "// Owns b.\n" });
-  assert.deepEqual(rowProblems(root, [{ file: "src/a.ts", layer: "Domain" }]), [
-    "src/b.ts has no row in the map",
-  ]);
+  const root = tree({
+    "domain/job/a.ts": "// Owns a.\n",
+    "domain/job/b.ts": "// Owns b.\n",
+  });
+  assert.deepEqual(
+    rowProblems(root, [{ file: "src/domain/job/a.ts", layer: "Domain" }]),
+    ["src/domain/job/b.ts has no row in the map"],
+  );
 });
 
 test("a row naming a missing file, or a layer that is not one of the five, is caught", () => {
-  const root = tree({ "a.ts": "// Owns a.\n" });
+  const root = tree({ "domain/job/a.ts": "// Owns a.\n" });
   assert.deepEqual(
     rowProblems(root, [
-      { file: "src/a.ts", layer: "Domain" },
-      { file: "src/gone.ts", layer: "Domain" },
-      { file: "src/a.ts", layer: "Middle" },
+      { file: "src/domain/job/a.ts", layer: "Domain" },
+      { file: "src/domain/job/gone.ts", layer: "Domain" },
+      { file: "src/domain/job/a.ts", layer: "Middle" },
     ]),
     [
-      "src/gone.ts is named in the map but does not exist",
-      "src/a.ts names layer Middle, which is not one of the five",
+      "src/domain/job/gone.ts is named in the map but does not exist",
+      "src/domain/job/a.ts names layer Middle, which is not one of the five",
+      "src/domain/job/a.ts names layer Middle, which differs from its path",
     ],
   );
 });
@@ -207,11 +281,11 @@ test("an Orchestration file importing an Entry file is caught", () => {
 test("a folder whose files carry two layer labels is caught; a folder with one label is not", () => {
   assert.deepEqual(
     mixedFolderProblems([
-      { file: "src/cli/flags.ts", layer: "Entry" },
-      { file: "src/cli/lock.ts", layer: "Infrastructure" },
-      { file: "src/runner/index.ts", layer: "Orchestration" },
-      { file: "src/runner/issue.ts", layer: "Orchestration" },
+      { file: "src/entry/cli/flags.ts", layer: "Entry" },
+      { file: "src/entry/cli/lock.ts", layer: "Infrastructure" },
+      { file: "src/orchestration/runner/index.ts", layer: "Orchestration" },
+      { file: "src/orchestration/runner/issue.ts", layer: "Orchestration" },
     ]),
-    ["src/cli mixes layers: Entry, Infrastructure"],
+    ["src/entry/cli mixes layers: Entry, Infrastructure"],
   );
 });

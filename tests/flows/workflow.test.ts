@@ -1,4 +1,4 @@
-import { issueOneBranch } from "../landing/fixture.ts";
+import { issueOneBranch } from "../orchestration/landing/fixture.ts";
 import { fakeTracker } from "../fakes.ts";
 import {
   turn,
@@ -13,18 +13,18 @@ import {
   parked,
 } from "../runner-fixture.ts";
 
-import { FilesTracker } from "../../src/tracker/index.ts";
+import { FilesTracker } from "../../src/adapters/tracker/index.ts";
 
-import { AttentionError } from "../../src/jobs/index.ts";
+import { AttentionError } from "../../src/domain/jobs/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { reviewReport } from "../../src/review/verdict.ts";
-import { Quotas } from "../../src/quota/index.ts";
+import { reviewReport } from "../../src/domain/review/verdict.ts";
+import { Quotas } from "../../src/domain/quota/index.ts";
 
-import { type Job } from "../../src/runner/index.ts";
+import { type Job } from "../../src/orchestration/runner/index.ts";
 
-import { StageFailure } from "../../src/stage/errors.ts";
+import { StageFailure } from "../../src/orchestration/stage/errors.ts";
 
 import {
   mkdtempSync,
@@ -33,16 +33,20 @@ import {
   readFileSync,
   rmSync,
 } from "node:fs";
-import "../../src/providers/index.ts";
+import "../../src/adapters/providers/index.ts";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { providers, type Provider, modelList } from "../../src/config/index.ts";
+import {
+  providers,
+  type Provider,
+  modelList,
+} from "../../src/domain/config/index.ts";
 
 import { withConsole } from "../capture-console.ts";
 
 test("current state round-trips on load", async () => {
-  const { loadState } = await import("../../src/runner/index.ts");
+  const { loadState } = await import("../../src/orchestration/runner/index.ts");
   const current = fileURLToPath(
     new URL("../fixtures/state/current.json", import.meta.url),
   );
@@ -678,7 +682,7 @@ test("quota interruption transfers unfinished implementation and uses remaining 
 });
 
 test("a ranking failure while filling stops the run and releases every reservation", async () => {
-  const { loadRanker } = await import("../../src/rankers/index.ts");
+  const { loadRanker } = await import("../../src/domain/rankers/index.ts");
   const path = "tests/fixtures/ranking/throw.js";
   const configured = { ...config, ranking: path };
   const throwingRanker = await loadRanker(process.cwd(), configured);

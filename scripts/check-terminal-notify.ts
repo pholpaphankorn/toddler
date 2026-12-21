@@ -4,7 +4,7 @@
 // bell rings once and this tab comes forward. Calls the same notifyTerminal toddler calls; no
 // model, no sign-in, no run is started.
 import { execFileSync } from "node:child_process";
-import { notifyTerminal } from "../src/terminal/index.ts";
+import { notifyTerminal } from "../src/adapters/terminal/index.ts";
 
 const delay = (seconds: number) =>
   new Promise((resolve) => setTimeout(resolve, seconds * 1000));

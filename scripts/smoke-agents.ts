@@ -8,11 +8,11 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import type { Sandbox } from "@ai-hero/sandcastle";
 const { createSandbox } = sandcastle;
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
-import { command } from "../src/utils/index.ts";
-import { Quotas } from "../src/quota/index.ts";
-import { providerAdapters } from "../src/providers/index.ts";
-import { Scheduler } from "../src/scheduler/index.ts";
-import { skillLinks } from "../src/utils/index.ts";
+import { command } from "../src/infrastructure/utils/index.ts";
+import { Quotas } from "../src/domain/quota/index.ts";
+import { providerAdapters } from "../src/adapters/providers/index.ts";
+import { Scheduler } from "../src/orchestration/scheduler/index.ts";
+import { skillLinks } from "../src/infrastructure/utils/index.ts";
 import {
   defaults,
   loadConfig,
@@ -20,7 +20,7 @@ import {
   providers as allProviders,
   type Provider,
   modelList,
-} from "../src/config/index.ts";
+} from "../src/domain/config/index.ts";
 
 const config = existsSync(configPath(process.cwd()))
   ? loadConfig(process.cwd())

@@ -5,10 +5,10 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, issue, report, type Seams } from "../runner-fixture.ts";
-import type { Job } from "../../src/runner/index.ts";
+import type { Job } from "../../src/orchestration/runner/index.ts";
 import { fakeClock } from "../fakes.ts";
-import { renderSummary, writeSummary } from "../../src/outcome/index.ts";
-import { summarize, type RunOutcome } from "../../src/outcome/index.ts";
+import { renderSummary, writeSummary } from "../../src/domain/outcome/index.ts";
+import { summarize, type RunOutcome } from "../../src/domain/outcome/index.ts";
 
 const MIN = 60_000;
 const stageMinutes = 180;
@@ -168,8 +168,8 @@ test("the process exit status is 0 for landed, 1 for attention, 2 for waiting on
   ];
   for (const [outcome, want] of cases) {
     const script = `
-      import { runSession } from ${JSON.stringify(new URL("../../src/run/run-session.ts", import.meta.url).href)};
-      import { RunLog } from ${JSON.stringify(new URL("../../src/run/run-log.ts", import.meta.url).href)};
+      import { runSession } from ${JSON.stringify(new URL("../../src/orchestration/run/run-session.ts", import.meta.url).href)};
+      import { RunLog } from ${JSON.stringify(new URL("../../src/orchestration/run/run-log.ts", import.meta.url).href)};
       const dir = ${JSON.stringify(mkdtempSync(join(tmpdir(), "toddler-exit-")))};
       await runSession({
         runner: {

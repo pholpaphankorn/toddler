@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSandbox } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
-import { command } from "../src/utils/index.ts";
-import { indexSkills, skillLinks } from "../src/utils/index.ts";
+import { command } from "../src/infrastructure/utils/index.ts";
+import { indexSkills, skillLinks } from "../src/infrastructure/utils/index.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "toddler-seatbelt-smoke-"));
 const root = join(directory, "repo");
