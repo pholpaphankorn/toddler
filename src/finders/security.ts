@@ -1,4 +1,4 @@
-// Owns the security role: the host scans once a run, the decision which session is due, and the one session pass that both a run and the tests use. Private details never reach a prompt, a log or a public file. Leaves the scans, the vault and routing to src/security, the frame to frame.ts and the host gate to gate.ts.
+// Owns the security role: the host scans once a run, the decision which session is due, and the one session pass that both a run and the tests use. Private details never reach a prompt, a log or a public file. Leaves the scans, the vault and routing to src/security, the frame to frame.ts and the host gate to finding-gate/index.ts.
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
@@ -34,7 +34,7 @@ import {
 } from "../security/index.ts";
 import type { StageFailure } from "../stage/index.ts";
 import type { FinderRole, RoleHost } from "./contract.ts";
-import { deliverFinding } from "./gate.ts";
+import { deliverFinding } from "../finding-gate/index.ts";
 import { gateFor } from "./frame.ts";
 
 // The weekly red team: a session of its own, in a scratch repository.

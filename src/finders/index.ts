@@ -1,4 +1,4 @@
-// Owns the finder module's public surface: the Finders the run builds, the reserve the fill keeps, the stand-in for a running finder, the host gate and the security pass, and the testing role's cadence and prompt. Leaves each role's steps to its own file here.
+// Owns the finders' public surface: the Finders the run builds, the reserve the fill keeps, the stand-in for a running finder, the security pass, and the testing role's cadence and prompt. Leaves each role's steps to its own file here.
 export {
   Finders,
   defaultRoles,
@@ -13,7 +13,6 @@ export type {
   SessionSpec,
   Track,
 } from "./contract.ts";
-export { deliverFinding, type GateDeps } from "./gate.ts";
 export {
   securityDecide,
   securityPass,

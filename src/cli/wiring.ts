@@ -1,6 +1,6 @@
 // Owns what `toddler run` and `toddler plan` share: reading the flags, the project's state and quota, the Runner both build and the estimates behind a plan. Leaves each command's own steps to run.ts and plan.ts, and the run loop to runner/index.ts.
 import { join } from "node:path";
-import { NightLog } from "../runner/index.ts";
+import { NightLog } from "../outcome/index.ts";
 import { type Config } from "../config/index.ts";
 import { command, type Command } from "../utils/index.ts";
 import { systemMemoryGate } from "../stage/index.ts";
@@ -19,7 +19,7 @@ import { loadState, saveState } from "../jobs/index.ts";
 import { realClock } from "../scheduler/index.ts";
 import { loadRanker } from "../rankers/index.ts";
 import { pooledHistory } from "../timing/index.ts";
-import { planTiming } from "../timing/index.ts";
+import { planTiming } from "../estimates/index.ts";
 import { cachedBacktest } from "../timing/index.ts";
 import { finishedIssues } from "../timing/index.ts";
 import { withCredentialHelper } from "../forge/index.ts";

@@ -210,7 +210,7 @@ test("the summary lists still-stopped providers with their sign-in command", asy
     healthy: () => [],
   });
   const { result } = await logged(() => runner.run("main"));
-  const { summarize } = await import("../../src/runner/index.ts");
+  const { summarize } = await import("../../src/outcome/index.ts");
   assert.ok(
     summarize(result).lines.includes(
       "Login stopped: claude (run claude auth login)",
@@ -315,7 +315,7 @@ test("server-mode Claude login stop names both token variables, Codex carries on
     assert.match(line, names);
     assert.ok(!line.includes("claude auth login"));
     assert.ok(ran.length > 0 && ran.every((r) => r.startsWith("codex")));
-    const { summarize } = await import("../../src/runner/index.ts");
+    const { summarize } = await import("../../src/outcome/index.ts");
     const summary = summarize(result).lines.find((l) =>
       l.startsWith("Login stopped"),
     )!;

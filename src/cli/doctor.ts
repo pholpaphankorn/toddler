@@ -11,7 +11,7 @@ import {
   readNight,
   renderLimits,
   renderNight,
-} from "../runner/index.ts";
+} from "../outcome/index.ts";
 import { StreamQuota } from "../quota/index.ts";
 import { loadStopConditions } from "../quota/index.ts";
 import { readUsage, type Reading, type Window } from "../quota/index.ts";

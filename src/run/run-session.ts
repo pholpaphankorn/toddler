@@ -5,8 +5,8 @@ import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Pids } from "../utils/index.ts";
 import { onStopSignal } from "../sandbox/index.ts";
-import { endReason, summarize, type RunOutcome } from "../runner/index.ts";
-import { notifyTerminal } from "./terminal-notify.ts";
+import { endReason, summarize, type RunOutcome } from "../outcome/index.ts";
+import { notifyTerminal } from "../terminal/index.ts";
 import { reportSilentDeath, type RunLog } from "./run-log.ts";
 import { takeLock } from "./run-lock.ts";
 

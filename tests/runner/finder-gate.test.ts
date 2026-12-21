@@ -10,8 +10,8 @@ import { StageFailure } from "../../src/stage/errors.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
 import { HostError } from "../../src/utils/index.ts";
 import { captureConsole } from "../capture-console.ts";
-import { charters } from "../../src/finder/testing-prompt.ts";
-import { defaultRoles, securityDecide } from "../../src/finder/index.ts";
+import { charters } from "../../src/finders/testing-prompt.ts";
+import { defaultRoles, securityDecide } from "../../src/finders/index.ts";
 
 // The same nine cases for each finder session, driven through the Runner's fill for finders. Each case reads only what a
 // run shows from outside: the stage calls, the console line the session logs, and each state the Runner saved.

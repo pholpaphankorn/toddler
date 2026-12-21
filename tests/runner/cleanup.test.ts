@@ -1,4 +1,4 @@
-import { summarize } from "../../src/runner/index.ts";
+import { summarize } from "../../src/outcome/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "../runner-fixture.ts";

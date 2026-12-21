@@ -21,7 +21,7 @@ import { NoneForge } from "../../src/forge/none.ts";
 import type { Config } from "../../src/config/index.ts";
 import type { State } from "../../src/jobs/index.ts";
 import { captureConsole } from "../capture-console.ts";
-import { defaultRoles } from "../../src/finder/index.ts";
+import { defaultRoles } from "../../src/finders/index.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
 import { HostError } from "../../src/utils/index.ts";
 

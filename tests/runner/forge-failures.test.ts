@@ -5,7 +5,7 @@ import { fakeClock } from "../fakes.ts";
 import { classifyForgeError, PushFailed } from "../../src/forge/index.ts";
 import { LocalInputError } from "../../src/tracker/index.ts";
 import type { Job } from "../../src/runner/index.ts";
-import { summarize } from "../../src/runner/index.ts";
+import { summarize } from "../../src/outcome/index.ts";
 import { captureConsole } from "../capture-console.ts";
 
 // Silences the run log for the test.

@@ -1,4 +1,4 @@
-// Owns the refactoring role: when its review is due, the read-only session on the landed base and the host's check of what it returns. Leaves the cadence and hotspots to refactoring/, the frame to frame.ts and the host gate to gate.ts.
+// Owns the refactoring role: when its review is due, the read-only session on the landed base and the host's check of what it returns. Leaves the cadence and hotspots to refactoring/, the frame to frame.ts and the host gate to finding-gate/index.ts.
 import { checkFindings } from "../findings/index.ts";
 import type { Job } from "../jobs/index.ts";
 import {
@@ -9,7 +9,7 @@ import {
   refactoringPrompt,
 } from "../refactoring/index.ts";
 import type { FinderRole, RoleHost } from "./contract.ts";
-import { deliverFinding } from "./gate.ts";
+import { deliverFinding } from "../finding-gate/index.ts";
 import { gateFor, readAt, stopped } from "./frame.ts";
 
 export function refactoringRole(host: RoleHost): FinderRole {

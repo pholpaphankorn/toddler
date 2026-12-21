@@ -25,9 +25,9 @@ import {
   runSession,
   type Proc,
   type SessionOptions,
-} from "../../src/cli/run-session.ts";
-import { RunLog } from "../../src/cli/run-log.ts";
-import { notifyTerminal } from "../../src/cli/index.ts";
+} from "../../src/run/run-session.ts";
+import { RunLog } from "../../src/run/run-log.ts";
+import { notifyTerminal } from "../../src/terminal/index.ts";
 import { GitHubForge, GitLabForge, NoneForge } from "../../src/forge/index.ts";
 import type { Job } from "../../src/runner/index.ts";
 import { captureConsole, withConsole } from "../capture-console.ts";
@@ -738,9 +738,9 @@ for (const mode of ["interrupt", "crash"]) {
     writeFileSync(
       script,
       `
-      import { runSession } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-session.ts")).href)};
-      import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-log.ts")).href)};
-      import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/terminal-notify.ts")).href)};
+      import { runSession } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/run/run-session.ts")).href)};
+      import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/run/run-log.ts")).href)};
+      import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal/index.ts")).href)};
       const log = new RunLog(${JSON.stringify(log)});
       const runner = {
         pids: { startTime: async () => undefined }, interrupted: false,
@@ -780,9 +780,9 @@ test("forced interrupt kills the pending terminal automation subprocess", () => 
     child,
     `
     import { existsSync } from 'node:fs';
-    import { runSession } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-session.ts")).href)};
-    import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/run-log.ts")).href)};
-    import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/cli/terminal-notify.ts")).href)};
+    import { runSession } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/run/run-session.ts")).href)};
+    import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/run/run-log.ts")).href)};
+    import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/terminal/index.ts")).href)};
     const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
     const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
     await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });

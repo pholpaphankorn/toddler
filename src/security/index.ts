@@ -1,4 +1,4 @@
-// Owns the routing of one security session's output: only the findings the host verified are routed, each to a public or private destination. The session itself runs in src/finder/security.ts; this folder's index re-exports the security files it reads.
+// Owns the routing of one security session's output: only the findings the host verified are routed, each to a public or private destination. The session itself runs in src/finders/security.ts; this folder's index re-exports the security files it reads.
 import { checkFindings, type Finding } from "../findings/index.ts";
 import type { State } from "../jobs/index.ts";
 import { isPublic, routeSecurity, type Destinations } from "./disclosure.ts";

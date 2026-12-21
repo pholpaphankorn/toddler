@@ -16,9 +16,31 @@ const LAYERS = [
 // Entry and Orchestration call down; the other layers are leaves and may not import either.
 const TOP = new Set<string>(["Entry", "Orchestration"]);
 
+// The layers each file may not import: Orchestration never reaches the command line, and a leaf reaches neither top layer.
+function forbiddenFor(layer: string): string[] {
+  if (layer === "Entry") return [];
+  if (layer === "Orchestration") return ["Entry"];
+  return [...TOP];
+}
+
 export interface Row {
   file: string;
   layer: string;
+}
+
+/** Folders under src/ whose files carry more than one layer label, with the labels they carry. */
+export function mixedFolderProblems(rows: Row[]): string[] {
+  const byFolder = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const folder = dirname(r.file);
+    byFolder.set(folder, (byFolder.get(folder) ?? new Set()).add(r.layer));
+  }
+  return [...byFolder]
+    .filter(([, layers]) => layers.size > 1)
+    .map(
+      ([folder, layers]) =>
+        `${folder} mixes layers: ${[...layers].sort().join(", ")}`,
+    );
 }
 
 /** The rows of the architecture map's table, one per file it names. */
@@ -59,16 +81,17 @@ export function purposeProblems(root: string): string[] {
     .map((f) => `${repoPath(root, f)} does not start with a purpose line`);
 }
 
-/** Leaf files that import an Entry or Orchestration file, by the layers in `rows`. */
+/** Files that import a file in a layer they may not reach, by the layers in `rows`. */
 export function directionProblems(root: string, rows: Row[]): string[] {
   const layer = new Map(rows.map((r) => [r.file, r.layer]));
   const found: string[] = [];
   for (const file of sources(join(root, "src"))) {
     const from = repoPath(root, file);
-    if (!layer.has(from) || TOP.has(layer.get(from)!)) continue;
+    if (!layer.has(from)) continue;
+    const banned = forbiddenFor(layer.get(from)!);
     for (const target of importsOf(file)) {
       const to = repoPath(root, target);
-      if (TOP.has(layer.get(to) ?? "")) {
+      if (banned.includes(layer.get(to) ?? "")) {
         found.push(
           `${from} [${layer.get(from)}] imports ${to} [${layer.get(to)}]`,
         );
@@ -88,8 +111,12 @@ test("every source file starts with its purpose line", () => {
   assert.deepEqual(purposeProblems(repo), []);
 });
 
-test("a leaf layer never imports an Entry or Orchestration file", () => {
+test("a file imports no file in a layer its own layer forbids: leaves reach no top layer, Orchestration reaches no Entry", () => {
   assert.deepEqual(directionProblems(repo, rows), []);
+});
+
+test("every folder under src/ carries one layer label", () => {
+  assert.deepEqual(mixedFolderProblems(rows), []);
 });
 
 /** A throwaway source tree with the given files, relative to `src/`. */
@@ -161,4 +188,30 @@ test("an Adapters or Infrastructure file importing an Entry file is caught", () 
   assert.deepEqual(directionProblems(root, rowsFor), [
     "src/adapter.ts [Adapters] imports src/cli.ts [Entry]",
   ]);
+});
+
+test("an Orchestration file importing an Entry file is caught", () => {
+  const root = tree({
+    "runner.ts": "// Owns the run loop.\nimport './cli.ts';\n",
+    "cli.ts": "// Owns the command line.\n",
+  });
+  const rowsFor: Row[] = [
+    { file: "src/runner.ts", layer: "Orchestration" },
+    { file: "src/cli.ts", layer: "Entry" },
+  ];
+  assert.deepEqual(directionProblems(root, rowsFor), [
+    "src/runner.ts [Orchestration] imports src/cli.ts [Entry]",
+  ]);
+});
+
+test("a folder whose files carry two layer labels is caught; a folder with one label is not", () => {
+  assert.deepEqual(
+    mixedFolderProblems([
+      { file: "src/cli/flags.ts", layer: "Entry" },
+      { file: "src/cli/lock.ts", layer: "Infrastructure" },
+      { file: "src/runner/index.ts", layer: "Orchestration" },
+      { file: "src/runner/issue.ts", layer: "Orchestration" },
+    ]),
+    ["src/cli mixes layers: Entry, Infrastructure"],
+  );
 });

@@ -11,7 +11,7 @@ import {
   readNight,
   renderLimits,
   renderNight,
-} from "../../src/runner/index.ts";
+} from "../../src/outcome/index.ts";
 import { SessionCap } from "../../src/stage/index.ts";
 
 const store = () =>

@@ -15,7 +15,7 @@ import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import { dedupeFinding, readKey } from "../../src/findings/dedupe.ts";
-import { charters, REPRODUCE_THEN_PASS } from "../../src/finder/index.ts";
+import { charters, REPRODUCE_THEN_PASS } from "../../src/finders/index.ts";
 
 const REPRO = "sh check.sh";
 const decided = "Widgets must stay stable.";
