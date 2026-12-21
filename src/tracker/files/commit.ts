@@ -10,6 +10,18 @@ export const gitIn =
   (...args: string[]) =>
     git("git", args, { cwd });
 
+// git worktree add and remove each read every worktree's entry under .git/worktrees without a lock, so one that runs
+// while another adds or removes a worktree can die on a half-written or half-deleted entry ("failed to read
+// .git/worktrees/<name>/commondir"). This process runs its adds and removes one at a time; the edits between them
+// still run side by side.
+let worktreeTurn: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(step: () => Promise<T>): Promise<T> {
+  const turn = worktreeTurn.then(step);
+  // The next step waits for this one to end, failed or not; the caller still gets its failure.
+  worktreeTurn = turn.catch(() => undefined);
+  return turn;
+}
+
 // Runs `edit` in a throwaway worktree at `base`, removed afterwards, so the user's checkout is never touched.
 export async function inWorktree<T>(
   root: string,
@@ -18,12 +30,17 @@ export async function inWorktree<T>(
   prefix: string,
   edit: (directory: string) => Promise<T>,
 ): Promise<T> {
+  const run = gitIn(git, root);
   const directory = await mkdtemp(join(tmpdir(), prefix));
+  // A failed add leaves no worktree: removing it would fail too, and its "is not a working tree" would hide add's error.
+  let added = false;
   try {
-    await gitIn(git, root)("worktree", "add", "--detach", directory, base);
+    await oneAtATime(() => run("worktree", "add", "--detach", directory, base));
+    added = true;
     return await edit(directory);
   } finally {
-    await gitIn(git, root)("worktree", "remove", "--force", directory);
+    if (added)
+      await oneAtATime(() => run("worktree", "remove", "--force", directory));
     await rm(directory, { recursive: true, force: true });
   }
 }
