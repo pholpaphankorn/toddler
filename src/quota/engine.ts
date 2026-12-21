@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Defaults, Provider } from "../config/index.ts";
 import { weeklyLeft, type Reading } from "./reading.ts";
-import { validateUsage } from "../usage.ts";
+import { validateUsage } from "../utils/index.ts";
 
 export { validateUsage };
 

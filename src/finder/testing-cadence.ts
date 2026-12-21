@@ -1,6 +1,6 @@
 // Decides when the testing loop is due: a spec whose last issue landed since the last look, or no baseline session yet on the local day.
 import type { Issue } from "../issues/index.ts";
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 
 export type TestingDue =

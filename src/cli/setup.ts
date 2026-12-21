@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { configPath, loadConfig, providers } from "../config/index.ts";
 import { providerAdapters } from "../providers/index.ts";
-import { settingsFile, writeMachineDefaults } from "../machine.ts";
+import { settingsFile, writeMachineDefaults } from "../utils/index.ts";
 import { connect } from "../forge/index.ts";
 import { trackerFacts } from "../tracker/index.ts";
 import { writeKit } from "../kit/index.ts";

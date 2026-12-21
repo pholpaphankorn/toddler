@@ -1,6 +1,6 @@
 // Owns how a delivery is routed for both forges: a plain push to the base, or a push and a request; leaves each forge's request and issue calls to its forge class.
 import { type Config } from "../config/index.ts";
-import { type Command } from "../process.ts";
+import { type Command } from "../utils/index.ts";
 import type { Delivered, Delivery } from "./index.ts";
 import { deliverPush } from "./push.ts";
 import { deliverRequest } from "./request.ts";

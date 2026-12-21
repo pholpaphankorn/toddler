@@ -18,12 +18,12 @@ import {
   type Forge,
   type Polled,
 } from "../../src/forge/index.ts";
-import { AttentionError, JobStore, type Job } from "../../src/jobs.ts";
+import { AttentionError, JobStore, type Job } from "../../src/jobs/index.ts";
 import { Landing, type LandingDeps } from "../../src/landing/index.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { rebuild } from "../../src/landing/host-merge.ts";
-import { verifyTail } from "../../src/logtail.ts";
-import { HostError } from "../../src/host-error.ts";
+import { verifyTail } from "../../src/utils/index.ts";
+import { HostError } from "../../src/utils/index.ts";
 import type { Verified } from "../../src/stage/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { CloseRefused, type Tracker } from "../../src/tracker/index.ts";

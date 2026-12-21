@@ -1,6 +1,6 @@
 // Owns Claude usage and stream limit parsing; leaves fetching and login to sibling files.
-import { validateUsage } from "../../usage.ts";
-import type { Reading, Window } from "../../usage.ts";
+import { validateUsage } from "../../utils/index.ts";
+import type { Reading, Window } from "../../utils/index.ts";
 import type { StreamLimit } from "../shared.ts";
 interface ClaudeLimit {
   kind: string;

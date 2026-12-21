@@ -1,5 +1,5 @@
 // Checks the push remote is the forge's repository; leaves every forge call and delivery to other files.
-import { type Command } from "../process.ts";
+import { type Command } from "../utils/index.ts";
 
 export async function validatePushRemote(
   run: Command,

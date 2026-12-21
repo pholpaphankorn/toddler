@@ -1,5 +1,5 @@
 // Decides, before a finding is written, whether it is new, a regression, or already known; leaves labelling and writing to the caller.
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import type { Finding } from "./index.ts";
 
 const DAY = 86_400_000;

@@ -8,11 +8,11 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import type { Sandbox } from "@ai-hero/sandcastle";
 const { createSandbox } = sandcastle;
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
-import { command } from "../src/process.ts";
+import { command } from "../src/utils/index.ts";
 import { Quotas } from "../src/quota/index.ts";
 import { providerAdapters } from "../src/providers/index.ts";
-import { Scheduler } from "../src/scheduler.ts";
-import { skillLinks } from "../src/skills.ts";
+import { Scheduler } from "../src/scheduler/index.ts";
+import { skillLinks } from "../src/utils/index.ts";
 import {
   defaults,
   loadConfig,

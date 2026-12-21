@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { machineDir } from "../machine.ts";
+import { machineDir } from "../utils/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import type { Provider } from "../config/index.ts";
 import { finishedIssues, similarIssues, type Finished } from "./similar.ts";

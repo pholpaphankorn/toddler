@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proposal, substantiveChanges } from "../../src/planning/approval.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 import { fixture, issue } from "../runner-fixture.ts";
 
 test("planning runs once, before the first selection, with this run's loops", async () => {

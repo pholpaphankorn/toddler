@@ -1,5 +1,5 @@
 // Validates the finder output before any finding can enter the host gate.
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 
 export interface Finding {
   title: string;

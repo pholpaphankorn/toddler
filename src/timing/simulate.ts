@@ -1,7 +1,7 @@
-// Owns simulating tonight's queue many times to give finish times at the median and the 85th percentile. Leaves the fill rules to fill-pass.ts and the per-issue estimates to model.ts.
-import { fillPass } from "../fill-pass.ts";
+// Owns simulating tonight's queue many times to give finish times at the median and the 85th percentile. Leaves the fill rules to scheduler/fill-pass.ts and the per-issue estimates to model.ts.
+import { fillPass } from "../scheduler/index.ts";
 import type { Issue } from "../issues/index.ts";
-import { localWhen, type Scheduler } from "../scheduler.ts";
+import { localWhen, type Scheduler } from "../scheduler/index.ts";
 import { percentile, type Estimate } from "./model.ts";
 
 export const NIGHTS = 1000;

@@ -1,13 +1,13 @@
 // Owns getting a delivered change merged: the Landing that lands and rechecks jobs; leaves following a request and delivering it to follow.ts and deliver.ts.
 import { follow } from "./follow.ts";
 import type { Issue } from "../issues/index.ts";
-import type { Job, JobStore } from "../jobs.ts";
+import type { Job, JobStore } from "../jobs/index.ts";
 import type { Config } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
 import type { Tracker } from "../tracker/index.ts";
-import type { Command } from "../process.ts";
+import type { Command } from "../utils/index.ts";
 import type { Verified } from "../stage/index.ts";
-import type { Clock } from "../scheduler.ts";
+import type { Clock } from "../scheduler/index.ts";
 import type { Timing } from "../timing/index.ts";
 export { changesParentControl, holdReason } from "./parent-control.ts";
 export { landFinding, landPlan } from "./finding.ts";

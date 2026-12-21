@@ -24,7 +24,7 @@ import {
   type SecurityPick,
 } from "../../src/finder/index.ts";
 import { captureConsole } from "../capture-console.ts";
-import { selectLoops } from "../../src/loops.ts";
+import { selectLoops } from "../../src/config/index.ts";
 import type { Finding } from "../../src/findings/index.ts";
 import {
   PrivateVault,

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { defaults, providers, type Config } from "../../src/config/index.ts";

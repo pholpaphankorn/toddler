@@ -10,8 +10,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../findings/index.ts";
-import { HostError } from "../host-error.ts";
-import type { Job, State } from "../jobs.ts";
+import { HostError } from "../utils/index.ts";
+import type { Job, State } from "../jobs/index.ts";
 import {
   PrivateVault,
   advisoriesSupported,

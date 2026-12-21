@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { machineDir } from "../machine.ts";
+import { machineDir } from "../utils/index.ts";
 
 export type Rules = {
   internet?: "on" | "off";

@@ -1,6 +1,6 @@
 // Owns the glab calls every GitLab file makes: the CLI, one JSON API call and a paginated list; leaves what each call asks for to the files that make it.
 import { type Config } from "../config/index.ts";
-import { type Command } from "../process.ts";
+import { type Command } from "../utils/index.ts";
 
 export interface GitLab {
   cli(args: string[]): Promise<string>;

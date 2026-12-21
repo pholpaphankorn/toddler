@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { Quotas } from "../../src/quota/index.ts";
 
 import { sharedUsage } from "../../src/quota/reading.ts";
-import { MachineStore } from "../../src/machine.ts";
+import { MachineStore } from "../../src/utils/index.ts";
 
 import { mkdtempSync } from "node:fs";
 import "../../src/providers/index.ts";

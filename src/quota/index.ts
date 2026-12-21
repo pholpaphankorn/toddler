@@ -312,3 +312,4 @@ export class Quotas {
 }
 export * from "./engine.ts";
 export * from "./reading.ts";
+export * from "./stream-quota.ts";

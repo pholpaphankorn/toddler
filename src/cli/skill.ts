@@ -1,7 +1,7 @@
-// Owns `toddler skill`: printing a bundled skill. Leaves finding skills to skills.ts.
+// Owns `toddler skill`: printing a bundled skill. Leaves finding skills to utils/skills.ts.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indexSkills } from "../skills.ts";
+import { indexSkills } from "../utils/index.ts";
 
 export function skill(name: string | undefined) {
   const index = indexSkills();

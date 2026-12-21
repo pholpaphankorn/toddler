@@ -8,9 +8,9 @@ import {
   type ReadBase,
   type Finding,
 } from "../findings/index.ts";
-import { fence } from "../logtail.ts";
+import { fence } from "../utils/index.ts";
 import { landFinding } from "../landing/index.ts";
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import type { Config } from "../config/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 import type { Forge } from "../forge/index.ts";

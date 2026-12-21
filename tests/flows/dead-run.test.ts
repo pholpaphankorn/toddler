@@ -5,7 +5,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, issue, report } from "../runner-fixture.ts";
 import { landingRepo } from "../landing-repo.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import type { Job } from "../../src/runner/index.ts";
 
 test("a job saved mid-stage resumes with failedStages unchanged and lands", async () => {

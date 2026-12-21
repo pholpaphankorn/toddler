@@ -2,9 +2,9 @@
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { command, type Command } from "../process.ts";
+import { command, type Command } from "../utils/index.ts";
 import { type Config } from "../config/index.ts";
-import { logTails } from "../logtail.ts";
+import { logTails } from "../utils/index.ts";
 import { type Tracker } from "../tracker/index.ts";
 import type { Delivery, Forge, Polled } from "./index.ts";
 import { fetchBase } from "./fetch.ts";

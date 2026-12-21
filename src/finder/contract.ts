@@ -1,9 +1,9 @@
 // Owns the types one finder role and the finder module share: the collaborators the run hands the module, what a role may do through its host, the session a role describes and the role's own contract. Leaves every behaviour to the files that implement it.
 import type { Config, Provider, Role } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
-import type { Job, State } from "../jobs.ts";
-import type { Command } from "../process.ts";
-import type { Clock, Reservation, Scheduler } from "../scheduler.ts";
+import type { Job, State } from "../jobs/index.ts";
+import type { Command } from "../utils/index.ts";
+import type { Clock, Reservation, Scheduler } from "../scheduler/index.ts";
 import type { StageResult, StageRunner } from "../stage/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 

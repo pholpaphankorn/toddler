@@ -1,7 +1,7 @@
 // Owns the GitLab forge: its merge requests, delivery and polling CI; leaves its tracker and setup to their files, and the shared forge types and other forges to theirs.
-import { command, type Command } from "../process.ts";
+import { command, type Command } from "../utils/index.ts";
 import { type Config } from "../config/index.ts";
-import { logTails } from "../logtail.ts";
+import { logTails } from "../utils/index.ts";
 import { type Tracker } from "../tracker/index.ts";
 import type { Delivery, Forge, Polled } from "./index.ts";
 import { fetchBase } from "./fetch.ts";

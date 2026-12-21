@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { reviewReport } from "../../src/review/verdict.ts";
 
-import { command, type Command } from "../../src/process.ts";
+import { command, type Command } from "../../src/utils/index.ts";
 import { type StageRunner } from "../../src/stage/index.ts";
 
 import "../../src/providers/index.ts";

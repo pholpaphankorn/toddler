@@ -1,7 +1,7 @@
 // The refactoring finder role: when a review is due, which files it should look at, what it is told, and the host's check of what it returns. The session itself is read-only; the host writes any issues through the shared finding gate.
 import { execFileSync } from "node:child_process";
 import { norm, type Finding } from "../findings/index.ts";
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 
 export const REFACTOR_EVERY_LANDED = 10;
 const WEEK = 7 * 86_400_000;

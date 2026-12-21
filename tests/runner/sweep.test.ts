@@ -1,10 +1,10 @@
-import { summarize } from "../../src/outcome.ts";
+import { summarize } from "../../src/runner/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "../runner-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AttentionError } from "../../src/jobs.ts";
+import { AttentionError } from "../../src/jobs/index.ts";
 import {
   mkdtempSync,
   mkdirSync,

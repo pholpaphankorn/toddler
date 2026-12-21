@@ -16,7 +16,7 @@ import {
   siteProxyEnv,
   startSiteProxy,
   type ProfileRules,
-} from "../src/proxy.ts";
+} from "../src/sandbox/index.ts";
 import { nativeSandbox, sandboxSkip } from "./native-sandbox.ts";
 
 const skip =

@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
 
 // Runs git in `cwd`, with the program name the process runner expects.
 export const gitIn =

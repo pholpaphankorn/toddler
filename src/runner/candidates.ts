@@ -2,7 +2,7 @@
 import type { Issue } from "../issues/index.ts";
 import type { Config } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
-import type { Job, State } from "../jobs.ts";
+import type { Job, State } from "../jobs/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 
 // Live views of what candidate selection uses, so a collaborator replaced on the Runner (a test double) is the one used.

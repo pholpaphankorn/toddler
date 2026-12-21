@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { providerAdapters } from "../providers/index.ts";
 import type { Config, Provider, Role } from "../config/index.ts";
 import type { Issue } from "../issues/index.ts";
-import type { Job } from "../jobs.ts";
-import { fence } from "../logtail.ts";
+import type { Job } from "../jobs/index.ts";
+import { fence } from "../utils/index.ts";
 import type { Tracker } from "../tracker/index.ts";
 
 // Workflow files ship next to this module; runtime files live under root.

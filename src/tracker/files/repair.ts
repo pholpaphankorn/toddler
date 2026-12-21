@@ -2,7 +2,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
 import type { BaseOf, Commit } from "../index.ts";
 import { commitSpecs, gitIn, inWorktree } from "./commit.ts";
 import { editFrontmatter } from "./frontmatter.ts";

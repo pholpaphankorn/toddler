@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { configPath, defaults, loadConfig } from "../config/index.ts";
-import { command } from "../process.ts";
-import { realClock } from "../scheduler.ts";
+import { command } from "../utils/index.ts";
+import { realClock } from "../scheduler/index.ts";
 import { commitOnly } from "../kit/index.ts";
 import { sandboxedStage, startSiteControl } from "./run.ts";
 

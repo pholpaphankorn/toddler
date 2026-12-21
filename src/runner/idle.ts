@@ -1,5 +1,5 @@
 // Owns the idle decision: with nothing running, whether a run stops, waits for a forge retry or sleeps until quota returns. Leaves reading the facts and acting on the answer to the run loop, and the wake time to the scheduler.
-import type { StopReason } from "../outcome.ts";
+import type { StopReason } from "./outcome.ts";
 
 // What the run knows when nothing is working, landing or finding.
 export interface IdleFacts {

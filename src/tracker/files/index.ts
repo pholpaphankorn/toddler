@@ -1,6 +1,6 @@
 // Owns the local-files tracker: the issue and spec files in the repo, read from the working tree or a base ref, and the host's commits on the base; leaves each job to its own file here.
-import type { Command } from "../../process.ts";
-import { command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
+import { command } from "../../utils/index.ts";
 import { readFollowUp, type KnownIssue } from "../../findings/index.ts";
 import { byPriority, type Issue } from "../../issues/index.ts";
 import type { PlanChange } from "../plan-apply.ts";

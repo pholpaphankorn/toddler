@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Finding } from "../../src/findings/index.ts";
 import { replayFindings } from "../../src/stage/replay.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 import type { SandboxHost } from "../../src/stage/sandbox.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 
 const finding = (title: string, repro?: string) =>
   ({ title, repro }) as unknown as Finding;

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { findingKey, type KnownIssue } from "../findings/index.ts";
 import type { NewIssue, PlanChange } from "../tracker/index.ts";
-import type { Plan } from "../plan-record.ts";
+import type { Plan } from "../jobs/index.ts";
 
 // An issue's priority and dependencies as the queue holds them now.
 export interface QueueEntry {

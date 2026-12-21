@@ -1,5 +1,5 @@
 // Owns the no-forge local landing: fast-forwarding the base branch; leaves the hosted forges to other files.
-import { command, type Command } from "../process.ts";
+import { command, type Command } from "../utils/index.ts";
 import { type Config } from "../config/index.ts";
 import type { Delivered, Delivery, Forge, Polled } from "./index.ts";
 // Local landing: the base branch only moves by a fast-forward to the exact SHA, never under a dirty checkout.

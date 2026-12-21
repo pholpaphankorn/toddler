@@ -11,8 +11,8 @@ import {
 } from "./host-merge.ts";
 import { CloseRefused } from "../tracker/index.ts";
 import type { Issue } from "../issues/index.ts";
-import { AttentionError, type Job } from "../jobs.ts";
-import { HostError } from "../host-error.ts";
+import { AttentionError, type Job } from "../jobs/index.ts";
+import { HostError } from "../utils/index.ts";
 import { modelList } from "../config/index.ts";
 import type { HostMergeDeps } from "./host-merge.ts";
 import type { LandingDeps } from "./index.ts";

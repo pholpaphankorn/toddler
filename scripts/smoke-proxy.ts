@@ -26,8 +26,8 @@ import {
 } from "../src/config/index.ts";
 import { machineRulesFile } from "../src/config/parent-control.ts";
 import { sandboxedStage, startSiteControl } from "../src/cli/run.ts";
-import type { ProxyDecision } from "../src/proxy.ts";
-import { realClock } from "../src/scheduler.ts";
+import type { ProxyDecision } from "../src/sandbox/index.ts";
+import { realClock } from "../src/scheduler/index.ts";
 import { renewBeforeStage, type Renewals } from "../src/runner/logins.ts";
 import { StageFailure } from "../src/stage/index.ts";
 

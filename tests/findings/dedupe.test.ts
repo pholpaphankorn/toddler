@@ -8,7 +8,7 @@ import {
   type KnownIssue,
 } from "../../src/findings/dedupe.ts";
 import type { Finding } from "../../src/findings/index.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 
 const NOW = Date.parse("2026-12-17");
 const DAY = 86_400_000;

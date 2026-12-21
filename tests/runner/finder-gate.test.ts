@@ -1,14 +1,14 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { config, fixture, parked, usage } from "../runner-fixture.ts";
-import { loadState, saveState } from "../../src/jobs.ts";
+import { loadState, saveState } from "../../src/jobs/index.ts";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeClock } from "../fakes.ts";
 import { StageFailure } from "../../src/stage/errors.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
-import { HostError } from "../../src/host-error.ts";
+import { HostError } from "../../src/utils/index.ts";
 import { captureConsole } from "../capture-console.ts";
 import { charters } from "../../src/finder/testing-prompt.ts";
 import { defaultRoles, securityDecide } from "../../src/finder/index.ts";

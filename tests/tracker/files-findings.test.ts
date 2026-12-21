@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { landingRepo } from "../landing-repo.ts";
-import { command, type Command } from "../../src/process.ts";
+import { command, type Command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import type { NewIssue } from "../../src/tracker/index.ts";
 

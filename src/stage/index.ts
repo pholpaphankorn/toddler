@@ -25,7 +25,7 @@ import { runAgent, usageOf } from "./agent-run.ts";
 import { verifySha } from "./verify.ts";
 import { replayFindings } from "./replay.ts";
 import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";
-import { fence, logTail, verifyTail } from "../logtail.ts";
+import { fence, logTail, verifyTail } from "../utils/index.ts";
 import {
   abortUnfinished,
   check,
@@ -42,13 +42,13 @@ import {
   type SandboxHost,
 } from "./sandbox.ts";
 
-import type { Command } from "../process.ts";
-import type { Clock } from "../scheduler.ts";
-import { skillLinks } from "../skills.ts";
-import type { Job, State } from "../jobs.ts";
+import type { Command } from "../utils/index.ts";
+import type { Clock } from "../scheduler/index.ts";
+import { skillLinks } from "../utils/index.ts";
+import type { Job, State } from "../jobs/index.ts";
 import type { Finding } from "../findings/index.ts";
 import { CommandTimedOut, StageFailure, WorktreeBroken } from "./errors.ts";
-import { HostError } from "../host-error.ts";
+import { HostError } from "../utils/index.ts";
 import type { Timing } from "../timing/index.ts";
 
 export type SandcastleApi = Pick<
@@ -840,3 +840,5 @@ export class Stage implements StageRunner {
     }
   }
 }
+export * from "./session-cap.ts";
+export * from "./memory-gate.ts";

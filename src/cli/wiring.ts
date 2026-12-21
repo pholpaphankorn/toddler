@@ -1,25 +1,29 @@
 // Owns what `toddler run` and `toddler plan` share: reading the flags, the project's state and quota, the Runner both build and the estimates behind a plan. Leaves each command's own steps to run.ts and plan.ts, and the run loop to runner/index.ts.
 import { join } from "node:path";
-import { NightLog } from "../night-summary.ts";
+import { NightLog } from "../runner/index.ts";
 import { type Config } from "../config/index.ts";
-import { command, type Command } from "../process.ts";
-import { systemMemoryGate } from "../memory-gate.ts";
-import { SessionCap } from "../session-cap.ts";
-import { MachineStore, loginMode, loadMachineSettings } from "../machine.ts";
-import { StreamQuota } from "../stream-quota.ts";
+import { command, type Command } from "../utils/index.ts";
+import { systemMemoryGate } from "../stage/index.ts";
+import { SessionCap } from "../stage/index.ts";
+import {
+  MachineStore,
+  loginMode,
+  loadMachineSettings,
+} from "../utils/index.ts";
+import { StreamQuota } from "../quota/index.ts";
 import { Quotas, loadStopConditions, sharedUsage } from "../quota/index.ts";
-import { selectLoops } from "../loops.ts";
+import { selectLoops } from "../config/index.ts";
 import { Runner, httpsProbe, type RunnerOptions } from "../runner/index.ts";
 import { forgeFacts } from "../forge/index.ts";
-import { loadState, saveState } from "../jobs.ts";
-import { realClock } from "../scheduler.ts";
+import { loadState, saveState } from "../jobs/index.ts";
+import { realClock } from "../scheduler/index.ts";
 import { loadRanker } from "../rankers/index.ts";
 import { pooledHistory } from "../timing/index.ts";
 import { planTiming } from "../timing/index.ts";
 import { cachedBacktest } from "../timing/index.ts";
 import { finishedIssues } from "../timing/index.ts";
-import { withCredentialHelper } from "../gitauth.ts";
-import { pastWorktreeAddsGit } from "../worktree-race.ts";
+import { withCredentialHelper } from "../forge/index.ts";
+import { pastWorktreeAddsGit } from "../utils/index.ts";
 import { readFlags } from "./flags.ts";
 
 // In server mode git gets the forge token through a credential helper; host mode is untouched. In both, a git command

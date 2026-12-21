@@ -5,11 +5,11 @@ import {
   type Cost,
   type ForgeKind,
 } from "../forge/index.ts";
-import { HostError } from "../host-error.ts";
+import { HostError } from "../utils/index.ts";
 import { RankingError } from "../rankers/index.ts";
 import { LocalInputError } from "../tracker/index.ts";
-import type { Command } from "../process.ts";
-import type { Clock, Scheduler } from "../scheduler.ts";
+import type { Command } from "../utils/index.ts";
+import type { Clock, Scheduler } from "../scheduler/index.ts";
 import type { Timing } from "../timing/index.ts";
 import { PROBE_EVERY_MS } from "./disk.ts";
 

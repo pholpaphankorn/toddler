@@ -15,15 +15,15 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { config, fixture } from "../runner-fixture.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { NoneForge } from "../../src/forge/none.ts";
 import type { Config } from "../../src/config/index.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 import { captureConsole } from "../capture-console.ts";
 import { defaultRoles } from "../../src/finder/index.ts";
 import { StageCancelled } from "../../src/stage/index.ts";
-import { HostError } from "../../src/host-error.ts";
+import { HostError } from "../../src/utils/index.ts";
 
 const SECRET = "xyzzy-unsafe-deserialize-in-parseBlob";
 const private_ = {

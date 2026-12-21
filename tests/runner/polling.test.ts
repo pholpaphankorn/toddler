@@ -6,7 +6,7 @@ import { defaults, type Config } from "../../src/config/index.ts";
 import { Quotas } from "../../src/quota/index.ts";
 import type { Reading } from "../../src/quota/reading.ts";
 import { rateLimited } from "../../src/providers/shared.ts";
-import { summarize } from "../../src/outcome.ts";
+import { summarize } from "../../src/runner/index.ts";
 import { captureConsole } from "../capture-console.ts";
 
 const capture = () => {

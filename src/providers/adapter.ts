@@ -1,5 +1,5 @@
 // Owns the ProviderAdapter interface every provider implements and the LimitSignal type it reports; leaves each provider's calls and parsing to its own folder.
-import type { Reading } from "../usage.ts";
+import type { Reading } from "../utils/index.ts";
 import type { Defaults } from "../config/index.ts";
 import type { AgentRequest, BuiltAgent, StreamLimit } from "./shared.ts";
 

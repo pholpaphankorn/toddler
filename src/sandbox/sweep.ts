@@ -5,7 +5,7 @@ import { readdirSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { bwrapRootOf, isSandboxRoot } from "../sandbox.ts";
+import { bwrapRootOf, isSandboxRoot } from "./choose.ts";
 import { ownSignalListeners, stopSignals } from "./agent.ts";
 
 const execFileAsync = promisify(execFile);

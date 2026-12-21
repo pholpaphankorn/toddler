@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "./runner-fixture.ts";
-import { summarize } from "../src/outcome.ts";
-import type { Command } from "../src/process.ts";
+import { summarize } from "../src/runner/index.ts";
+import type { Command } from "../src/utils/index.ts";
 
 // A fresh checkout: no state, a fake forge holding what the remote has. `wrap` answers some git commands itself.
 function fresh(

@@ -1,7 +1,7 @@
 // Owns the forge request budget shared by every run on one GitHub account: a REST and a GraphQL bucket, a shared cooldown and the live remaining count. Leaves the per-run budget to runner/budget.ts.
 import { setTimeout as sleepFor } from "node:timers/promises";
-import { MachineStore } from "../machine.ts";
-import type { Command } from "../process.ts";
+import { MachineStore } from "../utils/index.ts";
+import type { Command } from "../utils/index.ts";
 
 export type Bucket = "rest" | "graphql";
 export type Cost = Partial<Record<Bucket, number>>;

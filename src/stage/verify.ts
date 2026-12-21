@@ -1,8 +1,8 @@
 // Owns verifying a sha in a fresh sandbox with no agent, and its failure output; leaves when a stage verifies and what the landing does with it to the Stage and Landing.
 import { join } from "node:path";
 import type { Config } from "../config/index.ts";
-import type { Clock } from "../scheduler.ts";
-import { verifyTail } from "../logtail.ts";
+import type { Clock } from "../scheduler/index.ts";
+import { verifyTail } from "../utils/index.ts";
 import { CommandTimedOut, InstallTimedOut } from "./errors.ts";
 import {
   createSandbox,

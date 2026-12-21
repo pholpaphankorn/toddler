@@ -1,7 +1,7 @@
 // Owns the host-side security scans and the decision to start an agent session from them. No agent sees the repository here.
 import { matchesGlob } from "node:path";
 import { execFile } from "node:child_process";
-import type { State } from "../jobs.ts";
+import type { State } from "../jobs/index.ts";
 import { norm } from "../findings/index.ts";
 
 export interface Alert {

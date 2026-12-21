@@ -4,7 +4,7 @@ import { GitHubForge } from "../../src/forge/github.ts";
 import { GitLabForge } from "../../src/forge/gitlab.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
 import { type Issue } from "../../src/issues/index.ts";
-import { type Command } from "../../src/process.ts";
+import { type Command } from "../../src/utils/index.ts";
 
 // The flows GitHub and GitLab share (their tracker shell, the won't-fix close, the doctor checks and the priority field) are pinned on both forges here.
 type Kind = "github" | "gitlab";

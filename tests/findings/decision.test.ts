@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { landingRepo } from "../landing-repo.ts";
-import { command } from "../../src/process.ts";
+import { command } from "../../src/utils/index.ts";
 import { FilesTracker } from "../../src/tracker/index.ts";
 import { GitHubForge } from "../../src/forge/github.ts";
 import { defaults, type Config } from "../../src/config/index.ts";
@@ -16,7 +16,7 @@ import {
   type Finding,
 } from "../../src/findings/index.ts";
 import { createFindingIssue } from "../../src/tracker/forge-finding.ts";
-import type { State } from "../../src/jobs.ts";
+import type { State } from "../../src/jobs/index.ts";
 
 const decision = {
   question: "Delete the old cache directory?",

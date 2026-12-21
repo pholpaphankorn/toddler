@@ -1,5 +1,5 @@
 // Owns landing by a plain push to the base branch, with no request; leaves the forge API calls to the forge classes.
-import { type Command } from "../process.ts";
+import { type Command } from "../utils/index.ts";
 import { classifyForgeError, isRejection, PushFailed } from "./errors.ts";
 import { fetchBase } from "./fetch.ts";
 import type { Delivered, Delivery, Polled } from "./index.ts";

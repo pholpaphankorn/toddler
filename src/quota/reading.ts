@@ -1,14 +1,14 @@
 // Owns reading and throttling a provider's usage (shared, cached, backed off); leaves stop decisions to engine.ts and run-time state to index.ts.
 import type { Defaults, Provider } from "../config/index.ts";
-import { adapter } from "../process.ts";
+import { adapter } from "../utils/index.ts";
 import { providerAdapters } from "../providers/index.ts";
 import {
   LoginError,
   RateLimitedError,
   ScopeError,
 } from "../providers/index.ts";
-import type { MachineStore } from "../machine.ts";
-import { validateUsage, type Reading, type Window } from "../usage.ts";
+import type { MachineStore } from "../utils/index.ts";
+import { validateUsage, type Reading, type Window } from "../utils/index.ts";
 
 export const HOUR_MS = 3_600_000;
 

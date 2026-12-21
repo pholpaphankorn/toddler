@@ -1,5 +1,5 @@
 // Owns the local Codex login: home, seeding, sign-in/out and auth; leaves usage and RPC to other files.
-import { subscriptionEnv } from "../../process.ts";
+import { subscriptionEnv } from "../../utils/index.ts";
 import { readFile } from "node:fs/promises";
 import {
   chmodSync,
@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { loginMode, machineDir } from "../../machine.ts";
+import { loginMode, machineDir } from "../../utils/index.ts";
 import { spawnSync } from "node:child_process";
 // The login's own home: ~/.codex in host mode, CODEX_HOME if set; in server mode the one toddler owns, $TODDLER_HOME/codex.
 export const codexHome = () =>

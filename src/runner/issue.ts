@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import type { Config, Role } from "../config/index.ts";
 import type { Forge } from "../forge/index.ts";
 import type { Issue } from "../issues/index.ts";
-import { AttentionError, type Job, type JobStore } from "../jobs.ts";
-import { fence } from "../logtail.ts";
+import { AttentionError, type Job, type JobStore } from "../jobs/index.ts";
+import { fence } from "../utils/index.ts";
 import { reviewReport, type ReviewReport } from "../review/index.ts";
-import type { Reservation, Scheduler } from "../scheduler.ts";
+import type { Reservation, Scheduler } from "../scheduler/index.ts";
 import {
   StageCancelled,
   StageFailure,

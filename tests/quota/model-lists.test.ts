@@ -10,8 +10,8 @@ import {
 } from "../../src/config/index.ts";
 import { Quotas } from "../../src/quota/index.ts";
 import type { Reading } from "../../src/quota/reading.ts";
-import { Scheduler, type Clock } from "../../src/scheduler.ts";
-import { planText, previewFill } from "../../src/plan.ts";
+import { Scheduler, type Clock } from "../../src/scheduler/index.ts";
+import { planText, previewFill } from "../../src/cli/index.ts";
 
 const reading = (): Reading => ({
   observedAt: Date.now(),

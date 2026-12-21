@@ -1,5 +1,5 @@
 // Owns numbering a new finding: the highest issue number a base holds or a pending finding branch claims. Leaves writing the file to finding.ts.
-import type { Command } from "../../process.ts";
+import type { Command } from "../../utils/index.ts";
 import { gitIn } from "./commit.ts";
 
 // The highest number a pending finding branch claims, 0 when none does. The branch name carries the number, so the
