@@ -1,4 +1,5 @@
-// Owns finding bundled skills and linking them into a sandbox. Leaves deciding which skills a role gets to other files.
+// Owns finding bundled skills, mounting their folders into a sandbox and linking them there. Leaves deciding which skills a role gets to other files.
+import type { MountConfig } from "@ai-hero/sandcastle";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,21 @@ export const bundledSkillsPath = fileURLToPath(
 export const ownSkillsPath = fileURLToPath(
   new URL("../../../skills", import.meta.url),
 );
+
+/** Read-only mounts, at their host paths, for every folder the skill index reads. */
+export function skillMounts(): MountConfig[] {
+  // The links skillLinks makes point into these folders, and Seatbelt and
+  // Bubblewrap refuse reads outside their system folders and mounts, so a
+  // folder left out here leaves its skills linked but unreadable. A missing
+  // folder is left out, since a mount of one stops the sandbox from starting.
+  return [ownSkillsPath, bundledSkillsPath]
+    .filter((folder) => existsSync(folder))
+    .map((folder) => ({
+      hostPath: folder,
+      sandboxPath: folder,
+      readonly: true,
+    }));
+}
 
 /** Shell commands to expose only the selected bundled skills in the private home. */
 export function skillLinks(names: string[], index = indexSkills()): string {
