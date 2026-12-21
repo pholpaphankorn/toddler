@@ -21,7 +21,7 @@ const provider =
   /(?:===|!==)\s*["'](?:codex|claude)["']|["'](?:codex|claude)["']\s*(?:===|!==)/;
 const providerGrammar = ["entry/cli/index.ts"];
 
-test("no provider-name comparison outside src/providers, except the command line's grammar", () => {
+test("no provider-name comparison outside src/adapters/providers, except the command line's grammar", () => {
   const found = sources(src)
     .filter(
       (file) => !relative(src, file).startsWith(`adapters/providers${sep}`),

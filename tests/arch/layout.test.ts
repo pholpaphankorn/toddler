@@ -67,6 +67,13 @@ export function rowProblems(root: string, rows: Row[]): string[] {
       .map(
         (r) => `${r.file} names layer ${r.layer}, which is not one of the five`,
       ),
+  ];
+}
+
+/** Keep path membership separate from row existence so each guard can fail on its own fixture. */
+export function layerPathProblems(root: string, rows: Row[]): string[] {
+  const files = sources(join(root, "src")).map((f) => repoPath(root, f));
+  return [
     ...files
       .filter(
         (f) =>
@@ -147,12 +154,7 @@ test("a file imports no file in a layer its own layer forbids: leaves reach no t
 
 // Spec 26's approved change 2 makes the source path authoritative for layer membership.
 test("every source file is nested in its layer and job folders, and map labels match paths", () => {
-  assert.deepEqual(
-    rowProblems(repo, rows).filter((problem) =>
-      /layer folder|loose in|differs from its path/.test(problem),
-    ),
-    [],
-  );
+  assert.deepEqual(layerPathProblems(repo, rows), []);
 });
 
 /** A throwaway source tree with the given files, relative to `src/`. */
@@ -181,15 +183,13 @@ test("a file outside a layer, loose inside a layer, or mapped to another layer i
     writeFileSync(full, "// Owns a test fixture.\\n");
   }
   assert.deepEqual(
-    rowProblems(root, [
+    layerPathProblems(root, [
       { file: "src/main.ts", layer: "Entry" },
       { file: "src/loose.ts", layer: "Entry" },
       { file: "src/domain/timing/index.ts", layer: "Domain" },
       { file: "src/domain/loose.ts", layer: "Domain" },
       { file: "src/orchestration/runner/index.ts", layer: "Domain" },
-    ]).filter((problem) =>
-      /layer folder|loose in|differs from its path/.test(problem),
-    ),
+    ]),
     [
       "src/loose.ts is not under a layer folder",
       "src/domain/loose.ts is loose in its layer folder",
@@ -221,7 +221,6 @@ test("a row naming a missing file, or a layer that is not one of the five, is ca
     [
       "src/domain/job/gone.ts is named in the map but does not exist",
       "src/domain/job/a.ts names layer Middle, which is not one of the five",
-      "src/domain/job/a.ts names layer Middle, which differs from its path",
     ],
   );
 });

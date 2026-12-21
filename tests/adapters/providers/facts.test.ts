@@ -1,4 +1,4 @@
-// Pins the facts each provider adapter states, which replaced the provider-name comparisons that spec 11 forbids outside src/providers. The expected values are the ones the comparisons gave before the move.
+// Pins the facts each provider adapter states, which replaced the provider-name comparisons that spec 11 forbids outside src/adapters/providers. The expected values are the ones the comparisons gave before the move.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";

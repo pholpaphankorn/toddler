@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { landingRepo } from "../../landing-repo.ts";
-import { command, type Command } from "../../../src/infrastructure/utils/index.ts";
+import {
+  command,
+  type Command,
+} from "../../../src/infrastructure/utils/index.ts";
 import { inWorktree } from "../../../src/adapters/tracker/files/commit.ts";
 
 // Tests of the files tracker's throwaway host worktrees, on a real repository.
