@@ -140,92 +140,10 @@ const agent = (model: string) => ({
   buildPrintCommand: () => ({ command: "cli", stdin: "" }),
 });
 
-// Verify passes after implementation and fails once after review on the same head.
-for (const verdict of ["approved", "changes_requested", "unparseable"] as const)
-  test(`a verify failing after a ${verdict} review goes back to the implementer and counts one stage failure`, async () => {
-    const { runner, state, stage, tracker } = fixture(
-      { verify: "make check" },
-      {
-        sandcastle: {
-          codex: agent,
-          claudeCode: agent,
-          createSandbox: async ({ branch }: { branch: string }) => ({
-            worktreePath: `/fixture/${branch}`,
-            close: async () => ({}),
-            exec: async (command: string) =>
-              command === "make check" && ++verifies === 2
-                ? { exitCode: 1, stdout: "", stderr: "not ok 1 - flaky boom" }
-                : { exitCode: 0, stdout: "", stderr: "" },
-            run: async ({ name, prompt }: { name: string; prompt: string }) => {
-              if (!name.endsWith("review")) {
-                prompts.push(prompt);
-                return { stdout: "done" };
-              }
-              return {
-                stdout:
-                  ++reviews > 1
-                    ? report()
-                    : verdict === "unparseable"
-                      ? "no report"
-                      : report(verdict),
-              };
-            },
-          }),
-        },
-      },
-    );
-    tracker.issues = async () => [issue(1)];
-    const prompts: string[] = [];
-    let verifies = 0;
-    let reviews = 0;
-    await runner.run("main");
-    assert.equal(state.jobs[1].status, "approved");
-    assert.equal(prompts.length, 2);
-    assert.match(
-      prompts[1],
-      /passed on this same head after implementation and failed after review[\s\S]*flaky boom/,
-    );
-    if (verdict === "changes_requested")
-      assert.match(prompts[1], /Resolve these review findings/);
-    assert.equal(state.jobs[1].reviewRounds, 0);
-    assert.equal(state.jobs[1].failedStages, 0); // the second review ended with a verdict
-  });
-
-test("a verify that keeps failing after review needs attention at maxFailedStages with its output", async () => {
-  const { runner, state, stage, tracker } = fixture(
-    { verify: "make check" },
-    {
-      sandcastle: {
-        codex: agent,
-        claudeCode: agent,
-        createSandbox: async ({ branch }: { branch: string }) => ({
-          worktreePath: `/fixture/${branch}`,
-          close: async () => ({}),
-          // Implementation verifies pass (odd calls); review verifies fail (even calls).
-          exec: async (command: string) =>
-            command === "make check" && ++verifies % 2 === 0
-              ? { exitCode: 1, stdout: "", stderr: "not ok 1 - flaky boom" }
-              : { exitCode: 0, stdout: "", stderr: "" },
-          run: async ({ name }: { name: string }) => ({
-            stdout: name.endsWith("review") ? report() : "done",
-          }),
-        }),
-      },
-    },
-  );
-  tracker.issues = async () => [issue(1)];
-  let verifies = 0;
-  await runner.run("main");
-  assert.equal(state.jobs[1].attention?.reason, "stage-failed");
-  assert.match(state.jobs[1].attention?.detail ?? "", /flaky boom/);
-  assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
-  assert.equal(state.jobs[1].reviewRounds, 0);
-});
-
 // Failing-then-passing tests must not accumulate: a review verdict resets the count.
 for (const verdict of ["changes_requested", "approved"] as const)
   test(`a ${verdict} review resets failedStages, so failures on either side of it do not park the issue`, async () => {
-    const { runner, state, stage, tracker } = fixture(
+    const { runner, state, tracker } = fixture(
       { verify: "make check" },
       {
         sandcastle: {
@@ -234,22 +152,18 @@ for (const verdict of ["changes_requested", "approved"] as const)
           createSandbox: async ({ branch }: { branch: string }) => ({
             worktreePath: `/fixture/${branch}`,
             close: async () => ({}),
-            // Review verifies are the even calls: n fail, one passes, n fail, one passes.
+            // Implementation verifies: n fail, one passes before the first review, n fail, one passes before the second.
             exec: async (command: string) => {
               if (command !== "make check")
                 return { exitCode: 0, stdout: "", stderr: "" };
-              const review = ++verifies / 2;
-              const failing =
-                verifies % 2 === 0 && review !== n + 1 && review !== 2 * n + 2;
-              return failing
+              ++verifies;
+              return verifies !== n + 1 && verifies !== 2 * n + 2
                 ? { exitCode: 1, stdout: "", stderr: "not ok 1 - flaky boom" }
                 : { exitCode: 0, stdout: "", stderr: "" };
             },
             run: async ({ name }: { name: string }) => {
               if (!name.endsWith("review")) return { stdout: "done" };
-              return {
-                stdout: ++reviews === n + 1 ? report(verdict) : report(),
-              };
+              return { stdout: ++reviews === 1 ? report(verdict) : report() };
             },
           }),
         },
@@ -262,4 +176,5 @@ for (const verdict of ["changes_requested", "approved"] as const)
     await runner.run("main");
     assert.equal(state.jobs[1].attention, undefined);
     assert.equal(state.jobs[1].status, "approved");
+    assert.equal(state.jobs[1].failedStages, 0);
   });

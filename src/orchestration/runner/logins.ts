@@ -75,7 +75,6 @@ export async function failed(
     plain,
     note,
   );
-  failure.reviewStdout = (error as StageFailure).reviewStdout;
   (failure as NodeJS.ErrnoException).code = (
     error as NodeJS.ErrnoException
   ).code;

@@ -28,10 +28,6 @@ Your last run switched branches. The host checked out `{{branch}}` again; stay o
 {{message}}
 {{output}}
 
-## verify-after-review
-Host-required verification passed on this same head after implementation and failed after review, so the failing test is likely flaky or load- or environment-dependent. Make that test deterministic rather than changing the feature to suit it. Verify output: {{command}}
-{{output}}
-
 ## verify-failed
 Host-required verification failed: {{command}}
 {{output}}
