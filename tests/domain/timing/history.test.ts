@@ -30,7 +30,21 @@ test("a run writes picked, stages, a landing wait and landed in order", async ()
   await runner.run("main");
   const all = lines(path);
   assert.deepEqual([all[0].event, all.at(-1)!.event], ["run-start", "run-end"]);
-  const got = all.slice(1, -1).filter((line) => line.event !== "scored");
+  const middle = all.slice(1, -1).filter((line) => line.event !== "scored");
+  // The verify of the reviewed head runs alongside the review, so where its two events fall among the review's is not fixed.
+  const verifies = middle.filter((line) =>
+    String(line.event).startsWith("verify-"),
+  );
+  assert.deepEqual(
+    verifies.map((line) => [line.event, line.on, line.result]),
+    [
+      ["verify-start", "review", undefined],
+      ["verify-end", "review", "passed"],
+    ],
+  );
+  const got = middle.filter(
+    (line) => !String(line.event).startsWith("verify-"),
+  );
   assert.deepEqual(
     got.map((line) => line.event),
     [
@@ -60,7 +74,7 @@ test("a run writes picked, stages, a landing wait and landed in order", async ()
   assert.equal(got[3].role, "review");
   assert.equal(got[5].kind, "landing");
   assert.equal(got[6].kind, "landing");
-  const ats = got.map((line) => line.at as number);
+  const ats = middle.map((line) => line.at as number);
   assert.deepEqual(
     ats,
     [...ats].sort((a, b) => a - b),

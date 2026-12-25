@@ -859,6 +859,7 @@ export class Runner {
       attend: (issue, job, action) => runner.attend(issue, job, action),
       guarded: (key, call) => runner.guarded(key, call),
       waitOnline: () => runner.waitOnline(),
+      waitUntilReady: (signal) => runner.waitUntilReady(signal),
       offlineAfter: (error) => runner.offlineAfter(error),
       waitForDisk: () => runner.waitForDisk(),
       diskFailure: (error) => runner.diskFailure(error),

@@ -35,10 +35,34 @@ async function freshRun(repo: LandingRepo, read: string[]) {
           buildPrintCommand: () => ({ command: "cli", stdin: "" }),
         }),
         // As Sandcastle does: an existing branch is checked out as it is, and a worktree already there is reused.
-        createSandbox: async ({ branch }: { branch: string }) => {
+        createSandbox: async ({
+          branch,
+          baseBranch,
+        }: {
+          branch: string;
+          baseBranch: string;
+        }) => {
           const worktree = join(repo.top, branch.replaceAll("/", "-"));
-          if (!existsSync(worktree))
-            repo.git("worktree", "add", "-q", worktree, branch);
+          if (!existsSync(worktree)) {
+            // A branch Sandcastle has not seen is cut from the base it is given, as the verify sandbox's is.
+            const known =
+              spawnSync(
+                "git",
+                ["rev-parse", "-q", "--verify", `refs/heads/${branch}`],
+                { cwd: repo.root },
+              ).status === 0;
+            if (known) repo.git("worktree", "add", "-q", worktree, branch);
+            else
+              repo.git(
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                worktree,
+                baseBranch,
+              );
+          }
           const inWorktree = (...args: string[]) =>
             spawnSync("git", args, { cwd: worktree, encoding: "utf8" });
           return {
