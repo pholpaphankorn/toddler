@@ -180,6 +180,51 @@ test("implementation stages run the formatter and commit its changes before veri
     /Formatter failed: npm run format/,
   );
 });
+// Stopping the second verify after review was asked for: the reviewer's changes are discarded, so a review's head is the
+// implementation head that already passed verify at the end of its own stage.
+test("verify runs at the end of an implementation stage and not after a review of the same head", async () => {
+  const commands: string[] = [];
+  const stage = stageOf({
+    sandcastle: bareExec({
+      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
+      createSandbox: async () => ({
+        worktreePath: "/fixture",
+        close: async () => ({}),
+        exec: async (cmd: string) => {
+          commands.push(cmd);
+          return { exitCode: 0, stdout: "# pass 3" };
+        },
+        run: async () => ({ stdout: report() }),
+      }),
+    }),
+    git: async (_file, args = []) =>
+      args[0] === "branch"
+        ? "toddler/issue-1"
+        : args[0] === "rev-parse"
+          ? "implemented"
+          : "",
+  });
+  const job = fake<Job>({
+    number: 1,
+    branch: "toddler/issue-1",
+    baseSha: "base",
+  });
+  const implemented = await go(stage, job, "codex", "implementation");
+  assert.deepEqual(
+    commands.filter((cmd) => cmd === "make check"),
+    ["make check"],
+  );
+  assert.equal(implemented.verification, "# pass 3");
+  commands.length = 0;
+  const reviewed = await go(stage, job, "codex", "review");
+  assert.deepEqual(
+    commands.filter((cmd) => cmd === "make check"),
+    [],
+  );
+  assert.equal(reviewed.sha, "implemented");
+  assert.equal(reviewed.verification, "");
+});
+
 test("Claude stage records stream quota limits, ignores malformed lines, and records none when no event shows", async () => {
   const event = (type: string, utilization: number) =>
     JSON.stringify({
@@ -243,7 +288,7 @@ test("Claude stage records stream quota limits, ignores malformed lines, and rec
       "claude",
       "review",
     );
-    assert.equal(result.verification, "Checks passed");
+    assert.equal(result.stdout, report());
     assert.deepEqual(recorded, [expected]);
   }
 });
@@ -289,16 +334,19 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
         args[0] === "branch"
           ? "codex/fixture"
           : args[0] === "rev-parse"
-            ? "reviewed"
+            ? "implemented"
             : "",
     });
     const result = await go(
       runner,
       fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
       provider,
-      "review",
+      "implementation",
     );
-    assert.equal(captured.agent.model, config.roles.review.models[provider]);
+    assert.equal(
+      captured.agent.model,
+      config.roles.implementation.models[provider],
+    );
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
     assert.ok(
@@ -311,10 +359,10 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       cmd.includes('"$HOME/.claude/skills"'),
     )!;
     assert.ok(setup.cmd.includes('"$HOME/.agents/skills"'));
-    for (const name of config.roles.review.skills)
+    for (const name of config.roles.implementation.skills)
       assert.ok(setup.cmd.includes(`'${name}'`));
-    for (const name of config.roles.implementation.skills.filter(
-      (name) => !config.roles.review.skills.includes(name),
+    for (const name of config.roles.review.skills.filter(
+      (name) => !config.roles.implementation.skills.includes(name),
     )) {
       assert.ok(!setup.cmd.includes(`'${name}'`));
     }
@@ -327,7 +375,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       runner,
       fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
       provider,
-      "review",
+      "implementation",
     );
     assert.equal(
       commands.filter(({ options }) => options?.stdin === undefined)[0].cmd,
@@ -344,7 +392,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
         runner,
         fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
         provider,
-        "review",
+        "implementation",
       ),
       /Sandbox install failed: npm ci/,
     );
@@ -360,7 +408,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       runner,
       fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
       provider,
-      "review",
+      "implementation",
     );
     assert.ok(
       !commands.some(

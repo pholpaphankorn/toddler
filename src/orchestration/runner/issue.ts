@@ -302,27 +302,6 @@ export async function workOnce(
               deps.endStage(job, "offline");
               continue;
             }
-            const failure = error as StageFailure;
-            if (failure.reviewStdout !== undefined) {
-              // Verify failed after review: no verdict, so it counts a stage failure and goes back to the implementer.
-              try {
-                failStage(deps, job, error);
-              } catch (capped) {
-                deps.endStage(job, "needs attention", failure.message);
-                throw capped;
-              }
-              deps.endStage(job, "failed", failure.message);
-              let findings: string[] | undefined;
-              try {
-                findings = reviewReport(failure.reviewStdout).findings;
-              } catch {}
-              deps.store.persist(job, {
-                status: "implementation",
-                feedback: findings?.length ? findings : undefined,
-                implementerNote: failure.note,
-              });
-              continue;
-            }
             retry(error);
             continue; // Re-run the same stage.
           } finally {
@@ -375,7 +354,6 @@ export async function workOnce(
               reviewerModel: reservation.model,
               report,
               failedStages: 0,
-              verification: result.verification,
             });
           } else {
             deps.store.persist(job, {

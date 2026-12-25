@@ -322,7 +322,6 @@ export class Stage implements StageRunner {
       );
       failure.login = (error as StageFailure).login;
       failure.agentFailed = (error as StageFailure).agentFailed;
-      failure.reviewStdout = (error as StageFailure).reviewStdout;
       throw failure;
     } finally {
       done.abort();
@@ -536,7 +535,8 @@ export class Stage implements StageRunner {
         }
       }
       // The command comes from the host config, not the agent-editable worktree.
-      if (!config.verify.trim())
+      // A review never verifies: its head is the implementation head, which passed verify at the end of that stage, and the reviewer's changes were discarded above.
+      if (role === "review" || !config.verify.trim())
         return {
           stdout: result.stdout,
           sha: after,
@@ -565,21 +565,6 @@ export class Stage implements StageRunner {
           joined(verification.stdout, verification.stderr),
         );
         const message = `Host-required verification failed: ${config.verify}\n${tail}`;
-        if (role === "review") {
-          // The reviewer cannot change the code, so this head passed verify after implementation: flaky or environmental.
-          const failure = new StageFailure(
-            message,
-            log,
-            undefined,
-            true,
-            prompt("shared-retry-notes#verify-after-review", {
-              command: config.verify,
-              output: fence(tail),
-            }),
-          );
-          failure.reviewStdout = result.stdout;
-          throw failure;
-        }
         if (role !== "implementation") throw new Error(message);
         throw new StageFailure(
           message,

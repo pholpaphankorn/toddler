@@ -23,8 +23,6 @@ export class StageFailure extends Error {
   plain: boolean;
   // What the re-run of the stage is told: the agent's own mistake, not an infrastructure fault.
   note?: Prompt;
-  // Set when verify failed after a review: the reviewer's own output, kept so its report is not lost.
-  reviewStdout?: string;
   // Tokens and context size, when the agent finished before the stage failed.
   usage?: Record<string, number>;
   constructor(
