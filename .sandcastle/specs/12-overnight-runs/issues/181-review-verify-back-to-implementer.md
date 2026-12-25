@@ -11,7 +11,7 @@ status: closed
 
 ## What to build
 
-**Superseded:** verify no longer runs after a review, so a review stage has no verify to fail; see the review line in the spec's stage failures. The `failedStages` reset rule below still holds.
+**Superseded:** verify no longer runs after a review. It runs alongside the review of the implementation head, and a failure there goes back to the implementer without a review verdict; see the review line in the spec's stage failures. The `failedStages` reset rule below still holds.
 
 When the host's verify fails at the end of a review stage, the job goes back to the implementer instead of needing attention. Today a review-stage verify failure is a plain error, so the issue parks at once with `stage-failed`: no retry, no note, and the reviewer's verdict is thrown away. That is what parked #173: verify passed on the implementation head (454 pass, 0 fail), then failed once on the same head after review, and the reviewer's `changes_requested` findings were lost with it.
 

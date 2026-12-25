@@ -97,7 +97,10 @@ test("a hung verify is killed at 1 h and goes back with `ran past 1 h`", async (
   });
   await runner.run("main");
   assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /verification ran past 1 h: make check/);
+  assert.match(
+    prompts[1],
+    /verification failed: make check[\s\S]*make check ran past 1 h/,
+  );
   assert.equal(state.jobs[1].status, "approved");
   assert.ok(closed() >= 2);
 });
@@ -180,7 +183,7 @@ const flood = (options?: { onLine?: (line: string) => void }) =>
     pump();
   });
 
-// Landing verifies hang (or print without end) in a sandbox on a `toddler/verify-` branch; stages never do.
+// Landing verifies hang (or print without end) in a sandbox on a `toddler/verify-` branch; stages never do. The verify run alongside a review runs while the job is in review, so only a verify of an approved job hangs.
 function landing(onHang: () => void, issues = [1], printing = false) {
   let behind = 1;
   let hung = false;
@@ -213,6 +216,8 @@ function landing(onHang: () => void, issues = [1], printing = false) {
             if (
               command === "make check" &&
               branch.startsWith("toddler/verify-") &&
+              fixed.state.jobs[Number(/verify-(\d+)-/.exec(branch)?.[1])]
+                ?.status !== "review" &&
               !hung
             ) {
               hung = true;
@@ -282,7 +287,10 @@ test("a verify that prints without end is stopped at 50 MB and goes back with th
   await runner.run("main");
   assert.deepEqual(counted, [1]);
   assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /verification printed over 50 MB: make check/);
+  assert.match(
+    prompts[1],
+    /verification failed: make check[\s\S]*printed over 50 MB/,
+  );
   assert.match(prompts[1], /\d+ x{100}/);
   assert.equal(state.jobs[1].status, "approved");
   // The stage log holds the output up to the cap, and not much past it.

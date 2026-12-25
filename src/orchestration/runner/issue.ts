@@ -24,7 +24,9 @@ import type { Reservation, Scheduler } from "../scheduler/index.ts";
 import {
   StageCancelled,
   StageFailure,
+  type StageResult,
   type StageRunner,
+  type Verified,
 } from "../stage/index.ts";
 import { toddlerVersion, type Timing } from "../../domain/timing/index.ts";
 import { estimateIssue } from "../estimates/index.ts";
@@ -58,6 +60,8 @@ export interface IssueDeps {
   attend(issue: Issue, job: Job, action: () => Promise<void>): Promise<void>;
   guarded<T>(key: string, call: () => Promise<T>): Promise<T | undefined>;
   waitOnline(): Promise<void>;
+  // Waits for the forge and the disk; false when the wait was cut short.
+  waitUntilReady(signal: AbortSignal): Promise<boolean>;
   offlineAfter(error: unknown): Promise<boolean>;
   waitForDisk(): Promise<boolean>;
   diskFailure(error: unknown): Promise<boolean>;
@@ -160,6 +164,33 @@ export async function workOnce(
         deps.endStage(job, "failed", why);
         note = (error as StageFailure).note;
       };
+      // The implementation head that last passed verify: a review that re-runs on it is not verified again.
+      let verifiedSha: string | undefined;
+      // Verifies a head in its own sandbox, taking its own machine session slot; it runs alongside the review of that head.
+      const verify = async (sha: string): Promise<Verified> => {
+        if (verifiedSha === sha || !deps.config.verify.trim())
+          return { passed: true };
+        const ended = deps.timing?.span("verify", job.number, { on: "review" });
+        try {
+          const result = await deps.stages.verify(job, sha, deps.stopping, () =>
+            deps.waitUntilReady(deps.stopping),
+          );
+          if (
+            !result.passed &&
+            (await deps.diskFailure(new Error(result.output)))
+          )
+            throw Object.assign(
+              new Error(`ENOSPC during verification: ${result.output}`),
+              { code: "ENOSPC" },
+            );
+          ended?.({ result: result.passed ? "passed" : "failed" });
+          if (result.passed) verifiedSha = sha;
+          return result;
+        } catch (error) {
+          ended?.({ result: "error" });
+          throw error;
+        }
+      };
       while (
         !deps.stopping.aborted &&
         (job.status === "implementation" || job.status === "review")
@@ -203,7 +234,6 @@ export async function workOnce(
               status: "review",
               implementer: provider,
               implementationSha: result.sha,
-              verification: result.verification,
               // The round has used the verify output.
               ...(job.mergeFix && {
                 mergeFix: { ...job.mergeFix, output: undefined },
@@ -243,45 +273,59 @@ export async function workOnce(
           const reservation = reserve("review");
           if (!reservation) return;
           const provider = reservation.provider;
-          let result;
+          let result: StageResult;
+          let verified: Verified | undefined;
           try {
-            result = await deps.stage(
-              job,
-              provider,
-              "review",
-              joinPrompts(
-                [
-                  await deps.rolePrompt("review"),
-                  skillInstructions(deps, provider, "review", job),
-                  issueContext,
-                  // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
-                  job.mergeFix
-                    ? prompt("review/rules#merge-fix-delta", {
-                        round: job.mergeFixRounds,
-                        trigger: job.mergeFix.trigger,
-                        reviewed: job.reviewedSha!,
-                        branch: job.branch,
-                        diff: fence(
-                          await deps.git([
-                            "log",
-                            "-p",
-                            "--remerge-diff",
-                            `${job.reviewedSha}..${job.branch}`,
-                            ...[job.mergeFix.base, job.mergeFix.from]
-                              .filter(Boolean)
-                              .map((sha) => `^${sha}`),
-                          ]),
-                        ),
-                      })
-                    : undefined,
-                  note,
-                ],
-                "\n\n",
-                "\n",
-              ),
-              reservation,
-              takeResumed(),
-            );
+            const verifying = job.implementationSha
+              ? verify(job.implementationSha)
+              : undefined;
+            const reviewing = (async () =>
+              deps.stage(
+                job,
+                provider,
+                "review",
+                joinPrompts(
+                  [
+                    await deps.rolePrompt("review"),
+                    skillInstructions(deps, provider, "review", job),
+                    issueContext,
+                    // Every commit not in the approved head or the pinned base shows, so nothing rides in on a merge.
+                    job.mergeFix
+                      ? prompt("review/rules#merge-fix-delta", {
+                          round: job.mergeFixRounds,
+                          trigger: job.mergeFix.trigger,
+                          reviewed: job.reviewedSha!,
+                          branch: job.branch,
+                          diff: fence(
+                            await deps.git([
+                              "log",
+                              "-p",
+                              "--remerge-diff",
+                              `${job.reviewedSha}..${job.branch}`,
+                              ...[job.mergeFix.base, job.mergeFix.from]
+                                .filter(Boolean)
+                                .map((sha) => `^${sha}`),
+                            ]),
+                          ),
+                        })
+                      : undefined,
+                    note,
+                  ],
+                  "\n\n",
+                  "\n",
+                ),
+                reservation,
+                takeResumed(),
+              ))();
+            // Both finish before either's outcome is used, so no verify sandbox outlives the stage.
+            const [reviewed, checked] = await Promise.allSettled([
+              reviewing,
+              verifying,
+            ]);
+            if (reviewed.status === "rejected") throw reviewed.reason;
+            if (checked.status === "rejected") throw checked.reason;
+            result = reviewed.value;
+            verified = checked.value;
           } catch (error) {
             if (error instanceof StageCancelled || deps.stopping.aborted) {
               deps.endStage(job, "interrupted");
@@ -306,6 +350,27 @@ export async function workOnce(
             continue; // Re-run the same stage.
           } finally {
             reservation.release();
+          }
+          // A head that cannot be verified is never approved, so a failed verify discards the verdict.
+          verified ??= await verify(result.sha);
+          if (!verified.passed) {
+            const failure = new StageFailure(
+              `Host-required verification failed: ${deps.config.verify}\n${verified.output}`,
+              result.log,
+              undefined,
+              true,
+              prompt("shared-retry-notes#verify-failed", {
+                command: deps.config.verify,
+                output: fence(verified.output),
+              }),
+            );
+            retry(failure);
+            note = undefined;
+            deps.store.persist(job, {
+              status: "implementation",
+              implementerNote: failure.note,
+            });
+            continue;
           }
           let report: ReviewReport;
           try {

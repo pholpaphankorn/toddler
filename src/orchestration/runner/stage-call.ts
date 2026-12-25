@@ -136,7 +136,6 @@ export class StageCalls {
               prompt,
               signal,
               resumed,
-              timing,
               ...(finder && { finder }),
               ...(repo && { repo }),
             });

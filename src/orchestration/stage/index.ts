@@ -94,8 +94,6 @@ export interface StageRequest {
   signal: AbortSignal;
   // First stage of a job a dead run left mid-stage: git operations it left half-done are aborted first.
   resumed?: boolean;
-  // Where the verify after the stage is timed.
-  timing?: Timing;
   // A finder session: a throwaway branch on the landed base, nothing kept but the findings block it ends with.
   finder?: boolean;
   // A finder session on this scratch repository instead of the project: red-team only.
@@ -336,7 +334,6 @@ export class Stage implements StageRunner {
       prompt: task,
       signal,
       resumed,
-      timing,
       finder,
       repo,
     }: StageRequest,
@@ -534,53 +531,11 @@ export class Stage implements StageRunner {
           after = await git(this.host, ["rev-parse", "HEAD"], cwd);
         }
       }
-      // The command comes from the host config, not the agent-editable worktree.
-      // A review never verifies: its head is the implementation head, which passed verify at the end of that stage, and the reviewer's changes were discarded above.
-      if (role === "review" || !config.verify.trim())
-        return {
-          stdout: result.stdout,
-          sha: after,
-          verification: "",
-          log,
-          usage: usageOf(result),
-        };
-      const ended = timing?.span("verify", job.number, { on: role });
-      let verification;
-      try {
-        verification = await check(
-          this.host,
-          sandbox,
-          config.verify,
-          signal,
-          "Host-required verification",
-          log,
-        );
-      } catch (error) {
-        ended?.({ result: "error" });
-        throw error;
-      }
-      ended?.({ result: verification.exitCode ? "failed" : "passed" });
-      if (verification.exitCode) {
-        const tail = verifyTail(
-          joined(verification.stdout, verification.stderr),
-        );
-        const message = `Host-required verification failed: ${config.verify}\n${tail}`;
-        if (role !== "implementation") throw new Error(message);
-        throw new StageFailure(
-          message,
-          log,
-          undefined,
-          true,
-          prompt("shared-retry-notes#verify-failed", {
-            command: config.verify,
-            output: fence(tail),
-          }),
-        );
-      }
+      // Verify is not run here: the runner verifies the head in its own sandbox alongside the review of it.
       return {
         stdout: result.stdout,
         sha: after,
-        verification: verification.stdout.trim(),
+        verification: "",
         log,
         usage: usageOf(result),
       };

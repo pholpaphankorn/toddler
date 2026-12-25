@@ -125,9 +125,7 @@ export class FakeStage implements StageRunner {
   async run({ job, provider, role, prompt }: StageRequest) {
     return { log: "", ...(await this.impl(job, provider, role, prompt)) };
   }
-  async verify() {
-    return this.verified;
-  }
+  verify: StageRunner["verify"] = async () => this.verified;
 }
 const limits = new Set<{ ms: number; resolve: () => void }>();
 // The fake clock passes `minutes` for the stage: every command or stage limit that short is hit.

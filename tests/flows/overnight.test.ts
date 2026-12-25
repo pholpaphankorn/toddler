@@ -455,9 +455,12 @@ test("a failing merge fix check starts another merge fix round with the check as
     if (role === "implementation") prompts.push(prompt);
     return impl(job, provider, role, prompt);
   };
+  // The verify run alongside the review passes; the first landing verify fails.
   let verifies = 0;
   fakeStage.verify = async () =>
-    verifies++ ? { passed: true } : { passed: false, output: "check exploded" };
+    state.jobs[1].status === "review" || verifies++
+      ? { passed: true }
+      : { passed: false, output: "check exploded" };
   await runner.run("main");
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /check exploded/);

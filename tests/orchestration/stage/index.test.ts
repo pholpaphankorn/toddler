@@ -114,7 +114,7 @@ test("implementation workflow rules state the final completion line", async () =
   );
 });
 
-test("implementation stages run the formatter and commit its changes before verify; review never does", async () => {
+test("implementation stages run the formatter and commit its changes; review never does", async () => {
   const commands: string[] = [];
   const gits: string[][] = [];
   let dirty = false,
@@ -161,7 +161,7 @@ test("implementation stages run the formatter and commit its changes before veri
   assert.equal(result.sha, "formatted");
   assert.deepEqual(
     commands.filter((cmd) => cmd === "npm run format" || cmd === "make check"),
-    ["npm run format", "make check"],
+    ["npm run format"],
   );
   assert.ok(
     gits.some(
@@ -180,9 +180,8 @@ test("implementation stages run the formatter and commit its changes before veri
     /Formatter failed: npm run format/,
   );
 });
-// Stopping the second verify after review was asked for: the reviewer's changes are discarded, so a review's head is the
-// implementation head that already passed verify at the end of its own stage.
-test("verify runs at the end of an implementation stage and not after a review of the same head", async () => {
+// Verify runs in its own sandbox alongside the review (the runner's job), so no stage runs it.
+test("neither an implementation nor a review stage runs verify", async () => {
   const commands: string[] = [];
   const stage = stageOf({
     sandcastle: bareExec({
@@ -210,17 +209,12 @@ test("verify runs at the end of an implementation stage and not after a review o
     baseSha: "base",
   });
   const implemented = await go(stage, job, "codex", "implementation");
-  assert.deepEqual(
-    commands.filter((cmd) => cmd === "make check"),
-    ["make check"],
-  );
-  assert.equal(implemented.verification, "# pass 3");
-  commands.length = 0;
   const reviewed = await go(stage, job, "codex", "review");
   assert.deepEqual(
     commands.filter((cmd) => cmd === "make check"),
     [],
   );
+  assert.equal(implemented.verification, "");
   assert.equal(reviewed.sha, "implemented");
   assert.equal(reviewed.verification, "");
 });
@@ -292,7 +286,7 @@ test("Claude stage records stream quota limits, ignores malformed lines, and rec
     assert.deepEqual(recorded, [expected]);
   }
 });
-test("Sandcastle stage uses the requested model, runs the verify command in Seatbelt, and always closes", async () => {
+test("Sandcastle stage uses the requested model, installs first, never runs the verify command, and always closes", async () => {
   for (const provider of providers) {
     let closed = false,
       captured: any;
@@ -349,12 +343,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     );
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
-    assert.ok(
-      commands.some(
-        ({ cmd, options }) =>
-          cmd === "make check" && options.stdin === undefined,
-      ),
-    );
+    assert.ok(!commands.some(({ cmd }) => cmd === "make check"));
     const setup = commands.find(({ cmd }) =>
       cmd.includes('"$HOME/.claude/skills"'),
     )!;
@@ -367,7 +356,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       assert.ok(!setup.cmd.includes(`'${name}'`));
     }
     assert.equal(commands[0].options.stdin, "fake-login");
-    assert.equal(result.verification, "Checks passed");
+    assert.equal(result.verification, "");
     assert.equal(closed, true);
     runner.config = { ...config, install: "npm ci" };
     commands.length = 0;
@@ -380,7 +369,7 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
     assert.equal(
       commands.filter(({ options }) => options?.stdin === undefined)[0].cmd,
       "npm ci",
-      "install runs before verify",
+      "install runs before the agent",
     );
     sandbox.exec = async (cmd: string, options: unknown) => ({
       exitCode: cmd === "npm ci" ? 1 : 0,
@@ -396,30 +385,6 @@ test("Sandcastle stage uses the requested model, runs the verify command in Seat
       ),
       /Sandbox install failed: npm ci/,
     );
-    assert.equal(closed, true);
-    sandbox.exec = async (cmd: string, options: unknown) => {
-      commands.push({ cmd, options });
-      return { exitCode: 0, stdout: "Checks passed" };
-    };
-    runner.config = { ...config, verify: "" };
-    commands.length = 0;
-    closed = false;
-    const unverified = await go(
-      runner,
-      fake<Job>({ number: 1, branch: "codex/fixture", baseSha: "base" }),
-      provider,
-      "implementation",
-    );
-    assert.ok(
-      !commands.some(
-        ({ cmd, options }) =>
-          !options &&
-          !cmd.includes("toddler-agent.pid") &&
-          cmd !== 'printf %s "$TMPDIR"',
-      ),
-      "no verify command runs when verify is empty",
-    );
-    assert.equal(unverified.verification, "");
     assert.equal(closed, true);
   }
 });
