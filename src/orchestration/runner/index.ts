@@ -863,24 +863,20 @@ export class Runner {
     } while (this.offlineSince !== undefined);
     return true;
   }
-  fill(
+  // One pass over the loops this run holds, on a base read once: the issues first, then a finder only when they are idle.
+  async fill(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
-    return fill(this, baseBranch, track);
-  }
-  // A run holding only finder loops: one finder session on the landed base, no issues started.
-  async fillFinder(
-    baseBranch: string,
-    track: (promise: Promise<void>) => void,
-  ): Promise<void> {
-    if (this.finders.busy) return;
+    const issues = this.loops.includes("implement-review");
+    if (!issues && this.finders.busy) return;
     if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
-    await this.scheduler.refresh();
+    if (!issues) await this.scheduler.refresh();
+    else if (!(await fill(this, base, baseSha, track))) return;
     await this.finders.startDue(base.branch, baseSha, track);
   }
   // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
@@ -1058,7 +1054,7 @@ export class Runner {
           const endedBeforeFill = this.workEnded;
           if (mayStart() && this.fillFits)
             try {
-              await this.fillSlots(baseBranch, track);
+              await this.fill(baseBranch, track);
             } catch (error) {
               if (!(error instanceof FillReadFailed)) throw error;
               if (!(await this.fillReadFailed(error))) continue;
@@ -1152,14 +1148,6 @@ export class Runner {
         fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
       ) && this.loops.length > 0
     );
-  }
-  private fillSlots(
-    baseBranch: string,
-    track: (promise: Promise<void>) => void,
-  ): Promise<void> {
-    return this.loops.includes("implement-review")
-      ? this.fill(baseBranch, track)
-      : this.fillFinder(baseBranch, track);
   }
   // False when the pass starts over. Otherwise the backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
   private async fillReadFailed(error: FillReadFailed): Promise<boolean> {

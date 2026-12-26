@@ -1,5 +1,5 @@
 // Owns the implement-review loop: one fill of the free slots with issues, working an issue, landing it, and the attention handling around both. Leaves the run loop, the waits and recovery to index.ts, one issue's pipeline to issue.ts, candidate selection to candidates.ts and the finder loops to finders/.
-import { classifyForgeError, type Forge } from "../../adapters/forge/index.ts";
+import { classifyForgeError } from "../../adapters/forge/index.ts";
 import type { Base } from "../../adapters/tracker/index.ts";
 import type { Provider } from "../../domain/config/index.ts";
 import type { Issue } from "../../domain/issues/index.ts";
@@ -32,11 +32,10 @@ type Track = (promise: Promise<void>) => void;
 // Live views of what the loop uses of the run, so a collaborator replaced on the Runner (a test double) is the one used.
 export interface ImplementReviewDeps {
   state: State;
-  forge: Forge;
   scheduler: Scheduler;
   clock: Clock;
   planning: Pick<PlanningGate, "enabled" | "checkFormat">;
-  finders: Pick<Finders, "busy" | "startDue">;
+  finders: Pick<Finders, "busy">;
   landing: Pick<Landing, "land">;
   timing?: Timing;
   issueDeps: IssueDeps;
@@ -56,15 +55,12 @@ export interface ImplementReviewDeps {
   quotaSpans: Map<number, () => void>;
   workEnded: number;
   notifyAttention?: () => void;
-  git(args: string[]): Promise<string>;
   readFrom(base: Base): Promise<void>;
   candidates(): Promise<Issue[]>;
   finished(number: number): boolean;
   persist(job: Job, changes: Partial<Job>): void;
   endStage(job: Job, outcome: string, reason?: string): void;
   worktreeOf(branch: string): Promise<string | undefined>;
-  waitUntilReady(signal?: AbortSignal, poll?: boolean): Promise<boolean>;
-  forgeRead<T>(key: string, call: () => Promise<T>): Promise<T>;
   forgeFailed(key: string, error: unknown): Promise<number>;
   offlineAfter(error: unknown): Promise<boolean>;
   diskFailure(error: unknown): Promise<boolean>;
@@ -83,16 +79,13 @@ export interface ImplementReviewDeps {
 }
 
 // Start what can start: approved and resumed landing jobs go to landing, others take free slots.
+// True when the loop is idle: nothing started, waiting, working or landing, so a finder may start.
 export async function fill(
   deps: ImplementReviewDeps,
-  baseBranch: string,
+  base: Base,
+  baseSha: string,
   track: Track,
-): Promise<void> {
-  if (!(await deps.waitUntilReady(deps.stopping.signal, true))) return;
-  const base = await deps.forgeRead("fill base", () =>
-    deps.forge.base(baseBranch),
-  );
-  const baseSha = await deps.git(["rev-parse", base.ref]);
+): Promise<boolean> {
   await deps.readFrom(base);
   if (!deps.planning.enabled)
     try {
@@ -122,7 +115,8 @@ export async function fill(
   // Between the finder's length and the stage timeout only a finder still fits: ready work waits for the next run.
   if (deps.pastDeadline) {
     for (const { reservation } of pass.starts) reservation.release();
-    if (pass.starts.length || pass.waits.length || pass.landing.length) return;
+    if (pass.starts.length || pass.waits.length || pass.landing.length)
+      return false;
   }
   for (const issue of pass.landing) land(issue);
   for (const { issue, reservation } of pass.starts) {
@@ -145,14 +139,13 @@ export async function fill(
         }),
     );
   }
-  if (
+  return (
     !pass.starts.length &&
     !pass.waits.length &&
     !pass.landing.length &&
     !deps.working.size &&
     !deps.landingJobs.size
-  )
-    await deps.finders.startDue(base.branch, baseSha, track);
+  );
 }
 
 // Opens a quota wait for each newly held issue and closes it once the issue is no longer held.

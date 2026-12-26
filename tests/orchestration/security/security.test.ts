@@ -420,7 +420,7 @@ test("scans run on the host without an agent; the secret itself never reaches th
   const quiet = captureConsole("error");
   const tracked: Promise<void>[] = [];
   try {
-    await made.runner.fillFinder("main", (p) => tracked.push(p));
+    await made.runner.fill("main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
     quiet.restore();

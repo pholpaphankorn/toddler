@@ -113,7 +113,7 @@ function sessions(repo: ReturnType<typeof scratch>) {
   const run = async (findings: object[]) => {
     answer = findings;
     const tracked: Promise<void>[] = [];
-    await runner.fillFinder("main", (p) => tracked.push(p));
+    await runner.fill("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     return runner;
   };
