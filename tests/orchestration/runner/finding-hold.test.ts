@@ -102,7 +102,7 @@ async function session(
   const quietError = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
-    await runner.fillFinder("main", (p) => tracked.push(p));
+    await runner.fill("main", (p) => tracked.push(p));
     if (loops.includes("refactoring")) await reached;
     const before = runner.finders.busy;
     release();

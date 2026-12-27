@@ -1,4 +1,4 @@
-// Owns candidate selection: which open issues may start now, the request check it asks, and whether an issue is finished. Leaves the fill pass and the run loop to index.ts.
+// Owns candidate selection: which open issues may start now, the request check it asks, and whether an issue is finished. Leaves the fill to implement-review.ts and the run loop to index.ts.
 import type { Issue } from "../../domain/issues/index.ts";
 import type { Config } from "../../domain/config/index.ts";
 import type { Forge } from "../../adapters/forge/index.ts";

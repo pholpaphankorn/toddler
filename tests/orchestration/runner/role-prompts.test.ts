@@ -135,7 +135,7 @@ test("each finder session of a project that sets roles.<role>.prompt starts with
   try {
     for (let fill = 0; fill < 3; fill++) {
       const tracked: Promise<void>[] = [];
-      await runner.fillFinder("main", (p) => tracked.push(p));
+      await runner.fill("main", (p) => tracked.push(p));
       await Promise.all(tracked);
     }
   } finally {

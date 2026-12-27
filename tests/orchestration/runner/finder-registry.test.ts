@@ -51,7 +51,7 @@ test("a made-up finder role starts its session at idle", async () => {
     },
   );
   const tracked: Promise<void>[] = [];
-  await runner.fillFinder("main", (p) => tracked.push(p));
+  await runner.fill("main", (p) => tracked.push(p));
   await Promise.all(tracked);
   assert.deepEqual(ran, ["body"]);
   assert.equal(runner.finders.busy, false);
@@ -147,7 +147,7 @@ test("with every role due, the sessions start in run order: security, refactorin
   try {
     for (let fill = 0; fill < 3; fill++) {
       const tracked: Promise<void>[] = [];
-      await runner.fillFinder("main", (p) => tracked.push(p));
+      await runner.fill("main", (p) => tracked.push(p));
       await Promise.all(tracked);
     }
   } finally {

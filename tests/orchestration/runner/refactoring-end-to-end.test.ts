@@ -192,7 +192,7 @@ test("through the runner, a refactoring session writes linked issues and leaves 
   const quietError = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
-    await runner.fillFinder("main", (p) => tracked.push(p));
+    await runner.fill("main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
     quietLog.restore();
@@ -266,7 +266,7 @@ test("a refactoring session links the refactoring role's skills and runs on its 
   const quiet = captureConsole();
   try {
     const tracked: Promise<void>[] = [];
-    await runner.fillFinder("main", (p) => tracked.push(p));
+    await runner.fill("main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
     quiet.restore();
@@ -352,7 +352,7 @@ test("ten landed issues start one review, and a replay that holds every finding 
   const quiet = captureConsole();
   try {
     const tracked: Promise<void>[] = [];
-    await first.runner.fillFinder("main", (p) => tracked.push(p));
+    await first.runner.fill("main", (p) => tracked.push(p));
     await inReplay;
     // While the replay is held, the trigger is still due: nothing is marked yet.
     assert.equal(first.runner.state.lastRefactoring, seeded.lastRefactoring);
@@ -374,7 +374,7 @@ test("ten landed issues start one review, and a replay that holds every finding 
     root: r.root,
   });
   const tracked: Promise<void>[] = [];
-  await later.runner.fillFinder("main", (p) => tracked.push(p));
+  await later.runner.fill("main", (p) => tracked.push(p));
   await Promise.all(tracked);
   assert.equal(later.stages.count, 0);
 });
@@ -393,7 +393,7 @@ test("a failed review keeps the landed trigger due for a later run", async () =>
   const quiet = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
-    await failed.runner.fillFinder("main", (p) => tracked.push(p));
+    await failed.runner.fill("main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
     quiet.restore();
@@ -405,7 +405,7 @@ test("a failed review keeps the landed trigger due for a later run", async () =>
     root: r.root,
   });
   const tracked: Promise<void>[] = [];
-  await retry.runner.fillFinder("main", (p) => tracked.push(p));
+  await retry.runner.fill("main", (p) => tracked.push(p));
   await Promise.all(tracked);
   assert.equal(retry.stages.count, 1);
 });

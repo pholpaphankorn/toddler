@@ -192,7 +192,7 @@ function session(
     const stderr = captureConsole("error");
     try {
       const tracked: Promise<void>[] = [];
-      await runner.fillFinder("main", (p) => tracked.push(p));
+      await runner.fill("main", (p) => tracked.push(p));
       await Promise.all(tracked);
     } finally {
       stdout.restore();

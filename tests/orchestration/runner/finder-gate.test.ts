@@ -85,7 +85,7 @@ function session(
   );
   made.tracker.issues = async () => [];
   const tracked: Promise<void>[] = [];
-  const fill = () => made.runner.fillFinder("main", (p) => tracked.push(p));
+  const fill = () => made.runner.fill("main", (p) => tracked.push(p));
   return { ...made, clock, saved, tracked, fill, timingPath };
 }
 

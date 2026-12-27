@@ -1,4 +1,4 @@
-// Owns the run loop, the fill pass and the sleep, and the Runner that joins the stages, landing and the schedule. Leaves one issue's pipeline, the stage call, the idle decision, the disk checks, the prompts, the forge outage handling and the startup sweep to issue.ts, stage-call.ts, idle.ts, disk.ts, prompts.ts, outage.ts and sweep.ts.
+// Owns the run loop, the waits and the sleep, and the Runner that joins the stages, landing and the schedule and holds the state the loops share. Leaves the implement-review loop's fill, work, landing and attention handling to implement-review.ts, and one issue's pipeline, the stage call, the idle decision, the disk checks, the prompts, the forge outage handling and the startup sweep to issue.ts, stage-call.ts, idle.ts, disk.ts, prompts.ts, outage.ts and sweep.ts.
 import {
   resolveParentControl,
   rulesForBase,
@@ -29,13 +29,7 @@ import {
   waitPolling,
   type OutageDeps,
 } from "./outage.ts";
-import {
-  bestEffort,
-  cleanLanded,
-  sweep,
-  worktreeOf,
-  type SweepDeps,
-} from "./sweep.ts";
+import { cleanLanded, sweep, worktreeOf, type SweepDeps } from "./sweep.ts";
 import { rolePrompt } from "./prompts.ts";
 import { StageCalls } from "./stage-call.ts";
 import { Timing } from "../../domain/timing/index.ts";
@@ -56,21 +50,21 @@ import { type Ranker, RankingError } from "../../domain/rankers/index.ts";
 import { command, type Command } from "../../infrastructure/utils/index.ts";
 import type { Quotas } from "../../domain/quota/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler/index.ts";
-import { BudgetStopped, budgetedForge, budgetedTracker } from "./budget.ts";
-import {
-  classifyForgeError,
-  connect,
-  forgeFacts,
-  type Forge,
-} from "../../adapters/forge/index.ts";
+import { budgetedForge, budgetedTracker } from "./budget.ts";
+import { connect, forgeFacts, type Forge } from "../../adapters/forge/index.ts";
 import { trackerFacts } from "../../adapters/tracker/index.ts";
 import type { Base, Tracker } from "../../adapters/tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
-import { workOnce, type IssueDeps } from "./issue.ts";
-import { fillPass } from "../scheduler/index.ts";
+import { type IssueDeps } from "./issue.ts";
+import {
+  attend,
+  fill,
+  land,
+  syncQuotaSpans,
+  work,
+} from "./implement-review.ts";
 import { PlanningGate, type Planner } from "../planning/index.ts";
 import {
-  attentionSummary,
   runOutcome,
   type RunOutcome,
   type StopReason,
@@ -89,18 +83,12 @@ import type { NightLog } from "../../domain/outcome/index.ts";
 import { StageFailure } from "../stage/index.ts";
 import {
   Finders,
-  FINDER_ISSUE,
   fillReserveMinutes,
   type RoleList,
 } from "../finders/index.ts";
 import { HostError } from "../../infrastructure/utils/index.ts";
 
-import {
-  AttentionError,
-  JobStore,
-  type Job,
-  type State,
-} from "../../domain/jobs/index.ts";
+import { JobStore, type Job, type State } from "../../domain/jobs/index.ts";
 import { type StageResult, type StageRunner } from "../stage/index.ts";
 
 export { StageFailure };
@@ -195,14 +183,14 @@ export class Runner {
   private baseBranch = "HEAD";
   offlineSpan?: (more?: Record<string, unknown>) => void;
   // Issues the last fill held back for quota.
-  private heldIssues: number[] = [];
+  heldIssues: number[] = [];
   // The stage calls under a reservation, with their login renewals and timing records.
   private readonly stageCalls: StageCalls;
   endStage(job: Job, outcome: string, reason?: string) {
     this.stageCalls.end(job, outcome, reason);
   }
   // Open quota-wait spans, one per issue held back for quota.
-  private quotaSpans = new Map<number, () => void>();
+  quotaSpans = new Map<number, () => void>();
   root: string;
   config: Config;
   scheduler: Scheduler;
@@ -269,7 +257,7 @@ export class Runner {
   // Issues in landing right now, so they are neither started again nor counted as idle.
   landingJobs = new Set<number>();
   // Counts each session or landing that ended, in the step that frees it: an end after a fill began reading makes that fill's view of the backlog old.
-  private workEnded = 0;
+  workEnded = 0;
   // Issues this run has already taken up, so their failure budget resets once per run.
   retried = new Set<number>();
   started = new Date().toISOString();
@@ -674,49 +662,14 @@ export class Runner {
   cleanLanded(): Promise<void> {
     return cleanLanded(this.sweepDeps);
   }
-  private worktreeOf(branch: string): Promise<string | undefined> {
+  worktreeOf(branch: string): Promise<string | undefined> {
     return worktreeOf(this.sweepDeps, branch);
   }
   forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
     return forgeRead(this.outageDeps, key, call);
   }
-  // Landing only throws; the attention handling is ours. Undefined when the run was interrupted.
-  async land(issue: Issue): Promise<LandingEvent> {
-    const job = this.state.jobs[issue.number];
-    this.landingJobs.add(issue.number);
-    let event: LandingEvent = "attention";
-    // Past the --for deadline a landing stops waiting; its job keeps its status for the next run to resume.
-    const ended = new AbortController();
-    const deadlineHit = new AbortController();
-    if (this.deadline !== undefined) {
-      this.clock
-        .wait(Math.max(0, this.deadline - this.clock.now()), ended.signal)
-        .then(
-          () => {
-            if (!ended.signal.aborted) deadlineHit.abort();
-          },
-          () => {},
-        );
-    }
-    const signal = AbortSignal.any([this.stopping.signal, deadlineHit.signal]);
-    try {
-      for (;;) {
-        try {
-          await this.attend(issue, job, async () => {
-            event = await this.landing.land(issue, signal);
-          });
-          break;
-        } catch (error) {
-          if (!(await this.diskFailure(error))) throw error;
-          if (!(await this.recoverDisk(error))) return undefined;
-        }
-      }
-      return event;
-    } finally {
-      ended.abort();
-      this.landingJobs.delete(issue.number);
-      this.workEnded++;
-    }
+  land(issue: Issue): Promise<LandingEvent> {
+    return land(this, issue);
   }
   async git(args: string[], cwd = this.root): Promise<string> {
     try {
@@ -803,7 +756,7 @@ export class Runner {
   }
   private readBase?: Base;
   // The base is kept so the run's end can read the same ref again with no forge call.
-  private async readFrom(base: Base): Promise<void> {
+  async readFrom(base: Base): Promise<void> {
     this.readBase = base;
     await this.tracker.readFrom(async () => base);
   }
@@ -817,7 +770,7 @@ export class Runner {
     return base.branch;
   }
   // Live views for one issue's pipeline, so a test double set on the Runner is the one used.
-  private get issueDeps(): IssueDeps {
+  get issueDeps(): IssueDeps {
     const runner = this;
     return {
       get config() {
@@ -866,107 +819,16 @@ export class Runner {
       recoverDisk: (error) => runner.recoverDisk(error),
     };
   }
-  async work(
+  work(
     issue: Issue,
     baseBranch: string,
     baseRef?: string,
-    // The reservation fill made for the first stage; released when unused.
     first?: Reservation,
   ): Promise<void> {
-    try {
-      await workOnce(this.issueDeps, issue, baseBranch, baseRef, first);
-    } catch (error) {
-      if (!(await this.diskFailure(error))) throw error;
-      first?.release();
-      if (await this.recoverDisk(error))
-        await this.work(issue, baseBranch, baseRef);
-    }
+    return work(this, issue, baseBranch, baseRef, first);
   }
-  // Retrying clears an earlier attention; a failure sets it and the run goes on.
-  async attend(
-    issue: Issue,
-    job: Job,
-    action: () => Promise<void>,
-  ): Promise<void> {
-    try {
-      // The budget resets when a run first takes the job up, not each time quota lets work() start again.
-      const freshRun = !this.retried.has(issue.number);
-      this.retried.add(issue.number);
-      if (job.attention || (freshRun && job.failedStages)) {
-        const changes: Partial<Job> = {
-          attention: undefined,
-          ...((freshRun || job.attention) && { failedStages: 0 }),
-        };
-        if (job.attention?.reason === "review-cap") changes.reviewRounds = 0;
-        if (job.attention?.reason === "merge-fix-cap")
-          changes.mergeFixRounds = 0;
-        this.persist(job, changes);
-      }
-      await action();
-    } catch (error) {
-      // An interrupt ended a wait on the shared budget: the job is not at fault and stays as it was.
-      if (error instanceof BudgetStopped && this.interrupted) {
-        this.endStage(job, "interrupted");
-        return;
-      }
-      if (
-        !(error instanceof AttentionError) &&
-        (await this.diskFailure(error))
-      ) {
-        this.endStage(job, "disk");
-        throw error;
-      }
-      if (error instanceof RankingError) {
-        this.endStage(job, "needs attention", String((error as Error).message));
-        this.interrupted = true;
-        this.scheduler.stop();
-        throw error;
-      }
-      // A network failure that escaped a stage: pause the run, keep the status, and fill picks the job up once back online.
-      if (
-        !(error instanceof AttentionError) &&
-        (await this.offlineAfter(error))
-      ) {
-        this.endStage(job, "offline");
-        return;
-      }
-      this.endStage(job, "needs attention", String((error as Error).message));
-      // An expired forge login blocks everything: it ends the run at once.
-      if (
-        !(error instanceof AttentionError) &&
-        !(error instanceof StageFailure) &&
-        !(error instanceof HostError)
-      ) {
-        if (classifyForgeError(error) === "auth")
-          await this.forgeFailed(`#${issue.number}`, error);
-      }
-      // Only host faults end the run; anything else (stage, forge, tracker) pauses this issue.
-      if (error instanceof HostError) throw error;
-      const message = String((error as Error).message);
-      const log = (error as StageFailure).log;
-      await this.retryDisk(async () =>
-        this.persist(job, {
-          attention: {
-            reason:
-              error instanceof AttentionError ? error.reason : "stage-failed",
-            // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
-            detail: message.slice(-20_000),
-            ...(log && { log }),
-            at: new Date().toISOString(),
-          },
-        }),
-      );
-      console.error(
-        `[issue #${issue.number}] needs attention (${job.attention!.reason}): ${attentionSummary(job.attention!.detail, job.attention!.log)}`,
-      );
-      this.notifyAttention?.();
-      // The worktree and branches stay for a human; ignored files (node_modules, builds) do not.
-      const worktree = await this.worktreeOf(job.branch);
-      if (worktree)
-        await bestEffort(`clean ignored files of #${issue.number}`, () =>
-          this.gitCommand("git", ["clean", "-fdX"], { cwd: worktree }),
-        );
-    }
+  attend(issue: Issue, job: Job, action: () => Promise<void>): Promise<void> {
+    return attend(this, issue, job, action);
   }
   diskFailure(error: unknown): Promise<boolean> {
     return diskFailure(this.diskDeps, error);
@@ -1001,89 +863,23 @@ export class Runner {
     } while (this.offlineSince !== undefined);
     return true;
   }
-  // Start what can start: approved and resumed landing jobs go to landing, others take free slots.
+  // One pass over the loops this run holds, on a base read once: the issues first, then a finder only when they are idle and no work ended during the pass.
   async fill(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
+    const issues = this.loops.includes("implement-review");
+    if (!issues && this.finders.busy) return;
+    const endedBefore = this.workEnded;
     if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
     );
     const baseSha = await this.git(["rev-parse", base.ref]);
-    await this.readFrom(base);
-    if (!this.planning.enabled)
-      try {
-        await this.planning.checkFormat(undefined);
-      } catch (error) {
-        if (error instanceof FillReadFailed) throw error;
-        console.error(`[format] ${(error as Error).message}`);
-      }
-    await this.scheduler.refresh();
-    this.heldByQuota = false;
-    const land = (issue: Issue) => track(this.land(issue).then(() => {}));
-    const pass = fillPass(
-      this.scheduler,
-      await this.candidates(),
-      this.state.jobs,
-      [
-        ...[...this.working.values()].map((slot) => slot.issue),
-        // A running finder holds a slot and, without the parallel-safe label, runs alone.
-        ...(this.finders.busy ? [FINDER_ISSUE] : []),
-      ],
-    );
-    this.heldByQuota = pass.heldByQuota;
-    this.heldIssues = pass.waits
-      .filter((wait) => wait.reason.kind === "quota")
-      .map((wait) => wait.issue.number);
-    this.syncQuotaSpans();
-    // Between the finder's length and the stage timeout only a finder still fits: ready work waits for the next run.
-    if (this.pastDeadline) {
-      for (const { reservation } of pass.starts) reservation.release();
-      if (pass.starts.length || pass.waits.length || pass.landing.length)
-        return;
-    }
-    for (const issue of pass.landing) land(issue);
-    for (const { issue, reservation } of pass.starts) {
-      this.working.set(issue.number, { issue, provider: reservation.provider });
-      track(
-        this.work(issue, base.branch, baseSha, reservation)
-          .then(() => {
-            // After an interrupt or fault, nothing new starts, landing included.
-            if (
-              !this.interrupted &&
-              this.state.jobs[issue.number]?.status === "approved" &&
-              !this.finished(issue.number)
-            )
-              land(issue);
-          })
-          .finally(() => {
-            this.working.delete(issue.number);
-            this.workEnded++;
-          }),
-      );
-    }
-    if (
-      !pass.starts.length &&
-      !pass.waits.length &&
-      !pass.landing.length &&
-      !this.working.size &&
-      !this.landingJobs.size
-    )
-      await this.finders.startDue(base.branch, baseSha, track);
-  }
-  // A run holding only finder loops: one finder session on the landed base, no issues started.
-  async fillFinder(
-    baseBranch: string,
-    track: (promise: Promise<void>) => void,
-  ): Promise<void> {
-    if (this.finders.busy) return;
-    if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
-    const base = await this.forgeRead("fill base", () =>
-      this.forge.base(baseBranch),
-    );
-    const baseSha = await this.git(["rev-parse", base.ref]);
-    await this.scheduler.refresh();
+    if (!issues) await this.scheduler.refresh();
+    else if (!(await fill(this, base, baseSha, track))) return;
+    // Work that ended during the reads can have written an issue this pass did not see: no finder starts on that stale view, and the run loop reads again (spec 23).
+    if (this.workEnded !== endedBefore) return;
     await this.finders.startDue(base.branch, baseSha, track);
   }
   // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
@@ -1092,25 +888,8 @@ export class Runner {
   private readonly wrote = (role: string) =>
     void this.roleIssues.set(role, (this.roleIssues.get(role) ?? 0) + 1);
   private readonly findingRunId = `${Date.now()}-${Math.random()}`;
-  // Opens a quota wait for each newly held issue and closes it once the issue is no longer held.
-  private syncQuotaSpans(): void {
-    if (!this.timing) return;
-    const held = new Set(this.heldIssues);
-    for (const [number, end] of this.quotaSpans)
-      if (!held.has(number)) {
-        end();
-        this.quotaSpans.delete(number);
-      }
-    for (const number of held)
-      if (!this.quotaSpans.has(number))
-        this.quotaSpans.set(
-          number,
-          this.timing.span("wait", number, {
-            kind: "quota",
-            reason:
-              this.scheduler.sleepPlan(this.busy, true)?.detail ?? "quota hold",
-          }),
-        );
+  syncQuotaSpans(): void {
+    syncQuotaSpans(this);
   }
   // Week-old leftovers no live run holds: a process with its cwd inside, or a job this run is working or landing.
   private async removeLeftovers(): Promise<void> {
@@ -1278,7 +1057,7 @@ export class Runner {
           const endedBeforeFill = this.workEnded;
           if (mayStart() && this.fillFits)
             try {
-              await this.fillSlots(baseBranch, track);
+              await this.fill(baseBranch, track);
             } catch (error) {
               if (!(error instanceof FillReadFailed)) throw error;
               if (!(await this.fillReadFailed(error))) continue;
@@ -1349,7 +1128,7 @@ export class Runner {
     return this.outcome(stop, slept);
   }
   // Issues working or landing, and a running finder.
-  private get busy(): number {
+  get busy(): number {
     return (
       this.working.size + this.landingJobs.size + (this.finders.busy ? 1 : 0)
     );
@@ -1372,14 +1151,6 @@ export class Runner {
         fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
       ) && this.loops.length > 0
     );
-  }
-  private fillSlots(
-    baseBranch: string,
-    track: (promise: Promise<void>) => void,
-  ): Promise<void> {
-    return this.loops.includes("implement-review")
-      ? this.fill(baseBranch, track)
-      : this.fillFinder(baseBranch, track);
   }
   // False when the pass starts over. Otherwise the backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
   private async fillReadFailed(error: FillReadFailed): Promise<boolean> {
