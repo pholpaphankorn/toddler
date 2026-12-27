@@ -129,7 +129,7 @@ for (const name of readdirSync(dir).filter((name) =>
   });
 }
 
-test("which stop: per-model buckets stop the model, everything else the provider", () => {
+test("which sleep: per-model buckets put the model to sleep, everything else the provider", () => {
   assert.equal(
     claude.limitModel("seven_day_opus", "claude-opus-4"),
     "claude-opus-4",

@@ -74,7 +74,7 @@ toddler init      # writes and commits .sandcastle/config.json and .sandcastle/.
 toddler setup     # write and commit the planning kit, sign in to the CLIs, create missing forge labels, then run doctor
 toddler doctor    # check sandbox, logins, quota and models
 toddler skill <name>   # print a bundled skill (e.g. to-spec, to-tickets), from any folder, no config
-toddler plan      # show the next stages and stops without starting agents (--json for scripts)
+toddler plan      # show the next stages and sleeps without starting agents (--json for scripts)
 toddler           # run (same as `toddler run`)
 toddler smoke [codex|claude]   # 1 tiny model call per role (uses quota)
 toddler smoke forge github owner/scratch   # by hand, against a scratch repo only (see Verification)
@@ -113,7 +113,9 @@ With no usable agent, init still writes the config and says the commands were no
 | `readSessions`                                            | no           | `true` lets toddler read timestamps (never content) of Claude Code and Codex sessions under `~/.claude/projects` and `~/.codex/sessions` that mention an adult issue, to time it (default `false`; `toddler setup` asks once).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `issues`                                                  | no           | `"forge"` (default with a forge): labeled forge issues. `"files"` (default with none): markdown files in `.sandcastle/specs/<spec>/issues/`; files need the `toddler` label too (unlabelled files are drafts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `roles`                                                   | no           | Per-role settings: `roles.<role>.skills` replaces the vendored skill list (`[]` disables skills), and `roles.<role>.models.<provider>` overrides a provider's model (a name, or a list of distinct names in preference order: when one is stopped its stages move to the next; see Queue and roles), and `roles.<role>.efforts.<provider>` sets its reasoning effort (codex: `low`, `medium`, `high`, `xhigh`; claude: those or `max`; each role defaults to `medium`). Omitted roles, fields, and providers keep their defaults.                                                                                                                                                                                                                                                                  |
-| anything in `defaults` in `src/domain/config/defaults.ts` | no           | Overrides, e.g. `stopAt`, `issueLabel`, `roles`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| anything in `defaults` in `src/domain/config/defaults.ts` | no           | Overrides, e.g. `sleepAt`, `issueLabel`, `roles`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+A key this table and `defaults` do not list is refused with `unknown setting <key>`, so a misspelt or renamed key fails instead of being ignored.
 
 Example:
 
@@ -332,15 +334,15 @@ with doctor's code. Existing logins are retained.
   no tools, in an empty temporary folder. That spends a few tokens about once every
   eight hours while Claude is in use; a login with time left gets only `claude auth status`.
   A usage read that gets HTTP 401 while the stored access token has expired renews at
-  once the same way and reads again; Claude stops only if that renewal fails. A login
-  stop names its case: a token that would not renew (toddler retries, no sign-in
+  once the same way and reads again; Claude sleeps only if that renewal fails. A login
+  sleep names its case: a token that would not renew (toddler retries, no sign-in
   needed), a refused (revoked) login, or a login past its end date; only the last two
   ask for `claude auth login`.
 - **Claude, server mode:** a setup token from `claude setup-token`, in
   `CLAUDE_CODE_OAUTH_TOKEN` or in the file `CLAUDE_CODE_OAUTH_TOKEN_FILE` names. It
   reaches each sandbox the same way, through stdin into a private file. toddler never
   stores or renews it. It cannot read the usage endpoint, so Claude's quota comes from
-  the stages' own output (see [Quota thresholds and stopping](#quota-thresholds-and-stopping)).
+  the stages' own output (see [Quota thresholds and sleeping](#quota-thresholds-and-sleeping)).
 - **How long a login lasts:**
   - Host mode, Claude: about 29 days from `claude auth login`. The access token lapses
     every 8 hours and toddler renews it, but renewing never extends the login's end.
@@ -456,15 +458,15 @@ sessions. Up to `maxParallelIssues` issues (default 10) are worked at once; when
 finishes, the next ready issue starts at once. Each agent can delegate within its
 sandbox; subagents share that provider's quota. A model setting may be a
 list of distinct names in preference order (`"claude": ["claude-opus-5-5",
-"claude-sonnet-5-5"]`): when a model is stopped by its quota or a provider usage
+"claude-sonnet-5-5"]`): when a model is sleeping from its quota or a provider usage
 limit, its stages move to the next one, and when every model of a provider is
-stopped the provider is stopped. `toddler plan` shows the order and the model in
+sleeping the provider is sleeping. `toddler plan` shows the order and the model in
 use. Claude account access to those pins is verified when
 its CLI starts a task.
 
 Every stage, implementation or review, goes to the provider the `ranking` puts first
 among those still available. The implementer is sticky: later rounds stay with it
-while it is available, and move to another provider for good once it is stopped.
+while it is available, and move to another provider for good once it is sleeping.
 Implementation and review are always separate sessions.
 
 Each issue branches from the fetched default branch of `remote` (default `origin`),
@@ -488,7 +490,7 @@ stage marks only its issue as needing attention; other issues continue, and the 
 run retries it with fresh round counts. Issues that already have a workflow request
 are not assigned again.
 
-## Quota thresholds and stopping
+## Quota thresholds and sleeping
 
 Each subscription is a shared budget: implementation, review, subagents, and other
 usage on that account consume it. Four roles do not provide four separate allowances.
@@ -496,10 +498,10 @@ usage on that account consume it. Four roles do not provide four separate allowa
 The runner checks remaining quota before each stage and every 120 seconds during
 model work. By default, at **5% five-hour** or **10% all-models weekly** remaining,
 all active sessions for that provider are cancelled. A per-model weekly bucket at
-or below **10%** stops only that provider and model, cancelling only sessions on
+or below **10%** puts only that provider and model to sleep, cancelling only sessions on
 that model. Unfinished work remains on disk, and other available models can continue.
-A stop lifts when a fresh reading no longer triggers it (for example after a reset). `toddler plan`
-prints providers, stops and how they lift, slots, the next stages and whether the run would sleep; `toddler plan --json` gives the same data for scripts (per-model stops under `unavailableModels`).
+A sleep ends when a fresh reading no longer triggers it (for example after a reset). `toddler plan`
+prints providers, sleeps and when they wake, slots, the next stages and whether the run would sleep; `toddler plan --json` gives the same data for scripts (per-model sleeps under `unavailableModels`).
 
 The runner exits when no ready issue remains, no agent is working and nothing is
 waiting to land. With a role loop enabled (testing, refactoring or security), an
@@ -508,14 +510,14 @@ role session has ended and each finding it wrote is an issue or dropped, and che
 the backlog again, building any new issues in the same run. It stops with "no
 available issues" only when no role has work left; the summary then adds one
 "Waited for roles" line with the minutes waited and the issues written, by role. A
-run with only the implementation loop stops at once. When every provider is stopped
+run with only the implementation loop stops at once. When every provider is sleeping
 it sleeps until the earliest reset
 (plus a minute, rechecking at least every 30 minutes) and carries on; an interrupt
 ends the sleep. In server mode a run never sleeps on quota: it ends as waiting on
 quota (exit code 2 when nothing needs attention), so hosted CI minutes are not spent
 waiting, and the next run carries on. Blocked issues, issues with workflow requests, and issues that needed
 attention during this run are not scheduled again in it. A missing login or
-unreadable quota stops that provider; invalid review output fails the stage, so its
+unreadable quota puts that provider to sleep; invalid review output fails the stage, so its
 issue needs attention. Failed verification sends the job back to the implementer with
 the verify output; each time counts toward `maxFailedStages`. For an implementation
 head, verify runs in its own sandbox at the same time as the review of that head, so it
@@ -530,35 +532,35 @@ code 1 after printing only `Reading prompt from stdin...`. Usage readings are ot
 reused for `quotaReadGapMs` (two minutes by default), so a reading from before the
 stage could still allow the provider. When an agent exits with an error and printed no
 limit line, toddler reads that provider's usage again unless a reading started after
-the stage did. If that reading stops the provider, the stage is handed back like a
+the stage did. If that reading puts the provider to sleep, the stage is handed back like a
 limit: it does not count toward `maxFailedStages`, and the issue waits for the reset.
 
 **Limits:** this is a polling guard, not a provider-enforced spending cap. Server
 reporting lag and in-flight calls can consume additional quota before cancellation.
-An exact guarantee of leaving quota untouched is not possible. Configure percent-left stop thresholds in `.sandcastle/config.json` if more headroom is needed:
+An exact guarantee of leaving quota untouched is not possible. Configure percent-left sleep thresholds in `.sandcastle/config.json` if more headroom is needed:
 
 ```json
-{ "stopAt": { "claude": { "weekly": 20 }, "codex": { "fiveHour": 10 } } }
+{ "sleepAt": { "claude": { "weekly": 20 }, "codex": { "fiveHour": 10 } } }
 ```
 
-Each provider and window is optional; defaults are 5% for five-hour and 10% for weekly. Values must be between 0 and 100; 0 disables that threshold. A missing window does not trigger a stop. Seatbelt kills normal process groups;
+Each provider and window is optional; defaults are 5% for five-hour and 10% for weekly. Values must be between 0 and 100; 0 disables that threshold. A missing window does not trigger a sleep. Seatbelt kills normal process groups;
 Sandcastle documents a macOS limitation for processes that deliberately detach.
 
-Projects can add synchronous stop conditions with project-relative module paths:
+Projects can add synchronous sleep conditions with project-relative module paths:
 
 ```json
-{ "stopConditions": [".sandcastle/stop.ts"] }
+{ "sleepConditions": [".sandcastle/sleep.ts"] }
 ```
 
 ```ts
-// .sandcastle/stop.ts
+// .sandcastle/sleep.ts
 export default ({ provider, reading, models }) =>
   provider === "codex" && reading.weekly?.remainingPercent < 30
     ? [{ model: models[0], reason: "Keep weekly quota for other work" }]
     : [];
 ```
 
-Each default export receives the provider, its valid quota reading, and the distinct models its roles use. Return an array of stops: omit `model` to stop the provider, or name a model from `models` to stop only that model. The built-in conditions (a reading with `allowed: false`, then the thresholds) run first, followed by project conditions in config order on every refresh. An `allowed: false` reading stops either provider, including Claude when a usage override returns it. The first reason for each stop is kept. Invalid results or errors count as a failed read for that provider and name the module; `toddler doctor` checks that modules load.
+Each default export receives the provider, its valid quota reading, and the distinct models its roles use. Return an array of sleeps: omit `model` to put the provider to sleep, or name a model from `models` to put only that model to sleep. The built-in conditions (a reading with `allowed: false`, then the thresholds) run first, followed by project conditions in config order on every refresh. An `allowed: false` reading puts either provider to sleep, including Claude when a usage override returns it. The first reason for each sleep is kept. Invalid results or errors count as a failed read for that provider and name the module; `toddler doctor` checks that modules load.
 
 Codex usage is read through the documented `account/rateLimits/read` app-server API,
 selecting five-hour and weekly windows in the `codex` bucket. Claude's usage
@@ -571,10 +573,10 @@ the stage runs anyway. A stage whose output holds no such line leaves the quota 
 Claude carries on without a quota check, and `toddler doctor` warns, naming the Claude
 Code version.
 In host mode, when the endpoint refuses Claude's own login with HTTP 401 (an expired or revoked access
-token), Claude is login-stopped instead. The stop lifts on the quota-read timer once the
+token), Claude goes to sleep for its login instead. The sleep ends on the quota-read timer once the
 host login check passes: `claude auth status` succeeds, the stored access token has not
 expired or a host renewal moved its expiry later, and the stored login is no longer the
-one the endpoint refused. A revoked login therefore stays stopped until a renewal or
+one the endpoint refused. A revoked login therefore stays sleeping until a renewal or
 `claude auth login` stores a new one.
 
 To use another live usage reader, set `CLAUDE_USAGE_COMMAND` or
@@ -592,7 +594,7 @@ must fetch current subscription usage and print only JSON:
 }
 ```
 
-`resetsAt` is Unix **seconds** or null; `observedAt` is the actual measurement time in Unix **milliseconds**, at most 60 seconds old. Use null for an absent five-hour or weekly window and an empty object for no per-model buckets. Percentages must be finite and between 0 and 100. An optional `allowed` (boolean or null, Codex's `ordinaryUsageAllowed`) stops the provider when `false`; missing means null. The example illustrates the shape, not usable quota data. Never use a static percentage to bypass the stop thresholds. Alternatively,
+`resetsAt` is Unix **seconds** or null; `observedAt` is the actual measurement time in Unix **milliseconds**, at most 60 seconds old. Use null for an absent five-hour or weekly window and an empty object for no per-model buckets. Percentages must be finite and between 0 and 100. An optional `allowed` (boolean or null, Codex's `ordinaryUsageAllowed`) puts the provider to sleep when `false`; missing means null. The example illustrates the shape, not usable quota data. Never use a static percentage to bypass the stop thresholds. Alternatively,
 `CLAUDE_USAGE_TOKEN_COMMAND` can return a profile-scoped OAuth token for the default
 Claude usage reader; model calls continue to use the native Claude login.
 
@@ -671,7 +673,7 @@ comes from, never a secret.
   to a file only its owner can read (`chmod 600`) and set `CLAUDE_CODE_OAUTH_TOKEN_FILE`
   to the file's path. The file wins when both are set, and a file readable by group or
   others is refused. toddler never stores, renews or copies the token anywhere of its
-  own. Without one, Claude stops for the run with a reason naming both variables, and
+  own. Without one, Claude sleeps for the run with a reason naming both variables, and
   Codex carries on.
 - **Codex: only on a long-lived host.** Server mode keeps Codex's login in toddler's own
   home: the `codex` folder in the machine settings folder above (folder `0700`, file
@@ -682,7 +684,7 @@ comes from, never a secret.
   signing in, you can seed the home once from an existing Codex `auth.json`: set
   `CODEX_AUTH_JSON_FILE` to its path, and toddler copies it only while the home holds
   no login. Seed from a login made for this host: once toddler renews it, any other
-  copy of that file can no longer renew. With neither, Codex stops for the run with a
+  copy of that file can no longer renew. With neither, Codex sleeps for the run with a
   reason naming both ways, and Claude carries on.
 - **Forge: a token in the environment.** Set `GH_TOKEN` (or `GITHUB_TOKEN`) on GitHub
   and `GITLAB_TOKEN` on GitLab, or the same name with `_FILE` for a file holding it. On
@@ -759,7 +761,7 @@ Copy a template into the project:
 In both, replace `OWNER/REPOSITORY` in the image name and pin a version tag. Both set
 `TODDLER_LOGIN=server` and a commit identity, allow one run per project at a time (a
 concurrency group, a `resource_group`; toddler's own lock is per disk), and run no
-Codex: with no login in toddler's home, Codex stops for the run and Claude carries on.
+Codex: with no login in toddler's home, Codex sleeps for the run and Claude carries on.
 Both keep only the run log and the summary, as an artifact for seven days. Stage
 transcripts are never uploaded, because anyone signed in can download a public
 repository's artifacts.

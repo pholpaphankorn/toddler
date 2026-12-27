@@ -61,7 +61,7 @@ test("a claude renewal counts only when the Keychain expiresAt moved later", asy
 
 // Found on a real run with Claude Code 2.1.336: `claude auth status` exits 0 and
 // reports `loggedIn: true` for a stored login whose access token expired days
-// ago, and does not renew it. A login stop lifted on that check, the next usage
+// ago, and does not renew it. A login woke on that check, the next usage
 // read got HTTP 401 and Claude was stopped again, on every recheck.
 test("claude's host login check fails for an expired login unless a renewal moved its expiry", async () => {
   const { claudeAdapter } =
@@ -100,7 +100,7 @@ test("claude's host login check fails for an expired login unless a renewal move
 });
 
 // Found on a real run: the stored Claude login was revoked hours before it
-// would expire. `claude auth status` still passed, so the login stop lifted every
+// would expire. `claude auth status` still passed, so the login woke every
 // two minutes and the next usage read got HTTP 401 again; Claude stages started
 // in between failed with "OAuth token revoked".
 test("after a usage read refuses claude's login, the host login check fails until the stored login changes", async () => {

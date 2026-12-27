@@ -43,7 +43,7 @@ test("project config overrides defaults, must name a repository, and verify is o
     write({
       repository: "owner/repo",
       verify: "npm test",
-      stopAt: { codex: { weekly: 20 } },
+      sleepAt: { codex: { weekly: 20 } },
       roles: {
         ...config.roles,
         implementation: { models: { claude: "a" } },
@@ -51,17 +51,17 @@ test("project config overrides defaults, must name a repository, and verify is o
       },
     });
     const loaded = loadConfig(root);
-    assert.deepEqual(loaded.stopAt.codex, { fiveHour: 5, weekly: 20 });
-    assert.deepEqual(loaded.stopAt.claude, { fiveHour: 5, weekly: 10 });
-    for (const stopAt of [
+    assert.deepEqual(loaded.sleepAt.codex, { fiveHour: 5, weekly: 20 });
+    assert.deepEqual(loaded.sleepAt.claude, { fiveHour: 5, weekly: 10 });
+    for (const sleepAt of [
       { other: { weekly: 10 } },
       { codex: { weekly: -1 } },
       { claude: { fiveHour: 101 } },
       { claude: { weekly: "10" } },
       { codex: { unknown: 1 } },
     ]) {
-      write({ repository: "owner/repo", stopAt });
-      assert.throws(() => loadConfig(root), /stopAt/);
+      write({ repository: "owner/repo", sleepAt });
+      assert.throws(() => loadConfig(root), /sleepAt/);
     }
     assert.equal(loaded.roles.review.models.claude, "b");
     assert.equal(
@@ -76,6 +76,43 @@ test("project config overrides defaults, must name a repository, and verify is o
     assert.equal(loaded.forge, "github");
     write({ forge: "none" });
     assert.equal(loadConfig(root).repository, "local");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Intent (TODD-165): the renamed stopAt and stopConditions keys, and any other key toddler does not know, are refused with a plain error and no hint about the new names.
+test("a config key toddler does not know is refused as an unknown setting", () => {
+  const root = mkdtempSync(join(tmpdir(), "toddler-config-"));
+  try {
+    mkdirSync(join(root, ".sandcastle"));
+    for (const [key, value] of [
+      ["stopAt", { codex: { weekly: 20 } }],
+      ["stopConditions", [".sandcastle/stop.ts"]],
+      ["sleepAtTypo", {}],
+    ] as const) {
+      writeFileSync(
+        join(root, ".sandcastle/config.json"),
+        JSON.stringify({ repository: "owner/repo", [key]: value }),
+      );
+      assert.throws(
+        () => loadConfig(root),
+        (error: Error) =>
+          error.message.endsWith(`: unknown setting ${key}`) &&
+          !/sleep/i.test(error.message.replace(key, "")),
+      );
+    }
+    writeFileSync(
+      join(root, ".sandcastle/config.json"),
+      JSON.stringify({
+        repository: "owner/repo",
+        sleepAt: { codex: { weekly: 20 } },
+        sleepConditions: [],
+        autoMerge: true,
+        parentControl: {},
+      }),
+    );
+    assert.equal(loadConfig(root).sleepAt.codex.weekly, 20);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

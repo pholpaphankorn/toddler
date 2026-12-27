@@ -26,7 +26,7 @@ test("each stop reason has its line", () => {
   );
   assert.equal(
     first({ kind: "no-provider-quota" }),
-    "Stopped: no provider has verified quota above its stop thresholds.",
+    "Stopped: no provider has verified quota above its sleep thresholds.",
   );
   assert.equal(first({ kind: "interrupted" }), "Stopped: run interrupted.");
   assert.equal(

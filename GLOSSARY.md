@@ -31,13 +31,13 @@ _Avoid_: container, jail
 **Parent Controls**: the rules phol sets for what an agent in the sandbox may reach: the internet and named sites, localhost, and the macOS Keychain. They live in the `parentControl` key of `.sandcastle/config.json` and in one machine-wide file, `parent-control.json` in toddler's per-user config folder; the stricter rule from either file wins. The sandbox is the boundary; Parent Controls are what phol allows through that boundary.
 _Avoid_: permissions, sandbox rules
 
-**Stop threshold**: the least quota left, per provider and per window (five-hour or weekly), at which toddler stops using that provider, or that provider for one model, until a fresh reading is above it again.
+**Sleep threshold**: the least quota left, per provider and per window (five-hour or weekly), at which toddler puts that provider, or that provider for one model, to sleep until a fresh reading is above it again. Formerly stop threshold; the closed specs use that name.
 _Avoid_: reserve, limit
 
-**Stop condition**: a check toddler runs on each fresh quota reading that can stop a provider, or that provider for one model, for as long as the check keeps returning that stop. The stop thresholds and the provider's own yes/no on whether ordinary usage may continue are built in; a project can add its own.
+**Sleep condition**: a check toddler runs on each fresh quota reading that can put a provider, or that provider for one model, to sleep for as long as the check keeps returning that sleep. The sleep thresholds and the provider's own yes/no on whether ordinary usage may continue are built in; a project can add its own. Formerly stop condition.
 _Avoid_: guard, rule
 
-**Provider limit**: the usage limit the provider itself enforces. Hitting it stops that provider, or that provider for one model, until its reset, like a stop threshold.
+**Provider limit**: the usage limit the provider itself enforces. Hitting it puts that provider, or that provider for one model, to sleep until its reset, like a sleep threshold.
 _Avoid_: hard limit, rate limit
 
 **Ranking**: the order in which toddler prefers the providers still available when a stage starts, for any role. Either one of toddler's own (balancing by quota left against sessions already running, or always the most quota left) or supplied by the project.
@@ -46,7 +46,7 @@ _Avoid_: priority, prioritization
 **Slot**: room for one issue to be worked by agents at once in a run. A run has a fixed number; an issue waiting for quota or landing holds none.
 _Avoid_: worker, lane
 
-**Sticky implementer**: the provider that keeps implementing an issue across its rounds, including merge fix rounds and later runs, for as long as it is not stopped. When it is stopped, the issue moves to another provider for good.
+**Sticky implementer**: the provider that keeps implementing an issue across its rounds, including merge fix rounds and later runs, for as long as it is not sleeping. When it is sleeping, the issue moves to another provider for good.
 _Avoid_: owner, assigned provider
 
 **Fill pass**: one decision about what starts now: which issues take a free slot and which provider each of their stages gets, which approved issues go to landing, and why the rest wait. `toddler run` acts on it; `toddler plan` only shows it.
@@ -96,11 +96,11 @@ _Avoid_: host login
 **Planning kit**: the spec and issue templates and the short note in the repo's agent files, committed to the repo so that planning sessions run outside toddler write specs and issues toddler will pick up.
 _Avoid_: scaffold, starter files
 
-**Run**: one `toddler run` that phol starts and leaves alone. It works ready issues and lands approved ones, and ends only when nothing is ready, no agent is working and nothing is waiting to land. By default every provider being stopped never ends it; it sleeps instead. With `--for` it also ends at its deadline, and in server mode it ends as waiting on quota instead of sleeping. Losing the network never ends it either; it goes offline.
+**Run**: one `toddler run` that phol starts and leaves alone. It works ready issues and lands approved ones, and ends only when nothing is ready, no agent is working and nothing is waiting to land. By default every provider sleeping never ends it; it sleeps instead. With `--for` it also ends at its deadline, and in server mode it ends as waiting on quota instead of sleeping. Losing the network never ends it either; it goes offline.
 _Avoid_: session, batch
 
-**Sleeping**: a run that can start nothing because every provider is stopped, waiting for a quota reset before it tries again. It sleeps for as long as that takes, until phol interrupts it.
-_Avoid_: paused, idle. Server mode never sleeps: it ends the run as waiting on quota (its own exit code), so hosted minutes are not spent. Use "waiting on quota" only for that ended run.
+**Sleeping**: a provider, or that provider for one model, that toddler starts nothing on until a fresh reading wakes it; a run is sleeping when it can start nothing because every provider is sleeping, waiting for a quota reset before it tries again. It sleeps for as long as that takes, until phol interrupts it.
+_Avoid_: paused, idle, asleep, stopped. Server mode never sleeps: it ends the run as waiting on quota (its own exit code), so hosted minutes are not spent. Use "waiting on quota" only for that ended run.
 
 **Offline**: a run that can't reach its forge. It starts no agents and lands nothing, and toddler alone checks every few minutes until the network is back, however long that takes. Nothing is parked or counted against an issue while offline. Not sleeping, which waits on quota.
 _Avoid_: down, disconnected, idle

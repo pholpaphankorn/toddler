@@ -9,7 +9,7 @@ export type StopReason =
   | { kind: "interrupted" }
   // The `--for` deadline left no room for another stage.
   | { kind: "deadline" }
-  // Server mode: quota is stopped, and the run ends instead of sleeping.
+  // Server mode: quota is sleeping, and the run ends instead of sleeping.
   | { kind: "waiting-on-quota" }
   | { kind: "interrupted-while-sleeping" }
   | { kind: "host-error"; error: Error }
@@ -38,8 +38,8 @@ export interface RunOutcome {
   diskLow?: boolean;
   // Providers held by a shared usage back-off, which no stage start waits through.
   quotaBackoff?: string[];
-  // Providers still stopped for a lost login, with the command that signs in again.
-  loginStopped?: { provider: string; command: string }[];
+  // Providers still sleeping for a lost login, with the command that signs in again.
+  loginSleeping?: { provider: string; command: string }[];
   // Milliseconds slept on forge rate limits across the run.
   rateLimitedMs: number;
   // Issue numbers in landing order.
@@ -77,7 +77,7 @@ export interface RunEnd {
   quotaHeld: readonly number[];
   slotWaits: readonly { what: string; ms?: number; reason?: string }[];
   providers: readonly Provider[];
-  quotas: Pick<Quotas, "loginStops" | "retryAt" | "stops">;
+  quotas: Pick<Quotas, "loginSleeps" | "retryAt" | "sleeps">;
   leftovers?: {
     removed: { path: string }[];
     needsDecision: { path: string }[];
@@ -115,12 +115,12 @@ export function runOutcome(end: RunEnd): RunOutcome {
     ...(end.slotWaits.length && {
       slotWaits: end.slotWaits.map((w) => ({ ...w })),
     }),
-    loginStopped: end.quotas.loginStops(),
+    loginSleeping: end.quotas.loginSleeps(),
     quotaBackoff: end.providers.filter(
       (provider) => end.quotas.retryAt(provider) !== undefined,
     ),
     quotaUnverified: end.providers.filter((provider) =>
-      end.quotas.stops(provider).some((stop) => stop.kind === "unverified"),
+      end.quotas.sleeps(provider).some((sleep) => sleep.kind === "unverified"),
     ),
     waiting: end.jobs
       .filter(
@@ -166,7 +166,7 @@ const stopLine = (stop: StopReason) =>
     : stop.kind === "no-available-issues"
       ? "Stopped: no available issues."
       : stop.kind === "no-provider-quota"
-        ? "Stopped: no provider has verified quota above its stop thresholds."
+        ? "Stopped: no provider has verified quota above its sleep thresholds."
         : stop.kind === "deadline"
           ? "Stopped: the --for deadline left no room for another stage."
           : stop.kind === "waiting-on-quota"
@@ -213,9 +213,9 @@ export function summarize(outcome: RunOutcome): {
       ...(outcome.quotaBackoff?.length
         ? [`Waiting for quota back-off: ${outcome.quotaBackoff.join(", ")}`]
         : []),
-      ...(outcome.loginStopped?.length
+      ...(outcome.loginSleeping?.length
         ? [
-            `Login stopped: ${outcome.loginStopped!.map((s) => `${s.provider} (${s.command.startsWith("set ") ? "" : "run "}${s.command})`).join(", ")}`,
+            `Sleeping for login: ${outcome.loginSleeping!.map((s) => `${s.provider} (${s.command.startsWith("set ") ? "" : "run "}${s.command})`).join(", ")}`,
           ]
         : []),
       ...(outcome.rateLimitedMs

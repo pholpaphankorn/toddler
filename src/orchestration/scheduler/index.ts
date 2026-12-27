@@ -11,12 +11,12 @@ import {
 import { labels, type Issue } from "../../domain/issues/index.ts";
 import { weeklyLeft } from "../../domain/quota/index.ts";
 
-// Points above the stop thresholds a provider must still have for a finder stage.
+// Points above the sleep thresholds a provider must still have for a finder stage.
 const SPARE_MARGIN = 30;
 import type { Ranker } from "../../domain/rankers/index.ts";
 import type { LimitSignal } from "../../adapters/providers/index.ts";
 import { type Quotas } from "../../domain/quota/index.ts";
-import { type StopCondition } from "../../domain/quota/index.ts";
+import { type SleepCondition } from "../../domain/quota/index.ts";
 
 const SLACK_MS = 60_000;
 const RECHECK_MS = 30 * 60_000;
@@ -40,7 +40,7 @@ export const realClock: Clock = {
   wait: (ms, signal) => sleep(ms, undefined, { signal }).catch(() => {}),
 };
 
-// A provider held for one stage, from pick until release(); a quota stop aborts `signal`.
+// A provider held for one stage, from pick until release(); a quota sleep aborts `signal`.
 export interface Reservation {
   provider: Provider;
   model: string;
@@ -61,14 +61,14 @@ export class Scheduler {
   ranker?: Ranker;
   clock: Clock;
   private held = new Map<Reservation, AbortController>();
-  // Stops from a provider refusing a session, kept until its reset; fed to the quotas as a stop condition.
+  // Sleeps from a provider refusing a session, kept until its reset; fed to the quotas as a sleep condition.
   private limits: {
     provider: Provider;
     model?: string;
     until: number;
     reason: string;
   }[] = [];
-  private limitCondition: StopCondition = ({ provider, models }) => {
+  private limitCondition: SleepCondition = ({ provider, models }) => {
     const now = this.clock.now();
     this.limits = this.limits.filter((l) => l.until > now);
     return this.limits.flatMap((l) =>
@@ -89,7 +89,7 @@ export class Scheduler {
   }
   set quotas(quotas: Quotas) {
     this.current = quotas;
-    quotas.onStop = (provider, model, reason) => {
+    quotas.onSleep = (provider, model, reason) => {
       for (const [held, controller] of this.held)
         if (
           held.provider === provider &&
@@ -98,7 +98,7 @@ export class Scheduler {
           controller.abort(new Error(reason));
     };
   }
-  // A provider refused a stage for its own usage limit: stop it (or the model) until the reset, 30 min when none given.
+  // A provider refused a stage for its own usage limit: put it to sleep (or the model) until the reset, 30 min when none given.
   limitStop(provider: Provider, model: string, signal: LimitSignal): void {
     const now = this.clock.now();
     const until =
@@ -110,8 +110,8 @@ export class Scheduler {
     this.limits.push({ provider, model: scope, until, reason });
     if (!this.quotas.conditions.includes(this.limitCondition))
       this.quotas.conditions.push(this.limitCondition);
-    if (scope) this.quotas.disableModel(provider, scope, reason);
-    else this.quotas.disable(provider, reason);
+    if (scope) this.quotas.putModelToSleep(provider, scope, reason);
+    else this.quotas.putToSleep(provider, reason);
   }
   // Reservations of a provider, across roles.
   running(provider: Provider): number {
@@ -145,18 +145,18 @@ export class Scheduler {
     else provider = this.ranked(role)[0];
     return provider && this.reserve(provider, model(provider));
   }
-  // Spare quota: like pick, but only a provider with SPARE_MARGIN points left above its stop thresholds, so a finder never takes the quota the next issue or review needs.
+  // Spare quota: like pick, but only a provider with SPARE_MARGIN points left above its sleep thresholds, so a finder never takes the quota the next issue or review needs.
   pickSpare(role: Role, issue: Issue): Reservation | undefined {
     const reservation = this.pick(role, issue);
     if (!reservation) return undefined;
     const reading = this.quotas.reading(reservation.provider);
-    const stop = this.config.stopAt[reservation.provider];
+    const sleepAt = this.config.sleepAt[reservation.provider];
     const spare =
       !!reading &&
       (reading.fiveHour?.remainingPercent ?? 100) >=
-        stop.fiveHour + SPARE_MARGIN &&
+        sleepAt.fiveHour + SPARE_MARGIN &&
       weeklyLeft(reading, reservation.model, reservation.provider) >=
-        stop.weekly + SPARE_MARGIN;
+        sleepAt.weekly + SPARE_MARGIN;
     if (!spare) reservation.release();
     return spare ? reservation : undefined;
   }
@@ -178,11 +178,11 @@ export class Scheduler {
   ): { at: number; detail: string } | undefined {
     return busy || !heldByQuota ? undefined : this.wakePlan();
   }
-  // When to try again once nothing can start (ms epoch), or none when nothing is stopped.
+  // When to try again once nothing can start (ms epoch), or none when nothing is sleeping.
   wakeAt(): number | undefined {
     return this.wakePlan()?.at;
   }
-  // The earliest reset of any stopped window plus slack, capped at a fixed recheck; `detail` is for the log.
+  // The earliest reset of any sleeping window plus slack, capped at a fixed recheck; `detail` is for the log.
   wakePlan(): { at: number; detail: string } | undefined {
     const now = this.clock.now();
     const recheck = now + RECHECK_MS;
@@ -190,10 +190,10 @@ export class Scheduler {
     const parts: string[] = [];
     let earliest = Infinity;
     const note = (provider: Provider, model: string | undefined) => {
-      const stops = q.stops(provider);
-      const stop = stops.find((stop) => stop.model === model);
-      const unverified = stops.some(
-        (s) => s.model === undefined && s.kind !== "stop",
+      const providerSleeps = q.sleeps(provider);
+      const sleep = providerSleeps.find((s) => s.model === model);
+      const unverified = providerSleeps.some(
+        (s) => s.model === undefined && s.kind !== "condition",
       );
       const reading = unverified ? undefined : q.reading(provider);
       const windows = [
@@ -221,9 +221,9 @@ export class Scheduler {
       const reset = Math.min(...resets);
       earliest = Math.min(earliest, reset);
       const reason =
-        unverified && stop?.kind !== "login"
+        unverified && sleep?.kind !== "login"
           ? "usage could not be verified"
-          : stop?.reason;
+          : sleep?.reason;
       parts.push(
         `${provider}${model ? ` (${model})` : ""}: ` +
           (resets.length
@@ -232,8 +232,7 @@ export class Scheduler {
       );
     };
     for (const provider of this.config.providers) {
-      const stops = q.stops(provider);
-      for (const stop of stops) note(provider, stop.model);
+      for (const s of q.sleeps(provider)) note(provider, s.model);
     }
     if (!parts.length) return undefined;
     const at = Math.min(earliest + SLACK_MS, recheck);
@@ -257,7 +256,7 @@ export class Scheduler {
       ? (this.refreshedAt ?? this.clock.now()) + this.config.pollIntervalMs
       : undefined;
   }
-  // A stop the read finds cancels the reservations it covers (Quotas.onStop); a failed read cancels nothing.
+  // A sleep the read finds cancels the reservations it covers (Quotas.onSleep); a failed read cancels nothing.
   async poll(): Promise<void> {
     await this.refresh();
   }
@@ -268,7 +267,7 @@ export class Scheduler {
   modelsOf(role: Role, provider: Provider): string[] {
     return modelList(this.config.roles[role].models[provider]);
   }
-  // The first model of the list that is not stopped; none when the provider is stopped for the role.
+  // The first model of the list that is not sleeping; none when the provider is sleeping for the role.
   modelFor(role: Role, provider: Provider): string | undefined {
     return this.modelsOf(role, provider).find((model) =>
       this.quotas.available(provider, model),

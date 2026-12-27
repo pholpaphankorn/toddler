@@ -89,7 +89,7 @@ test("the host-only variables are each provider's keys and every forge's token n
     assert.ok(names.includes(name), name);
 });
 
-test("Codex has no login stop case of its own; Claude states one that asks for a sign-in", async () => {
+test("Codex has no login sleep case of its own; Claude states one that asks for a sign-in", async () => {
   assert.equal(await codex.stopCase(), undefined);
   const stop = await claudeAdapter(
     async () => "fake-token",

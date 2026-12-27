@@ -21,7 +21,7 @@ import {
   type Provider,
 } from "../../../src/domain/config/index.ts";
 
-test("limit lines on a failed stage stop the provider and put the job back to ready without a round or attention", async () => {
+test("limit lines on a failed stage put the provider to sleep and put the job back to ready without a round or attention", async () => {
   const configured = { ...config, providers: ["codex"] as Provider[] };
   const quotas = new Quotas(configured, async () => usage(50));
   const agent = (model: string) => ({
@@ -144,7 +144,7 @@ function silentCodexExit(
   };
 }
 
-test("a Codex exit with no limit line stops Codex on a reading taken after the stage started, without counting a failed stage", async () => {
+test("a Codex exit with no limit line puts Codex to sleep on a reading taken after the stage started, without counting a failed stage", async () => {
   // The run's first reading allows usage; Codex reaches its limit before the stage, and later readings say so.
   const run = silentCodexExit((reads) => reads === 1);
   await run.runner.run("main");
@@ -155,7 +155,7 @@ test("a Codex exit with no limit line stops Codex on a reading taken after the s
   assert.equal(run.state.jobs[1].status, "implementation");
   assert.equal(run.quotas.available("codex"), false);
   assert.match(
-    run.quotas.stops("codex")[0].reason,
+    run.quotas.sleeps("codex")[0].reason,
     /ordinary usage not allowed/,
   );
   assert.equal(run.waits.length, 1);

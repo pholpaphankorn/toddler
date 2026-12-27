@@ -743,7 +743,7 @@ export class Runner {
       await candidates(this.candidateDeps, preview),
     );
   }
-  // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
+  // Runs one stage under the caller's reservation; a failure puts the provider to sleep for its limit or refreshes quota.
   stage(...args: Parameters<StageCalls["run"]>): Promise<StageResult> {
     return this.stageCalls.run(...args);
   }
@@ -1207,7 +1207,7 @@ export class Runner {
     detail: string,
     again: boolean,
   ): Promise<number> {
-    console.log(`[run] ${again ? "still stopped, " : ""}${detail}`);
+    console.log(`[run] ${again ? "still " : ""}${detail}`);
     const from = this.clock.now();
     const asleep = this.timing?.span("sleeping", undefined, { reason: detail });
     await this.clock.wait(Math.max(0, until - from), this.stopping.signal);

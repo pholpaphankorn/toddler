@@ -26,7 +26,7 @@ test("doctor reports configured stop modules", () => {
         forge: "none",
         providers: ["codex"],
         roles: { implementation: { skills: [] }, review: { skills: [] } },
-        stopConditions: ["good.mjs", "missing.mjs"],
+        sleepConditions: ["good.mjs", "missing.mjs"],
       }),
     );
     writeFileSync(join(root, "good.mjs"), "export default () => []");
@@ -48,10 +48,10 @@ test("doctor reports configured stop modules", () => {
         env: { PATH: join(root, "bin"), HOME: root, TMPDIR: root },
       },
     );
-    assert.match(result.stdout, /OK   Stop condition good.mjs/);
+    assert.match(result.stdout, /OK   Sleep condition good.mjs/);
     assert.match(
       result.stdout,
-      /FAIL Stop condition missing.mjs: Stop condition module missing.mjs/,
+      /FAIL Sleep condition missing.mjs: Sleep condition module missing.mjs/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

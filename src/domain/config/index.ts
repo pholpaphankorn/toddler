@@ -31,7 +31,7 @@ export type Efforts = {
   claude?: (typeof efforts.claude)[number];
 };
 
-// A model name, or names in preference order: a stopped model hands its stages to the next.
+// A model name, or names in preference order: a sleeping model hands its stages to the next.
 export type ModelSetting = string | string[];
 export type Defaults = Omit<typeof defaults, "roles"> & {
   roles: Record<
@@ -93,12 +93,12 @@ export function loadConfig(
     ) as Config["roles"],
     issueCap: { ...defaults.issueCap, ...project.issueCap },
     adultIssueCap: { ...defaults.adultIssueCap, ...project.adultIssueCap },
-    stopAt: Object.fromEntries(
+    sleepAt: Object.fromEntries(
       providers.map((provider) => [
         provider,
-        { ...defaults.stopAt[provider], ...project.stopAt?.[provider] },
+        { ...defaults.sleepAt[provider], ...project.sleepAt?.[provider] },
       ]),
-    ) as Defaults["stopAt"],
+    ) as Defaults["sleepAt"],
   };
   // The old autoMerge reads as a landing value.
   if (project.autoMerge !== undefined)

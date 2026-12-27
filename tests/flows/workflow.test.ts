@@ -218,8 +218,8 @@ test("with nothing able to start, the run sleeps until wakeAt through the inject
   tracker.issues = async () => [issue(1)];
   quotas.available = () => false;
   const waits: number[] = [];
-  quotas.stops = () =>
-    waits.length ? [] : [{ reason: "test", kind: "stop" as const }];
+  quotas.sleeps = () =>
+    waits.length ? [] : [{ reason: "test", kind: "condition" as const }];
   quotas.retryAt = () => (waits.length ? undefined : Date.now() + 60_000);
   clock.wait = async (ms, signal) => {
     // Only the sleep counts; the poll wait is armed while a stage runs.
@@ -261,7 +261,7 @@ function sleepingRun(
   return { runner, state, waits };
 }
 
-test("every provider stopped: the run sleeps until the reset plus a minute, wakes and carries on", async () => {
+test("every provider sleeping: the run sleeps until the reset plus a minute, wakes and carries on", async () => {
   const { runner, state, waits } = sleepingRun(1);
   const { outcome, lines } = await captureLog(() => runner.run("main"));
   assert.deepEqual(waits, [660_000]);
@@ -280,7 +280,7 @@ test("every provider stopped: the run sleeps until the reset plus a minute, wake
   assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
-test("still stopped on wake: logged once and the run sleeps again", async () => {
+test("still sleeping on wake: logged once and the run sleeps again", async () => {
   const { runner, state, waits } = sleepingRun(2);
   const { outcome, lines } = await captureLog(() => runner.run("main"));
   assert.deepEqual(waits, [660_000, 660_000]);
@@ -288,15 +288,14 @@ test("still stopped on wake: logged once and the run sleeps again", async () => 
   assert.deepEqual(outcome.attention, []);
   assert.equal(lines.filter((l) => l === "[run] woke").length, 2);
   assert.equal(
-    lines.filter((l) => l.startsWith("[run] still stopped, sleeping until"))
-      .length,
+    lines.filter((l) => l.startsWith("[run] still sleeping until")).length,
     1,
   );
   assert.equal(Math.round(outcome.sleptMs / 60_000), 22);
   assert.deepEqual(outcome.stop, { kind: "no-available-issues" });
 });
 
-test("no work left with one provider stopped: the run ends instead of sleeping", async () => {
+test("no work left with one provider sleeping: the run ends instead of sleeping", async () => {
   const quotas = new Quotas(config, async (provider) =>
     usage(provider === "claude" ? 0 : 50),
   );
@@ -749,7 +748,7 @@ test("each round refreshes the base", async () => {
   );
 });
 
-test("every configured model stopped by scoped weekly readings: nothing starts and the run sleeps", async () => {
+test("every configured model sleeping from scoped weekly readings: nothing starts and the run sleeps", async () => {
   const scopedConfig = {
     ...config,
     roles: {

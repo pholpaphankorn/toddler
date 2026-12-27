@@ -93,9 +93,9 @@ test("a quota wait names its reason and brackets the sleep", async () => {
   tracker.issues = async () => [issue(1)];
   let held = true;
   quotas.available = () => !held;
-  quotas.stops = (provider) =>
+  quotas.sleeps = (provider) =>
     held && provider === "codex"
-      ? [{ kind: "stop", model: undefined, reason: "out of quota" }]
+      ? [{ kind: "condition", model: undefined, reason: "out of quota" }]
       : [];
   const wait = clock.wait;
   clock.wait = async (ms, signal) => {

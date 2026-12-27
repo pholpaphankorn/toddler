@@ -88,15 +88,15 @@ test("config: lists are accepted, bad lists name the setting", () => {
   }
 });
 
-test("a stopped model hands its stages to the next; all stopped stops the provider", async () => {
+test("a sleeping model hands its stages to the next; all sleeping puts the provider to sleep", async () => {
   const { scheduler: s, quotas } = await setup();
   const first = s.pick("implementation", issue(1))!;
   assert.deepEqual([first.provider, first.model], ["codex", "c1"]);
-  quotas.disableModel("codex", "c1", "model stop");
+  quotas.putModelToSleep("codex", "c1", "model stop");
   assert.equal(first.signal.aborted, true);
   const second = s.pick("implementation", issue(2))!;
   assert.deepEqual([second.provider, second.model], ["codex", "c2"]);
-  quotas.disableModel("codex", "c2", "model stop");
+  quotas.putModelToSleep("codex", "c2", "model stop");
   assert.equal(s.available("codex", "implementation"), false);
   assert.equal(s.pick("implementation", issue(3))!.provider, "claude");
 });
@@ -112,7 +112,7 @@ test("a usage-limited model is skipped for 30 minutes without a reset time", asy
 
 test("plan lists each role's models in order and marks the one in use", async () => {
   const { scheduler: s, quotas } = await setup();
-  quotas.disableModel("codex", "c1", "model stop");
+  quotas.putModelToSleep("codex", "c1", "model stop");
   const out = planText(s, previewFill(s, [issue(1)], {}));
   assert.match(out, /implementation codex: c1, c2 \(in use\)/);
   assert.match(out, /review claude: claude-opus-5-5 \(in use\)/);

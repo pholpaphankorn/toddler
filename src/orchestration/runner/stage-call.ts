@@ -1,4 +1,4 @@
-// Owns one stage call under a reservation: the machine slot, the login renewals around it, the deadline check, the stage's timing record, and stopping the provider when its login or limit fails. Leaves the stage itself to stage/, the renewal and the limit stop to logins.ts, and choosing the stage and reading its result to issue.ts and the finders.
+// Owns one stage call under a reservation: the machine slot, the login renewals around it, the deadline check, the stage's timing record, and putting the provider to sleep when its login or limit fails. Leaves the stage itself to stage/, the renewal and the limit sleep to logins.ts, and choosing the stage and reading its result to issue.ts and the finders.
 import type { Provider, Role } from "../../domain/config/index.ts";
 import { HostError, type Prompt } from "../../infrastructure/utils/index.ts";
 import type { Job } from "../../domain/jobs/index.ts";
@@ -43,7 +43,7 @@ export class StageCalls {
     this.ends.get(job.number)?.(outcome, reason);
     this.ends.delete(job.number);
   }
-  // Runs one stage under the caller's reservation; a failure stops the provider for its limit or refreshes quota.
+  // Runs one stage under the caller's reservation; a failure puts the provider to sleep for its limit or refreshes quota.
   async run(
     job: Job,
     provider: Provider,
@@ -86,12 +86,12 @@ export class StageCalls {
   ): Promise<StageResult> {
     const { scheduler, stageTimeoutMinutes } = this.deps;
     let renewed = false;
-    // A Claude renewal that fails still lets the stage start; a failed Codex one stops Codex.
+    // A Claude renewal that fails still lets the stage start; a failed Codex one puts Codex to sleep.
     if (
       !(await renewBeforeStage(this.renewals, provider, stageTimeoutMinutes)) &&
       providerAdapters[provider].failedRenewalStops
     ) {
-      scheduler.quotas.loginStop(provider, "login renewal failed");
+      scheduler.quotas.loginSleep(provider, "login renewal failed");
       throw await failed(
         scheduler,
         new StageFailure("Codex login renewal failed"),
@@ -169,7 +169,7 @@ export class StageCalls {
       } catch (error) {
         if (error instanceof StageCancelled || error instanceof HostError)
           throw error;
-        // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure stops the provider.
+        // A failed login gets one renewal and one retry, free of the failure budget; a failed renewal or a second failure puts the provider to sleep.
         if ((error as StageFailure).login && !reservation.signal.aborted) {
           if (!renewed && (await renew(this.renewals, provider, seen))) {
             renewed = true;
@@ -178,7 +178,7 @@ export class StageCalls {
           const why = await providerAdapters[provider]
             .stopCase()
             .catch(() => undefined);
-          scheduler.quotas.loginStop(
+          scheduler.quotas.loginSleep(
             provider,
             why?.why ?? "login expired",
             why?.signIn ?? true,

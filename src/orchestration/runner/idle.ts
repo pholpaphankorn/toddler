@@ -34,7 +34,7 @@ const stop = (
 
 export function idleDecision(facts: IdleFacts): IdleDecision {
   if (facts.interrupted) return stop("interrupted");
-  // No stage can start, or none before the run would wake: work held for quota makes it a quota stop.
+  // No stage can start, or none before the run would wake: work held for quota makes it a quota sleep.
   const outOfTime = stop(facts.heldByQuota ? "waiting-on-quota" : "deadline");
   if (facts.pastDeadline) return outOfTime;
   const quota = facts.quotaSleep;

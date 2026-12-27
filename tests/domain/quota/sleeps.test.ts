@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { Quotas } from "../../../src/domain/quota/index.ts";
-import { loadStopConditions } from "../../../src/domain/quota/engine.ts";
+import { loadSleepConditions } from "../../../src/domain/quota/engine.ts";
 import { readUsage } from "../../../src/domain/quota/reading.ts";
 
 import { Scheduler } from "../../../src/orchestration/scheduler/index.ts";
@@ -23,12 +23,12 @@ test("custom stop conditions stop a provider and preserve the first reason", asy
   ]);
   await quotas.refresh();
   assert.equal(
-    quotas.stops("codex").find((s) => s.model === undefined)?.reason,
+    quotas.sleeps("codex").find((s) => s.model === undefined)?.reason,
     "first",
   );
 });
 
-test("stop modules run in order, stop models, and re-read stopped and unverifiable providers", async () => {
+test("sleep modules run in order, put models to sleep, and re-read sleeping and unverifiable providers", async () => {
   const root = mkdtempSync(join(tmpdir(), "stops-"));
   try {
     writeFileSync(
@@ -41,9 +41,9 @@ test("stop modules run in order, stop models, and re-read stopped and unverifiab
     );
     const configured = {
       ...config,
-      stopConditions: ["first.mjs", "second.mjs"],
+      sleepConditions: ["first.mjs", "second.mjs"],
     };
-    const conditions = await loadStopConditions(root, configured);
+    const conditions = await loadSleepConditions(root, configured);
     let calls = 0;
     const quotas = new Quotas(
       configured,
@@ -57,7 +57,7 @@ test("stop modules run in order, stop models, and re-read stopped and unverifiab
     await quotas.refresh();
     assert.equal(
       quotas
-        .stops("codex")
+        .sleeps("codex")
         .find(
           (s) =>
             s.model === modelList(config.roles.implementation.models.codex)[0],
@@ -65,11 +65,11 @@ test("stop modules run in order, stop models, and re-read stopped and unverifiab
       "first",
     );
     assert.equal(
-      quotas.stops("codex").find((s) => s.model === undefined)?.reason,
+      quotas.sleeps("codex").find((s) => s.model === undefined)?.reason,
       "whole",
     );
     assert.match(
-      quotas.stops("claude").find((s) => s.model === undefined)?.reason!,
+      quotas.sleeps("claude").find((s) => s.model === undefined)?.reason!,
       /could not be verified/,
     );
     await quotas.refresh();
@@ -92,14 +92,14 @@ test("invalid stop modules and results fail with the module name", async () => {
     })) {
       const file = `${name}.mjs`;
       writeFileSync(join(root, file), body);
-      const configured = { ...config, stopConditions: [file] };
+      const configured = { ...config, sleepConditions: [file] };
       if (name === "export")
         await assert.rejects(
-          loadStopConditions(root, configured),
+          loadSleepConditions(root, configured),
           new RegExp(file),
         );
       else {
-        const conditions = await loadStopConditions(root, configured);
+        const conditions = await loadSleepConditions(root, configured);
         // A bad module is a failed read for the provider, not a thrown error.
         const quotas = new Quotas(
           configured,
@@ -109,13 +109,16 @@ test("invalid stop modules and results fail with the module name", async () => {
         await quotas.refresh();
         assert.equal(quotas.available("codex"), false);
         assert.match(
-          quotas.stops("codex").find((s) => s.model === undefined)?.reason!,
+          quotas.sleeps("codex").find((s) => s.model === undefined)?.reason!,
           new RegExp(file),
         );
       }
     }
     await assert.rejects(
-      loadStopConditions(root, { ...config, stopConditions: ["missing.mjs"] }),
+      loadSleepConditions(root, {
+        ...config,
+        sleepConditions: ["missing.mjs"],
+      }),
       /missing.mjs/,
     );
   } finally {
@@ -126,7 +129,7 @@ test("invalid stop modules and results fail with the module name", async () => {
 test("zero thresholds are disabled even at zero remaining", async () => {
   const configured = {
     ...config,
-    stopAt: {
+    sleepAt: {
       codex: { fiveHour: 0, weekly: 0 },
       claude: { fiveHour: 0, weekly: 0 },
     },
@@ -146,7 +149,7 @@ test("built-in stops run before custom conditions, which still run", async () =>
   ]);
   await quotas.refresh();
   assert.match(
-    quotas.stops("codex").find((s) => s.model === undefined)?.reason!,
+    quotas.sleeps("codex").find((s) => s.model === undefined)?.reason!,
     /fiveHour remaining/,
   );
   assert.equal(calls, 2);
@@ -196,7 +199,7 @@ test("a scoped weekly stop applies only to the matching model and lifts on recov
   assert.equal(quotas.available("claude", "claude-fable-5"), true);
 });
 
-test("a model stop aborts only sessions on that model", async () => {
+test("a model sleep aborts only sessions on that model", async () => {
   let remaining = 50;
   const scopedConfig = {
     ...config,

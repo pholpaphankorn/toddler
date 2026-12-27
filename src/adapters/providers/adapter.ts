@@ -8,7 +8,7 @@ export interface LimitSignal {
   resetsAt?: number;
 }
 
-// Why a provider's login stopped a run, and whether a sign-in is the fix.
+// Why a provider's login put it to sleep, and whether a sign-in is the fix.
 export interface LoginStop {
   why: string;
   signIn: boolean;
@@ -33,7 +33,7 @@ export interface ProviderAdapter {
   readOnlyScoring: boolean;
   // The flags a read-only scoring session swaps in for the provider's bypass flag.
   readOnlyFlags: { bypass: string; readOnly: string };
-  // Whether a failed login renewal before a stage stops the provider (false: the stage starts anyway).
+  // Whether a failed login renewal before a stage puts the provider to sleep (false: the stage starts anyway).
   failedRenewalStops: boolean;
   // Under this many milliseconds of login left, the login is renewed before a stage.
   loginNeedMs(stageTimeoutMinutes: number): number;
