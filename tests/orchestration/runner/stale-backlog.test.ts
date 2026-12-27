@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { recordFindings } from "../../fakes.ts";
-import { fixture, issue } from "../../runner-fixture.ts";
+import { fixture, issue, until } from "../../runner-fixture.ts";
 
 // The bug this pins: the fill read #2 as blocked, #1 landed before that pass ended, and the run called itself idle.
 test("an issue whose blocker lands while the fill pass reads the backlog still starts in the same run", async () => {
@@ -236,8 +236,7 @@ test("a finder that ends while the fill pass reads the backlog does not let the 
     if (++reads === 2 && h.runner.finders.busy && !finderEnded) {
       finderEnded = true;
       release();
-      while (h.runner.finders.busy)
-        await new Promise((resolve) => setImmediate(resolve));
+      await until(() => !h.runner.finders.busy);
     }
     return answer;
   };
