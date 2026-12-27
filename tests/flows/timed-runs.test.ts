@@ -88,11 +88,11 @@ test("a landing still waiting when the deadline passes ends the run instead of h
   assert.equal(h.state.jobs[1].status, "landing");
 });
 
-// Quota stopped for everyone, one issue held back.
+// Quota sleeping for everyone, one issue held back.
 const quotaStopped = (h: ReturnType<typeof fixture>) => {
   Object.assign(h.quotas, {
     available: () => false,
-    stops: () => [{ kind: "stop", reason: "five-hour window low" }],
+    sleeps: () => [{ kind: "condition", reason: "five-hour window low" }],
   });
 };
 
@@ -135,7 +135,7 @@ test("in host mode stopped quota still sleeps", async () => {
   h.clock.wait = async (ms, signal) => {
     slept++;
     // Quota returns once the run has slept.
-    Object.assign(h.quotas, { available: () => true, stops: () => [] });
+    Object.assign(h.quotas, { available: () => true, sleeps: () => [] });
     await wait(ms, signal);
   };
   const outcome = await h.runner.run("main");
@@ -254,7 +254,7 @@ test("a token on the first line of an attention detail is redacted, and a cut-of
   );
 });
 
-test("in server mode a pending forge backoff does not make a quota-stopped run sleep", async () => {
+test("in server mode a pending forge backoff does not make a quota-sleeping run sleep", async () => {
   const h = fixture({}, { server: true });
   h.tracker.issues = async () => [issue(1)];
   quotaStopped(h);

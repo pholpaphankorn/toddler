@@ -242,9 +242,9 @@ test("a run that sleeps writes sleeping spans with their result", async () => {
   tracker.issues = async () => [issue(1)];
   let held = true;
   quotas.available = () => !held;
-  quotas.stops = ((provider: string) =>
+  quotas.sleeps = ((provider: string) =>
     held && provider === "codex"
-      ? [{ kind: "stop", model: undefined, reason: "out of quota" }]
+      ? [{ kind: "condition", model: undefined, reason: "out of quota" }]
       : []) as never;
   const wait = clock.wait;
   clock.wait = async (ms, signal) => {

@@ -219,9 +219,9 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     refresh: async () => {},
     stop: () => {},
     reading: (_name: Provider) => usage(50),
-    stops: (_name: Provider): ReturnType<Quotas["stops"]> => [],
+    sleeps: (_name: Provider): ReturnType<Quotas["sleeps"]> => [],
     retryAt: (_name: Provider): number | undefined => undefined,
-    loginStops: () => [],
+    loginSleeps: () => [],
     now: () => Date.now(),
   };
   // A real Quotas keeps its methods; a plain object is merged into the fake.

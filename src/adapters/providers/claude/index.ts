@@ -108,7 +108,7 @@ export const claudeAdapter = (
     // A token from CLAUDE_USAGE_TOKEN_COMMAND is not the host login, so renewing that would not help.
     if (response.status === 401 && !process.env.CLAUDE_USAGE_TOKEN_COMMAND) {
       const stop = claudeStopCase(await readCredentials());
-      // An expired access token is renewed at once and the read repeated; only a failed renewal stops Claude.
+      // An expired access token is renewed at once and the read repeated; only a failed renewal puts Claude to sleep.
       if (stop.lapsed && loginMode() === "host" && !renewed)
         if (await this.renewLogin()) return this.readUsage(config, true);
       if (stop.signIn) refused.login = fingerprint(token);

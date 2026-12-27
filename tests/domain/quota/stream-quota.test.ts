@@ -31,7 +31,7 @@ test("a stream reading drives the same quota state as an endpoint reading", asyn
   const quotas = new Quotas(config, refused);
   quotas.stream = s;
   await quotas.refresh();
-  const viaStream = quotas.stops("claude");
+  const viaStream = quotas.sleeps("claude");
   assert.equal(viaStream.length, 1);
   const endpoint = new Quotas(config, async () =>
     validateUsage({
@@ -43,7 +43,7 @@ test("a stream reading drives the same quota state as an endpoint reading", asyn
     }),
   );
   await endpoint.refresh();
-  assert.deepEqual(viaStream, endpoint.stops("claude"));
+  assert.deepEqual(viaStream, endpoint.sleeps("claude"));
 });
 
 test("with no reading yet a Claude stage still starts, and doctor data stays unknown", async () => {
@@ -52,7 +52,7 @@ test("with no reading yet a Claude stage still starts, and doctor data stays unk
   quotas.stream = s;
   await quotas.refresh();
   assert.equal(quotas.available("claude"), true);
-  assert.deepEqual(quotas.stops("claude"), []);
+  assert.deepEqual(quotas.sleeps("claude"), []);
   assert.equal(await s.reading("claude"), undefined);
 });
 

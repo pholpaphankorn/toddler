@@ -13,7 +13,7 @@ import {
 import { StreamQuota } from "../../domain/quota/index.ts";
 import {
   Quotas,
-  loadStopConditions,
+  loadSleepConditions,
   sharedUsage,
 } from "../../domain/quota/index.ts";
 import { selectLoops } from "../../domain/config/index.ts";
@@ -53,7 +53,7 @@ export async function wire(
   const flags = readFlags(args);
   const loops = selectLoops(config.loops, flags.loops);
   const ranker = await loadRanker(root, config);
-  const stopConditions = await loadStopConditions(root, config);
+  const sleepConditions = await loadSleepConditions(root, config);
   const statePath = join(root, ".sandcastle/state.json");
   const state = loadState(statePath, config.repository);
   const machine = new MachineStore();
@@ -72,7 +72,7 @@ export async function wire(
       read: (provider) => night.note({ quotaRead: provider }),
       backoff: () => night.note({ wait: "quota back-off", what: "usage read" }),
     }),
-    stopConditions,
+    sleepConditions,
   );
   quotas.stream = streams;
   return {

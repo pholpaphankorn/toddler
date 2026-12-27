@@ -1,4 +1,4 @@
-// Owns renewing a provider login on the host and turning a failed stage into a StageFailure, stopping the provider on a limit. Leaves deciding when to renew and what a failure ends to stage-call.ts.
+// Owns renewing a provider login on the host and turning a failed stage into a StageFailure, putting the provider to sleep on a limit. Leaves deciding when to renew and what a failure ends to stage-call.ts.
 import { providerAdapters } from "../../adapters/providers/index.ts";
 import type { Provider } from "../../domain/config/index.ts";
 import type { Reservation, Scheduler } from "../scheduler/index.ts";
@@ -59,7 +59,7 @@ export async function failed(
   started?: number,
 ): Promise<StageFailure> {
   const { limit, log, plain, note, agentFailed } = error as StageFailure;
-  // A limit refusal stops the provider; with no signal a reading decides. The callers then see it unavailable and put the job back to ready.
+  // A limit refusal puts the provider to sleep; with no signal a reading decides. The callers then see it unavailable and put the job back to ready.
   // An agent's own exit is judged only by a reading begun after the stage started: the kept one may predate a limit reached since.
   if (limit) scheduler.limitStop(provider, reservation.model, limit);
   else if (!reservation.signal.aborted)

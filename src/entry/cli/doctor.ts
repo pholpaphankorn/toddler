@@ -20,7 +20,7 @@ import {
   renderNight,
 } from "../../domain/outcome/index.ts";
 import { StreamQuota } from "../../domain/quota/index.ts";
-import { loadStopConditions } from "../../domain/quota/index.ts";
+import { loadSleepConditions } from "../../domain/quota/index.ts";
 import {
   readUsage,
   type Reading,
@@ -67,9 +67,9 @@ export async function doctor(config: Config, root: string) {
     const day = localDay(Date.now());
     return renderNight(await readNight(new MachineStore()), day).join("\n");
   });
-  for (const name of config.stopConditions)
-    await check(`Stop condition ${name}`, async () => {
-      await loadStopConditions(root, { ...config, stopConditions: [name] });
+  for (const name of config.sleepConditions)
+    await check(`Sleep condition ${name}`, async () => {
+      await loadSleepConditions(root, { ...config, sleepConditions: [name] });
       return name;
     });
   await check("Sandcastle", async () => {

@@ -86,7 +86,7 @@ test("codex date form with an ordinal parses, and garbage lines are ignored", ()
   assert.equal(codex.limitSignal("not json"), undefined);
 });
 
-test("Codex limits stop the provider even for a model-specific bucket", () => {
+test("Codex limits put the provider to sleep even for a model-specific bucket", () => {
   assert.equal(codex.limitModel("seven_day_opus", "opus"), undefined);
 });
 

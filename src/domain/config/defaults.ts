@@ -11,7 +11,7 @@ export const efforts = {
 export const defaults = {
   providers: [...providers],
   ranking: "balanced" as string,
-  stopConditions: [] as string[],
+  sleepConditions: [] as string[],
   remote: "origin",
   forge: "github" as "github" | "gitlab" | "none",
   issues: "forge" as "forge" | "files",
@@ -25,7 +25,7 @@ export const defaults = {
   adultLabel: "adult",
   // Whether toddler may read the timestamps of this repository's Claude Code and Codex sessions to time adult issues; setup asks once.
   readSessions: false,
-  stopAt: {
+  sleepAt: {
     codex: { fiveHour: 5, weekly: 10 },
     claude: { fiveHour: 5, weekly: 10 },
   } as Record<Provider, { fiveHour: number; weekly: number }>,

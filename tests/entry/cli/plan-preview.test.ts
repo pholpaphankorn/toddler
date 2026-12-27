@@ -108,7 +108,7 @@ test("plan text: a non-parallel-safe issue waits", async () => {
   assert.match(out, /1 of 2 free \(held by #1\)/);
 });
 
-test("plan text: each stop kind with its lift line, and would sleep", async () => {
+test("plan text: each sleep kind with its wake line, and would sleep", async () => {
   const { scheduler, quotas } = await setup({
     codex: reading({ fiveHour: 3 }),
     claude: new Error("boom"),
@@ -122,16 +122,16 @@ test("plan text: each stop kind with its lift line, and would sleep", async () =
   assert.match(
     out,
     new RegExp(
-      `stop codex: fiveHour remaining 3% \\(stop at 5%\\); lifts when a reading is above 5% \\(resets ${R}\\)`,
+      `codex sleeping: fiveHour remaining 3% \\(sleep at 5%\\); wakes when a reading is above 5% \\(resets ${R}\\)`,
     ),
   );
   assert.match(
     out,
-    /stop claude: subscription usage could not be verified: boom \(run doctor for details\); recheck on next read/,
+    /claude sleeping: subscription usage could not be verified: boom \(run doctor for details\); recheck on next read/,
   );
   assert.match(
     out,
-    /#1 Issue 1: implementation — codex stopped for .*, claude stopped for /,
+    /#1 Issue 1: implementation — codex sleeping for .*, claude sleeping for /,
   );
   assert.match(out, new RegExp(`Would sleep until ${RECHECK} \\(`));
   assert.match(out, /claude: usage could not be verified, recheck/);
@@ -144,11 +144,11 @@ test("plan text: limit failure is held until its time; ordinary usage lifts on a
   const out = text(scheduler, []);
   assert.match(
     out,
-    new RegExp(`stop claude: .*held until ${R}; held until ${R}`),
+    new RegExp(`claude sleeping: .*held until ${R}; held until ${R}`),
   );
   assert.match(
     out,
-    /stop codex: provider reports ordinary usage not allowed; lifts when a reading allows it; recheck on next read/,
+    /codex sleeping: provider reports ordinary usage not allowed; wakes when a reading allows it; recheck on next read/,
   );
 });
 

@@ -28,15 +28,15 @@ function idleRun(seams: Seams = {}, minutes?: number) {
   h.tracker.issues = async () => [issue(1)];
   return h;
 }
-// Every provider stopped by a five-hour window that resets in under 17 minutes: the issue is held and a wake is planned.
+// Every provider sleeping from a five-hour window that resets in under 17 minutes: the issue is held and a wake is planned.
 const stopped = (h: ReturnType<typeof fixture>) =>
   Object.assign(h.quotas, {
     available: () => false,
-    stops: () => [{ kind: "stop", reason: "five-hour window low" }],
+    sleeps: () => [{ kind: "condition", reason: "five-hour window low" }],
   });
 // No provider has quota and nothing says when it returns: the issue is held with no wake to plan.
 const noQuota = (h: ReturnType<typeof fixture>) =>
-  Object.assign(h.quotas, { available: () => false, stops: () => [] });
+  Object.assign(h.quotas, { available: () => false, sleeps: () => [] });
 // A forge call that failed twice: its retry is owed two minutes from now.
 const retryOwed = (h: ReturnType<typeof fixture>) => {
   for (let i = 0; i < 2; i++)

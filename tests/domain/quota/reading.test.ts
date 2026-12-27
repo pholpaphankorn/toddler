@@ -70,7 +70,7 @@ test("a 429 holds both runs until the back-off ends; running sessions are not ca
     b = s.quotas();
   a.now = b.now = s.now;
   let cancelled = 0;
-  a.onStop = b.onStop = () => cancelled++;
+  a.onSleep = b.onSleep = () => cancelled++;
   await a.refresh();
   await b.refresh();
   assert.equal(s.reads(), 1);

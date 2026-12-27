@@ -54,7 +54,7 @@ test("a 429 waits for Retry-After (else 300 s), says rate limited and logs heade
     try {
       await quotas.refresh();
       assert.equal(quotas.available("claude"), false);
-      const [stop] = quotas.stops("claude");
+      const [stop] = quotas.sleeps("claude");
       assert.match(stop.reason, /rate limited/);
       // Polls inside the wait make no request.
       now += 60_000;

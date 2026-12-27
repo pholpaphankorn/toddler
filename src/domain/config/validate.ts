@@ -23,6 +23,20 @@ export function validateProject(
       throw new Error(
         `${path}: ${key} is a limit shared by every project; set it in the machine settings file ${settingsFile(machineDir())}`,
       );
+  // Keys beyond the defaults that the config type also holds; a key outside both lists, such as a renamed or misspelt one, is refused rather than silently dropped.
+  const known = new Set([
+    ...Object.keys(defaults),
+    "repository",
+    "mergeMethod",
+    "verify",
+    "liveTest",
+    "install",
+    "format",
+    "parentControl",
+    "autoMerge",
+  ]);
+  for (const key of Object.keys(project))
+    if (!known.has(key)) throw new Error(`${path}: unknown setting ${key}`);
   if (project.autoMerge !== undefined) {
     if (typeof project.autoMerge !== "boolean")
       throw new Error(`${path}: invalid autoMerge`);
@@ -197,27 +211,27 @@ export function validateConfig(
   )
     throw new Error(`${path}: invalid ranking`);
   if (
-    !Array.isArray(config.stopConditions) ||
-    config.stopConditions.some(
+    !Array.isArray(config.sleepConditions) ||
+    config.sleepConditions.some(
       (name) => typeof name !== "string" || !name.trim() || isAbsolute(name),
     )
   )
-    throw new Error(`${path}: invalid stopConditions`);
-  if (project.stopAt !== undefined) {
+    throw new Error(`${path}: invalid sleepConditions`);
+  if (project.sleepAt !== undefined) {
     if (
-      !project.stopAt ||
-      typeof project.stopAt !== "object" ||
-      Array.isArray(project.stopAt)
+      !project.sleepAt ||
+      typeof project.sleepAt !== "object" ||
+      Array.isArray(project.sleepAt)
     )
-      throw new Error(`${path}: invalid stopAt`);
-    for (const [provider, thresholds] of Object.entries(project.stopAt)) {
+      throw new Error(`${path}: invalid sleepAt`);
+    for (const [provider, thresholds] of Object.entries(project.sleepAt)) {
       if (
         !providers.includes(provider as Provider) ||
         !thresholds ||
         typeof thresholds !== "object" ||
         Array.isArray(thresholds)
       )
-        throw new Error(`${path}: invalid stopAt provider ${provider}`);
+        throw new Error(`${path}: invalid sleepAt provider ${provider}`);
       for (const [name, value] of Object.entries(thresholds)) {
         if (
           !["fiveHour", "weekly"].includes(name) ||
@@ -227,7 +241,7 @@ export function validateConfig(
           value > 100
         )
           throw new Error(
-            `${path}: invalid stopAt threshold ${provider}.${name}`,
+            `${path}: invalid sleepAt threshold ${provider}.${name}`,
           );
       }
     }

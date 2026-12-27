@@ -164,7 +164,7 @@ export async function run(
       version,
       providers: config.providers,
       baseBranch: () => runner.defaultBranch(),
-      // A provider with no login is stopped until a host login check passes; the other carries on.
+      // A provider with no login is sleeping until a host login check passes; the other carries on.
       prepare: async () => {
         for (const provider of config.providers) {
           const warning = await providerAdapters[provider]
@@ -176,7 +176,7 @@ export async function run(
           try {
             await providerAdapters[provider].login();
           } catch (error) {
-            quotas.loginStop(
+            quotas.loginSleep(
               provider,
               loginMode() === "server" ? (error as Error).message : "no login",
             );

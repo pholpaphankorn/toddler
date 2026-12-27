@@ -44,17 +44,17 @@ export function planJson(
       quotas.providers("reading").map((p) => [p, quotas.reading(p)]),
     ),
     unavailable: Object.fromEntries(
-      quotas.providers("stop").flatMap((p) => {
-        const wide = quotas.stops(p).find((s) => s.model === undefined);
+      quotas.providers("sleeping").flatMap((p) => {
+        const wide = quotas.sleeps(p).find((s) => s.model === undefined);
         return wide ? [[p, wide.reason]] : [];
       }),
     ),
     unavailableModels: Object.fromEntries(
-      quotas.providers("modelStop").map((p) => [
+      quotas.providers("modelSleeping").map((p) => [
         p,
         Object.fromEntries(
           quotas
-            .stops(p)
+            .sleeps(p)
             .filter((s) => s.model !== undefined)
             .map((s) => [s.model, s.reason]),
         ),
@@ -84,14 +84,14 @@ export function planText(
     w?.resetsAt ? ` (resets ${when(w.resetsAt * 1000)})` : "";
   const left = (name: string, w?: Window | null) =>
     w ? `${name} ${w.remainingPercent}% left${resets(w)}` : `${name} n/a`;
-  // How a stop lifts, from its reason; the model (if any) picks the window a threshold is read from.
-  const lift = (
+  // How a sleep ends, from its reason; the model (if any) picks the window a threshold is read from.
+  const wakeWhen = (
     provider: Provider,
     reason: string,
     reading?: Reading,
     model?: string,
   ) => {
-    const threshold = /^(fiveHour|weekly) remaining .*\(stop at (\d+)%\)/.exec(
+    const threshold = /^(fiveHour|weekly) remaining .*\(sleep at (\d+)%\)/.exec(
       reason,
     );
     if (threshold) {
@@ -111,17 +111,17 @@ export function planText(
       const window = windows
         .filter((w): w is Window => !!w)
         .sort((a, b) => a.remainingPercent - b.remainingPercent)[0];
-      return `lifts when a reading is above ${threshold[2]}%${resets(window)}`;
+      return `wakes when a reading is above ${threshold[2]}%${resets(window)}`;
     }
     const held = /held until (\S+)$/.exec(reason);
     if (held) return `held until ${held[1]}`;
     if (
       quotas
-        .stops(provider)
+        .sleeps(provider)
         .some((s) => s.model === undefined && s.kind === "unverified")
     )
       return "recheck on next read";
-    return "lifts when a reading allows it; recheck on next read";
+    return "wakes when a reading allows it; recheck on next read";
   };
   const why = ({ reason, role }: Wait) =>
     reason.kind === "no-slot"
@@ -131,7 +131,7 @@ export function planText(
         : config.providers
             .map(
               (p) =>
-                `${p} stopped for ${scheduler.modelsOf(role, p).join(", ")}`,
+                `${p} sleeping for ${scheduler.modelsOf(role, p).join(", ")}`,
             )
             .join(", ");
   const out = ["Providers"];
@@ -144,15 +144,17 @@ export function planText(
           : "usage unknown") +
         `, running ${scheduler.running(provider)}`,
     );
-    const stops = quotas.stops(provider);
-    const wide = stops.find((s) => s.model === undefined)?.reason;
+    const providerSleeps = quotas.sleeps(provider);
+    const wide = providerSleeps.find((s) => s.model === undefined)?.reason;
     if (wide)
       out.push(
-        `    stop ${provider}: ${wide}; ${lift(provider, wide, reading)}`,
+        `    ${provider} sleeping: ${wide}; ${wakeWhen(provider, wide, reading)}`,
       );
-    for (const { model, reason } of stops.filter((s) => s.model !== undefined))
+    for (const { model, reason } of providerSleeps.filter(
+      (s) => s.model !== undefined,
+    ))
       out.push(
-        `    stop ${provider} (${model}): ${reason}; ${lift(provider, reason, reading, model)}`,
+        `    ${provider} (${model}) sleeping: ${reason}; ${wakeWhen(provider, reason, reading, model)}`,
       );
   }
   out.push("", "Models (in preference order)");

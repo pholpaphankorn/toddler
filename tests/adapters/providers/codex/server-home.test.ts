@@ -107,7 +107,7 @@ test("a seed fills an empty home once, privately, and never overwrites a login",
     assert.equal(JSON.parse(await codexAuth()).tokens.access_token, "a");
   }));
 
-test("no login and no seed stops Codex naming toddler login codex and CODEX_AUTH_JSON_FILE", () =>
+test("no login and no seed puts Codex to sleep naming toddler login codex and CODEX_AUTH_JSON_FILE", () =>
   server({}, async () => {
     assert.match(codexLoginSource(), /holds no login/);
     await assert.rejects(codexAuth(), /CODEX_AUTH_JSON_FILE/);

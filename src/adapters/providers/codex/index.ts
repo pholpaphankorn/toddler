@@ -59,7 +59,7 @@ export const codexAdapter = (
     bypass: "--dangerously-bypass-approvals-and-sandbox",
     readOnly: "--sandbox read-only",
   },
-  // A failed renewal before a stage stops Codex, since its stage timeout is what the renewal must cover.
+  // A failed renewal before a stage puts Codex to sleep, since its stage timeout is what the renewal must cover.
   failedRenewalStops: true,
   loginNeedMs: (stageTimeoutMinutes: number) => stageTimeoutMinutes * 60_000,
   timingFeature: 1,
@@ -71,7 +71,7 @@ export const codexAdapter = (
     "CODEX_API_KEY",
     "CODEX_USAGE_COMMAND",
   ],
-  // Codex's login has no stop case of its own: a failed login stops it with the default reason.
+  // Codex's login has no sleep case of its own: a failed login puts it to sleep with the default reason.
   stopCase: async (): Promise<undefined> => undefined,
   loginWarning: async (): Promise<undefined> => undefined,
   loginLifetime: async (): Promise<undefined> => undefined,
@@ -128,7 +128,7 @@ export const codexAdapter = (
     command: "codex",
     status: ["login", "status"],
     login: ["login"],
-    // What to tell the user when the login stops a run: server mode signs into the toddler home.
+    // What to tell the user when the login puts a provider to sleep: server mode signs into the toddler home.
     stopCommand: (): string =>
       loginMode() === "server" ? "toddler login codex" : "codex login",
   },
