@@ -160,3 +160,98 @@ test("an issue a finder writes while the fill pass reads the backlog still start
     "the pass in which the session ended read the backlog without #1",
   );
 });
+
+// The bug this pins: with two finders due, the first wrote #1 and ended while the pass read the backlog, and the pass
+// still started the second finder from that stale read, so #1 waited behind it.
+test("a finder that ends while the fill pass reads the backlog does not let the next finder start before its issue", async () => {
+  const order: string[] = [];
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let firstStarted = false;
+  const h = fixture(
+    {
+      forge: "none",
+      landing: "request",
+      loops: ["implement-review", "a", "b"],
+    },
+    {
+      finderRoles: (host) => {
+        const role = (loop: string, body: () => Promise<void>) => ({
+          loop,
+          async startIfDue(
+            baseBranch: string,
+            baseSha: string,
+            track: (promise: Promise<void>) => void,
+          ) {
+            if (loop === "a" ? firstStarted : order.includes("b")) return false;
+            if (loop === "a") firstStarted = true;
+            return host.session(
+              {
+                role: "review",
+                job: {
+                  number: 0,
+                  branch: `toddler/finder-${loop}`,
+                  baseBranch,
+                  baseSha,
+                  status: "implementation",
+                  reviewRounds: 0,
+                  mergeFixRounds: 0,
+                },
+                body,
+                failed(error: unknown) {
+                  throw error;
+                },
+              },
+              track,
+            );
+          },
+        });
+        return [
+          role("a", async () => {
+            await released;
+            order.push("a writes #1");
+            written.push({} as never);
+          }),
+          role("b", async () => {
+            order.push("b");
+          }),
+        ];
+      },
+    },
+  );
+  const written: unknown[] = [];
+  h.tracker.issues = async () => written.map((_, i) => issue(i + 1));
+  // Each pass starts by rechecking held requests, then reads the backlog twice: for the format check and for the fill.
+  let reads = 0;
+  const recheck = h.runner.landing.recheck.bind(h.runner.landing);
+  h.runner.landing.recheck = (signal) => {
+    reads = 0;
+    return recheck(signal);
+  };
+  let finderEnded = false;
+  const issues = h.tracker.issues;
+  h.tracker.issues = async () => {
+    const answer = await issues();
+    // The fill has its answer; the first finder now writes #1 and gives its slot back before the pass ends.
+    if (++reads === 2 && h.runner.finders.busy && !finderEnded) {
+      finderEnded = true;
+      release();
+      while (h.runner.finders.busy)
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+    return answer;
+  };
+  const stage = h.fakeStage.run.bind(h.fakeStage);
+  h.fakeStage.run = async (request) => {
+    if (!request.finder) order.push("issue");
+    return stage(request);
+  };
+  const outcome = await h.runner.run("main");
+  assert.deepEqual(outcome.landed, [1]);
+  assert.deepEqual(order.slice(0, 2), ["a writes #1", "issue"]);
+  assert.equal(
+    order.includes("b"),
+    true,
+    "the second finder still starts once the issue is done",
+  );
+});

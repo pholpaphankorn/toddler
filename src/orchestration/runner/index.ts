@@ -863,13 +863,14 @@ export class Runner {
     } while (this.offlineSince !== undefined);
     return true;
   }
-  // One pass over the loops this run holds, on a base read once: the issues first, then a finder only when they are idle.
+  // One pass over the loops this run holds, on a base read once: the issues first, then a finder only when they are idle and no work ended during the pass.
   async fill(
     baseBranch: string,
     track: (promise: Promise<void>) => void,
   ): Promise<void> {
     const issues = this.loops.includes("implement-review");
     if (!issues && this.finders.busy) return;
+    const endedBefore = this.workEnded;
     if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
     const base = await this.forgeRead("fill base", () =>
       this.forge.base(baseBranch),
@@ -877,6 +878,8 @@ export class Runner {
     const baseSha = await this.git(["rev-parse", base.ref]);
     if (!issues) await this.scheduler.refresh();
     else if (!(await fill(this, base, baseSha, track))) return;
+    // Work that ended during the reads can have written an issue this pass did not see: no finder starts on that stale view, and the run loop reads again (spec 23).
+    if (this.workEnded !== endedBefore) return;
     await this.finders.startDue(base.branch, baseSha, track);
   }
   // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
