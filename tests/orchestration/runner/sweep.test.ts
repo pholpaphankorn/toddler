@@ -1,7 +1,7 @@
 import { summarize } from "../../../src/domain/outcome/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue } from "../../runner-fixture.ts";
+import { fixture, issue, parked, until } from "../../runner-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AttentionError } from "../../../src/domain/jobs/index.ts";
@@ -100,6 +100,75 @@ test("sweep removes a scratch sandbox an earlier run left and keeps this run's o
     assert.equal(existsSync(path(live)), true);
     assert.equal(git("branch", "--list", live), `+ ${live}`);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A low-disk sweep can run while a finder session is still working in its worktree.
+test("sweep keeps a running finder's worktree and removes it once the session has ended", async () => {
+  const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const release = new AbortController();
+  const tracked: Promise<void>[] = [];
+  try {
+    git("init", "-q");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "initial",
+    );
+    const { runner, fakeStage } = fixture(
+      { loops: ["testing"] },
+      {
+        root,
+        // The sweep's own commands reach the real repository; the rest stay with the fixture.
+        git:
+          (next) =>
+          async (file, args = [], options) =>
+            ["for-each-ref", "worktree", "branch"].includes(args[0])
+              ? git(...args)
+              : next(file, args, options),
+      },
+    );
+    let branch: string | undefined;
+    fakeStage.run = async ({ job }) => {
+      branch = job.branch;
+      await parked(release.signal);
+      return {
+        log: "",
+        sha: job.baseSha,
+        stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
+        verification: "",
+      };
+    };
+    await runner.fill("main", (promise) => void tracked.push(promise));
+    await until(() => branch !== undefined);
+    const worktree = join(
+      root,
+      ".sandcastle",
+      "worktrees",
+      branch!.replaceAll("/", "-"),
+    );
+    git("worktree", "add", "-q", "-b", branch!, worktree);
+
+    await runner.sweep();
+    assert.equal(existsSync(worktree), true);
+    assert.notEqual(git("branch", "--list", branch!), "");
+
+    release.abort();
+    await Promise.all(tracked);
+    await runner.sweep();
+    assert.equal(existsSync(worktree), false);
+    assert.equal(git("branch", "--list", branch!), "");
+  } finally {
+    release.abort();
+    await Promise.allSettled(tracked);
     rmSync(root, { recursive: true, force: true });
   }
 });

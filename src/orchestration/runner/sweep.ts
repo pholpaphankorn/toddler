@@ -21,7 +21,8 @@ export interface SweepDeps {
   // When this runner started, by its clock. A scratch sandbox's branch carries its creation time, so one created
   // earlier belongs to a process that died before discarding it (a kill -9 during a scoring or planning call).
   startedAt: number;
-  finding?: Promise<void>;
+  // Whether a finder session is running: its worktree is in use.
+  finderBusy: boolean;
   sweepPending: boolean;
   sweeping?: Promise<void>;
   guarded<T>(key: string, call: () => Promise<T>): Promise<T | undefined>;
@@ -176,7 +177,7 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
         continue;
       if (
         (!verify && !issue && !finder && !deadScratch) ||
-        (finder && deps.finding) ||
+        (finder && deps.finderBusy) ||
         deps.working.has(number) ||
         deps.landingJobs.has(number)
       )

@@ -640,6 +640,9 @@ export class Runner {
         return runner.landingJobs;
       },
       startedAt: runner.startedAt,
+      get finderBusy() {
+        return runner.finders.busy;
+      },
       get sweepPending() {
         return runner.sweepPending;
       },
