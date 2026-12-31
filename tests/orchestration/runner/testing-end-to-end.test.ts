@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { command } from "../../../src/infrastructure/utils/index.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
@@ -113,7 +113,7 @@ function sessions(repo: ReturnType<typeof scratch>) {
   const run = async (findings: object[]) => {
     answer = findings;
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     return runner;
   };

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { config, fixture } from "../../runner-fixture.ts";
+import { config, fixture, fillSlots } from "../../runner-fixture.ts";
 import { command } from "../../../src/infrastructure/utils/index.ts";
 import { loopNames } from "../../../src/domain/config/index.ts";
 import {
@@ -51,10 +51,10 @@ test("a made-up finder role starts its session at idle", async () => {
     },
   );
   const tracked: Promise<void>[] = [];
-  await runner.fill("main", (p) => tracked.push(p));
+  await fillSlots(runner, "main", (p) => tracked.push(p));
   await Promise.all(tracked);
   assert.deepEqual(ran, ["body"]);
-  assert.equal(runner.finders.busy, false);
+  assert.equal(runner.activity.finding, false);
 });
 
 // Every role the built-in registry holds names a loop the config and the CLI accept, so a role cannot run where it is not selectable.
@@ -147,7 +147,7 @@ test("with every role due, the sessions start in run order: security, refactorin
   try {
     for (let fill = 0; fill < 3; fill++) {
       const tracked: Promise<void>[] = [];
-      await runner.fill("main", (p) => tracked.push(p));
+      await fillSlots(runner, "main", (p) => tracked.push(p));
       await Promise.all(tracked);
     }
   } finally {

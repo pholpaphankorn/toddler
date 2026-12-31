@@ -1,7 +1,13 @@
 import { summarize } from "../../../src/domain/outcome/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, parked, until } from "../../runner-fixture.ts";
+import {
+  fixture,
+  issue,
+  parked,
+  until,
+  fillSlots,
+} from "../../runner-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AttentionError } from "../../../src/domain/jobs/index.ts";
@@ -48,7 +54,7 @@ test("sweep removes both moved and detached verify worktrees", async () => {
             git(...args),
       },
     );
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(moved), false);
     assert.equal(existsSync(detached), false);
     assert.equal(git("branch", "--list", branch), "");
@@ -77,7 +83,7 @@ test("sweep removes a scratch sandbox an earlier run left and keeps this run's o
     );
     const managed = join(root, ".sandcastle", "worktrees");
     mkdirSync(managed, { recursive: true });
-    const { runner } = fixture(
+    const { runner, clock } = fixture(
       {},
       {
         root,
@@ -87,14 +93,14 @@ test("sweep removes a scratch sandbox an earlier run left and keeps this run's o
             git(...args),
       },
     );
-    const dead = `toddler/init-${runner.startedAt - 60_000}-0a1b2c3d`;
-    const live = `toddler/init-${runner.startedAt + 1}-4e5f6a7b`;
+    const dead = `toddler/init-${clock.now() - 60_000}-0a1b2c3d`;
+    const live = `toddler/init-${clock.now() + 1}-4e5f6a7b`;
     const path = (branch: string) => join(managed, branch.replace("/", "-"));
     for (const branch of [dead, live]) {
       git("branch", branch);
       git("worktree", "add", "-q", path(branch), branch);
     }
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(path(dead)), false);
     assert.equal(git("branch", "--list", dead), "");
     assert.equal(existsSync(path(live)), true);
@@ -147,7 +153,7 @@ test("sweep keeps a running finder's worktree and removes it once the session ha
         verification: "",
       };
     };
-    await runner.fill("main", (promise) => void tracked.push(promise));
+    await fillSlots(runner, "main", (promise) => void tracked.push(promise));
     await until(() => branch !== undefined);
     const worktree = join(
       root,
@@ -157,13 +163,13 @@ test("sweep keeps a running finder's worktree and removes it once the session ha
     );
     git("worktree", "add", "-q", "-b", branch!, worktree);
 
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(worktree), true);
     assert.notEqual(git("branch", "--list", branch!), "");
 
     release.abort();
     await Promise.all(tracked);
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(worktree), false);
     assert.equal(git("branch", "--list", branch!), "");
   } finally {
@@ -206,7 +212,7 @@ test("sweep rejects a symlink alias to an outside worktree", async () => {
               : git(...args),
       },
     );
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(outside), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -234,8 +240,8 @@ test("concurrent sweeps share a backlog read after local verify cleanup", async 
       finish = resolve;
     });
   };
-  const first = runner.sweep();
-  const second = runner.sweep();
+  const first = runner.workspace.sweep();
+  const second = runner.workspace.sweep();
   while (!finish) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(reads, 1);
   assert.ok(
@@ -278,7 +284,7 @@ test("startup removes a moved managed verify worktree even with a same-named tag
             git(...args),
       },
     );
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(moved), false);
     assert.equal(git("branch", "--list", branch), "");
     assert.equal(git("tag", "--list", branch), branch);
@@ -322,7 +328,7 @@ test("a verify path containing a newline cannot remove a resumable worktree", as
       },
     );
     tracker.issues = async () => [issue(1)];
-    await runner.sweep();
+    await runner.workspace.sweep();
     assert.equal(existsSync(keep), true);
     assert.equal(existsSync(verify), false);
   } finally {
@@ -347,7 +353,7 @@ test("startup preserves a verify worktree belonging to another checkout", async 
         },
     },
   );
-  await runner.sweep();
+  await runner.workspace.sweep();
   assert.ok(!events.some((e) => e.includes(foreign)));
   assert.ok(
     !events.some((e) => e.join(" ") === "git branch -D toddler/verify-9-abc"),
@@ -398,7 +404,7 @@ test("startup keeps a resumable branch checked out in a stale issue directory", 
   state.jobs[1] = { number: 1, status: "landed" } as never;
   state.jobs[2] = { number: 2, status: "review" } as never;
   tracker.issues = async () => [issue(2)];
-  await runner.sweep();
+  await runner.workspace.sweep();
   assert.ok(
     !events.some(
       (e) => e.slice(1).join(" ") === `worktree remove --force ${path}`,
@@ -437,7 +443,7 @@ test("startup removes detached managed verify worktrees and landed branches offl
     tracker.issues = async () => {
       throw new Error("offline");
     };
-    await runner.sweep();
+    await runner.workspace.sweep();
     const calls = events.map((e) => e.slice(1).join(" "));
     assert.ok(calls.includes(`worktree remove --force ${detached}`));
     assert.ok(!calls.includes("branch -D toddler/issue-1"));
@@ -452,7 +458,7 @@ test("startup removes detached managed verify worktrees and landed branches offl
 
 test("startup finds detached verify worktrees when the checkout sits under a managed verify worktree", async () => {
   const verifyRoot = join(
-    fixture().runner.root,
+    fixture().runner.project.root,
     ".sandcastle/worktrees/toddler-verify-260-abc",
   );
   const detached = join(
@@ -475,7 +481,7 @@ test("startup finds detached verify worktrees when the checkout sits under a man
   tracker.issues = async () => {
     throw new Error("offline");
   };
-  await runner.sweep();
+  await runner.workspace.sweep();
   const calls = events.map((e) => e.slice(1).join(" "));
   assert.ok(calls.includes(`worktree remove --force ${detached}`));
 });
@@ -536,7 +542,7 @@ test("startup sweeps stale issue and verify branches but keeps resumable and att
 
 const worktree = (branch: string) =>
   join(
-    fixture().runner.root,
+    fixture().runner.project.root,
     ".sandcastle/worktrees",
     branch.replaceAll("/", "-"),
   );

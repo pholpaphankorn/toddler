@@ -15,7 +15,7 @@ import {
   type Config,
 } from "../../../src/domain/config/index.ts";
 import type { Job } from "../../../src/orchestration/runner/index.ts";
-import { rolePrompt } from "../../../src/orchestration/runner/prompts.ts";
+import { rolePrompt } from "../../../src/orchestration/runner/agents/prompts.ts";
 import { StageFailure } from "../../../src/orchestration/stage/errors.ts";
 import {
   Stage,

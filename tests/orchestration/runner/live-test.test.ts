@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { liveTest } from "../../../src/orchestration/finders/index.ts";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { fakeClock, recordFindings } from "../../fakes.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
 import { command } from "../../../src/infrastructure/utils/index.ts";
@@ -188,7 +188,7 @@ test("an offline custom base runs even while an issue branch is checked out", as
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("trunk", (p) => tracked.push(p));
+    await fillSlots(runner, "trunk", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /trunk-tail/);
     assert.doesNotMatch(prompt, /issue-tail/);
@@ -297,7 +297,7 @@ test("an issue branch without a recorded base does not run its live command", as
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("renamed-issue", (p) => tracked.push(p));
+    await fillSlots(runner, "renamed-issue", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.ok(prompt);
     assert.doesNotMatch(prompt, /unreviewed-output/);
@@ -350,12 +350,12 @@ test("a hosted finding request is submitted and the testing session starts", asy
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /hosted-tail/);
     assert.ok(submitted);
     const again: Promise<void>[] = [];
-    await runner.fill("main", (p) => again.push(p));
+    await fillSlots(runner, "main", (p) => again.push(p));
     await Promise.all(again);
     assert.equal(
       git("for-each-ref", "--format=%(refname)", "refs/heads/toddler")
@@ -419,7 +419,7 @@ test("a limited run reserves time for the testing session after a live timeout",
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /budget-tail/);
     assert.match(prompt, /timed out/);
@@ -464,7 +464,7 @@ test("the run deadline cancels a hung live test without starting a session", asy
       throw new Error("unexpected stage");
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.equal(started, false);
     assert.equal(
@@ -519,7 +519,7 @@ test("a failed live test reaches the testing session and yields one finding", as
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /landed/);
     assert.match(prompt, /failure-tail/);
@@ -565,7 +565,7 @@ test("invalid landed config files a finding and still starts testing", async () 
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /SyntaxError/);
     const filed = await tracker.issues();
@@ -609,7 +609,7 @@ test("a failed live test with blank output still files a finding", async () => {
       verification: "",
     });
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.equal(filed.length, 1);
     assert.match(filed[0]!.actual, /produced no output/);
@@ -657,7 +657,7 @@ test("refused finding delivery preserves the finding and starts testing", async 
       };
     };
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /refused-tail/);
     assert.equal(runner.store.state.heldFindings?.length, 1);
@@ -727,7 +727,7 @@ test("a tracker error keeps the finding for a later run", async () => {
         };
       };
       const tracked: Promise<void>[] = [];
-      await runner.fill("main", (p) => tracked.push(p));
+      await fillSlots(runner, "main", (p) => tracked.push(p));
       await Promise.all(tracked);
       carried = runner.store.state;
       held.push(runner.store.state.heldFindings?.length);

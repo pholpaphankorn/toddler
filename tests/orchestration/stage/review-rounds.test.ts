@@ -1,4 +1,11 @@
-import { fixture, config, issue, report } from "../../runner-fixture.ts";
+import {
+  fixture,
+  config,
+  issue,
+  report,
+  landIssue,
+  workIssue,
+} from "../../runner-fixture.ts";
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -21,8 +28,8 @@ test("changes requested runs a fix then another review before publishing", async
       verification: "",
     };
   };
-  await runner.work(issue(1), "main");
-  await runner.land(issue(1));
+  await workIssue(runner, issue(1), "main");
+  await landIssue(runner, issue(1));
   assert.equal(events.filter((event) => event[0] === "stage").length, 4);
   assert.equal(
     events.findIndex((event) => event[0] === "open") >
@@ -37,7 +44,7 @@ test("review selection uses the review model while implementation remains availa
     !(
       name === "claude" && model === config.roles.review.models.claude
     )) as typeof quotas.available;
-  await runner.work(issue(1), "main");
+  await workIssue(runner, issue(1), "main");
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -52,7 +59,7 @@ test("a ranker that puts the implementer first has it review its own work", asyn
     {},
     { ranker: ({ candidates }) => candidates.map((c) => c.provider) },
   );
-  await runner.work(issue(1), "main");
+  await workIssue(runner, issue(1), "main");
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -70,8 +77,8 @@ test("malformed review and changed reviewed SHA cannot push or open a PR", async
       stdout: role === "review" && changedSha ? report() : "missing verdict",
       verification: "",
     });
-    await runner.work(issue(1), "main");
-    await runner.land(issue(1));
+    await workIssue(runner, issue(1), "main");
+    await landIssue(runner, issue(1));
     assert.ok(state.jobs[1].attention);
     assert.ok(!events.some((event) => event[0] === "open"));
     assert.ok(

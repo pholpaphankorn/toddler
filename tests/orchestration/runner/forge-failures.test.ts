@@ -190,7 +190,7 @@ test("a rate limit on opening the request sleeps and delivers, not stage-failed"
   );
   const restore = quiet();
   tracker.issues = async () => [issue(1)];
-  const deliver = forge.deliver.bind(runner.forge);
+  const deliver = forge.deliver.bind(runner.outage.forge);
   let calls = 0;
   // deliverRequest wraps a failed findRequest/openRequest in PushFailed.
   forge.deliver = async (input) => {
@@ -226,7 +226,8 @@ test("a rate limit on hasRequest sleeps, then the issue is asked again and lands
 });
 
 // Whether issue 1 is in landing right now.
-const landing = (runner: Pick<Run, "slots">) => runner.slots.landing.has(1);
+const landing = (runner: Pick<Run, "activity">) =>
+  runner.activity.landing.includes(1);
 
 test("a transient error on the landing turn's base lookup backs off, not stage-failed", async () => {
   const { runner, state, tracker, forge } = fixture({ landing: "request" });
@@ -428,12 +429,12 @@ test("the startup default-branch lookup sleeps on a rate limit instead of ending
   };
   const started = clock.now();
   try {
-    assert.equal(await runner.defaultBranch(), "main");
+    assert.equal(await runner.backlog.defaultBranch(), "main");
   } finally {
     restore();
   }
   assert.ok(clock.now() - started >= 15 * 60_000 - 1000);
-  assert.equal(Math.round(runner.outage.rateLimitedMs / 60_000), 15);
+  assert.equal(Math.round(runner.outage.report().rateLimitedMs / 60_000), 15);
 });
 
 test("a manual-merge recheck ends the run on an expired login and lands a merged request", async () => {
@@ -490,7 +491,7 @@ test("planning lets a failing read throw, and a local input error ends the run a
       throw new Error("gh: HTTP 502");
     };
     // Not running: no retry text, and the issue is not silently dropped.
-    await assert.rejects(runner.candidates(), /HTTP 502/);
+    await assert.rejects(runner.planning.candidates(), /HTTP 502/);
     assert.deepEqual(log, []);
     tracker.issues = async () => {
       throw new LocalInputError(new Error("more than one file for issue 1"));

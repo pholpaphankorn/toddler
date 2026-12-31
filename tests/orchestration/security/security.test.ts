@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
 import {
@@ -130,9 +130,9 @@ async function file(
   await deliverFinding(
     {
       state: runner.store.state,
-      tracker: runner.tracker,
-      config: runner.config,
-      forge: runner.forge,
+      tracker: runner.outage.tracker,
+      config: runner.project.config,
+      forge: runner.outage.forge,
       now: () => Date.now(),
       runId: "run",
       save: () => {},
@@ -420,7 +420,7 @@ test("scans run on the host without an agent; the secret itself never reaches th
   const quiet = captureConsole("error");
   const tracked: Promise<void>[] = [];
   try {
-    await made.runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(made.runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
     quiet.restore();

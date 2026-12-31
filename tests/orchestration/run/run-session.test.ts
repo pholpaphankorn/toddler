@@ -126,17 +126,21 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
 // The run as the session sees it, with some of its calls replaced; everything else is the real run's, its stop control and hooks included.
 type SessionRunner = SessionOptions["runner"];
+type SessionCalls = Partial<SessionRunner["workspace"]>;
 function sessionRunner(
   runner: SessionRunner,
-  calls: Partial<SessionRunner>,
+  calls: SessionCalls,
 ): SessionRunner {
-  return { ...runner, ...calls };
+  return { ...runner, workspace: { ...runner.workspace, ...calls } };
 }
 
 function setup(
   baseBranch: () => Promise<string> = async () => "main",
   notify: () => void | Promise<void> = () => {},
-  seams: Seams = {},
+  {
+    pids = { startTime: async () => undefined }, // no process is alive
+    ...seams
+  }: Seams & Pick<SessionOptions, "pids"> = {},
   overrides: Partial<Config> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "toddler-session-"));
@@ -155,14 +159,11 @@ function setup(
     },
   });
   const spawned: { args: string[] }[] = [];
-  const f = fixture(overrides, {
-    pids: { startTime: async () => undefined }, // no process is alive
-    ...seams,
-  });
+  const f = fixture(overrides, seams);
   f.tracker.issues = async () => [issue(1)];
   const lockPath = join(dir, "runner.lock");
   const logPath = join(dir, "run.log");
-  const start = (calls: Partial<SessionRunner> = {}) =>
+  const start = (calls: SessionCalls = {}) =>
     runSession({
       runner: sessionRunner(f.runner, calls),
       quotas: f.quotas,
@@ -173,6 +174,7 @@ function setup(
       baseBranch,
       notify,
       proc: proc as unknown as Proc,
+      pids,
       spawn: ((_cmd: string, args: string[]) => {
         spawned.push({ args });
         return caffeinate;
@@ -365,7 +367,7 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
   );
   let exitsBeforeRelease: number[] = [];
   h.fakeStage.impl = async () => {
-    h.runner.hooks.attention!();
+    h.runner.issues.onAttention!();
     for (let i = 0; i < 100 && !existsSync(started); i++)
       await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(existsSync(started));
@@ -743,12 +745,11 @@ for (const mode of ["interrupt", "crash"]) {
       import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/adapters/terminal/index.ts")).href)};
       const log = new RunLog(${JSON.stringify(log)});
       const runner = {
-        pids: { startTime: async () => undefined }, hooks: {}, sweep: async () => {},
-        stop: { stopping: new AbortController(), forced: new AbortController() },
-        retryDisk: async f => f(), waitUntilReady: async () => true,
+        issues: {}, control: { stop() {}, forceStop() {} },
+        workspace: { sweep: async () => {}, retry: async f => f(), ready: async () => true },
         run: async () => { setTimeout(() => { ${mode === "interrupt" ? 'process.emit("SIGINT", "SIGINT"); process.emit("SIGINT", "SIGINT");' : 'throw new Error("boom");'} }, 10); await new Promise(() => {}); }
       };
-      await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: "test", providers: [], baseBranch: async () => "main", notify: () => notifyTerminal(m => log.line(m), { device: ${JSON.stringify(device)}, platform: "darwin", terminal: "Apple_Terminal" }) });
+      await runSession({ runner, pids: { startTime: async () => undefined }, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: "test", providers: [], baseBranch: async () => "main", notify: () => notifyTerminal(m => log.line(m), { device: ${JSON.stringify(device)}, platform: "darwin", terminal: "Apple_Terminal" }) });
     `,
     );
     const result = spawnSync(process.execPath, [script], {
@@ -803,8 +804,8 @@ test("forced interrupt kills the pending terminal automation subprocess", async 
     import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/orchestration/run/run-log.ts")).href)};
     import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/adapters/terminal/index.ts")).href)};
     const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
-    const runner = { pids: { startTime: async () => undefined }, hooks: {}, sweep: async () => {}, stop: { stopping: new AbortController(), forced: new AbortController() }, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.hooks.attention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
-    await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
+    const runner = { issues: {}, control: { stop() {}, forceStop() {} }, workspace: { sweep: async () => {}, retry: async f => f(), ready: async () => true }, run: async () => { runner.issues.onAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
+    await runSession({ runner, pids: { startTime: async () => undefined }, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
   `,
   );
   // Its own process group, which the fakes join, so a failed run can still kill a fake it left behind.

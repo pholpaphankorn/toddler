@@ -1,4 +1,4 @@
-// Owns what `toddler run` and `toddler plan` share: reading the flags, the project's state and quota, the run both build and the estimates behind a plan. Leaves each command's own steps to run.ts and plan.ts, and the run loop to runner/index.ts.
+// Owns what `toddler run` and `toddler plan` share: reading the flags, the project's state and quota, the run both build and the estimates behind a plan. Leaves each command's own steps to run.ts and plan.ts, and the run loop to runner/loop/.
 import { join } from "node:path";
 import { NightLog } from "../../domain/outcome/index.ts";
 import { type Config } from "../../domain/config/index.ts";
@@ -19,12 +19,15 @@ import {
 import { selectLoops } from "../../domain/config/index.ts";
 import {
   createRun,
-  httpsProbe,
   type Run,
   type RunOptions,
 } from "../../orchestration/runner/index.ts";
+import {
+  httpsProbe,
+  type RemoteInputs,
+} from "../../orchestration/runner/outage/index.ts";
 import { forgeFacts } from "../../adapters/forge/index.ts";
-import { loadState, saveState } from "../../domain/jobs/index.ts";
+import { JobStore, loadState, saveState } from "../../domain/jobs/index.ts";
 import { realClock } from "../../orchestration/scheduler/index.ts";
 import { loadRanker } from "../../domain/rankers/index.ts";
 import { pooledHistory } from "../../domain/timing/index.ts";
@@ -104,49 +107,67 @@ export function deadlineFor({ flags, clock }: Pick<Wiring, "flags" | "clock">) {
   return clock.now() + flags.forMinutes * 60_000;
 }
 
-// The run of either command, built but not started: what both give it, then the command's own options.
-export function runnerFor(
-  wired: Wiring,
-  own: Pick<
-    RunOptions,
-    "gh" | "account" | "stage" | "cleanLeftovers" | "deadline" | "planner"
-  >,
-): Run {
+// What only one of the two commands gives its run.
+export interface OwnOptions
+  extends
+    Pick<RemoteInputs, "gh" | "account">,
+    Pick<RunOptions["agents"], "stage">,
+    Pick<NonNullable<RunOptions["host"]>, "cleanLeftovers">,
+    Pick<NonNullable<RunOptions["terms"]>, "deadline">,
+    Pick<NonNullable<RunOptions["planning"]>, "planner"> {}
+
+// The run of either command, built but not started.
+export function runnerFor(wired: Wiring, own: OwnOptions): Run {
   const { root, config, sessions } = wired;
   const forge = forgeFacts[config.forge];
   const runner = createRun({
-    root,
-    git: serverGit(config),
-    night: wired.night,
-    config,
-    quotas: wired.quotas,
-    slotWaits: () => sessions.waits,
-    acquireSlot: (what, signal) => sessions.acquire(what, signal),
-    clock: wired.clock,
-    probe: forge.local ? undefined : httpsProbe(forge.probeHost()),
-    ranker: wired.ranker,
-    state: wired.state,
-    timingPath: wired.timingPath,
-    diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
-    server: wired.server,
-    loops: wired.loops,
-    planTiming: async () => (await timingFor(runner, wired)).timing,
-    save: wired.save,
-    ...own,
+    project: {
+      root,
+      config,
+      clock: wired.clock,
+      git: serverGit(config),
+      timingPath: wired.timingPath,
+      night: wired.night,
+    },
+    store: new JobStore(wired.state, wired.save),
+    terms: { loops: wired.loops, server: wired.server, deadline: own.deadline },
+    remote: {
+      gh: own.gh,
+      account: own.account,
+      probe: forge.local ? undefined : httpsProbe(forge.probeHost()),
+    },
+    host: {
+      diskFloor: loadMachineSettings().diskFloorGb * 1_000_000_000,
+      cleanLeftovers: own.cleanLeftovers,
+    },
+    agents: {
+      quotas: wired.quotas,
+      ranker: wired.ranker,
+      stage: own.stage,
+      acquireSlot: (what, signal) => sessions.acquire(what, signal),
+      slotWaits: () => sessions.waits,
+    },
+    planning: {
+      planner: own.planner,
+      planTiming: async () => (await timingFor(runner, wired)).timing,
+    },
   });
   return runner;
 }
 
 // The estimates and night forecast shown by `toddler plan` and handed to the planner.
 export async function timingFor(
-  runner: Pick<Run, "tracker" | "lineage" | "scheduler" | "candidates">,
+  runner: Pick<Run, "outage" | "agents" | "backlog" | "planning">,
   { config, timingPath }: Pick<Wiring, "config" | "timingPath">,
 ) {
-  const open = await runner.tracker.issues();
+  const open = await runner.outage.tracker.issues();
   const blockedBy = new Map<number, number[]>();
   await Promise.all(
     open.map(async (issue) =>
-      blockedBy.set(issue.number, (await runner.lineage(issue)).blockers ?? []),
+      blockedBy.set(
+        issue.number,
+        (await runner.backlog.lineage(issue)).blockers ?? [],
+      ),
     ),
   );
   let finished: ReturnType<typeof finishedIssues> = [];
@@ -157,12 +178,12 @@ export async function timingFor(
   }
   const pooled = pooledHistory(timingPath);
   const timing = planTiming({
-    scheduler: runner.scheduler,
+    scheduler: runner.agents.scheduler,
     issues: open.filter((issue) => !issue.labels.includes(config.adultLabel)),
     blockedBy,
     open: open.map((issue) => issue.number),
     startable: new Set(
-      (await runner.candidates(true)).map((issue) => issue.number),
+      (await runner.planning.candidates(true)).map((issue) => issue.number),
     ),
     finished,
     pooled,

@@ -7,7 +7,7 @@ export {
 } from "./finders.ts";
 export { FINDER_ISSUE } from "./frame.ts";
 export type {
-  FinderDeps,
+  FinderParts,
   FinderRole,
   RoleHost,
   SessionSpec,

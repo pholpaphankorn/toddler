@@ -4,6 +4,7 @@ import {
   issue,
   report,
   alternating,
+  workIssue,
 } from "../../runner-fixture.ts";
 
 import test from "node:test";
@@ -20,7 +21,7 @@ import {
   type Provider,
   modelList,
 } from "../../../src/domain/config/index.ts";
-import { rolePrompt } from "../../../src/orchestration/runner/prompts.ts";
+import { rolePrompt } from "../../../src/orchestration/runner/agents/prompts.ts";
 import { indexSkills } from "../../../src/infrastructure/utils/index.ts";
 
 test("stage prompts assemble role instructions, rules, skills, and issue in order, without project notes", async () => {
@@ -41,7 +42,7 @@ test("stage prompts assemble role instructions, rules, skills, and issue in orde
         verification: "",
       };
     };
-    await runner.work(issue(1), "main");
+    await workIssue(runner, issue(1), "main");
     for (const [index, role] of ["implementation", "review"].entries()) {
       const prompt = prompts[index];
       const markers = [
@@ -152,11 +153,12 @@ test("stage prompts explicitly load each role's skills for the selected provider
         verification: "",
       };
     };
-    await runner.work(
+    await workIssue(
+      runner,
       issue(1),
       "main",
       undefined,
-      runner.scheduler.reserve(
+      runner.agents.scheduler.reserve(
         initial,
         modelList(config.roles.implementation.models[initial])[0],
       ),
@@ -199,7 +201,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
       verification: "",
     };
   };
-  await runner.work(issue(1), "main");
+  await workIssue(runner, issue(1), "main");
   assert.ok(
     !prompts[0].includes("Load these skills:") &&
       !prompts[0].includes(

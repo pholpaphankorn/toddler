@@ -10,6 +10,8 @@ import {
 } from "../../../src/orchestration/runner/index.ts";
 import type { Quotas } from "../../../src/domain/quota/index.ts";
 import { captureConsole, withConsole } from "../../capture-console.ts";
+import { JobStore } from "../../../src/domain/jobs/index.ts";
+import { landIssue } from "../../runner-fixture.ts";
 
 const config = {
   ...defaults,
@@ -285,17 +287,20 @@ test("publishing GitLab merge requests uses the tracker reference in the generat
       status: "approved",
     } as Job;
     const runner = createRun({
-      root: ".",
-      config: { ...config, issues },
-      quotas: {} as Quotas,
-      state: { repository: config.repository, jobs: { 3: job } },
-      save: () => {},
-      git,
-      forge,
-      tracker: issues === "forge" ? forge.tracker : new FilesTracker(".", git),
+      project: { root: ".", config: { ...config, issues }, git },
+      store: new JobStore(
+        { repository: config.repository, jobs: { 3: job } },
+        () => {},
+      ),
+      remote: {
+        forge,
+        tracker:
+          issues === "forge" ? forge.tracker : new FilesTracker(".", git),
+      },
+      agents: { quotas: {} as Quotas },
     });
     assert.equal(
-      await runner.land({
+      await landIssue(runner, {
         number: 3,
         title: "Example",
         labels: [],
@@ -342,18 +347,21 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
       status: "approved",
     } as Job;
     const runner = createRun({
-      root: ".",
-      config: { ...config, landing: "request" },
-      quotas: {} as Quotas,
-      state: { repository: config.repository, jobs: { 3: job } },
-      save: () => {},
-      git,
-      forge,
-      tracker: forge.tracker,
-      clock: { now: () => Date.now(), wait: async () => {} },
+      project: {
+        root: ".",
+        config: { ...config, landing: "request" },
+        git,
+        clock: { now: () => Date.now(), wait: async () => {} },
+      },
+      store: new JobStore(
+        { repository: config.repository, jobs: { 3: job } },
+        () => {},
+      ),
+      remote: { forge, tracker: forge.tracker },
+      agents: { quotas: {} as Quotas },
     });
     const { result } = await withConsole("error", () =>
-      runner.land({
+      landIssue(runner, {
         number: 3,
         title: "Example",
         labels: [],

@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, report } from "../runner-fixture.ts";
+import {
+  fixture,
+  issue,
+  report,
+  attendIssue,
+  issueRun,
+} from "../runner-fixture.ts";
 import { fakeSandbox } from "../fakes.ts";
 import { GitHubForge, PushFailed } from "../../src/adapters/forge/index.ts";
 import {
@@ -474,12 +480,14 @@ test("re-entering a job within one run keeps its failedStages", async () => {
   tracker.issues = async () => [target];
   await runner.run("main");
   const job = state.jobs[1];
+  // attendIssue keeps its own record, apart from the run's: take the job up there too before clearing it.
+  await attendIssue(runner, target, job, async () => {});
   job.failedStages = 2;
-  runner.loop.retried.clear(); // a new run
-  await runner.attend(target, job, async () => {});
+  issueRun(runner).retried.clear(); // a new run
+  await attendIssue(runner, target, job, async () => {});
   assert.equal(job.failedStages, 0);
   job.failedStages = 2;
-  await runner.attend(target, job, async () => {}); // same run, e.g. after quota returns
+  await attendIssue(runner, target, job, async () => {}); // same run, e.g. after quota returns
   assert.equal(job.failedStages, 2);
 });
 

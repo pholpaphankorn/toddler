@@ -131,11 +131,15 @@ test("an issue a finder writes while the fill pass reads the backlog still start
   h.tracker.issues = async () => {
     const answer = await issues();
     // The fill has its answer; the session now writes #1 and gives its slot back before that pass ends.
-    if (++reads === 2 && h.runner.finders.busy && endedInPass === undefined) {
+    if (
+      ++reads === 2 &&
+      h.runner.activity.finding &&
+      endedInPass === undefined
+    ) {
       release();
       await findingWritten;
       await new Promise((resolve) => setImmediate(resolve));
-      busyAfterItEnded = h.runner.finders.busy;
+      busyAfterItEnded = h.runner.activity.finding;
       endedInPass = pass;
     }
     return answer;
@@ -233,10 +237,10 @@ test("a finder that ends while the fill pass reads the backlog does not let the 
   h.tracker.issues = async () => {
     const answer = await issues();
     // The fill has its answer; the first finder now writes #1 and gives its slot back before the pass ends.
-    if (++reads === 2 && h.runner.finders.busy && !finderEnded) {
+    if (++reads === 2 && h.runner.activity.finding && !finderEnded) {
       finderEnded = true;
       release();
-      await until(() => !h.runner.finders.busy);
+      await until(() => !h.runner.activity.finding);
     }
     return answer;
   };

@@ -7,7 +7,7 @@ import {
   safeRepair,
   checkPlan,
 } from "../../../src/orchestration/planning/index.ts";
-import { fixture, issue, type Seams } from "../../runner-fixture.ts";
+import { fixture, issue, type Seams, fillSlots } from "../../runner-fixture.ts";
 import { findingBody } from "../../../src/adapters/tracker/forge-finding.ts";
 import {
   followUpMarker,
@@ -182,7 +182,7 @@ test("forge findings and decision follow-ups remain eligible for selection", asy
   await runner.planning.planFirst();
   assert.equal(filed.length, 0);
   assert.deepEqual(
-    (await runner.candidates()).map((i) => i.number),
+    (await runner.planning.candidates()).map((i) => i.number),
     [1, 2],
   );
 });
@@ -251,7 +251,7 @@ test("a malformed draft is only reported; a malformed queued issue is held from 
   assert.equal(filed.length, 1);
   assert.deepEqual(repairs, [[1, { blockedBy: [9] }]]);
   assert.deepEqual(
-    (await runner.candidates()).map((i) => i.number),
+    (await runner.planning.candidates()).map((i) => i.number),
     [2],
   );
 });
@@ -264,11 +264,11 @@ test("a tracker failure during a fill is reported without stopping selection", a
   };
   const errors: string[] = [];
   test.mock.method(console, "error", (message: string) => errors.push(message));
-  await runner.fill("main", () => {});
+  await fillSlots(runner, "main", () => {});
   assert.ok(
     errors.some((message) => message.includes("[format] tracker unavailable")),
   );
-  assert.deepEqual(await runner.candidates(), []);
+  assert.deepEqual(await runner.planning.candidates(), []);
 });
 
 test("unchanged malformed drafts are reported once across planning and fill passes", async (test) => {
@@ -278,8 +278,8 @@ test("unchanged malformed drafts are reported once across planning and fill pass
   const errors: string[] = [];
   test.mock.method(console, "error", (message: string) => errors.push(message));
   await runner.planning.planFirst();
-  await runner.fill("main", () => {});
-  await runner.fill("main", () => {});
+  await fillSlots(runner, "main", () => {});
+  await fillSlots(runner, "main", () => {});
   assert.equal(
     errors.filter((message) => message.includes("issue #3 is malformed"))
       .length,

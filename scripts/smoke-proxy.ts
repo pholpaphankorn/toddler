@@ -32,7 +32,7 @@ import { realClock } from "../src/orchestration/scheduler/index.ts";
 import {
   renewBeforeStage,
   type Renewals,
-} from "../src/orchestration/runner/logins.ts";
+} from "../src/orchestration/runner/agents/logins.ts";
 import { StageFailure } from "../src/orchestration/stage/index.ts";
 
 const blockedSite = "example.com";

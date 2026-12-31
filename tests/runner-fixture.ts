@@ -6,8 +6,13 @@ import {
   createRun,
   type Job,
   type Run,
-  type RunOptions,
 } from "../src/orchestration/runner/index.ts";
+import type { AgentInputs } from "../src/orchestration/runner/agents/index.ts";
+import type { Terms } from "../src/orchestration/runner/control/index.ts";
+import type { RemoteInputs } from "../src/orchestration/runner/outage/index.ts";
+import type { ProjectInputs } from "../src/orchestration/runner/project/index.ts";
+import type { WorkspaceInputs } from "../src/orchestration/runner/workspace/index.ts";
+import type { PlanningInputs } from "../src/orchestration/planning/index.ts";
 import {
   Stage,
   type StageRequest,
@@ -21,16 +26,26 @@ import {
   type Provider,
   type Role,
 } from "../src/domain/config/index.ts";
+import { JobStore } from "../src/domain/jobs/index.ts";
 import type { Reading } from "../src/domain/quota/reading.ts";
 import { Quotas } from "../src/domain/quota/index.ts";
 import type { Command, Prompt } from "../src/infrastructure/utils/index.ts";
 import type { Delivery, Forge } from "../src/adapters/forge/index.ts";
 import type { Tracker } from "../src/adapters/tracker/index.ts";
-import type { Clock } from "../src/orchestration/scheduler/index.ts";
+import type { Clock, Scheduler } from "../src/orchestration/scheduler/index.ts";
+import { attend } from "../src/orchestration/runner/issues/attend.ts";
+import { land } from "../src/orchestration/runner/issues/land.ts";
+import {
+  createIssueRun,
+  type IssueRun,
+} from "../src/orchestration/runner/issues/record.ts";
+import { work } from "../src/orchestration/runner/issues/work.ts";
+import type { RoleList, Track } from "../src/orchestration/finders/index.ts";
+import { fill } from "../src/orchestration/runner/loop/start-work.ts";
 import { codexAdapter } from "../src/adapters/providers/codex/index.ts";
 import { claudeAdapter } from "../src/adapters/providers/claude/index.ts";
 import { providerAdapters } from "../src/adapters/providers/index.ts";
-import { rolePrompt } from "../src/orchestration/runner/prompts.ts";
+import { rolePrompt } from "../src/orchestration/runner/agents/prompts.ts";
 import { fakeClock, fakeForge, fakeTracker, report } from "./fakes.ts";
 
 // Test doubles implement only what each test exercises.
@@ -159,35 +174,30 @@ function scratchRoot(): string {
   return scratch;
 }
 
-// What a test hands the fixture: fakes and run options. A seam given as an object is merged into its default fake,
+// What a test hands the fixture: fakes and a run's inputs, all side by side; fixture() sorts them into the run's groups. A seam given as an object is merged into its default fake,
 // so a test scripts only the methods it needs. `sandcastle` (with `providers`) makes the run use a real Stage over
 // that sandbox module; `stage` replaces the stage outright.
 export interface Seams extends Partial<
-  Omit<
-    RunOptions,
-    | "root"
-    | "config"
-    | "quotas"
-    | "state"
-    | "save"
-    | "stage"
-    | "git"
-    | "tracker"
-    | "forge"
-    | "clock"
-  >
+  Omit<ProjectInputs, "root" | "config" | "git" | "clock"> &
+    Omit<Terms, "loops"> &
+    Omit<RemoteInputs, "tracker" | "forge"> &
+    WorkspaceInputs &
+    Omit<AgentInputs, "quotas" | "stage"> &
+    PlanningInputs
 > {
+  loops?: readonly string[];
+  finderRoles?: RoleList;
   root?: string;
   state?: { repository: string; jobs: Record<number, Job> };
   // A real Quotas is used as it is; a plain object is merged into the default fake.
   quotas?: Record<string, unknown> | Quotas;
-  // What the build sets on the run's outage handling and scheduler before the run starts; no test assigns them afterwards.
+  // Set before the run starts: failed forge calls are retried, as they are once a run begins, and the scheduler's own answers.
   retrying?: boolean;
   scheduler?: {
     nextPollAt?: () => number | undefined;
     poll?: () => Promise<void>;
     // Wraps the scheduler's run: receives the original and returns the replacement.
-    run?: (run: Run["scheduler"]["run"]) => Run["scheduler"]["run"];
+    run?: (run: Scheduler["run"]) => Scheduler["run"];
   };
   // Wraps the run's landing.land the same way.
   landing?: {
@@ -208,7 +218,7 @@ export interface Seams extends Partial<
 
 // The handles a test reads and scripts after the fixture is built: each fake is the object the runner calls.
 export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
-  const { root = scratchRoot(), ...rest } = seams;
+  const { root = scratchRoot() } = seams;
   const cfg: Config = { ...config, ...overrides };
   const none = cfg.forge === "none";
   const local = cfg.issues === "files";
@@ -265,25 +275,50 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
         })
       : fakeStage);
   const runner = createRun({
-    ...rest,
-    root,
-    config: cfg,
-    stage,
-    readRules: rest.readRules ?? (() => cfg.parentControl),
-    rolePrompt:
-      rest.rolePrompt ??
-      (async (role) =>
-        (cfg.roles[role].prompt ? undefined : shipped[role]) ??
-        rolePrompt({ root, config: cfg }, role)),
-    freeSpace: rest.freeSpace ?? (async () => 10_000_000_000),
-    quotas: fake(quotas),
-    state,
-    save: seams.save ?? (() => {}),
-    git,
-    tracker,
-    forge,
-    clock,
+    project: {
+      root,
+      config: cfg,
+      git,
+      clock,
+      timingPath: seams.timingPath,
+      night: seams.night,
+      readRules: seams.readRules ?? (() => cfg.parentControl),
+    },
+    store: new JobStore(state, seams.save ?? (() => {})),
+    terms: {
+      loops: seams.loops,
+      deadline: seams.deadline,
+      server: seams.server,
+    },
+    remote: {
+      tracker,
+      forge,
+      probe: seams.probe,
+      account: seams.account,
+      gh: seams.gh,
+    },
+    host: {
+      freeSpace: seams.freeSpace ?? (async () => 10_000_000_000),
+      diskFloor: seams.diskFloor,
+      cleanLeftovers: seams.cleanLeftovers,
+      cleanOld: seams.cleanOld,
+    },
+    agents: {
+      quotas: fake(quotas),
+      ranker: seams.ranker,
+      stage,
+      acquireSlot: seams.acquireSlot,
+      slotWaits: seams.slotWaits,
+      rolePrompt:
+        seams.rolePrompt ??
+        (async (role) =>
+          (cfg.roles[role].prompt ? undefined : shipped[role]) ??
+          rolePrompt({ root, config: cfg }, role)),
+    },
+    planning: { planner: seams.planner, planTiming: seams.planTiming },
+    finders: seams.finderRoles,
   });
+  const { scheduler } = runner.agents;
   fakeStage.impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
@@ -292,14 +327,12 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
       verification: "",
     };
   };
-  if (seams.retrying !== undefined) runner.outage.retrying = seams.retrying;
+  if (seams.retrying) runner.outage.begin();
   if (seams.scheduler?.nextPollAt)
-    runner.scheduler.nextPollAt = seams.scheduler.nextPollAt;
-  if (seams.scheduler?.poll) runner.scheduler.poll = seams.scheduler.poll;
-  if (seams.scheduler?.run) {
-    const run = runner.scheduler.run.bind(runner.scheduler);
-    runner.scheduler.run = seams.scheduler.run(run);
-  }
+    scheduler.nextPollAt = seams.scheduler.nextPollAt;
+  if (seams.scheduler?.poll) scheduler.poll = seams.scheduler.poll;
+  if (seams.scheduler?.run)
+    scheduler.run = seams.scheduler.run(scheduler.run.bind(scheduler));
   if (seams.landing?.land) {
     const land = runner.landing.land.bind(runner.landing);
     runner.landing.land = seams.landing.land(land);
@@ -315,12 +348,31 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     stage,
     fakeStage,
     root,
+    account: seams.account,
     // Stops the run as an interrupt does: waits end at once.
-    interrupt: () => {
-      runner.stop.stopping.abort();
-    },
+    interrupt: () => runner.control.stop(),
   };
 }
+
+// Single steps, for a test that drives one on a run's own parts instead of running the whole loop.
+export const fillSlots = (runner: Run, baseBranch: string, track: Track) =>
+  fill(runner, baseBranch, track);
+// The steps of one issue share a record for as long as the run lives, apart from the one the run's own loop keeps.
+const records = new WeakMap<Run, IssueRun>();
+export function issueRun(runner: Run): IssueRun {
+  let record = records.get(runner);
+  if (!record) records.set(runner, (record = createIssueRun(runner)));
+  return record;
+}
+type Rest<T> = T extends (run: IssueRun, ...rest: infer R) => unknown
+  ? R
+  : never;
+export const workIssue = (runner: Run, ...rest: Rest<typeof work>) =>
+  work(issueRun(runner), ...rest);
+export const landIssue = (runner: Run, ...rest: Rest<typeof land>) =>
+  land(issueRun(runner), ...rest);
+export const attendIssue = (runner: Run, ...rest: Rest<typeof attend>) =>
+  attend(issueRun(runner), ...rest);
 
 // A real Stage over a fake sandcastle, on the run's own config, root, git and clock.
 function realStageOver({

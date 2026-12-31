@@ -1,4 +1,4 @@
-// Owns the forge request budget shared by every run on one GitHub account: a REST and a GraphQL bucket, a shared cooldown and the live remaining count. Leaves the per-run budget to runner/budget.ts.
+// Owns the forge request budget shared by every run on one GitHub account: a REST and a GraphQL bucket, a shared cooldown and the live remaining count. Leaves the per-run budget to the runner's outage/ part.
 import { setTimeout as sleepFor } from "node:timers/promises";
 import { MachineStore } from "../../infrastructure/utils/index.ts";
 import type { Command } from "../../infrastructure/utils/index.ts";

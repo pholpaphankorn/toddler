@@ -26,8 +26,8 @@ test("a stage log written under the fixture's default runner root is gone once t
       },
     );
     await stage.verify({ number: 1 }, "reviewed");
-    const logs = readdirSync(join(runner.root, ".sandcastle/logs"));
-    console.log(JSON.stringify({ root: runner.root, logs }));`;
+    const logs = readdirSync(join(runner.project.root, ".sandcastle/logs"));
+    console.log(JSON.stringify({ root: runner.project.root, logs }));`;
   const result = spawnSync(
     process.execPath,
     ["--input-type=module", "-e", script],

@@ -32,7 +32,7 @@ test("slot busy: the poll falls due, its stop cancels the stage, and the job is 
   clock.now = () => now;
   clock.wait = async (ms) => {
     now += ms;
-    if (runner.slots.working.size) {
+    if (runner.activity.working.length) {
       // The poll wait while the stage holds the slot: the next read finds a stop.
       while (!entered) await new Promise((resolve) => setImmediate(resolve));
       polls.push(ms);
@@ -40,8 +40,8 @@ test("slot busy: the poll falls due, its stop cancels the stage, and the job is 
     } else interrupt();
   };
   fakeStage.impl = async (_job, provider, role) =>
-    runner.scheduler.run(
-      runner.scheduler.reserve(
+    runner.agents.scheduler.run(
+      runner.agents.scheduler.reserve(
         provider,
         modelList(configured.roles[role].models[provider])[0],
       ),
@@ -71,7 +71,7 @@ test("the poll repeats while one stage holds the slot, also after a wait that en
   let early = true;
   clock.now = () => now;
   clock.wait = async (ms, signal) => {
-    if (!runner.slots.working.size) return;
+    if (!runner.activity.working.length) return;
     // Let the stage start (and its re-reads finish) before the first wake.
     while (!finish) await new Promise((resolve) => setImmediate(resolve));
     waits.push(ms);
@@ -114,7 +114,7 @@ test("an interrupt during a stage drains the run without spinning on an aborted 
   // Like realClock: an aborted signal ends the wait at once.
   clock.wait = async (_ms, signal) => {
     waits++;
-    if (!runner.slots.working.size) return;
+    if (!runner.activity.working.length) return;
     await parked(signal);
   };
   fakeStage.impl = async () => {

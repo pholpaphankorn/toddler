@@ -18,7 +18,7 @@ const config = {
 };
 
 const held = async (...args: string[]) =>
-  runnerFor(await wire(repo, config, args), {}).loops;
+  runnerFor(await wire(repo, config, args), {}).control.loops;
 
 test("the Runner a command builds holds the loops its --loop flags name", async () => {
   assert.deepEqual(await held("--loop", "testing"), ["testing"]);

@@ -1,6 +1,12 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { config, fixture, parked, usage } from "../../runner-fixture.ts";
+import {
+  config,
+  fixture,
+  parked,
+  usage,
+  fillSlots,
+} from "../../runner-fixture.ts";
 import { loadState, saveState } from "../../../src/domain/jobs/index.ts";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,7 +91,7 @@ function session(
   );
   made.tracker.issues = async () => [];
   const tracked: Promise<void>[] = [];
-  const fill = () => made.runner.fill("main", (p) => tracked.push(p));
+  const fill = () => fillSlots(made.runner, "main", (p) => tracked.push(p));
   return { ...made, clock, saved, tracked, fill, timingPath };
 }
 
@@ -193,11 +199,12 @@ for (const role of roles) {
     assert.equal(stages, 0);
     assert.equal(markedIn(made.saved, role.mark), false);
     // The next run has the time the first one lacked.
-    made.runner.stop.deadline = undefined;
-    await made.fill();
-    await Promise.all(made.tracked);
+    const next = session(role, { clock, state: made.state });
+    next.fakeStage.run = made.fakeStage.run;
+    await next.fill();
+    await Promise.all(next.tracked);
     assert.equal(stages, 1);
-    assert.equal(markedIn(made.saved, role.mark), true);
+    assert.equal(markedIn(next.saved, role.mark), true);
   });
 
   test(`${role.loop}: a second session waits while one is running`, async () => {
@@ -266,13 +273,13 @@ for (const role of roles) {
   test(`${role.loop}: an interrupt ends the session quietly and saves no mark`, async () => {
     const made = session(role);
     made.fakeStage.run = async () => {
-      await parked(made.runner.stop.stopping.signal);
+      await parked(made.runner.control.stopping);
       throw new StageCancelled("stopped");
     };
     const quiet = captureConsole("error");
     try {
       await made.fill();
-      made.runner.stop.stopping.abort();
+      made.runner.control.stop();
       await Promise.all(made.tracked);
     } finally {
       quiet.restore();

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config, fixture } from "../../runner-fixture.ts";
+import { config, fixture, fillSlots } from "../../runner-fixture.ts";
 import {
   command,
   projectInstructions,
@@ -39,7 +39,7 @@ import {
   planPrompt,
   skillText,
 } from "../../../src/orchestration/planning/index.ts";
-import { rolePrompt } from "../../../src/orchestration/runner/prompts.ts";
+import { rolePrompt } from "../../../src/orchestration/runner/agents/prompts.ts";
 import { captureConsole } from "../../capture-console.ts";
 
 const own = {
@@ -135,7 +135,7 @@ test("each finder session of a project that sets roles.<role>.prompt starts with
   try {
     for (let fill = 0; fill < 3; fill++) {
       const tracked: Promise<void>[] = [];
-      await runner.fill("main", (p) => tracked.push(p));
+      await fillSlots(runner, "main", (p) => tracked.push(p));
       await Promise.all(tracked);
     }
   } finally {

@@ -1,4 +1,4 @@
-// Owns `toddler run`: the sandboxed stage, the site control and starting one run with them. Leaves what it shares with `toddler plan` to wiring.ts, the run loop to runner/index.ts and one run to run-session.ts.
+// Owns `toddler run`: the sandboxed stage, the site control and starting one run with them. Leaves what it shares with `toddler plan` to wiring.ts, the run loop to runner/loop/ and one run to run-session.ts.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,7 +147,7 @@ export async function run(
         ),
       ),
     });
-    await runner.forge.validatePushRemote?.(command);
+    await runner.outage.forge.validatePushRemote?.(command);
     const version: string =
       JSON.parse(
         readFileSync(
@@ -163,7 +163,7 @@ export async function run(
       log: new RunLog(join(root, ".sandcastle/logs", `run-${stamp}.log`)),
       version,
       providers: config.providers,
-      baseBranch: () => runner.defaultBranch(),
+      baseBranch: () => runner.backlog.defaultBranch(),
       // A provider with no login is sleeping until a host login check passes; the other carries on.
       prepare: async () => {
         for (const provider of config.providers) {

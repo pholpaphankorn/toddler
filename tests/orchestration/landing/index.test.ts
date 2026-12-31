@@ -9,7 +9,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { Timing } from "../../../src/domain/timing/history.ts";
 import { join } from "node:path";
 import { defaults, type Config } from "../../../src/domain/config/index.ts";
 import {
@@ -23,11 +22,17 @@ import {
   JobStore,
   type Job,
 } from "../../../src/domain/jobs/index.ts";
+import { Landing } from "../../../src/orchestration/landing/index.ts";
+import type { Agents } from "../../../src/orchestration/runner/agents/index.ts";
+import type { Control } from "../../../src/orchestration/runner/control/index.ts";
+import type { Outage } from "../../../src/orchestration/runner/outage/index.ts";
+import { createProject } from "../../../src/orchestration/runner/project/index.ts";
+import type { Workspace } from "../../../src/orchestration/runner/workspace/index.ts";
+import type { Clock } from "../../../src/orchestration/scheduler/index.ts";
 import {
-  Landing,
-  type LandingDeps,
-} from "../../../src/orchestration/landing/index.ts";
-import { command } from "../../../src/infrastructure/utils/index.ts";
+  command,
+  type Command,
+} from "../../../src/infrastructure/utils/index.ts";
 import { rebuild } from "../../../src/orchestration/landing/host-merge.ts";
 import { verifyTail } from "../../../src/infrastructure/utils/index.ts";
 import { HostError } from "../../../src/infrastructure/utils/index.ts";
@@ -82,7 +87,9 @@ function build(
     verify?: (sha: string) => Verified;
     job?: Partial<Job>;
     wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
-    deps?: Partial<LandingDeps>;
+    gitCommand?: Command;
+    waitOpen?: Outage["waitOpen"];
+    timingPath?: string;
   } = {},
 ) {
   const cfg = { ...config, ...options.config };
@@ -123,42 +130,50 @@ function build(
   const waits: number[] = [];
   // Virtual time: waits move it on, and so can a test.
   const time = { skew: 0 };
-  const landing = new Landing({
-    store,
+  const clock: Clock = {
+    now: () => Date.now() + time.skew,
+    wait: options.wait
+      ? (ms, signal) => {
+          waits.push(ms);
+          return options.wait!(ms, signal);
+        }
+      : async (ms) => {
+          waits.push(ms);
+          time.skew += ms;
+        },
+  };
+  // Host git: a failure is a host fault, except merge-base's "not an ancestor".
+  const project = createProject({
+    root: repo.root,
     config: cfg,
-    clock: {
-      now: () => Date.now() + time.skew,
-      wait: options.wait
-        ? (ms, signal) => {
-            waits.push(ms);
-            return options.wait!(ms, signal);
-          }
-        : async (ms) => {
-            waits.push(ms);
-            time.skew += ms;
-          },
-    },
-    forge: options.forge ?? new NoneForge(repo.root),
-    tracker,
-    // Host git: a failure is a host fault, except merge-base's "not an ancestor".
-    git: async (args, cwd = repo.root) => {
-      try {
-        return await command("git", args, { cwd });
-      } catch (error) {
-        if (
-          (error as { code?: unknown }).code === 1 &&
-          args[0] === "merge-base"
-        )
-          throw error;
-        throw new HostError((error as Error).message);
-      }
-    },
-    gitCommand: command,
-    verify: async (_job, sha) => {
-      verified.push(sha);
-      return options.verify?.(sha) ?? { passed: true };
-    },
-    ...options.deps,
+    clock,
+    git: command,
+    timingPath: options.timingPath,
+  });
+  const landing = new Landing({
+    project: { ...project, gitCommand: options.gitCommand ?? command },
+    // A forced stop here is the interrupt itself, so a delivery sees it at once.
+    control: { forced: abort.signal } as Control,
+    outage: {
+      forge: options.forge ?? new NoneForge(repo.root),
+      tracker,
+      waitOpen: options.waitOpen ?? (async () => {}),
+      offlineAfter: async () => false,
+      failed: async () => assert.fail("no failed call is asked again here"),
+      recovered: () => {},
+      backingOff: () => false,
+    } as unknown as Outage,
+    workspace: {
+      ready: async () => true,
+      isDiskFailure: async () => false,
+    } as unknown as Workspace,
+    agents: {
+      verify: async (_job: Job, sha: string) => {
+        verified.push(sha);
+        return options.verify?.(sha) ?? { passed: true };
+      },
+    } as unknown as Agents,
+    store,
   });
   return {
     landing,
@@ -597,10 +612,8 @@ test("chain proof: a foreign commit or a hand-edited merge refuses the publish",
       repo.git("checkout", "-q", "main");
       // The host merge lands on the tampered commit instead of a clean merge.
       const h = build(repo, {
-        deps: {
-          gitCommand: async (file, args, options) =>
-            command(file, ["reset", "--hard", evil], options),
-        },
+        gitCommand: async (file, _args, options) =>
+          command(file, ["reset", "--hard", evil], options),
       });
       await assert.rejects(
         h.land(),
@@ -744,12 +757,10 @@ test("fake forge: offline time is not counted toward the landing limit", async (
     const h = build(repo, {
       forge,
       config: { landingPollSeconds: 60 },
-      deps: {
-        online: async () => {
-          if (away || h.waits.length !== 100) return;
-          away = true;
-          h.time.skew += 5 * HOUR; // the network was away
-        },
+      waitOpen: async () => {
+        if (away || h.waits.length !== 100) return;
+        away = true;
+        h.time.skew += 5 * HOUR; // the network was away
       },
     });
     await assert.rejects(h.land(), attention("landing-stuck"));
@@ -777,7 +788,7 @@ test("fake forge: a merge fix delivery restarts the landing clock", async () => 
 async function behind(
   outcome: "pass" | "verify fails" | "conflict",
   output = "not ok 1 - merged result broke",
-  extra: { deps?: Partial<LandingDeps> } = {},
+  timingPath?: string,
 ) {
   const repo = landingRepo();
   try {
@@ -800,7 +811,7 @@ async function behind(
     const h = build(repo, {
       forge,
       config: { forge: "github", issues: "forge" },
-      deps: extra.deps,
+      timingPath,
       job: { baseSha: repo.git("rev-parse", "main") },
       verify: () =>
         outcome === "verify fails"
@@ -1160,7 +1171,7 @@ test("the landed size after a merge fix round is measured against the newer base
     const h = build(repo, {
       forge,
       job: { baseSha: oldBase, sizeBase: newBase, reviewedSha: merged },
-      deps: { timing: new Timing(path) },
+      timingPath: path,
     });
     await h.land();
     const landed = readFileSync(path, "utf8")
@@ -1176,9 +1187,7 @@ test("landing writes spans for the host merge and verify with their results, and
   for (const outcome of ["pass", "verify fails", "conflict"] as const) {
     const dir = mkdtempSync(join(tmpdir(), "toddler-landing-timing-"));
     const path = join(dir, "t.jsonl");
-    const { event } = await behind(outcome, undefined, {
-      deps: { timing: new Timing(path) },
-    });
+    const { event } = await behind(outcome, undefined, path);
     const got = readFileSync(path, "utf8")
       .trim()
       .split("\n")
@@ -1382,8 +1391,10 @@ test("landing push with squash or rebase: a conflict with the base is a merge fi
 
 const rebuildDeps = (repo: LandingRepo) =>
   ({
-    git: (args: string[], cwd = repo.root) => command("git", args, { cwd }),
-    gitCommand: command,
+    project: {
+      git: (args: string[], cwd = repo.root) => command("git", args, { cwd }),
+      gitCommand: command,
+    },
   }) as unknown as Parameters<typeof rebuild>[0];
 
 test("rebuild with rebase: a branch that settled a conflict in a merge commit lands as one linear commit of the proven tree, not merge history", async () => {

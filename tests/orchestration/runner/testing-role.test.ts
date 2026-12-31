@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { recordFindings } from "../../fakes.ts";
 import {
   charters,
@@ -63,7 +63,7 @@ async function session(answer: string, state?: object) {
     },
   );
   const written = recordFindings(tracker);
-  await runner.fill("main", (p) => void promises.push(p));
+  await fillSlots(runner, "main", (p) => void promises.push(p));
   await Promise.all(promises);
   return { runner, events, prompts, written };
 }
@@ -201,7 +201,7 @@ test("the saved time is when the session started", async () => {
   const { runner } = await session(report(charters[0], finding("one")));
   assert.ok(
     (runner.store.state.lastFinderSession ?? "z") <=
-      new Date(runner.scheduler.clock.now()).toISOString(),
+      new Date(runner.agents.scheduler.clock.now()).toISOString(),
   );
 });
 

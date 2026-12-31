@@ -1,4 +1,4 @@
-// Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
+// Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to runner/issues/.
 export * from "./errors.ts";
 export { IMPLEMENTATION_DONE } from "./agent-run.ts";
 export {
@@ -102,7 +102,7 @@ export interface StageRequest {
 // One finder charter session never runs longer than this.
 export const FINDER_MINUTES = 90;
 export type Verified = { passed: true } | { passed: false; output: string };
-// What Runner and Landing need from a stage; tests give a fake.
+// What a run and its Landing need from a stage; tests give a fake.
 export interface StageRunner {
   score?(
     sha: string,

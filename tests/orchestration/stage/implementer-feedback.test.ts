@@ -130,8 +130,11 @@ test("each agent mistake counts toward failedStages and the cap needs attention"
     /\[issue #1\] needs attention \(stage-failed\): implementation left uncommitted files/,
   );
   assert.doesNotMatch(output.join("\n"), /paused/);
-  assert.equal(runs, runner.config.maxFailedStages);
-  assert.equal(state.jobs[1].failedStages, runner.config.maxFailedStages);
+  assert.equal(runs, runner.project.config.maxFailedStages);
+  assert.equal(
+    state.jobs[1].failedStages,
+    runner.project.config.maxFailedStages,
+  );
   assert.equal(state.jobs[1].attention?.reason, "stage-failed");
 });
 
@@ -170,7 +173,7 @@ for (const verdict of ["changes_requested", "approved"] as const)
       },
     );
     tracker.issues = async () => [issue(1)];
-    const n = runner.config.maxFailedStages - 1;
+    const n = runner.project.config.maxFailedStages - 1;
     let verifies = 0;
     let reviews = 0;
     await runner.run("main");

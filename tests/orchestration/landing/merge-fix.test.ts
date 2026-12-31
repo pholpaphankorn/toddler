@@ -1,6 +1,13 @@
 import { landing, verifying } from "./fixture.ts";
 
-import { fixture, scripted, issue, report } from "../../runner-fixture.ts";
+import {
+  fixture,
+  scripted,
+  issue,
+  report,
+  landIssue,
+  workIssue,
+} from "../../runner-fixture.ts";
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -381,7 +388,7 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
       { git: conflicts() },
     );
     state.jobs[1] = approvedJob(1, { mergeFixRounds: 2 });
-    assert.equal(await quiet(() => runner.land(issue(1))), "attention");
+    assert.equal(await quiet(() => landIssue(runner, issue(1))), "attention");
     assert.equal(state.jobs[1].attention?.reason, "merge-fix-cap");
     assert.equal(state.jobs[1].status, "approved");
     assert.equal(state.jobs[1].mergeFixRounds, 2);
@@ -393,7 +400,7 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
   );
   // One rejection left before the round started: without the reset the first rejection would cap.
   state.jobs[1] = approvedJob(1, { reviewRounds: 1, feedback: ["old"] });
-  assert.equal(await quiet(() => runner.land(issue(1))), "merge-fix");
+  assert.equal(await quiet(() => landIssue(runner, issue(1))), "merge-fix");
   assert.equal(state.jobs[1].reviewRounds, 0);
   assert.equal(state.jobs[1].feedback, undefined);
   fakeStage.impl = async (_job, provider, role) => {
@@ -404,7 +411,7 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
       verification: "",
     };
   };
-  await quiet(() => runner.work(issue(1), "main"));
+  await quiet(() => workIssue(runner, issue(1), "main"));
   assert.equal(
     events.filter((event) => event[0] === "stage" && event[2] === "review")
       .length,

@@ -1,4 +1,4 @@
-// Owns the frame every finder session runs in: taking a slot, the fit check against the run's deadline, the session's stop when the run stops, its failure hook and giving the slot back, plus the stop line the roles share. Leaves what a role does inside its session to the role's file.
+// Owns the frame every finder session runs in: one session at a time, the fit check against the run's deadline, the session's stop when the run stops, its failure hook and noting its end, plus the stop line the roles share. Leaves what a role does inside its session to the role's file.
 import { execFileSync } from "node:child_process";
 import type { Issue } from "../../domain/issues/index.ts";
 import {
@@ -6,8 +6,7 @@ import {
   StageCancelled,
   StageFailure,
 } from "../stage/index.ts";
-import type { FinderDeps, SessionSpec, Track } from "./contract.ts";
-import type { GateDeps } from "../finding-gate/index.ts";
+import type { FinderParts, SessionSpec, Track } from "./contract.ts";
 
 // The stand-in for a running finder in the slot count: unlabelled, so it is never parallel-safe.
 export const FINDER_ISSUE: Issue = {
@@ -17,36 +16,30 @@ export const FINDER_ISSUE: Issue = {
   labels: [],
 };
 
-// The slot a session holds while it runs: set while one runs, cleared when it ends.
-export interface Slot {
-  running?: Promise<void>;
-}
-
-// Starts a session in the slot when the slot is free, a stage fits before the deadline and a spare reservation exists. Returns whether it started.
+// Starts a session when no other runs, a stage fits before the deadline and a spare reservation exists. Returns whether it started.
 export function openSession(
-  deps: FinderDeps,
-  slot: Slot,
+  { control, activity, agents }: FinderParts,
   spec: SessionSpec,
   track: Track,
 ): boolean {
-  if (slot.running || deps.pastDeadlineIn(FINDER_MINUTES)) return false;
-  const reservation = deps.scheduler.pickSpare(spec.role, FINDER_ISSUE);
+  if (activity.finding || !control.fits(FINDER_MINUTES)) return false;
+  const reservation = agents.scheduler.pickSpare(spec.role, FINDER_ISSUE);
   if (!reservation) return false;
   spec.started?.();
   const { job } = spec;
-  slot.running = (async () => {
+  const endFinding = activity.beginFinding();
+  const running = (async () => {
     try {
-      await spec.body({ signal: deps.stopping, reservation });
+      await spec.body({ signal: control.stopping, reservation });
     } catch (error) {
-      deps.endStage(job, "failed");
-      spec.failed(error, deps.stopping);
+      agents.endStage(job, "failed");
+      spec.failed(error, control.stopping);
     } finally {
       reservation.release();
-      slot.running = undefined;
-      deps.sessionEnded();
+      endFinding();
     }
   })();
-  track(slot.running);
+  track(running);
   return true;
 }
 
@@ -56,21 +49,6 @@ export function stopped(prefix: string, error: unknown, signal: AbortSignal) {
   if (!(error instanceof StageCancelled || error instanceof StageFailure))
     throw error;
   console.error(`[${prefix}] stopped: ${(error as Error).message}`);
-}
-
-// The host gate's collaborators for one role's findings, cut from the session deps.
-export function gateFor(deps: FinderDeps, role: string): GateDeps {
-  return {
-    state: deps.state,
-    tracker: deps.tracker,
-    config: deps.config,
-    forge: deps.forge,
-    now: () => deps.clock.now(),
-    runId: deps.findingRunId,
-    wrote: (name) => deps.wrote(name),
-    save: () => deps.save(),
-    role,
-  };
 }
 
 // A file as it is on a commit, for the gate's labelling rule; undefined when the commit has no such file.

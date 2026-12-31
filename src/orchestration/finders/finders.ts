@@ -1,7 +1,9 @@
-// Owns the finder module the run builds: the registry of roles in run order, the Finders that start the first due role, and the busy flag. Leaves each role's steps to its own file and the run loop's fill to runner/index.ts.
+// Owns the finder module the run builds: the registry of roles in run order and the Finders that start the first due role and count the issues the roles wrote. Leaves each role's steps to its own file and when to start one to runner/loop/.
+import type { RunEnd } from "../../domain/outcome/index.ts";
+import type { Activity, Control } from "../runner/control/index.ts";
 import { FINDER_MINUTES } from "../stage/index.ts";
-import type { FinderDeps, FinderRole, RoleHost, Track } from "./contract.ts";
-import { openSession, type Slot } from "./frame.ts";
+import type { FinderParts, FinderRole, RoleHost, Track } from "./contract.ts";
+import { openSession } from "./frame.ts";
 import { refactoringRole } from "./refactoring.ts";
 import { securityRole, type SecurityScan } from "./security.ts";
 import { testingRole } from "./testing.ts";
@@ -20,38 +22,53 @@ export const defaultRoles = (
 ];
 
 export class Finders {
-  private readonly slot: Slot = {};
+  // Issues the roles wrote this run, by role.
+  private readonly wrote = new Map<string, number>();
+  private readonly control: Control;
+  private readonly activity: Activity;
   private readonly roles: FinderRole[];
-  private readonly deps: FinderDeps;
 
   constructor(
-    deps: FinderDeps,
+    parts: FinderParts,
     roles: RoleList = (host) => defaultRoles(host),
   ) {
-    this.deps = deps;
-    const host: RoleHost = {
-      deps,
-      session: (spec, track) => openSession(deps, this.slot, spec, track),
-    };
-    this.roles = roles(host);
+    this.control = parts.control;
+    this.activity = parts.activity;
+    const { project, outage, store } = parts;
+    const runId = `${Date.now()}-${Math.random()}`;
+    this.roles = roles({
+      parts,
+      session: (spec, track) => openSession(parts, spec, track),
+      gate: (role) => ({
+        state: store.state,
+        tracker: outage.tracker,
+        config: project.config,
+        forge: outage.forge,
+        now: () => project.clock.now(),
+        runId,
+        wrote: (name) =>
+          void this.wrote.set(name, (this.wrote.get(name) ?? 0) + 1),
+        save: () => store.save(),
+        role,
+      }),
+    });
   }
 
-  // Whether a session holds the slot now: one runs at a time, and a running one takes a slot from the issues.
-  get busy(): boolean {
-    return this.slot.running !== undefined;
-  }
-
-  // Starts the first role with a session due, asking only the roles the run holds, in registry order.
+  // Starts the first role with a session due, asking only the roles the run holds, in registry order. One session runs at a time.
   async startDue(
     baseBranch: string,
     baseSha: string,
     track: Track,
   ): Promise<void> {
-    if (this.busy) return;
+    if (this.activity.finding) return;
     for (const role of this.roles) {
-      if (!this.deps.loops.includes(role.loop)) continue;
+      if (!this.control.loops.includes(role.loop)) continue;
       if (await role.startIfDue(baseBranch, baseSha, track)) return;
     }
+  }
+
+  report(): Pick<RunEnd, "roleIssues"> {
+    return { roleIssues: this.wrote };
   }
 }
 

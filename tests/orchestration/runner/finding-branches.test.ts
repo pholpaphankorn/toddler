@@ -52,13 +52,13 @@ async function run(root: string, stopAfterLanding = false) {
   forge.deliver = async (delivery) => {
     const delivered = await deliver(delivery);
     if (stopAfterLanding && delivery.branch.startsWith("toddler/finding-"))
-      runner.stop.stopping.abort();
+      runner.control.stop();
     return delivered;
   };
   const quietLog = captureConsole();
   const quietError = captureConsole("error");
   try {
-    return await runner.run(await runner.defaultBranch(), true);
+    return await runner.run(await runner.backlog.defaultBranch(), true);
   } finally {
     quietLog.restore();
     quietError.restore();

@@ -493,7 +493,10 @@ test("the planning agent is asked read-only on codex, on the landed base, with i
   assert.equal(asked.length, 1);
   assert.equal(asked[0]?.[0], "base-sha");
   assert.equal(asked[0]?.[1], "codex");
-  assert.equal(asked[0]?.[2], runner.scheduler.modelFor("planning", "codex"));
+  assert.equal(
+    asked[0]?.[2],
+    runner.agents.scheduler.modelFor("planning", "codex"),
+  );
   assert.equal(asked[0]?.[3], "PROMPT");
 });
 
