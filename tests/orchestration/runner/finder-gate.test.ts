@@ -16,8 +16,8 @@ import {
   securityDecide,
 } from "../../../src/orchestration/finders/index.ts";
 
-// The same nine cases for each finder session, driven through the Runner's fill for finders. Each case reads only what a
-// run shows from outside: the stage calls, the console line the session logs, and each state the Runner saved.
+// The same nine cases for each finder session, driven through the run's fill for finders. Each case reads only what a
+// run shows from outside: the stage calls, the console line the session logs, and each state the run saved.
 
 const EMPTY = `<sandcastle-findings>${JSON.stringify({ findings: [] })}</sandcastle-findings>`;
 
@@ -63,7 +63,7 @@ function session(
 ) {
   const clock = fakeClock();
   const saved: object[] = [];
-  // Each stage's outcome is written here by the Runner's timing history, read back by the cases that check it.
+  // Each stage's outcome is written here by the run's timing history, read back by the cases that check it.
   const dir = mkdtempSync(join(tmpdir(), "finder-gate-"));
   disposable.push(dir);
   const timingPath = join(dir, "timing.jsonl");
@@ -77,8 +77,8 @@ function session(
           securityScan: async () => ({ alerts: [], failed: [] }),
         }),
       save: () => {
-        saved.push(structuredClone(made.runner.state));
-        if (disk) saveState(disk, made.runner.state);
+        saved.push(structuredClone(made.runner.store.state));
+        if (disk) saveState(disk, made.runner.store.state);
       },
       ...seams,
     },
@@ -118,7 +118,7 @@ for (const role of roles) {
   test(`${role.loop}: a session that is not due starts no stage`, async () => {
     const made = session(role);
     role.notDue(
-      made.runner.state as never,
+      made.runner.store.state as never,
       new Date(made.clock.now()).toISOString(),
     );
     let stages = 0;
@@ -148,7 +148,7 @@ for (const role of roles) {
       quiet.restore();
     }
     assert.equal(stages, 1);
-    assert.equal(made.runner.state[role.mark], undefined);
+    assert.equal(made.runner.store.state[role.mark], undefined);
   });
 
   test(`${role.loop}: no spare reservation for the provider starts no stage, and the next fill with one does`, async () => {
@@ -193,7 +193,7 @@ for (const role of roles) {
     assert.equal(stages, 0);
     assert.equal(markedIn(made.saved, role.mark), false);
     // The next run has the time the first one lacked.
-    made.runner.deadline = undefined;
+    made.runner.stop.deadline = undefined;
     await made.fill();
     await Promise.all(made.tracked);
     assert.equal(stages, 1);
@@ -266,13 +266,13 @@ for (const role of roles) {
   test(`${role.loop}: an interrupt ends the session quietly and saves no mark`, async () => {
     const made = session(role);
     made.fakeStage.run = async () => {
-      await parked(made.runner.stopping.signal);
+      await parked(made.runner.stop.stopping.signal);
       throw new StageCancelled("stopped");
     };
     const quiet = captureConsole("error");
     try {
       await made.fill();
-      made.runner.stopping.abort();
+      made.runner.stop.stopping.abort();
       await Promise.all(made.tracked);
     } finally {
       quiet.restore();

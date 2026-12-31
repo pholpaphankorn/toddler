@@ -37,7 +37,7 @@ test("fake forge: deliver, waiting until auto-merge lands it, and only then do d
   const waits: number[] = [];
   clock.wait = async (ms, signal) => {
     // Only landing waits count, not the poll wait armed while a stage runs.
-    if (runner.working.size) return parked(signal);
+    if (runner.slots.working.size) return parked(signal);
     waits.push(ms);
   };
   const outcome = await runner.run("main");

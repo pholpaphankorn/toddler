@@ -173,11 +173,12 @@ test("the process exit status is 0 for landed, 1 for attention, 2 for waiting on
       const dir = ${JSON.stringify(mkdtempSync(join(tmpdir(), "toddler-exit-")))};
       await runSession({
         runner: {
-          interrupted: false,
           pids: { startTime: async () => undefined },
+          stop: { stopping: new AbortController(), forced: new AbortController() },
+          hooks: {},
+          sweep: async () => {},
           waitUntilReady: async () => true,
           waitForLockDisk: async () => true,
-          recoverDisk: async () => false,
           retryDisk: (action) => action(),
           run: async () => (${JSON.stringify(outcome)}),
         },
@@ -258,7 +259,7 @@ test("in server mode a pending forge backoff does not make a quota-sleeping run 
   const h = fixture({}, { server: true });
   h.tracker.issues = async () => [issue(1)];
   quotaStopped(h);
-  void h.runner.forgeFailed("poll #9", new Error("HTTP 500"));
+  void h.runner.outage.forgeFailed("poll #9", new Error("HTTP 500"));
   const waits: number[] = [];
   const wait = h.clock.wait;
   h.clock.wait = async (ms, signal) => {

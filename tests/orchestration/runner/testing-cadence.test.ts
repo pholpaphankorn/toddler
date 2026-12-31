@@ -91,7 +91,7 @@ test("the last issue of a spec landing starts a session, an unfinished spec does
       reviewRounds: 0,
       mergeFixRounds: 0,
     }) as never;
-  runner.state.jobs[5] = job(5);
+  runner.store.state.jobs[5] = job(5);
   tracker.lineage = async () => ({ spec: 1, blockers: [] });
   tracker.issues = async () => [
     { number: 6, title: "next", labels: ["blocked"] },

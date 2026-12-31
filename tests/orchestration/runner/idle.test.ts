@@ -40,7 +40,7 @@ const noQuota = (h: ReturnType<typeof fixture>) =>
 // A forge call that failed twice: its retry is owed two minutes from now.
 const retryOwed = (h: ReturnType<typeof fixture>) => {
   for (let i = 0; i < 2; i++)
-    void h.runner.forgeFailed("poll #9", new Error("HTTP 500"));
+    void h.runner.outage.forgeFailed("poll #9", new Error("HTTP 500"));
 };
 
 test("past the deadline with an issue held for quota, the run ends waiting on quota, exit 2", async () => {

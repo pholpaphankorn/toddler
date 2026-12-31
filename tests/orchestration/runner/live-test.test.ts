@@ -660,7 +660,7 @@ test("refused finding delivery preserves the finding and starts testing", async 
     await runner.fill("main", (p) => tracked.push(p));
     await Promise.all(tracked);
     assert.match(prompt, /refused-tail/);
-    assert.equal(runner.state.heldFindings?.length, 1);
+    assert.equal(runner.store.state.heldFindings?.length, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -692,7 +692,7 @@ test("a tracker error keeps the finding for a later run", async () => {
     const attempts: string[] = [];
     const prompts: string[] = [];
     const held: (number | undefined)[] = [];
-    // Each run is a fresh Runner over the state the last one left, a day later, when the testing baseline is due again.
+    // Each run is a fresh one over the state the last one left, a day later, when the testing baseline is due again.
     // The first run's live test fails, so its finding is written and refused; the second run's live test passes,
     // so whatever it writes is the finding carried over from the first run.
     for (let run = 0; run < 2; run++) {
@@ -729,8 +729,8 @@ test("a tracker error keeps the finding for a later run", async () => {
       const tracked: Promise<void>[] = [];
       await runner.fill("main", (p) => tracked.push(p));
       await Promise.all(tracked);
-      carried = runner.state;
-      held.push(runner.state.heldFindings?.length);
+      carried = runner.store.state;
+      held.push(runner.store.state.heldFindings?.length);
     }
     assert.deepEqual(held, [1, 0]);
     assert.equal(attempts.length, 2);

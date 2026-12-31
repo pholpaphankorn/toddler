@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  Runner,
+  createRun,
   type Job,
-  type RunnerOptions,
+  type Run,
+  type RunOptions,
 } from "../src/orchestration/runner/index.ts";
 import {
   Stage,
@@ -158,12 +159,12 @@ function scratchRoot(): string {
   return scratch;
 }
 
-// What a test hands the fixture: fakes and Runner options. A seam given as an object is merged into its default fake,
+// What a test hands the fixture: fakes and run options. A seam given as an object is merged into its default fake,
 // so a test scripts only the methods it needs. `sandcastle` (with `providers`) makes the run use a real Stage over
 // that sandbox module; `stage` replaces the stage outright.
 export interface Seams extends Partial<
   Omit<
-    RunnerOptions,
+    RunOptions,
     | "root"
     | "config"
     | "quotas"
@@ -180,20 +181,19 @@ export interface Seams extends Partial<
   state?: { repository: string; jobs: Record<number, Job> };
   // A real Quotas is used as it is; a plain object is merged into the default fake.
   quotas?: Record<string, unknown> | Quotas;
-  // Fields the build sets on the Runner and its scheduler before the run starts; no test assigns them afterwards.
+  // What the build sets on the run's outage handling and scheduler before the run starts; no test assigns them afterwards.
   retrying?: boolean;
-  readRules?: Runner["readRules"];
   scheduler?: {
     nextPollAt?: () => number | undefined;
     poll?: () => Promise<void>;
     // Wraps the scheduler's run: receives the original and returns the replacement.
-    run?: (run: Runner["scheduler"]["run"]) => Runner["scheduler"]["run"];
+    run?: (run: Run["scheduler"]["run"]) => Run["scheduler"]["run"];
   };
-  // Wraps the Runner's landing.land the same way.
+  // Wraps the run's landing.land the same way.
   landing?: {
-    land?: (land: Runner["landing"]["land"]) => Runner["landing"]["land"];
+    land?: (land: Run["landing"]["land"]) => Run["landing"]["land"];
   };
-  // The state save the Runner calls after each change; a test checks or fails it.
+  // The state save the run calls after each change; a test checks or fails it.
   save?: () => void;
   stage?: StageRunner;
   sandcastle?: unknown;
@@ -229,7 +229,7 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     seams.quotas instanceof Quotas
       ? (seams.quotas as unknown as typeof fakeQuotas)
       : { ...fakeQuotas, ...seams.quotas };
-  // Runner scenarios never read the host's real login.
+  // Run scenarios never read the host's real login.
   for (const adapter of Object.values(providerAdapters))
     adapter.loginLeft = async () => undefined;
   const clock = seams.clock ?? fakeClock();
@@ -264,11 +264,17 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
           clock,
         })
       : fakeStage);
-  const runner = new Runner({
+  const runner = createRun({
     ...rest,
     root,
     config: cfg,
     stage,
+    readRules: rest.readRules ?? (() => cfg.parentControl),
+    rolePrompt:
+      rest.rolePrompt ??
+      (async (role) =>
+        (cfg.roles[role].prompt ? undefined : shipped[role]) ??
+        rolePrompt({ root, config: cfg }, role)),
     freeSpace: rest.freeSpace ?? (async () => 10_000_000_000),
     quotas: fake(quotas),
     state,
@@ -278,11 +284,6 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     forge,
     clock,
   });
-  const read = runner.rolePrompt.bind(runner);
-  runner.rolePrompt = async (role) =>
-    runner.config.roles[role].prompt
-      ? read(role)
-      : (shipped[role] ?? read(role));
   fakeStage.impl = async (_job, provider, role) => {
     events.push(["stage", provider, role]);
     return {
@@ -291,8 +292,7 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
       verification: "",
     };
   };
-  runner.readRules = seams.readRules ?? (() => runner.config.parentControl);
-  if (seams.retrying !== undefined) runner.retrying = seams.retrying;
+  if (seams.retrying !== undefined) runner.outage.retrying = seams.retrying;
   if (seams.scheduler?.nextPollAt)
     runner.scheduler.nextPollAt = seams.scheduler.nextPollAt;
   if (seams.scheduler?.poll) runner.scheduler.poll = seams.scheduler.poll;
@@ -317,7 +317,7 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     root,
     // Stops the run as an interrupt does: waits end at once.
     interrupt: () => {
-      runner.interrupted = true;
+      runner.stop.stopping.abort();
     },
   };
 }

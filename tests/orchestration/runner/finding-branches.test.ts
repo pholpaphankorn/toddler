@@ -52,7 +52,7 @@ async function run(root: string, stopAfterLanding = false) {
   forge.deliver = async (delivery) => {
     const delivered = await deliver(delivery);
     if (stopAfterLanding && delivery.branch.startsWith("toddler/finding-"))
-      runner.interrupted = true;
+      runner.stop.stopping.abort();
     return delivered;
   };
   const quietLog = captureConsole();

@@ -15,6 +15,7 @@ import {
   type Config,
 } from "../../../src/domain/config/index.ts";
 import type { Job } from "../../../src/orchestration/runner/index.ts";
+import { rolePrompt } from "../../../src/orchestration/runner/prompts.ts";
 import { StageFailure } from "../../../src/orchestration/stage/errors.ts";
 import {
   Stage,
@@ -23,7 +24,7 @@ import {
 import "../../../src/adapters/providers/index.ts";
 import { codexAdapter } from "../../../src/adapters/providers/codex/index.ts";
 import { claudeAdapter } from "../../../src/adapters/providers/claude/index.ts";
-import { bareExec, fixture } from "../../runner-fixture.ts";
+import { bareExec } from "../../runner-fixture.ts";
 
 const fake = <T>(value: unknown) => value as T;
 const adapters = (codexLogin = "auth", claudeLogin = "t") => ({
@@ -107,9 +108,8 @@ test("stage preserves a disk-full error from the agent", async () => {
 });
 
 test("implementation workflow rules state the final completion line", async () => {
-  const { runner } = fixture();
   assert.match(
-    await runner.rolePrompt("implementation"),
+    await rolePrompt({ root: "", config }, "implementation"),
     /SANDCASTLE_IMPLEMENTATION_COMPLETE/,
   );
 });

@@ -81,7 +81,7 @@ test("a malformed findings block is dropped by the shape check", async () => {
   await runner.fill("main", track);
   await Promise.all(tracked);
   assert.deepEqual(written, []);
-  assert.equal(runner.state.droppedFindings, 1);
+  assert.equal(runner.store.state.droppedFindings, 1);
 });
 
 test("a finder stage starts only when no issue is ready and nothing waits to land", async () => {
@@ -104,10 +104,10 @@ test("a finder stage starts only when no issue is ready and nothing waits to lan
   await Promise.all(tracked);
 
   tracker.issues = async () => [];
-  runner.landingJobs.add(9);
+  runner.slots.landing.add(9);
   await runner.fill("main", track);
   assert.equal(finders, 0, "a job is landing");
-  runner.landingJobs.clear();
+  runner.slots.landing.clear();
 
   await runner.fill("main", track);
   await Promise.all(tracked);
@@ -321,7 +321,7 @@ const idleRun = (lastBaseline?: (now: number) => number) => {
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   if (lastBaseline)
-    runner.state.lastBaselineSession = new Date(
+    runner.store.state.lastBaselineSession = new Date(
       lastBaseline(clock.now()),
     ).toISOString();
   tracker.issues = async () => [];

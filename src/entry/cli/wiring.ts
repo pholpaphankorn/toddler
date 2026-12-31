@@ -1,4 +1,4 @@
-// Owns what `toddler run` and `toddler plan` share: reading the flags, the project's state and quota, the Runner both build and the estimates behind a plan. Leaves each command's own steps to run.ts and plan.ts, and the run loop to runner/index.ts.
+// Owns what `toddler run` and `toddler plan` share: reading the flags, the project's state and quota, the run both build and the estimates behind a plan. Leaves each command's own steps to run.ts and plan.ts, and the run loop to runner/index.ts.
 import { join } from "node:path";
 import { NightLog } from "../../domain/outcome/index.ts";
 import { type Config } from "../../domain/config/index.ts";
@@ -18,9 +18,10 @@ import {
 } from "../../domain/quota/index.ts";
 import { selectLoops } from "../../domain/config/index.ts";
 import {
-  Runner,
+  createRun,
   httpsProbe,
-  type RunnerOptions,
+  type Run,
+  type RunOptions,
 } from "../../orchestration/runner/index.ts";
 import { forgeFacts } from "../../adapters/forge/index.ts";
 import { loadState, saveState } from "../../domain/jobs/index.ts";
@@ -44,7 +45,7 @@ export const serverGit = (config: Config): Command =>
     realClock.wait,
   );
 
-// What both commands read and build before either makes its Runner. A flag with no name or an unknown loop is refused before the ranker, the stop conditions and the saved state are read.
+// What both commands read and build before either builds its run. A flag with no name or an unknown loop is refused before the ranker, the stop conditions and the saved state are read.
 export async function wire(
   root: string,
   config: Config,
@@ -103,17 +104,17 @@ export function deadlineFor({ flags, clock }: Pick<Wiring, "flags" | "clock">) {
   return clock.now() + flags.forMinutes * 60_000;
 }
 
-// The Runner of either command: what both give it, then the command's own options.
+// The run of either command, built but not started: what both give it, then the command's own options.
 export function runnerFor(
   wired: Wiring,
   own: Pick<
-    RunnerOptions,
+    RunOptions,
     "gh" | "account" | "stage" | "cleanLeftovers" | "deadline" | "planner"
   >,
-): Runner {
+): Run {
   const { root, config, sessions } = wired;
   const forge = forgeFacts[config.forge];
-  const runner: Runner = new Runner({
+  const runner = createRun({
     root,
     git: serverGit(config),
     night: wired.night,
@@ -138,7 +139,7 @@ export function runnerFor(
 
 // The estimates and night forecast shown by `toddler plan` and handed to the planner.
 export async function timingFor(
-  runner: Runner,
+  runner: Pick<Run, "tracker" | "lineage" | "scheduler" | "candidates">,
   { config, timingPath }: Pick<Wiring, "config" | "timingPath">,
 ) {
   const open = await runner.tracker.issues();

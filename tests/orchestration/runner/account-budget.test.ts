@@ -146,7 +146,7 @@ test("a graceful stop does not cut short a delivery held on the budget", async (
   interrupt();
   await pause();
   assert.equal(settled, false);
-  runner.cancelDelivery();
+  runner.stop.forced.abort();
   assert.match(String(await call), /stopped while waiting/);
 });
 
@@ -176,8 +176,8 @@ test("a quota poll still runs while a call waits on the budget", async () => {
   }));
   fa.forge.base = async () => ({ branch: "main", ref: "main" });
   await a.account!.charge({ rest: 1 });
-  const before = a.rateLimitedMs;
+  const before = a.outage.rateLimitedMs;
   await a.budgeted().forge.base("main");
   assert.ok(polls >= 1);
-  assert.equal(a.rateLimitedMs - before, 3_600_000);
+  assert.equal(a.outage.rateLimitedMs - before, 3_600_000);
 });

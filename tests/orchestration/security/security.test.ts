@@ -129,7 +129,7 @@ async function file(
   ).runner;
   await deliverFinding(
     {
-      state: runner.state,
+      state: runner.store.state,
       tracker: runner.tracker,
       config: runner.config,
       forge: runner.forge,
@@ -344,13 +344,13 @@ async function pass(over: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const f = fixture({ loops: ["security"] }, { root: r.root }).runner;
   // The weekly red team is not due at the pass time, so a quiet run stays quiet.
-  f.state.lastRedTeam = new Date(
+  f.store.state.lastRedTeam = new Date(
     Date.parse("2026-01-10T00:00:00Z"),
   ).toISOString();
   let now = Date.parse("2026-01-10T00:00:00Z");
   const scanned = await runScans(scanners, exec, r.root);
   const base = {
-    state: f.state,
+    state: f.store.state,
     clock: () => now,
     commit: "c1",
     vault: new PrivateVault(),
@@ -370,7 +370,7 @@ async function pass(over: Record<string, unknown> = {}) {
   };
   return {
     calls,
-    state: f.state,
+    state: f.store.state,
     run: async (
       extra: {
         now?: number;
@@ -384,7 +384,7 @@ async function pass(over: Record<string, unknown> = {}) {
       const chosen =
         pick ??
         securityDecide(
-          f.state,
+          f.store.state,
           { alerts: scanned.alerts, changed },
           ["src/proxy.ts"],
           new Set(),

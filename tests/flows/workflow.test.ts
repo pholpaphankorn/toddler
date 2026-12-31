@@ -173,12 +173,14 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
   const run = runner.run("main");
   await until(
     () =>
-      stages.includes("2-implementation") && !!gate && !runner.working.has(1),
+      stages.includes("2-implementation") &&
+      !!gate &&
+      !runner.slots.working.has(1),
   );
   // Issue 1 is waiting at review: not running, not needing attention.
   assert.equal(state.jobs[1].status, "review");
   assert.equal(state.jobs[1].attention, undefined);
-  assert.equal(runner.working.has(1), false);
+  assert.equal(runner.slots.working.has(1), false);
   gate();
   const outcome = await run;
   assert.ok(stages.includes("1-review") && stages.includes("2-review"));
@@ -223,7 +225,7 @@ test("with nothing able to start, the run sleeps until wakeAt through the inject
   quotas.retryAt = () => (waits.length ? undefined : Date.now() + 60_000);
   clock.wait = async (ms, signal) => {
     // Only the sleep counts; the poll wait is armed while a stage runs.
-    if (runner.working.size) return parked(signal);
+    if (runner.slots.working.size) return parked(signal);
     waits.push(ms);
     quotas.available = () => true;
   };
@@ -253,7 +255,7 @@ function sleepingRun(
   clock.now = () => now;
   clock.wait = async (ms, signal) => {
     // The poll wait is armed while a stage runs; only sleeps move the clock.
-    if (runner.working.size) return parked(signal);
+    if (runner.slots.working.size) return parked(signal);
     waits.push(ms);
     now += ms;
     onWait?.(interrupt);
@@ -344,7 +346,7 @@ test("after a host fault, no further stage starts or delivers", async () => {
     };
   };
   const run = runner.run("main");
-  await until(() => runner.interrupted);
+  await until(() => runner.stop.stopping.signal.aborted);
   release();
   const outcome = await run;
   assert.equal(outcome.stop.kind, "host-error");
@@ -864,10 +866,10 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
   );
   state.jobs[1] = {
     status: "implementation",
-    attention: { reason: "stage-failed", detail: "x", at: runner.started },
+    attention: { reason: "stage-failed", detail: "x", at: runner.loop.started },
   } as Job;
   state.jobs[2] = { status: "landed" } as Job;
-  runner.working.set(5, { issue: issue(5), provider: "codex" });
+  runner.slots.working.set(5, { issue: issue(5), provider: "codex" });
   state.jobs[6] = {
     status: "review",
     attention: { reason: "stage-failed", detail: "old", at: "2000-01-01" },

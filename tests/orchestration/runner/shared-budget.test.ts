@@ -105,7 +105,7 @@ test("a cooldown the finder starts holds back the implement loop's calls", async
     const first = finder.hasRequest("f");
     await tick();
     assert.equal(t.attempts.length, 1);
-    assert.ok(runner.limited, "the finder's 429 started a cooldown");
+    assert.ok(runner.outage.limited, "the finder's 429 started a cooldown");
     lift();
     const second = implement.hasRequest("a");
     await tick();
@@ -124,13 +124,13 @@ test("the budget wraps only the async forge calls and leaves the synchronous one
     const tracker = runner.tracker;
     assert.equal(typeof tracker.branch(7), "string");
     assert.ok(!String(tracker.branch(7)).includes("[object Promise]"));
-    const forge = budgetedForge(runner, {
+    const forge = budgetedForge(runner.outage, {
       closeIssue: () => () => Promise.resolve(1),
       doctorChecks: () => [],
       tracker: {},
     } as never) as { closeIssue(n: number): () => Promise<number> };
     assert.equal(typeof forge.closeIssue(1), "function");
-    assert.ok(budgetedTracker(runner, {}));
+    assert.ok(budgetedTracker(runner.outage, {}));
   } finally {
     restore();
   }
@@ -140,7 +140,7 @@ test("lineage and the close function closeIssue returns wait out a cooldown", as
   const { runner, t, lift, reset, restore } = setup(0);
   try {
     const seen: string[] = [];
-    const forge = budgetedForge(runner, {
+    const forge = budgetedForge(runner.outage, {
       closeIssue: () => async () => void seen.push("close"),
       tracker: { lineage: async () => void seen.push("lineage") },
     } as never) as {
@@ -149,7 +149,7 @@ test("lineage and the close function closeIssue returns wait out a cooldown", as
     };
     const first = runner.forge.hasRequest("x");
     await tick();
-    assert.ok(runner.limited);
+    assert.ok(runner.outage.limited);
     lift();
     const pending = [forge.tracker.lineage(1), forge.closeIssue(1)()];
     await tick();
@@ -167,7 +167,7 @@ test("a write that fails ambiguously is not asked again", async () => {
   const { runner, restore } = setup(1);
   try {
     let calls = 0;
-    const forge = budgetedForge(runner, {
+    const forge = budgetedForge(runner.outage, {
       deliver: async () => {
         calls++;
         throw new Error("socket hang up");

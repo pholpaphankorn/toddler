@@ -7,7 +7,7 @@ import {
   PushFailed,
 } from "../../../src/adapters/forge/index.ts";
 import { LocalInputError } from "../../../src/adapters/tracker/index.ts";
-import type { Job } from "../../../src/orchestration/runner/index.ts";
+import type { Job, Run } from "../../../src/orchestration/runner/index.ts";
 import { summarize } from "../../../src/domain/outcome/index.ts";
 import { captureConsole } from "../../capture-console.ts";
 
@@ -226,8 +226,7 @@ test("a rate limit on hasRequest sleeps, then the issue is asked again and lands
 });
 
 // Whether issue 1 is in landing right now.
-const landing = (runner: { landingJobs: Set<number> }) =>
-  runner.landingJobs.has(1);
+const landing = (runner: Pick<Run, "slots">) => runner.slots.landing.has(1);
 
 test("a transient error on the landing turn's base lookup backs off, not stage-failed", async () => {
   const { runner, state, tracker, forge } = fixture({ landing: "request" });
@@ -434,7 +433,7 @@ test("the startup default-branch lookup sleeps on a rate limit instead of ending
     restore();
   }
   assert.ok(clock.now() - started >= 15 * 60_000 - 1000);
-  assert.equal(Math.round(runner.rateLimitedMs / 60_000), 15);
+  assert.equal(Math.round(runner.outage.rateLimitedMs / 60_000), 15);
 });
 
 test("a manual-merge recheck ends the run on an expired login and lands a merged request", async () => {

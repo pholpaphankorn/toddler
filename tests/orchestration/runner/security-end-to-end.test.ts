@@ -131,7 +131,7 @@ function session(
           // A host failure while the run stops, after the scratch repository is made stuck.
           if (hostFailure && options.cwd !== r.root) {
             chmodSync(join(options.cwd, ".git"), 0o555);
-            runner.stopping.abort();
+            runner.stop.stopping.abort();
             throw new HostError("host failed while stopping");
           }
           return {
@@ -159,7 +159,7 @@ function session(
                 chmodSync(join(sandboxes.at(-1)!.cwd, ".git"), 0o555);
               // The run is stopped while the stuck scratch repository is still in place.
               if (interrupt) {
-                runner.stopping.abort();
+                runner.stop.stopping.abort();
                 throw new StageCancelled("stopped by the run");
               }
               const stdout = `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`;
@@ -249,7 +249,7 @@ test("through the runner, a private finding stays out of public files and logs; 
   const local = join(r.root, ".sandcastle/security/private.jsonl");
   assert.match(readFileSync(local, "utf8"), /parseBlob/);
   assert.ok(!tracked(r).some((f) => f.startsWith(".sandcastle/security")));
-  assert.ok(s.runner.state.lastThreatModel);
+  assert.ok(s.runner.store.state.lastThreatModel);
 });
 
 test("without private advisories the loop stops for a person, now and in later runs", async () => {
@@ -298,7 +298,7 @@ test("the weekly red team runs in a scratch repository, never the project", asyn
     s.prompts[0]!,
     /disposable scratch repository at .*toddler-redteam-/,
   );
-  assert.ok(s.runner.state.lastRedTeam);
+  assert.ok(s.runner.store.state.lastRedTeam);
   assert.ok(!s.prompts[0]!.includes(r.root));
   const scratch = /(\/\S*toddler-redteam-[^\s`'"]*?)[.,;:]?(?=\s|$)/m.exec(
     s.prompts[0]!,

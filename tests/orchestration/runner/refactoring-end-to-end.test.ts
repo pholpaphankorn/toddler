@@ -127,7 +127,7 @@ function repo() {
   git("add", ".");
   git("commit", "-qm", "base");
   git("branch", "-M", "main");
-  // The landed base the Runner reads as origin/main.
+  // The landed base the run reads as origin/main.
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { root, git };
 }
@@ -228,7 +228,7 @@ test("through the runner, a refactoring session writes linked issues and leaves 
   const text = r.git("show", `main:${second}`);
   assert.match(text, new RegExp(`blocked_by: \\[${firstNumber}\\]`));
   assert.match(text, /found-by-refactoring/);
-  assert.ok(runner.state.lastRefactoring);
+  assert.ok(runner.store.state.lastRefactoring);
   assert.equal(
     readFileSync(join(r.root, "src/big.ts"), "utf8"),
     "export {};\n",
@@ -297,7 +297,7 @@ const landedJobs = (n: number): State["jobs"] =>
     ]),
   );
 
-// One Runner holding the refactoring loop over `state`, whose agent returns one finding unless `fail` is set.
+// One run holding the refactoring loop over `state`, whose agent returns one finding unless `fail` is set.
 // `root` is the checkout the session runs on; `replay` replaces the host's replay of the session's findings.
 function reviewRun(
   state: State,
@@ -355,8 +355,11 @@ test("ten landed issues start one review, and a replay that holds every finding 
     await first.runner.fill("main", (p) => tracked.push(p));
     await inReplay;
     // While the replay is held, the trigger is still due: nothing is marked yet.
-    assert.equal(first.runner.state.lastRefactoring, seeded.lastRefactoring);
-    assert.equal(first.runner.state.refactoredLanded, undefined);
+    assert.equal(
+      first.runner.store.state.lastRefactoring,
+      seeded.lastRefactoring,
+    );
+    assert.equal(first.runner.store.state.refactoredLanded, undefined);
     release();
     await Promise.all(tracked);
   } finally {
@@ -366,11 +369,11 @@ test("ten landed issues start one review, and a replay that holds every finding 
   }
   assert.equal(first.stages.count, 1);
   assert.deepEqual(
-    first.runner.state.refactoredLanded,
+    first.runner.store.state.refactoredLanded,
     Array.from({ length: 10 }, (_, i) => i + 1),
   );
   // A later run with the saved state finds the same ten issues already reviewed: no review starts.
-  const later = reviewRun(structuredClone(first.runner.state), {
+  const later = reviewRun(structuredClone(first.runner.store.state), {
     root: r.root,
   });
   const tracked: Promise<void>[] = [];
@@ -399,9 +402,12 @@ test("a failed review keeps the landed trigger due for a later run", async () =>
     quiet.restore();
   }
   assert.equal(failed.stages.count, 1);
-  assert.equal(failed.runner.state.refactoredLanded, undefined);
-  assert.equal(failed.runner.state.lastRefactoring, seeded.lastRefactoring);
-  const retry = reviewRun(structuredClone(failed.runner.state), {
+  assert.equal(failed.runner.store.state.refactoredLanded, undefined);
+  assert.equal(
+    failed.runner.store.state.lastRefactoring,
+    seeded.lastRefactoring,
+  );
+  const retry = reviewRun(structuredClone(failed.runner.store.state), {
     root: r.root,
   });
   const tracked: Promise<void>[] = [];

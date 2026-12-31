@@ -178,7 +178,7 @@ test("an issue held for quota while other work runs still gets a wait span", asy
       scheduler: { nextPollAt: () => (working() ? Date.now() : undefined) },
     },
   );
-  working = () => runner.working.size;
+  working = () => runner.slots.working.size;
   // Both issues may run side by side, so only quota can hold the second.
   const parallel = (number: number) =>
     issue(number, ["toddler", "parallel-safe"]);
@@ -201,7 +201,7 @@ test("an issue held for quota while other work runs still gets a wait span", asy
     held ? (undefined as never) : reading(provider);
   const wait = clock.wait;
   clock.wait = async (ms, signal) => {
-    if (held && runner.working.size) {
+    if (held && runner.slots.working.size) {
       // The second wait follows a fill pass that ran while issue 1 was still running: quota returns and issue 1 finishes.
       if (polled) {
         held = false;

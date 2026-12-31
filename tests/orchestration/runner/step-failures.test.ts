@@ -4,10 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { captureConsole } from "../../capture-console.ts";
 import { fixture, issue } from "../../runner-fixture.ts";
-import type { Runner } from "../../../src/orchestration/runner/index.ts";
+import type { Run } from "../../../src/orchestration/runner/index.ts";
 
 // Runs to the end and answers how it stopped, the host error's message if there is one, and what was logged.
-async function ended(runner: Runner) {
+async function ended(runner: Pick<Run, "run">) {
   const said = captureConsole();
   const failed = captureConsole("error");
   try {

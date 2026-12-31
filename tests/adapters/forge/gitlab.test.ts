@@ -4,7 +4,10 @@ import { PushFailed } from "../../../src/adapters/forge/index.ts";
 import { GitLabForge } from "../../../src/adapters/forge/gitlab.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { defaults, type Config } from "../../../src/domain/config/index.ts";
-import { Runner, type Job } from "../../../src/orchestration/runner/index.ts";
+import {
+  createRun,
+  type Job,
+} from "../../../src/orchestration/runner/index.ts";
 import type { Quotas } from "../../../src/domain/quota/index.ts";
 import { captureConsole, withConsole } from "../../capture-console.ts";
 
@@ -281,7 +284,7 @@ test("publishing GitLab merge requests uses the tracker reference in the generat
       report: { summary: "Done", validation: "Tests passed" },
       status: "approved",
     } as Job;
-    const runner = new Runner({
+    const runner = createRun({
       root: ".",
       config: { ...config, issues },
       quotas: {} as Quotas,
@@ -338,7 +341,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
       report: { summary: "Done", validation: "Tests passed" },
       status: "approved",
     } as Job;
-    const runner = new Runner({
+    const runner = createRun({
       root: ".",
       config: { ...config, landing: "request" },
       quotas: {} as Quotas,

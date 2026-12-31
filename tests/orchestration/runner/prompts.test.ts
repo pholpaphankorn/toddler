@@ -20,6 +20,7 @@ import {
   type Provider,
   modelList,
 } from "../../../src/domain/config/index.ts";
+import { rolePrompt } from "../../../src/orchestration/runner/prompts.ts";
 import { indexSkills } from "../../../src/infrastructure/utils/index.ts";
 
 test("stage prompts assemble role instructions, rules, skills, and issue in order, without project notes", async () => {
@@ -91,9 +92,9 @@ test("a role prompt override replaces only that role and keeps workflow context"
         roles: { review: { prompt: "review.md" } },
       }),
     );
-    const { runner } = fixture(loadConfig(root), { root });
-    const implementation = await runner.rolePrompt("implementation");
-    const review = await runner.rolePrompt("review");
+    const project = { root, config: loadConfig(root) };
+    const implementation = await rolePrompt(project, "implementation");
+    const review = await rolePrompt(project, "review");
     assert.ok(implementation.includes("Implement exactly"));
     assert.ok(!implementation.includes("Custom review marker"));
     assert.ok(!review.includes("Review the issue's complete diff"));

@@ -3,7 +3,6 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Pids } from "../../infrastructure/utils/index.ts";
 import { onStopSignal } from "../../infrastructure/sandbox/index.ts";
 import {
   endReason,
@@ -13,6 +12,7 @@ import {
 import { notifyTerminal } from "../../adapters/terminal/index.ts";
 import { reportSilentDeath, type RunLog } from "./run-log.ts";
 import { takeLock } from "./run-lock.ts";
+import type { Run } from "../runner/index.ts";
 
 // The slice of `process` a session uses; tests pass an EventEmitter-backed stand-in.
 export type Proc = Pick<
@@ -21,18 +21,18 @@ export type Proc = Pick<
 >;
 
 export interface SessionOptions {
-  runner: {
-    interrupted: boolean;
-    cancelDelivery?(): void;
-    notifyAttention?: () => void;
-    pids: Pids;
-    sweep?(): Promise<void>;
-    waitUntilReady(): Promise<boolean>;
-    waitForLockDisk(): Promise<boolean>;
-    recoverDisk(error: unknown): Promise<boolean>;
-    retryDisk<T>(action: () => Promise<T>): Promise<T>;
-    run(base: string, swept?: boolean): Promise<RunOutcome>;
-  };
+  // What a session uses of the run it holds.
+  runner: Pick<
+    Run,
+    | "run"
+    | "stop"
+    | "hooks"
+    | "pids"
+    | "sweep"
+    | "waitUntilReady"
+    | "waitForLockDisk"
+    | "retryDisk"
+  >;
   quotas: { stop(): void };
   lockPath: string;
   log: RunLog;
@@ -90,7 +90,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     pending.add(task);
     void task.finally(() => pending.delete(task));
   };
-  o.runner.notifyAttention = startNotification;
+  o.runner.hooks.attention = startNotification;
   let notified = false;
   const notifyEnd = async () => {
     if (!notified) {
@@ -122,7 +122,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       if (forced) return;
       forced = true;
       terminating = true;
-      o.runner.cancelDelivery?.();
+      o.runner.stop.forced.abort();
       let finished = false;
       const timer = setTimeout(() => {
         log.line("terminal notification: timed out during forced shutdown");
@@ -142,14 +142,14 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     }
     stopping = true;
     if (signal === "SIGHUP") reason = "terminal closed";
-    o.runner.interrupted = true;
+    o.runner.stop.stopping.abort();
     o.quotas.stop();
     proc.exitCode = 130;
   };
   const offStop = onStopSignal(stop, proc);
   const crash = (error: unknown) => {
-    o.runner.interrupted = true;
-    o.runner.cancelDelivery?.();
+    o.runner.stop.stopping.abort();
+    o.runner.stop.forced.abort();
     o.quotas.stop();
     const err = error instanceof Error ? error : new Error(String(error));
     const outcome: RunOutcome = {
@@ -180,7 +180,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     await o.runner.retryDisk(() =>
       mkdir(dirname(log.path), { recursive: true }).then(() => {}),
     );
-    await o.runner.sweep?.();
+    await o.runner.sweep();
     const ready = await o.runner.waitUntilReady();
     const baseBranch = ready ? await o.runner.retryDisk(o.baseBranch) : "";
     log.line(
@@ -213,7 +213,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     throw error;
   } finally {
     await notifyEnd();
-    o.runner.notifyAttention = undefined;
+    o.runner.hooks.attention = undefined;
     offStop();
     proc.removeListener("uncaughtException", crash);
     proc.removeListener("unhandledRejection", crash);

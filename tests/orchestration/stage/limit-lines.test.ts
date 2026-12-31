@@ -61,7 +61,7 @@ test("limit lines on a failed stage put the provider to sleep and put the job ba
   clock.now = () => 1_000_000;
   clock.wait = async (ms) => {
     // A stage in flight only yields; the sleep once it is back to ready ends the run.
-    if (runner.working.size) {
+    if (runner.slots.working.size) {
       await turn();
       return;
     }
@@ -127,7 +127,7 @@ function silentCodexExit(
   const waits: number[] = [];
   clock.now = () => 1_000_000;
   clock.wait = async (ms) => {
-    if (runner.working.size) {
+    if (runner.slots.working.size) {
       await turn();
       return;
     }
@@ -230,7 +230,7 @@ test("a model-scoped limit hands the next stage to the second model without coun
   tracker.issues = async () => [issue(1)];
   clock.now = () => 1_000_000;
   clock.wait = async () => {
-    if (runner.working.size) await turn();
+    if (runner.slots.working.size) await turn();
     else interrupt();
   };
   await runner.run("main");

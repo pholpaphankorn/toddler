@@ -475,7 +475,7 @@ test("re-entering a job within one run keeps its failedStages", async () => {
   await runner.run("main");
   const job = state.jobs[1];
   job.failedStages = 2;
-  runner.retried.clear(); // a new run
+  runner.loop.retried.clear(); // a new run
   await runner.attend(target, job, async () => {});
   assert.equal(job.failedStages, 0);
   job.failedStages = 2;

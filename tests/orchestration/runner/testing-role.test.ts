@@ -134,13 +134,13 @@ test("a session through the runner writes its findings, and saves when it ran", 
   assert.equal(written[0].acceptance[0], REPRODUCE_THEN_PASS);
   assert.equal(written[0].expected, "export const ok = true;");
   assert.match(prompts[0], /No earlier session is known/);
-  assert.ok(runner.state.lastFinderSession);
+  assert.ok(runner.store.state.lastFinderSession);
 });
 
 test("a charter line after prose is still read, so the session time is saved and a red base is capped", async () => {
   const prose = (r: string) => `\nThe base suite is green.\n${r}`;
   const ok = await session(prose(report(charters[1], finding("one"))));
-  assert.ok(ok.runner.state.lastFinderSession);
+  assert.ok(ok.runner.store.state.lastFinderSession);
   const red = await session(
     prose(report("red base", finding("a"), finding("b"))),
   );
@@ -175,7 +175,7 @@ test("a bug without the reproduce sentence first is dropped and counted", async 
     written.map((f) => f.title),
     ["good"],
   );
-  assert.equal(runner.state.droppedFindings, 1);
+  assert.equal(runner.store.state.droppedFindings, 1);
 });
 
 test("a non-bug finding without the reproduce sentence first is dropped too", async () => {
@@ -194,14 +194,14 @@ test("a non-bug finding without the reproduce sentence first is dropped too", as
 
 test("a red-base session does not save its time", async () => {
   const { runner } = await session(report("red base", finding("red base")));
-  assert.equal(runner.state.lastFinderSession, undefined);
+  assert.equal(runner.store.state.lastFinderSession, undefined);
 });
 
 test("the saved time is when the session started", async () => {
   const { runner } = await session(report(charters[0], finding("one")));
   assert.ok(
-    (runner.state.lastFinderSession ?? "z") <=
-      new Date(runner.clock.now()).toISOString(),
+    (runner.store.state.lastFinderSession ?? "z") <=
+      new Date(runner.scheduler.clock.now()).toISOString(),
   );
 });
 

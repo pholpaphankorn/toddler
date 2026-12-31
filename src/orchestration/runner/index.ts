@@ -1,4 +1,4 @@
-// Owns building a run: the pieces of state, the collaborators and the steps, each connected to only the parts it uses, and the handle the session and the CLI use. Leaves the loop to loop.ts, what each step does to its own file, and the Runner class the older callers still use to runner.ts.
+// Owns building a run: the pieces of state, the collaborators and the steps, each connected to only the parts it uses, and the handle the session and the CLI use. Leaves the loop to loop.ts, what each step does to its own file, and the old Runner class, now unused, to runner.ts.
 import { statfs } from "node:fs/promises";
 import { connect, forgeFacts, type Forge } from "../../adapters/forge/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";

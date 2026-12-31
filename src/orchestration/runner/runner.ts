@@ -1,4 +1,4 @@
-// Owns the Runner class callers and tests still use while they move to createRun(): it forwards each member to the run it builds and holds nothing itself but the few members a test may replace. Leaves everything a run does to index.ts and the files it connects.
+// Owns the old Runner class, which nothing uses now that callers and tests build with createRun(): it forwards each member to the run it builds and holds nothing itself but the few members a test may replace. Leaves everything a run does to index.ts and the files it connects.
 import { resolveParentControl } from "../../domain/config/index.ts";
 import type { Issue } from "../../domain/issues/index.ts";
 import type { Job } from "../../domain/jobs/index.ts";

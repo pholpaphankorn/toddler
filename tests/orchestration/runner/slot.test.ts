@@ -3,7 +3,7 @@ import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { fixture } from "../../runner-fixture.ts";
 
-// Runner.stage takes a machine slot before the stage runs and gives it back after, finder or not, failed or not.
+// A run's stage call takes a machine slot before the stage runs and gives it back after, finder or not, failed or not.
 for (const finder of [false, true]) {
   for (const fails of [false, true]) {
     test(`a ${finder ? "finder" : "issue"} stage holds a machine slot while it runs${fails ? " and releases it when it fails" : ""}`, async () => {

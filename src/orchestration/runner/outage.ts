@@ -267,7 +267,7 @@ export function createOutage(deps: OutageDeps): Outage {
   async function holdAccount(): Promise<void> {
     if (account) await rateLimitReset();
   }
-  // Sleeps until the forge's rate limit resets. Every caller gets the one promise, so the call that was refused goes again before those held at the gate.
+  // Sleeps until the forge's rate limit resets. Every caller gets the one promise itself, not a copy, so a budgeted call that was refused goes again before those held at the gate.
   function rateLimitSleep(message: string): Promise<boolean> {
     return (limited ??= (async () => {
       const reset = await rateLimitReset();

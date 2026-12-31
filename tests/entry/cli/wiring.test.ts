@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { config as fixtureConfig } from "../../runner-fixture.ts";
 import { runnerFor, wire } from "../../../src/entry/cli/wiring.ts";
 
-// Intent: the flags a command reads once reach the Runner it builds (spec 24, item 6). No command line prints the
-// loops a run holds, so this reads them from the Runner the shared wiring makes.
+// Intent: the flags a command reads once reach the run it builds (spec 24, item 6). No command line prints the
+// loops a run holds, so this reads them from the handle the shared wiring makes.
 const repo = realpathSync(mkdtempSync(join(tmpdir(), "toddler-wiring-")));
 after(() => rmSync(repo, { recursive: true, force: true }));
 mkdirSync(join(repo, ".sandcastle"));

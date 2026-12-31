@@ -124,19 +124,13 @@ test("startup retries a disk-full base lookup after space returns", async () => 
 });
 
 // A process stand-in: signals and crashes are emitted on it, exit is recorded.
-// The Runner as the session sees it, with some of its calls replaced; everything else, and every assignment, reaches the real Runner.
+// The run as the session sees it, with some of its calls replaced; everything else is the real run's, its stop control and hooks included.
 type SessionRunner = SessionOptions["runner"];
 function sessionRunner(
   runner: SessionRunner,
   calls: Partial<SessionRunner>,
 ): SessionRunner {
-  return new Proxy(runner, {
-    get: (target, key) =>
-      key in calls
-        ? calls[key as keyof SessionRunner]
-        : Reflect.get(target, key, target),
-    set: (target, key, value) => Reflect.set(target, key, value, target),
-  });
+  return { ...runner, ...calls };
 }
 
 function setup(
@@ -371,7 +365,7 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
   );
   let exitsBeforeRelease: number[] = [];
   h.fakeStage.impl = async () => {
-    h.runner.notifyAttention!();
+    h.runner.hooks.attention!();
     for (let i = 0; i < 100 && !existsSync(started); i++)
       await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(existsSync(started));
@@ -749,7 +743,8 @@ for (const mode of ["interrupt", "crash"]) {
       import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/adapters/terminal/index.ts")).href)};
       const log = new RunLog(${JSON.stringify(log)});
       const runner = {
-        pids: { startTime: async () => undefined }, interrupted: false,
+        pids: { startTime: async () => undefined }, hooks: {}, sweep: async () => {},
+        stop: { stopping: new AbortController(), forced: new AbortController() },
         retryDisk: async f => f(), waitUntilReady: async () => true,
         run: async () => { setTimeout(() => { ${mode === "interrupt" ? 'process.emit("SIGINT", "SIGINT"); process.emit("SIGINT", "SIGINT");' : 'throw new Error("boom");'} }, 10); await new Promise(() => {}); }
       };
@@ -808,7 +803,7 @@ test("forced interrupt kills the pending terminal automation subprocess", async 
     import { RunLog } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/orchestration/run/run-log.ts")).href)};
     import { notifyTerminal } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "src/adapters/terminal/index.ts")).href)};
     const log = new RunLog(${JSON.stringify(join(dir, "run.log"))});
-    const runner = { pids: { startTime: async () => undefined }, interrupted: false, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.notifyAttention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
+    const runner = { pids: { startTime: async () => undefined }, hooks: {}, sweep: async () => {}, stop: { stopping: new AbortController(), forced: new AbortController() }, retryDisk: async f => f(), waitUntilReady: async () => true, run: async () => { runner.hooks.attention(); const timer = setInterval(() => { if (existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); process.emit('SIGINT', 'SIGINT'); } }, 10); await new Promise(() => {}); } };
     await runSession({ runner, quotas: { stop() {} }, lockPath: ${JSON.stringify(join(dir, "lock"))}, log, version: 'test', providers: [], baseBranch: async () => 'main', notify: signal => notifyTerminal(m => log.line(m), { signal, device: ${JSON.stringify(device)}, tty: '/dev/ttys007', platform: 'darwin', terminal: 'Apple_Terminal', osascript: ${JSON.stringify(script)} }) });
   `,
   );

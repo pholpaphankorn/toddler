@@ -3,7 +3,7 @@ import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, issue } from "../../runner-fixture.ts";
-import type { Job, Runner } from "../../../src/orchestration/runner/index.ts";
+import type { Job, Run } from "../../../src/orchestration/runner/index.ts";
 import { join } from "node:path";
 import { AttentionError } from "../../../src/domain/jobs/index.ts";
 import {
@@ -19,7 +19,7 @@ import { withConsole } from "../../capture-console.ts";
 // The disk drops as each scheduled run starts, so the run's own disk gate sees the drop.
 const dropDiskOnRun =
   (drop: () => void) =>
-  (run: Runner["scheduler"]["run"]): Runner["scheduler"]["run"] =>
+  (run: Run["scheduler"]["run"]): Run["scheduler"]["run"] =>
   (reservation, action) =>
     run(reservation, async (signal) => {
       drop();
@@ -314,7 +314,7 @@ test("a stage waits for connectivity lost during a disk wait", async () => {
   const impl = fakeStage.impl;
   const startedOffline: (number | undefined)[] = [];
   fakeStage.impl = async (...args) => {
-    startedOffline.push(runner.offlineSince);
+    startedOffline.push(runner.outage.offlineSince);
     return impl(...args);
   };
   const outcome = await runner.run("main");
@@ -625,14 +625,14 @@ test("the disk floor comes from the option: below it a stage waits with disk low
   clock.wait = async (ms, signal) => {
     if (ms === 5 * 60_000 && !signal?.aborted) {
       assert.equal(events.filter((e) => e[0] === "stage").length, 0);
-      sawLow = runner.diskLow;
+      sawLow = runner.disk.low;
       free = 25_000_000_000;
     }
     await wait(ms, signal);
   };
   const outcome = await runner.run("main");
   assert.ok(sawLow);
-  assert.equal(runner.diskLow, false);
+  assert.equal(runner.disk.low, false);
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(outcome.diskLow, undefined);
 });
@@ -676,7 +676,7 @@ test("the night cleanup runs before the disk gate decides, and its report surviv
   assert.equal(state.jobs[1].status, "landed");
   assert.ok(passes >= 2, "a later pass ran");
   assert.deepEqual(
-    runner.leftovers?.removed.map((l) => l.path),
+    runner.cleanup.leftovers?.removed.map((l) => l.path),
     ["/old"],
   );
 });
