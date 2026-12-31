@@ -1,4 +1,4 @@
-// Owns the idle decision: with nothing running, whether a run stops, waits for a forge retry or sleeps until quota returns. Leaves reading the facts and acting on the answer to the run loop, and the wake time to the scheduler.
+// Owns deciding what a run does after a pass: go again, wait for running work, or, with nothing running, stop, wait for a forge retry or sleep until quota returns. Leaves reading the facts and acting on the answer to loop.ts, and the wake time to the scheduler.
 import type { StopReason } from "../../domain/outcome/index.ts";
 
 // What the run knows when nothing is working, landing or finding.
@@ -61,4 +61,24 @@ export function idleDecision(facts: IdleFacts): IdleDecision {
     };
   if (quota.at > facts.lastStart) return outOfTime;
   return { do: "sleep", until: quota.at, detail: quota.detail };
+}
+
+export interface PassFacts extends IdleFacts {
+  // A read found the run offline or rate limited, and that is over now.
+  startOver: boolean;
+  // Something is working, landing or finding.
+  busy: boolean;
+  // Work ended while the pass was reading, so what it read may be old.
+  stale: boolean;
+}
+
+export type Next = { do: "again" } | { do: "work" } | IdleDecision;
+
+// What the run does after a pass. Only an idle run may stop for lack of work (spec 23), and one whose view is stale reads
+// the backlog again first: work that ended can have unblocked an issue, written one or freed a slot the pass saw taken.
+export function decideNext(facts: PassFacts): Next {
+  if (facts.startOver) return { do: "again" };
+  if (facts.busy) return { do: "work" };
+  if (facts.stale) return { do: "again" };
+  return idleDecision(facts);
 }

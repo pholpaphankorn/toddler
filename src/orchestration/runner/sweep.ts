@@ -1,32 +1,48 @@
-// Owns the startup sweep of leftover toddler worktrees and branches, the worktree lookups and the cleaning of landed issues. Leaves when they run and the run loop to index.ts.
+// Owns freeing what earlier work left behind: the sweep of toddler worktrees and branches, the week-old leftovers, the worktree lookups and the cleaning of landed issues. Leaves when they run to loop.ts and ready.ts.
 import { lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Issue } from "../../domain/issues/index.ts";
-import type { Provider } from "../../domain/config/index.ts";
-import type { Job, State } from "../../domain/jobs/index.ts";
+import type { JobStore } from "../../domain/jobs/index.ts";
+import type { NightLog } from "../../domain/outcome/index.ts";
 import type { Command } from "../../infrastructure/utils/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";
 import { forgeFacts, type ForgeKind } from "../../adapters/forge/index.ts";
+import {
+  cleanLeftovers,
+  findLeftovers,
+  heldBy,
+  liveCwds,
+  type CleanupReport,
+} from "../../infrastructure/sandbox/index.ts";
+import type { Outage } from "./outage.ts";
+import type { Slots } from "./slots.ts";
 
-// Live views of what the sweep uses, so a collaborator replaced on the Runner (a test double) is the one used.
+// What cleaning up remembers between calls.
+export interface Cleanup {
+  // A backlog read failed, so branches of issues that left it are still to be swept.
+  sweepPending: boolean;
+  // The sweep running now; callers share it.
+  sweeping?: Promise<void>;
+  // What every leftovers pass of this run reported.
+  leftovers?: CleanupReport;
+}
+export const createCleanup = (): Cleanup => ({ sweepPending: false });
+
 export interface SweepDeps {
   root: string;
-  config: { remote: string; forge: ForgeKind; landing: string };
+  config: { remote: string; forge: ForgeKind };
   gitCommand: Command;
   tracker: Tracker;
-  state: State;
-  working: Map<number, { issue: Issue; provider: Provider }>;
-  landingJobs: Set<number>;
-  // When this runner started, by its clock. A scratch sandbox's branch carries its creation time, so one created
+  store: JobStore;
+  slots: Slots;
+  // When this run was built, by its clock. A scratch sandbox's branch carries its creation time, so one created
   // earlier belongs to a process that died before discarding it (a kill -9 during a scoring or planning call).
   startedAt: number;
   // Whether a finder session is running: its worktree is in use.
-  finderBusy: boolean;
-  sweepPending: boolean;
-  sweeping?: Promise<void>;
-  guarded<T>(key: string, call: () => Promise<T>): Promise<T | undefined>;
-  persist(job: Job, changes: Partial<Job>): void;
+  finderBusy(): boolean;
+  cleanup: Cleanup;
+  outage: Pick<Outage, "guarded">;
 }
 
 // A cleanup step never stops an issue or the run: a failure is logged.
@@ -96,12 +112,13 @@ export async function worktreeOf(
 }
 // Only toddler's named branches are eligible; unknown worktrees and the checkout are left alone.
 export async function sweep(deps: SweepDeps, issues?: Issue[]): Promise<void> {
-  if (deps.sweeping) return deps.sweeping;
-  deps.sweeping = sweepOnce(deps, issues);
+  const { cleanup } = deps;
+  if (cleanup.sweeping) return cleanup.sweeping;
+  cleanup.sweeping = sweepOnce(deps, issues);
   try {
-    await deps.sweeping;
+    await cleanup.sweeping;
   } finally {
-    deps.sweeping = undefined;
+    cleanup.sweeping = undefined;
   }
 }
 async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
@@ -149,12 +166,14 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
       try {
         const read =
           issues ??
-          (await deps.guarded("sweep backlog", () => deps.tracker.issues()));
+          (await deps.outage.guarded("sweep backlog", () =>
+            deps.tracker.issues(),
+          ));
         if (!read) throw new Error("backlog read is backing off");
         backlog = new Set(read.map((issue) => issue.number));
-        deps.sweepPending = false;
+        deps.cleanup.sweepPending = false;
       } catch (error) {
-        deps.sweepPending = true;
+        deps.cleanup.sweepPending = true;
         console.error(
           `[cleanup] could not read backlog: ${(error as Error).message}`,
         );
@@ -168,7 +187,7 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
       const scratch = /^toddler\/init-(\d+)-[0-9a-f]{8}$/.exec(branch);
       const deadScratch = !!scratch && Number(scratch[1]) < deps.startedAt;
       const number = Number((verify ?? issue)?.[1]);
-      const job = deps.state.jobs[number];
+      const job = deps.store.state.jobs[number];
       if (
         verify || finder || scratch || job?.status === "landed"
           ? phase !== 0
@@ -177,9 +196,9 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
         continue;
       if (
         (!verify && !issue && !finder && !deadScratch) ||
-        (finder && deps.finderBusy) ||
-        deps.working.has(number) ||
-        deps.landingJobs.has(number)
+        (finder && deps.finderBusy()) ||
+        deps.slots.working.has(number) ||
+        deps.slots.landing.has(number)
       )
         continue;
       if (
@@ -216,7 +235,7 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
 }
 // Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
 export async function cleanLanded(deps: SweepDeps): Promise<void> {
-  for (const job of Object.values(deps.state.jobs)) {
+  for (const job of Object.values(deps.store.state.jobs)) {
     if (job.status !== "landed" || job.cleaned) continue;
     const git = (args: string[]) =>
       deps.gitCommand("git", args, { cwd: deps.root });
@@ -260,7 +279,7 @@ export async function cleanLanded(deps: SweepDeps): Promise<void> {
             throw error;
         }),
       );
-    deps.persist(job, {
+    deps.store.persist(job, {
       cleaned: true,
       verification: undefined,
       ...(job.mergeFix && {
@@ -268,4 +287,46 @@ export async function cleanLanded(deps: SweepDeps): Promise<void> {
       }),
     });
   }
+}
+
+export interface LeftoversDeps {
+  // Off unless the run was asked to remove week-old leftovers.
+  enabled: boolean;
+  cleanup: Cleanup;
+  night?: NightLog;
+  // The cleanup itself: scans the disk and the live processes.
+  cleanOld(): Promise<CleanupReport>;
+}
+// Week-old leftovers no live run holds: a process with its cwd inside, or a job this run is working or landing.
+export async function removeLeftovers(deps: LeftoversDeps): Promise<void> {
+  const { cleanup } = deps;
+  if (!deps.enabled) return;
+  try {
+    const report = await deps.cleanOld();
+    if (report.removed.length || report.needsDecision.length)
+      deps.night?.note({ cleanup: report });
+    // Later passes find less; keep what every pass reported.
+    cleanup.leftovers = {
+      removed: [...(cleanup.leftovers?.removed ?? []), ...report.removed],
+      needsDecision: [
+        ...(cleanup.leftovers?.needsDecision ?? []).filter(
+          (l) => !report.needsDecision.some((n) => n.path === l.path),
+        ),
+        ...report.needsDecision,
+      ],
+    };
+  } catch (error) {
+    console.error(`[cleanup] leftovers: ${(error as Error).message}`);
+  }
+}
+export async function cleanOld(
+  deps: Pick<SweepDeps, "root" | "slots">,
+): Promise<CleanupReport> {
+  const { working, landing } = deps.slots;
+  const busy = new Set([...working.keys(), ...landing]);
+  const held = heldBy(await liveCwds(), (l) => {
+    const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
+    return n !== undefined && busy.has(Number(n));
+  });
+  return cleanLeftovers(await findLeftovers(deps.root), { held });
 }

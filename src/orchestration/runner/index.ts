@@ -1,97 +1,106 @@
-// Owns the run loop, the waits and the sleep, and the Runner that joins the stages, landing and the schedule and holds the state the loops share. Leaves the implement-review loop's fill, work, landing and attention handling to implement-review.ts, and one issue's pipeline, the stage call, the idle decision, the disk checks, the prompts, the forge outage handling and the startup sweep to issue.ts, stage-call.ts, idle.ts, disk.ts, prompts.ts, outage.ts and sweep.ts.
+// Owns building a run: the pieces of state, the collaborators and the steps, each connected to only the parts it uses, and the handle the session and the CLI use. Leaves the loop to loop.ts, what each step does to its own file, and the Runner class the older callers still use to runner.ts.
+import { statfs } from "node:fs/promises";
+import { connect, forgeFacts, type Forge } from "../../adapters/forge/index.ts";
+import type { Tracker } from "../../adapters/tracker/index.ts";
 import {
   resolveParentControl,
-  rulesForBase,
-} from "../../domain/config/index.ts";
-import { changesParentControl, holdReason } from "../landing/index.ts";
-import {
-  psPids,
-  type Pids,
-  type Prompt,
-} from "../../infrastructure/utils/index.ts";
-import {
-  diskFailure,
-  recoverDisk,
-  waitForDisk,
-  waitForLockDisk,
-  type DiskDeps,
-} from "./disk.ts";
-import {
-  FillReadFailed,
-  ForgeAuthError,
-  backingOff,
-  forgeFailed,
-  forgeRead,
-  gate,
-  guarded,
-  offlineAfter,
-  waitOnline,
-  waitPolling,
-  type OutageDeps,
-} from "./outage.ts";
-import { cleanLanded, sweep, worktreeOf, type SweepDeps } from "./sweep.ts";
-import { rolePrompt } from "./prompts.ts";
-import { StageCalls } from "./stage-call.ts";
-import { Timing } from "../../domain/timing/index.ts";
-import type { PlanTiming } from "../estimates/index.ts";
-import {
-  AdultLog,
-  homeSessions,
-  type SessionRoots,
-} from "../../domain/timing/index.ts";
-import { statfs } from "node:fs/promises";
-import {
   type Config,
-  type Provider,
   type Role,
 } from "../../domain/config/index.ts";
 import type { Issue } from "../../domain/issues/index.ts";
-import { type Ranker, RankingError } from "../../domain/rankers/index.ts";
-import { command, type Command } from "../../infrastructure/utils/index.ts";
+import { JobStore, type Job, type State } from "../../domain/jobs/index.ts";
+import { runOutcome, type NightLog } from "../../domain/outcome/index.ts";
 import type { Quotas } from "../../domain/quota/index.ts";
+import type { Ranker } from "../../domain/rankers/index.ts";
+import { Timing } from "../../domain/timing/index.ts";
+import type { CleanupReport } from "../../infrastructure/sandbox/index.ts";
+import {
+  command,
+  HostError,
+  psPids,
+  type Command,
+  type Pids,
+  type Prompt,
+} from "../../infrastructure/utils/index.ts";
+import type { PlanTiming } from "../estimates/index.ts";
+import { Finders, type RoleList } from "../finders/index.ts";
+import { Landing } from "../landing/index.ts";
+import { PlanningGate, type Planner } from "../planning/index.ts";
 import { Scheduler, type Clock, type Reservation } from "../scheduler/index.ts";
+import type { SlotWait, StageRunner } from "../stage/index.ts";
+import { noteAdults, type AdultNotes } from "./adult-notes.ts";
+import {
+  createRunBase,
+  defaultBranch,
+  forgeBase,
+  readBaseAgain,
+  readFrom,
+  type BaseDeps,
+  type ReadRules,
+} from "./base.ts";
 import { budgetedForge, budgetedTracker } from "./budget.ts";
-import { connect, forgeFacts, type Forge } from "../../adapters/forge/index.ts";
-import { trackerFacts } from "../../adapters/tracker/index.ts";
-import type { Base, Tracker } from "../../adapters/tracker/index.ts";
 import { candidates, finished, type CandidateDeps } from "./candidates.ts";
-import { type IssueDeps } from "./issue.ts";
+import {
+  createDisk,
+  diskFailure,
+  waitForDisk,
+  waitForLockDisk,
+} from "./disk.ts";
 import {
   attend,
-  fill,
+  choose,
+  createIssueLoop,
   land,
-  syncQuotaSpans,
+  readQueue,
+  start,
   work,
+  type AttendDeps,
+  type ChooseDeps,
+  type LandDeps,
+  type ReadQueueDeps,
+  type StartDeps,
+  type WorkDeps,
 } from "./implement-review.ts";
-import { PlanningGate, type Planner } from "../planning/index.ts";
+import { workOnce, type IssueDeps } from "./issue.ts";
 import {
-  runOutcome,
-  type RunOutcome,
-  type StopReason,
-} from "../../domain/outcome/index.ts";
-import { idleDecision, type IdleFacts } from "./idle.ts";
+  endOnFault,
+  fill,
+  finish,
+  getReady,
+  recoverPass,
+  run,
+  startUp,
+  startWork,
+  takeStock,
+  waitOrStop,
+  type FillDeps,
+  type Steps,
+  type Track,
+} from "./loop.ts";
+import { createOutage, type Account } from "./outage.ts";
+import { rolePrompt } from "./prompts.ts";
 import {
-  cleanLeftovers,
-  findLeftovers,
-  heldBy,
-  liveCwds,
-  type CleanupReport,
-} from "../../infrastructure/sandbox/index.ts";
-import { Landing, type LandingEvent } from "../landing/index.ts";
-import type { SlotWait } from "../stage/index.ts";
-import type { NightLog } from "../../domain/outcome/index.ts";
-import { StageFailure } from "../stage/index.ts";
+  recoverDisk,
+  retryDisk,
+  waitUntilReady,
+  type ReadyDeps,
+} from "./ready.ts";
+import { resume, type ResumeDeps, type Resumption } from "./resume.ts";
+import { createSlots } from "./slots.ts";
+import { StageCalls } from "./stage-call.ts";
+import { createStop, pastDeadline } from "./stop.ts";
 import {
-  Finders,
-  fillReserveMinutes,
-  type RoleList,
-} from "../finders/index.ts";
-import { HostError } from "../../infrastructure/utils/index.ts";
+  cleanLanded,
+  cleanOld as cleanOldLeftovers,
+  createCleanup,
+  removeLeftovers,
+  sweep,
+  worktreeOf,
+  type SweepDeps,
+} from "./sweep.ts";
 
-import { JobStore, type Job, type State } from "../../domain/jobs/index.ts";
-import { type StageResult, type StageRunner } from "../stage/index.ts";
-
-export { StageFailure };
+export { Runner } from "./runner.ts";
+export { StageFailure } from "../stage/index.ts";
 export {
   loadState,
   saveState,
@@ -142,7 +151,7 @@ export interface RunnerOptions {
   git?: Command;
   gh?: Command;
   /** The account's forge budget shared with other runs. */
-  account?: OutageDeps["account"];
+  account?: Account;
   ranker?: Ranker;
   tracker?: Tracker;
   forge?: Forge;
@@ -169,1082 +178,606 @@ export interface RunnerOptions {
   cleanOld?: () => Promise<CleanupReport>;
 }
 
-export class Runner {
-  notifyAttention?: () => void;
-  timing?: Timing;
-  // Opened, claimed and closed notes for adult issues; made on the first fill.
-  private adults?: AdultLog;
-  // Where the agent CLIs keep sessions, when the project lets toddler read their timestamps.
-  sessionRoots?: SessionRoots;
-  // The loops this run holds; a loop not here never starts.
-  readonly loops: readonly string[];
-  // The planning gate before selection: its format check, plan and approval.
-  readonly planning: PlanningGate;
-  private baseBranch = "HEAD";
-  offlineSpan?: (more?: Record<string, unknown>) => void;
-  // Issues the last fill held back for quota.
-  heldIssues: number[] = [];
-  // The stage calls under a reservation, with their login renewals and timing records.
-  private readonly stageCalls: StageCalls;
-  endStage(job: Job, outcome: string, reason?: string) {
-    this.stageCalls.end(job, outcome, reason);
-  }
-  // Open quota-wait spans, one per issue held back for quota.
-  quotaSpans = new Map<number, () => void>();
-  root: string;
-  config: Config;
-  scheduler: Scheduler;
-  stages: StageRunner = unavailable;
-  private slotWaits?: () => SlotWait[];
-  private night?: NightLog;
-  store: JobStore;
-  pids: Pids;
-  private sweepLeftovers: boolean;
-  deadline?: number;
-  server: boolean;
-  // True once a stage would not fit before the deadline: nothing new starts.
-  get pastDeadline(): boolean {
-    return this.pastDeadlineIn(this.config.stageTimeoutMinutes);
-  }
-  // True once a stage of this many minutes would not fit before the deadline.
-  pastDeadlineIn(minutes: number): boolean {
-    return (
-      this.deadline !== undefined &&
-      this.clock.now() + minutes * 60_000 > this.deadline
-    );
-  }
-  // The last moment a stage could still start before the deadline.
-  get lastStart(): number {
-    return (
-      (this.deadline ?? Infinity) - this.config.stageTimeoutMinutes * 60_000
-    );
-  }
-  leftovers?: CleanupReport;
-  freeSpace: (root: string) => Promise<number>;
-  diskFloor: number;
-  // True while the gate holds new stages for low disk.
-  diskLow = false;
-  probe?: () => Promise<boolean>;
-  // Set while the forge is unreachable; the time it went away.
-  offlineSince?: number;
-  offlineMs = 0;
-  rateLimitedMs = 0;
-  // Online forge calls failing now, by call: when it started failing and when to try it again.
-  failing = new Map<
-    string,
-    { since: number; failures: number; until: number }
-  >();
-  limited?: Promise<void>;
-  account?: OutageDeps["account"];
-  // Set once the run (or its startup lookup) is online: only then do forge failures sleep or back off; planning lets them throw.
-  retrying = false;
-  // Start of the current fill pass: a backoff that ends after it is still owed a retry.
-  private passStart = 0;
-  waiting?: Promise<void>;
-  gitCommand: Command;
-  ghCommand: Command;
-  /** Reads the Parent Controls rules committed at a ref; tests replace it. */
-  readRules = (ref: string) => resolveParentControl(this.root, { ref });
-  tracker: Tracker;
-  forge: Forge;
-  private rawTracker: Tracker;
-  private rawForge: Forge;
-  // Agent work holds a slot; landing is host work and takes none.
-  working = new Map<number, { issue: Issue; provider: Provider }>();
-  landing: Landing;
-  // The finder sessions: the security, refactoring and testing roles, in the order a run asks them.
-  readonly finders: Finders;
-  // Issues in landing right now, so they are neither started again nor counted as idle.
-  landingJobs = new Set<number>();
-  // Counts each session or landing that ended, in the step that frees it: an end after a fill began reading makes that fill's view of the backlog old.
-  workEnded = 0;
-  // Issues this run has already taken up, so their failure budget resets once per run.
-  retried = new Set<number>();
-  started = new Date().toISOString();
-  // Set when a run rebuilt its state from the forge: what it adopted, deleted and started again.
-  resumed?: {
-    adopted: number[];
-    deleted: string[];
-    restarted: number[];
-  };
-  // Issues open when a resumed run began; only these count as started again.
-  resumeKnown?: Set<number>;
-  // hasRequest answers, asked once per issue per run.
-  requested = new Map<number, boolean | undefined>();
-  // Live views for the disk checks, so a test double set on the Runner is the one used.
-  private get diskDeps(): DiskDeps {
-    const runner = this;
-    return {
-      get root() {
-        return runner.root;
-      },
-      get freeSpace() {
-        return runner.freeSpace;
-      },
-      get diskFloor() {
-        return runner.diskFloor;
-      },
-      get clock() {
-        return runner.clock;
-      },
-      get stopping() {
-        return runner.stopping;
-      },
-      get interrupted() {
-        return runner.interrupted;
-      },
-      get sweepPending() {
-        return runner.sweepPending;
-      },
-      get diskLow() {
-        return runner.diskLow;
-      },
-      set diskLow(value: boolean) {
-        runner.diskLow = value;
-      },
-      onDiskWait: () =>
-        runner.night?.note({ wait: "disk floor", what: "low disk" }),
-      sweep: () => runner.sweep(),
-      removeLeftovers: () => runner.removeLeftovers(),
-      waitPolling: (ms, signal) => runner.waitPolling(ms, signal),
-      waitUntilReady: () => runner.waitUntilReady(),
-    };
-  }
-  get clock(): Clock {
-    return this.scheduler.clock;
-  }
-  get state(): State {
-    return this.store.state;
-  }
-  get landedThisRun(): Set<number> {
-    return this.store.landedThisRun;
-  }
-  // Set by fill() when a ready issue or waiting job got no provider; only then is a sleep worth it.
-  heldByQuota = false;
-  // Aborted on interrupt, so waits end at once.
-  stopping = new AbortController();
-  private fatalStop = new AbortController();
-  // Ended only by a forced stop, so a graceful one lets deliveries finish.
-  get deliverySignal(): AbortSignal {
-    return this.fatalStop.signal;
-  }
-  cancelDelivery() {
-    this.fatalStop.abort();
-  }
-  get interrupted(): boolean {
-    return this.stopping.signal.aborted;
-  }
-  set interrupted(value: boolean) {
-    if (value) this.stopping.abort();
-    else if (this.interrupted) this.stopping = new AbortController();
-  }
-  constructor({
-    root,
-    config,
-    quotas,
-    stage,
-    slotWaits,
-    night,
-    acquireSlot,
-    state,
-    save,
-    git = command,
-    gh = command,
-    ranker,
-    tracker,
-    forge,
-    clock,
-    pids = psPids,
-    probe,
-    timingPath,
-    cleanLeftovers = false,
-    diskFloor = 5_000_000_000,
-    deadline,
-    server = false,
-    loops = config.loops,
-    account,
-    planner,
-    planTiming,
-    cleanOld,
-    finderRoles,
-    freeSpace = async (path) => {
-      const disk = await statfs(path);
-      return disk.bavail * disk.bsize;
-    },
-  }: RunnerOptions) {
-    this.freeSpace = freeSpace;
-    this.night = night;
-    this.diskFloor = diskFloor;
-    this.deadline = deadline;
-    this.server = server;
-    this.loops = loops;
-    if (cleanOld) this.cleanOld = cleanOld;
-    if (timingPath)
-      this.timing = new Timing(timingPath, () => this.clock.now());
-    this.probe = probe;
-    this.pids = pids;
-    this.sweepLeftovers = cleanLeftovers;
-    this.root = root;
-    this.config = config;
-    this.scheduler = new Scheduler({ config, quotas, ranker, clock });
-    this.startedAt = this.clock.now();
-    if (stage) this.stages = stage;
-    this.slotWaits = slotWaits;
-    this.store = new JobStore(state, save);
-    this.gitCommand = git;
-    this.ghCommand = gh;
-    this.account = account;
-    const connected = connect(
-      root,
-      config,
-      (file, args, options) => this.gitCommand(file, args, options),
-      (file, args, options) => this.ghCommand(file, args, options),
-    );
-    this.rawTracker = tracker ?? connected.tracker;
-    this.rawForge = forge ?? connected.forge;
-    // The implement-review loop's own calls go through the shared budget like every other loop's.
-    const shared = this.budgeted();
-    this.tracker = shared.tracker;
-    this.forge = shared.forge;
-    // Live views, so a collaborator replaced on the Runner (a test double) is the one the stage calls, the finders and Landing use.
-    const runner = this;
-    this.stageCalls = new StageCalls({
-      get stageTimeoutMinutes() {
-        return runner.config.stageTimeoutMinutes;
-      },
-      get scheduler() {
-        return runner.scheduler;
-      },
-      get stages() {
-        return runner.stages;
-      },
-      get timing() {
-        return runner.timing;
-      },
-      get stopping() {
-        return runner.stopping.signal;
-      },
-      acquireSlot,
-      waitUntilReady: (signal) => runner.waitUntilReady(signal),
-      pastDeadlineIn: (minutes) => runner.pastDeadlineIn(minutes),
-    });
-    this.finders = new Finders(
-      {
-        get root() {
-          return runner.root;
-        },
-        get config() {
-          return runner.config;
-        },
-        get state() {
-          return runner.state;
-        },
-        get clock() {
-          return runner.clock;
-        },
-        get scheduler() {
-          return runner.scheduler;
-        },
-        get tracker() {
-          return runner.tracker;
-        },
-        get forge() {
-          return runner.forge;
-        },
-        get stages() {
-          return runner.stages;
-        },
-        get stopping() {
-          return runner.stopping.signal;
-        },
-        get deadline() {
-          return runner.deadline;
-        },
-        get loops() {
-          return runner.loops;
-        },
-        get findingRunId() {
-          return runner.findingRunId;
-        },
-        get gitCommand() {
-          return runner.gitCommand;
-        },
-        save: () => runner.store.save(),
-        wrote: (role) => runner.wrote(role),
-        sessionEnded: () => {
-          runner.workEnded++;
-        },
-        git: (args, cwd) => runner.git(args, cwd),
-        pastDeadlineIn: (minutes) => runner.pastDeadlineIn(minutes),
-        read: (key, call) => runner.forgeRead(key, call),
-        stage: (...args) => runner.stage(...args),
-        endStage: (job, outcome, reason) =>
-          runner.endStage(job, outcome, reason),
-      },
-      finderRoles,
-    );
-    this.landing = new Landing({
-      store: this.store,
-      get deliverySignal() {
-        return runner.fatalStop.signal;
-      },
-      get config() {
-        return runner.config;
-      },
-      get clock() {
-        return runner.clock;
-      },
-      get forge() {
-        return runner.forge;
-      },
-      get tracker() {
-        return runner.tracker;
-      },
-      get timing() {
-        return runner.timing;
-      },
-      git: (args, cwd) => runner.git(args, cwd),
-      gitCommand: (file, args, options) =>
-        runner.gitCommand(file, args, options),
-      verify: async (job, sha, signal) => {
-        const result = await runner.stages.verify(job, sha, signal, () =>
-          runner.waitUntilReady(signal),
-        );
-        if (
-          !result.passed &&
-          (await runner.diskFailure(new Error(result.output)))
-        )
-          throw Object.assign(
-            new Error(`ENOSPC during verification: ${result.output}`),
-            { code: "ENOSPC" },
-          );
-        return result;
-      },
-      disk: () => runner.waitUntilReady(),
-      diskFailure: (error) => runner.diskFailure(error),
-      offlineAfter: (error) => runner.offlineAfter(error),
-      online: async () => {
-        await runner.waitOnline();
-        await runner.gate();
-      },
-      // Forge none has no network to retry: its local errors surface at once.
-      get failed() {
-        return forgeFacts[runner.config.forge].local
-          ? undefined
-          : (key: string, error: unknown) => runner.forgeFailed(key, error);
-      },
-      backingOff: (key) => runner.backingOff(key),
-      recovered: (key) => runner.failing.delete(key),
-    });
-    this.planning = new PlanningGate({
-      get config() {
-        return runner.config;
-      },
-      get state() {
-        return runner.state;
-      },
-      save: () => runner.store.save(),
-      get tracker() {
-        return runner.tracker;
-      },
-      get forge() {
-        return runner.forge;
-      },
-      scheduler: this.scheduler,
-      stages: () => runner.stages,
-      stopSignal: () => runner.stopping.signal,
-      baseBranch: () => runner.baseBranch,
-      candidates: () => runner.candidates(),
-      lineage: (issue) => runner.lineage(issue),
-      git: (args) => runner.git(args),
-      planner,
-      planTiming,
-      loops: this.loops,
-      deadline: () => runner.deadline,
-      now: () => runner.clock.now(),
-    });
-  }
-  // When the soonest backed-off call may run again (possibly already), if one is owed a retry.
-  private retryAt(): number | undefined {
-    const times = [...this.failing.values()]
-      .map((entry) => entry.until)
-      .filter((until) => until > this.passStart);
-    return times.length ? Math.min(...times) : undefined;
-  }
-  // Live views for the outage handling, so a test double set on the Runner is the one used.
-  private get outageDeps(): OutageDeps {
-    return this;
-  }
-  forgeFailed(key: string, error: unknown): Promise<number> {
-    return forgeFailed(this.outageDeps, key, error);
-  }
-  backingOff(key: string): boolean {
-    return backingOff(this.outageDeps, key);
-  }
-  guarded<T>(key: string, call: () => Promise<T>, wait = false) {
-    return guarded(this.outageDeps, key, call, wait);
-  }
-  // A view of the forge and tracker for one loop: its calls share this run's cooldown and rate-limit sleep with every other loop's.
-  budgeted(): { forge: Forge; tracker: Tracker } {
-    const forge = budgetedForge(this.outageDeps, this.rawForge);
-    return {
-      forge,
-      tracker:
-        this.rawTracker === this.rawForge.tracker
-          ? forge.tracker!
-          : // A tracker apart from the forge (local files) never reaches GitHub, so it is not charged to the account.
-            budgetedTracker(this.outageDeps, this.rawTracker, false),
-    };
-  }
-  private waitPolling(
-    ms: number,
-    signal: AbortSignal = this.stopping.signal,
-  ): Promise<void> {
-    return waitPolling(this.outageDeps, ms, signal);
-  }
-  gate(): Promise<void> {
-    return gate(this.outageDeps);
-  }
-  offlineAfter(error: unknown): Promise<boolean> {
-    return offlineAfter(this.outageDeps, error);
-  }
-  waitOnline(): Promise<void> {
-    return waitOnline(this.outageDeps);
-  }
-  sweepPending = false;
-  readonly startedAt: number;
-  private sweeping?: Promise<void>;
-  // Live views for the sweep, so a test double set on the Runner is the one used.
-  private get sweepDeps(): SweepDeps {
-    const runner = this;
-    return {
-      get root() {
-        return runner.root;
-      },
-      get config() {
-        return runner.config;
-      },
-      get gitCommand() {
-        return runner.gitCommand;
-      },
-      get tracker() {
-        return runner.tracker;
-      },
-      get state() {
-        return runner.state;
-      },
-      get working() {
-        return runner.working;
-      },
-      get landingJobs() {
-        return runner.landingJobs;
-      },
-      startedAt: runner.startedAt,
-      get finderBusy() {
-        return runner.finders.busy;
-      },
-      get sweepPending() {
-        return runner.sweepPending;
-      },
-      set sweepPending(value: boolean) {
-        runner.sweepPending = value;
-      },
-      get sweeping() {
-        return runner.sweeping;
-      },
-      set sweeping(value: Promise<void> | undefined) {
-        runner.sweeping = value;
-      },
-      guarded: (key, call) => runner.guarded(key, call),
-      persist: (job, changes) => runner.persist(job, changes),
-    };
-  }
-  sweep(issues?: Issue[]): Promise<void> {
-    return sweep(this.sweepDeps, issues);
-  }
-  cleanLanded(): Promise<void> {
-    return cleanLanded(this.sweepDeps);
-  }
-  worktreeOf(branch: string): Promise<string | undefined> {
-    return worktreeOf(this.sweepDeps, branch);
-  }
-  forgeRead<T>(key: string, call: () => Promise<T>): Promise<T> {
-    return forgeRead(this.outageDeps, key, call);
-  }
-  land(issue: Issue): Promise<LandingEvent> {
-    return land(this, issue);
-  }
-  async git(args: string[], cwd = this.root): Promise<string> {
+export interface RunOptions extends RunnerOptions {
+  // Reads the Parent Controls rules committed at a ref; default: from the project's git.
+  readRules?: ReadRules;
+  // The instructions a stage's prompt starts with; default: the project's own or the bundled ones.
+  rolePrompt?: (role: "implementation" | "review") => Promise<Prompt>;
+}
+
+// Git on the host: a failure is a host fault that ends the run, except a full disk and merge-base finding no common commit.
+const hostGit =
+  (git: Command, root: string) =>
+  async (args: string[], cwd = root): Promise<string> => {
     try {
-      return await this.gitCommand("git", args, { cwd });
+      return await git("git", args, { cwd });
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === "ENOSPC") throw error;
       if ((error as { code?: unknown }).code === 1 && args[0] === "merge-base")
         throw error;
       throw new HostError((error as Error).message);
     }
-  }
-  persist(job: Job, changes: Partial<Job>): void {
-    this.store.persist(job, changes);
-  }
-  branch(number: number): string {
-    return this.tracker.branch(number);
-  }
-  finished(number: number): boolean {
-    return finished(this.candidateDeps, number);
-  }
-  private get candidateDeps(): CandidateDeps {
-    return this;
-  }
-  // An adult issue is a person's work: opened, claimed and closed are noted once each.
-  // Limit: on a forge "closed" means it left the open adult list, so removing the adult label also logs it.
-  async noteAdults(issues: Issue[]) {
-    const timing = this.timing;
-    if (!timing) return;
-    this.adults ??= new AdultLog({
-      timing,
-      root: this.root,
-      git: (args) => this.git(args),
-      branch: (number) => this.tracker.branch(number),
-      sessions: this.config.readSessions
-        ? (this.sessionRoots ?? homeSessions())
-        : undefined,
-      now: () => this.clock.now(),
-    });
-    const label = this.config.adultLabel;
-    try {
-      const files = !trackerFacts[this.config.issues].onForge;
-      // A forge answers with real times, and the files tracker reads git for them: not more than every five minutes.
-      if (
-        this.adultsAt !== undefined &&
-        this.clock.now() - this.adultsAt < 300_000
-      )
-        return;
-      this.adultsAt = this.clock.now();
-      const history = await this.tracker.adultHistory(label, (number) =>
-        this.adults!.recorded(number),
-      );
-      // Without any history the open list stands in; files issues are never read from it.
-      if (!files || history)
-        await this.adults.note(issues, label, this.baseBranch, history);
-    } catch (error) {
-      console.error(`[timing] adult issues: ${(error as Error).message}`);
-    }
-  }
-  private adultsAt?: number;
+  };
+
+const statFree = async (path: string) => {
+  const disk = await statfs(path);
+  return disk.bavail * disk.bsize;
+};
+
+export type Run = ReturnType<typeof createRun>;
+
+// Builds one run and connects its pieces. The session sweeps, waits and stops through the handle before and while `run` goes.
+export function createRun({
+  root,
+  config,
+  quotas,
+  stage: stages = unavailable,
+  slotWaits = () => [],
+  night,
+  acquireSlot,
+  state,
+  save,
+  git: gitCommand = command,
+  gh = command,
+  ranker,
+  tracker: ownTracker,
+  forge: ownForge,
+  clock: ownClock,
+  pids = psPids,
+  probe,
+  timingPath,
+  cleanLeftovers = false,
+  diskFloor = 5_000_000_000,
+  deadline,
+  server = false,
+  loops = config.loops,
+  account,
+  planner,
+  planTiming,
+  cleanOld,
+  finderRoles,
+  freeSpace = statFree,
+  readRules = (ref) => resolveParentControl(root, { ref }),
+  rolePrompt: promptFor = (role) => rolePrompt({ root, config }, role),
+}: RunOptions) {
+  // State, one home each.
+  const stop = createStop(deadline);
+  const slots = createSlots();
+  const disk = createDisk();
+  const cleanup = createCleanup();
+  const loop = createIssueLoop();
+  const base = createRunBase();
+  const resumption: Resumption = {};
+  const adultNotes: AdultNotes = {};
+  // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
+  const roleWork = { issues: new Map<string, number>(), waitedMs: 0 };
+  // Set by the session, to tell a person that an issue needs them.
+  const hooks: AttendDeps["hooks"] = {};
+  const store = new JobStore(state, save);
+
+  // Collaborators.
+  const scheduler = new Scheduler({ config, quotas, ranker, clock: ownClock });
+  const { clock } = scheduler;
+  const startedAt = clock.now();
+  const timing = timingPath
+    ? new Timing(timingPath, () => clock.now())
+    : undefined;
+  const git = hostGit(gitCommand, root);
+  const outage = createOutage({
+    root,
+    forge: config.forge,
+    clock,
+    stop,
+    scheduler,
+    gh,
+    timing,
+    probe,
+    account,
+  });
+  const connected = connect(root, config, gitCommand, gh);
+  const rawTracker = ownTracker ?? connected.tracker;
+  const rawForge = ownForge ?? connected.forge;
+  // A view of the forge and tracker for one loop: its calls share this run's cooldown and rate-limit sleep with every other loop's.
+  const budgeted = (): { forge: Forge; tracker: Tracker } => {
+    const forge = budgetedForge(outage, rawForge);
+    return {
+      forge,
+      tracker:
+        rawTracker === rawForge.tracker
+          ? forge.tracker!
+          : // A tracker apart from the forge (local files) never reaches GitHub, so it is not charged to the account.
+            budgetedTracker(outage, rawTracker, false),
+    };
+  };
+  const { forge, tracker } = budgeted();
+  const finderBusy = () => finders.busy;
+  const pastDeadlineIn = (minutes: number) =>
+    pastDeadline(stop, clock.now(), minutes);
   // Spec and blockers as the tracker knows them; a failed read leaves them out.
-  async lineage(issue: Issue): Promise<{ spec?: number; blockers?: number[] }> {
+  const lineage = async (
+    issue: Issue,
+  ): Promise<{ spec?: number; blockers?: number[] }> => {
     try {
-      return await this.tracker.lineage(issue);
+      return await tracker.lineage(issue);
     } catch {
       return {};
     }
-  }
-  // Issues the format check left malformed or blocked this run; the base may not show the fix yet.
-  async candidates(preview = false): Promise<Issue[]> {
-    return this.planning.withoutHeld(
-      await candidates(this.candidateDeps, preview),
-    );
-  }
-  // Runs one stage under the caller's reservation; a failure puts the provider to sleep for its limit or refreshes quota.
-  stage(...args: Parameters<StageCalls["run"]>): Promise<StageResult> {
-    return this.stageCalls.run(...args);
-  }
-  rolePrompt(role: "implementation" | "review"): Promise<Prompt> {
-    return rolePrompt({ root: this.root, config: this.config }, role);
-  }
-  // The forge's base branch; a rate limit sleeps and a transient failure backs off, then asks again.
-  async base(key: string, branch?: string) {
-    return (await this.guarded(key, () => this.forge.base(branch), true))!;
-  }
-  private readBase?: Base;
-  // The base is kept so the run's end can read the same ref again with no forge call.
-  async readFrom(base: Base): Promise<void> {
-    this.readBase = base;
-    await this.tracker.readFrom(async () => base);
-  }
-  // The default branch a run starts from, found under the same retry policy as the run itself.
-  async defaultBranch(plan = false): Promise<string> {
-    this.retrying = !plan && !forgeFacts[this.config.forge].local;
-    const base = await rulesForBase(() => this.base("base"), this.readRules);
-    await this.readFrom(base);
-    // Load read the rules from a guessed base; the run's real base is the one that counts (bad values are refused here).
-    this.config.parentControl = base.rules;
-    return base.branch;
-  }
-  // Live views for one issue's pipeline, so a test double set on the Runner is the one used.
-  get issueDeps(): IssueDeps {
-    const runner = this;
-    return {
-      get config() {
-        return runner.config;
+  };
+
+  // Cleaning up, and being ready to start.
+  const sweepDeps: SweepDeps = {
+    root,
+    config,
+    gitCommand,
+    tracker,
+    store,
+    slots,
+    startedAt,
+    finderBusy,
+    cleanup,
+    outage,
+  };
+  const sweepNow = (issues?: Issue[]) => sweep(sweepDeps, issues);
+  const removeOld = () =>
+    removeLeftovers({
+      enabled: cleanLeftovers,
+      cleanup,
+      night,
+      cleanOld: cleanOld ?? (() => cleanOldLeftovers({ root, slots })),
+    });
+  const readyDeps: ReadyDeps = {
+    root,
+    freeSpace,
+    diskFloor,
+    clock,
+    stop,
+    disk,
+    cleanup,
+    outage,
+    sweep: () => sweepNow(),
+    removeLeftovers: removeOld,
+    onDiskWait: () => night?.note({ wait: "disk floor", what: "low disk" }),
+  };
+  const ready = (signal?: AbortSignal, poll?: boolean) =>
+    waitUntilReady(readyDeps, signal, poll);
+  const diskFailed = (error: unknown) => diskFailure(readyDeps, error);
+  const recover = (error: unknown) => recoverDisk(readyDeps, error);
+  const retry = <T>(action: () => Promise<T>) => retryDisk(readyDeps, action);
+
+  // The stage calls under a reservation, with their login renewals and timing records.
+  const stageCalls = new StageCalls({
+    stageTimeoutMinutes: config.stageTimeoutMinutes,
+    scheduler,
+    stages,
+    timing,
+    stopping: stop.stopping.signal,
+    acquireSlot,
+    waitUntilReady: ready,
+    pastDeadlineIn,
+  });
+  const stage: StageCalls["run"] = (...args) => stageCalls.run(...args);
+  const endStage = (job: Job, outcome: string, reason?: string) =>
+    stageCalls.end(job, outcome, reason);
+
+  // The finder sessions: the security, refactoring and testing roles, in the order a run asks them.
+  const finders: Finders = new Finders(
+    {
+      root,
+      config,
+      state,
+      clock,
+      scheduler,
+      tracker,
+      forge,
+      stages,
+      stopping: stop.stopping.signal,
+      get deadline() {
+        return stop.deadline;
       },
-      get store() {
-        return runner.store;
+      loops,
+      findingRunId: `${Date.now()}-${Math.random()}`,
+      gitCommand,
+      save: () => store.save(),
+      wrote: (role) =>
+        void roleWork.issues.set(role, (roleWork.issues.get(role) ?? 0) + 1),
+      sessionEnded: () => {
+        slots.workEnded++;
       },
-      get scheduler() {
-        return runner.scheduler;
-      },
-      get stages() {
-        return runner.stages;
-      },
-      get tracker() {
-        return runner.tracker;
-      },
-      get timing() {
-        return runner.timing;
-      },
-      get stopping() {
-        return runner.stopping.signal;
-      },
-      get retried() {
-        return runner.retried;
-      },
-      get resumeKnown() {
-        return runner.resumeKnown;
-      },
-      get resumed() {
-        return runner.resumed;
-      },
-      git: (args) => runner.git(args),
-      base: (key, branch) => runner.base(key, branch),
-      lineage: (issue) => runner.lineage(issue),
-      rolePrompt: (role) => runner.rolePrompt(role),
-      stage: (...args) => runner.stage(...args),
-      endStage: (job, outcome, reason) => runner.endStage(job, outcome, reason),
-      attend: (issue, job, action) => runner.attend(issue, job, action),
-      guarded: (key, call) => runner.guarded(key, call),
-      waitOnline: () => runner.waitOnline(),
-      waitUntilReady: (signal) => runner.waitUntilReady(signal),
-      offlineAfter: (error) => runner.offlineAfter(error),
-      waitForDisk: () => runner.waitForDisk(),
-      diskFailure: (error) => runner.diskFailure(error),
-      recoverDisk: (error) => runner.recoverDisk(error),
-    };
-  }
-  work(
+      git,
+      pastDeadlineIn,
+      read: outage.forgeRead,
+      stage,
+      endStage,
+    },
+    finderRoles,
+  );
+  const landing = new Landing({
+    store,
+    deliverySignal: stop.forced.signal,
+    config,
+    clock,
+    forge,
+    tracker,
+    timing,
+    git,
+    gitCommand,
+    verify: async (job, sha, signal) => {
+      const result = await stages.verify(job, sha, signal, () => ready(signal));
+      if (!result.passed && (await diskFailed(new Error(result.output))))
+        throw Object.assign(
+          new Error(`ENOSPC during verification: ${result.output}`),
+          { code: "ENOSPC" },
+        );
+      return result;
+    },
+    disk: () => ready(),
+    diskFailure: diskFailed,
+    offlineAfter: outage.offlineAfter,
+    online: async () => {
+      await outage.waitOnline();
+      await outage.gate();
+    },
+    // Forge none has no network to retry: its local errors surface at once.
+    failed: forgeFacts[config.forge].local ? undefined : outage.forgeFailed,
+    backingOff: outage.backingOff,
+    recovered: outage.recovered,
+  });
+  // The planning gate before selection: its format check, plan and approval.
+  const planning: PlanningGate = new PlanningGate({
+    config,
+    state,
+    save: () => store.save(),
+    tracker,
+    forge,
+    scheduler,
+    stages: () => stages,
+    stopSignal: () => stop.stopping.signal,
+    baseBranch: () => base.branch,
+    candidates: () => openCandidates(),
+    lineage,
+    git,
+    planner,
+    planTiming,
+    loops,
+    deadline: () => stop.deadline,
+    now: () => clock.now(),
+  });
+
+  // The base, the backlog and starting from a fresh checkout.
+  const baseDeps: BaseDeps = {
+    config,
+    forge,
+    tracker,
+    outage,
+    base,
+    readRules,
+  };
+  const candidateDeps: CandidateDeps = {
+    config,
+    forge,
+    tracker,
+    state,
+    persist: (job, changes) => store.persist(job, changes),
+    working: slots.working,
+    landingJobs: slots.landing,
+    landedThisRun: store.landedThisRun,
+    get started() {
+      return loop.started;
+    },
+    get sweepPending() {
+      return cleanup.sweepPending;
+    },
+    requested: loop.requested,
+    forgeRead: outage.forgeRead,
+    guarded: outage.guarded,
+    backingOff: outage.backingOff,
+    branch: (number) => tracker.branch(number),
+    sweep: sweepNow,
+    noteAdults: (issues) =>
+      noteAdults(
+        {
+          root,
+          config,
+          clock,
+          tracker,
+          timing,
+          notes: adultNotes,
+          git,
+          baseBranch: () => base.branch,
+        },
+        issues,
+      ),
+  };
+  // Without the issues the format check left malformed or blocked this run; the base may not show the fix yet.
+  const openCandidates = async (preview = false): Promise<Issue[]> =>
+    planning.withoutHeld(await candidates(candidateDeps, preview));
+  const resumeDeps: ResumeDeps = {
+    root,
+    config,
+    store,
+    forge,
+    tracker,
+    outage,
+    gitCommand,
+    resumption,
+    git,
+  };
+
+  // The implement-review loop.
+  const attendDeps: AttendDeps = {
+    store,
+    loop,
+    stop,
+    scheduler,
+    outage,
+    gitCommand,
+    hooks,
+    endStage,
+    worktreeOf: (branch) => worktreeOf(sweepDeps, branch),
+    diskFailure: diskFailed,
+    retryDisk: retry,
+  };
+  const attendIssue = (issue: Issue, job: Job, action: () => Promise<void>) =>
+    attend(attendDeps, issue, job, action);
+  const issueDeps: IssueDeps = {
+    config,
+    store,
+    scheduler,
+    stages,
+    tracker,
+    timing,
+    stopping: stop.stopping.signal,
+    retried: loop.retried,
+    resumption,
+    git,
+    base: (key, branch) => forgeBase(baseDeps, key, branch),
+    lineage,
+    rolePrompt: promptFor,
+    stage,
+    endStage,
+    attend: attendIssue,
+    guarded: outage.guarded,
+    waitOnline: outage.waitOnline,
+    waitUntilReady: ready,
+    offlineAfter: outage.offlineAfter,
+    waitForDisk: () => waitForDisk(readyDeps),
+    diskFailure: diskFailed,
+    recoverDisk: recover,
+  };
+  const workDeps: WorkDeps = {
+    workOnce: (...args) => workOnce(issueDeps, ...args),
+    diskFailure: diskFailed,
+    recoverDisk: recover,
+  };
+  const workIssue = (
     issue: Issue,
     baseBranch: string,
     baseRef?: string,
     first?: Reservation,
-  ): Promise<void> {
-    return work(this, issue, baseBranch, baseRef, first);
-  }
-  attend(issue: Issue, job: Job, action: () => Promise<void>): Promise<void> {
-    return attend(this, issue, job, action);
-  }
-  diskFailure(error: unknown): Promise<boolean> {
-    return diskFailure(this.diskDeps, error);
-  }
-  async retryDisk<T>(action: () => Promise<T>): Promise<T> {
-    for (;;) {
-      try {
-        return await action();
-      } catch (error) {
-        if (!(await this.diskFailure(error))) throw error;
-        if (!(await this.recoverDisk(error))) throw error;
-      }
-    }
-  }
-  recoverDisk(error: unknown): Promise<boolean> {
-    return recoverDisk(this.diskDeps, error);
-  }
-  waitForLockDisk(): Promise<boolean> {
-    return waitForLockDisk(this.diskDeps);
-  }
-  waitForDisk(signal?: AbortSignal, poll?: boolean): Promise<boolean> {
-    return waitForDisk(this.diskDeps, signal, poll);
-  }
-  async waitUntilReady(
-    signal: AbortSignal = this.stopping.signal,
-    poll = false,
-  ): Promise<boolean> {
-    do {
-      await this.waitOnline();
-      if (this.offlineSince !== undefined && this.interrupted) return false;
-      if (!(await this.waitForDisk(signal, poll))) return false;
-    } while (this.offlineSince !== undefined);
-    return true;
-  }
-  // One pass over the loops this run holds, on a base read once: the issues first, then a finder only when they are idle and no work ended during the pass.
-  async fill(
-    baseBranch: string,
-    track: (promise: Promise<void>) => void,
-  ): Promise<void> {
-    const issues = this.loops.includes("implement-review");
-    if (!issues && this.finders.busy) return;
-    const endedBefore = this.workEnded;
-    if (!(await this.waitUntilReady(this.stopping.signal, true))) return;
-    const base = await this.forgeRead("fill base", () =>
-      this.forge.base(baseBranch),
-    );
-    const baseSha = await this.git(["rev-parse", base.ref]);
-    if (!issues) await this.scheduler.refresh();
-    else if (!(await fill(this, base, baseSha, track))) return;
-    // Work that ended during the reads can have written an issue this pass did not see: no finder starts on that stale view, and the run loop reads again (spec 23).
-    if (this.workEnded !== endedBefore) return;
-    await this.finders.startDue(base.branch, baseSha, track);
-  }
-  // Issues the role loops wrote this run, by role, and the time the run sat idle waiting for them.
-  private readonly roleIssues = new Map<string, number>();
-  private waitedMs = 0;
-  private readonly wrote = (role: string) =>
-    void this.roleIssues.set(role, (this.roleIssues.get(role) ?? 0) + 1);
-  private readonly findingRunId = `${Date.now()}-${Math.random()}`;
-  syncQuotaSpans(): void {
-    syncQuotaSpans(this);
-  }
-  // Week-old leftovers no live run holds: a process with its cwd inside, or a job this run is working or landing.
-  private async removeLeftovers(): Promise<void> {
-    if (!this.sweepLeftovers) return;
-    try {
-      const report = await this.cleanOld();
-      if (report.removed.length || report.needsDecision.length)
-        this.night?.note({ cleanup: report });
-      // Later passes find less; keep what every pass reported.
-      this.leftovers = {
-        removed: [...(this.leftovers?.removed ?? []), ...report.removed],
-        needsDecision: [
-          ...(this.leftovers?.needsDecision ?? []).filter(
-            (l) => !report.needsDecision.some((n) => n.path === l.path),
-          ),
-          ...report.needsDecision,
-        ],
-      };
-    } catch (error) {
-      console.error(`[cleanup] leftovers: ${(error as Error).message}`);
-    }
-  }
-  // The cleanup itself; the constructor's cleanOld option replaces it.
-  cleanOld = async (): Promise<CleanupReport> => {
-    const busy = new Set([...this.working.keys(), ...this.landingJobs]);
-    const held = heldBy(await liveCwds(), (l) => {
-      const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
-      return n !== undefined && busy.has(Number(n));
-    });
-    return cleanLeftovers(await findLeftovers(this.root), { held });
+  ) => work(workDeps, issue, baseBranch, baseRef, first);
+  const landDeps: LandDeps = {
+    store,
+    slots,
+    stop,
+    clock,
+    landing,
+    attend: attendIssue,
+    diskFailure: diskFailed,
+    recoverDisk: recover,
   };
-  // A fresh checkout has no state: adopt each open toddler request as an approved job, and delete a toddler branch
-  // on the remote that has no request (a plain delete, never a force push). Best effort: a failed read resumes nothing.
-  async resume(baseBranch: string): Promise<void> {
-    if (
-      Object.keys(this.state.jobs).length ||
-      !this.forge.request ||
-      !this.forge.openRequests
-    )
-      return;
-    const resumed = {
-      adopted: [] as number[],
-      deleted: [] as string[],
-      restarted: [] as number[],
-    };
-    this.resumed = resumed;
-    this.resumeKnown = new Set(
-      (await this.tracker.issues().catch(() => [])).map((i) => i.number),
-    );
-    try {
-      const { remote } = this.config;
-      // The number of a branch named exactly as toddler names its own, else undefined.
-      const toddlerNumber = (branch: string) => {
-        const number = Number(
-          /^toddler\/(?:issue|local)-(\d+)$/.exec(branch)?.[1],
-        );
-        return number && branch === this.branch(number) ? number : undefined;
-      };
-      const open = await this.forge.openRequests();
-      const requested = new Set(open.map((item) => item.branch));
-      for (const item of open) {
-        const number = toddlerNumber(item.branch);
-        if (!number) continue;
-        // One request failing to adopt must not abandon the rest.
-        try {
-          // Best effort, never forced: lets landing build on the pushed head.
-          await this.gitCommand(
-            "git",
-            [
-              "fetch",
-              remote,
-              `refs/heads/${item.branch}:refs/heads/${item.branch}`,
-            ],
-            { cwd: this.root },
-          ).catch(() => "");
-          const baseBranch_ = item.base || baseBranch;
-          const baseRef = (await this.base(`base #${number}`, baseBranch_)).ref;
-          // Where the request forked from the base; the tip only if that fails.
-          const forkPoint = await this.git(["merge-base", baseRef, item.head])
-            .then((sha) => sha.trim())
-            .catch(() => "");
-          const hold = await changesParentControl(
-            (args) => this.git(args),
-            baseRef,
-            item.head,
-          );
-          if (this.config.landing === "push" && !hold) continue;
-          this.state.jobs[number] = {
-            number,
-            branch: item.branch,
-            baseBranch: baseBranch_,
-            baseSha: forkPoint || (await this.git(["rev-parse", baseRef])),
-            status: "approved",
-            reviewRounds: 0,
-            failedStages: 0,
-            mergeFixRounds: 0,
-            reviewedSha: item.head,
-            deliveredSha: item.head,
-            pr: item.url,
-            ...(hold && { holdReason, holdReviewedSha: item.head }),
-          };
-          resumed.adopted.push(number);
-        } catch (error) {
-          console.error(`[resume] #${number}: ${(error as Error).message}`);
-        }
-      }
-      if (resumed.adopted.length) this.store.save();
-      if (this.config.landing === "push") return;
-      const listed = await this.gitCommand(
-        "git",
-        ["ls-remote", "--heads", remote, "refs/heads/toddler/*"],
-        { cwd: this.root },
-      );
-      for (const line of listed.split("\n")) {
-        const branch = line.split("\t")[1]?.replace(/^refs\/heads\//, "");
-        if (!branch || requested.has(branch) || !toddlerNumber(branch))
-          continue;
-        if (await this.forge.hasRequest(branch)) continue;
-        await this.gitCommand("git", ["push", remote, "--delete", branch], {
-          cwd: this.root,
-        });
-        resumed.deleted.push(branch);
-      }
-    } catch (error) {
-      console.error(`[resume] ${(error as Error).message}`);
-    }
-  }
-  async run(baseBranch: string, swept = false): Promise<RunOutcome> {
-    this.baseBranch = baseBranch;
-    this.timing?.record("run-start", undefined, { base: baseBranch });
-    let stop: StopReason = { kind: "interrupted" };
-    let slept = 0;
-    this.started = new Date().toISOString();
-    this.retried.clear();
-    this.retrying = !forgeFacts[this.config.forge].local;
-    let failure: { error: unknown } | undefined;
-    const inflight = new Set<Promise<void>>();
-    const track = (promise: Promise<void>) => {
-      const tracked = promise
-        .catch((error) => {
-          failure ??= { error };
-        })
-        .finally(() => inflight.delete(tracked));
-      inflight.add(tracked);
-    };
-    try {
-      await this.removeLeftovers();
-      if (!swept) await this.sweep();
-      await this.resume(baseBranch);
-      await this.planning.planFirst();
-      // One event loop: fill free slots, then wait for a slot or landing to finish a job, or a wake timer.
-      while (true) {
-        try {
-          await this.waitOnline();
-          this.passStart = this.clock.now();
-          // Manual-merge rechecks: a backed-off one waits for its retry beside the rest of the work.
-          await this.landing.recheck(this.stopping.signal);
-          await this.cleanLanded();
-          const fillWaits = [...this.failing]
-            .filter(([key]) => key.startsWith("fill "))
-            .some(([, entry]) => this.passStart < entry.until);
-          const mayStart = () => !this.interrupted && !fillWaits && !failure;
-          if (mayStart() && this.betweenBatches)
-            await this.planNextBatch(baseBranch);
-          const endedBeforeFill = this.workEnded;
-          if (mayStart() && this.fillFits)
-            try {
-              await this.fill(baseBranch, track);
-            } catch (error) {
-              if (!(error instanceof FillReadFailed)) throw error;
-              if (!(await this.fillReadFailed(error))) continue;
-            }
-          if (failure) throw failure.error;
-          if (this.busy) {
-            await this.waitForWork(inflight);
-            continue;
-          }
-          // Only an idle run may stop for lack of work (spec 23). Work that ended while the fill read can have unblocked an
-          // issue, written one or freed a slot the fill saw taken, so the next pass reads the backlog again.
-          if (this.workEnded !== endedBeforeFill) continue;
-          const next = idleDecision(this.idleFacts());
-          if (next.do === "stop") {
-            if (next.say) console.log(next.say);
-            stop = next.stop;
-            break;
-          }
-          if (next.do === "wait") {
-            await this.clock.wait(
-              Math.max(0, next.until - this.clock.now()),
-              this.stopping.signal,
-            );
-            continue;
-          }
-          slept += await this.sleep(next.until, next.detail, slept > 0);
-          if (this.interrupted) {
-            stop = { kind: "interrupted-while-sleeping" };
-            break;
-          }
-        } catch (error) {
-          if (!(await this.diskFailure(error))) throw error;
-          failure = undefined;
-          if (!(await this.recoverDisk(error))) {
-            while (inflight.size) await Promise.all(inflight);
-            break;
-          }
-        }
-      }
-    } catch (error) {
-      stop = { kind: "host-error", error: error as Error };
-      // Only host faults (and ranking failures) end the run; let in-flight stages end first.
-      this.interrupted = true;
-      if (error instanceof RankingError || error instanceof ForgeAuthError)
-        this.scheduler.stop();
-      // A promise settling here can still add another; wait until none is left.
-      while (inflight.size) await Promise.all(inflight);
-    }
-    // A finding landed since the last base read is still held by its branch. Reading that ref again, with no fetch,
-    // deletes the branch, so the run leaves no toddler/* branch (spec 12). A failed read leaves it to the next run's.
-    const last = this.readBase;
-    if (last)
-      try {
-        await this.tracker.readFrom(async () => last);
-      } catch (error) {
-        console.error(
-          `[cleanup] could not read the base again: ${(error as Error).message}`,
-        );
-      }
-    this.offlineSpan?.({ result: "run ended" });
-    this.offlineSpan = undefined;
-    for (const end of this.quotaSpans.values()) end();
-    this.quotaSpans.clear();
-    this.timing?.record("run-end", undefined, {
-      stop: stop.kind,
-      sleptMs: slept,
-    });
-    return this.outcome(stop, slept);
-  }
-  // Issues working or landing, and a running finder.
-  get busy(): number {
-    return (
-      this.working.size + this.landingJobs.size + (this.finders.busy ? 1 : 0)
-    );
-  }
-  // A refresh happens only between batches: never while an issue is running (one only landing is not running), so work in flight is not reordered.
-  private get betweenBatches(): boolean {
-    return !this.working.size && !this.finders.busy && this.planning.enabled;
-  }
-  private async planNextBatch(baseBranch: string): Promise<void> {
-    // Read the current base first (a files tracker reads a fixed commit), so landed findings are seen before fill selects them. A failed read leaves the old view; fill reports it.
-    try {
-      await this.readFrom(await this.forge.base(baseBranch));
-    } catch {}
-    await this.planning.planFirst();
-  }
-  // The slots are filled only while the shortest session this run could start still fits before the deadline.
-  private get fillFits(): boolean {
-    return (
-      !this.pastDeadlineIn(
-        fillReserveMinutes(this.loops, this.config.stageTimeoutMinutes),
-      ) && this.loops.length > 0
-    );
-  }
-  // False when the pass starts over. Otherwise the backoff is only noted: running work and quota polls carry on, and fill asks again once it ends.
-  private async fillReadFailed(error: FillReadFailed): Promise<boolean> {
-    if (await this.offlineAfter(error.cause)) return false;
-    return Boolean(await this.forgeFailed(error.key, error.cause));
-  }
-  // The one wait while something is busy: a slot or landing finishing, a backed-off call's retry, or the quota poll falling due.
-  private async waitForWork(inflight: Set<Promise<void>>): Promise<void> {
-    // Idle except for a role session: the run waits for role work, then checks the backlog again.
-    const roleWaitFrom =
-      this.finders.busy && !this.working.size && !this.landingJobs.size
-        ? this.clock.now()
-        : undefined;
-    const cancel = new AbortController();
-    const timer = (at: number, name: string) =>
-      this.clock
-        .wait(
-          Math.max(0, at - this.clock.now()),
-          AbortSignal.any([this.stopping.signal, cancel.signal]),
-        )
-        .then(() => name);
-    const waits: Promise<unknown>[] = [...inflight];
-    // Re-armed every pass for the time left, so a wait that ends early still polls.
-    // After an interrupt only in-flight work is awaited; an aborted wait would return at once and spin.
-    const due = this.scheduler.nextPollAt();
-    if (due !== undefined && !this.interrupted) waits.push(timer(due, "poll"));
-    // A backed-off issue or poll is retried on time, whatever else is running.
-    const retry = this.retryAt();
-    if (retry !== undefined && !this.interrupted)
-      waits.push(timer(retry, "retry"));
-    const woke = await Promise.race(waits);
-    cancel.abort();
-    if (roleWaitFrom !== undefined)
-      this.waitedMs += this.clock.now() - roleWaitFrom;
-    if (woke === "poll" && !this.interrupted && this.clock.now() >= due!)
-      await this.scheduler.poll();
-  }
-  private idleFacts(): IdleFacts {
-    return {
-      interrupted: this.interrupted,
-      pastDeadline: this.pastDeadline,
-      lastStart: this.lastStart,
-      heldByQuota: this.heldByQuota,
-      server: this.server,
-      // A skipped issue or poll is waiting out its backoff: the run is not done.
-      retryAt: this.retryAt(),
-      quotaSleep: this.scheduler.sleepPlan(this.busy, this.heldByQuota),
-      anyAvailable: this.scheduler.anyAvailable(),
-    };
-  }
-  // Sleeps until quota is due back or an interrupt; answers the time slept.
-  private async sleep(
-    until: number,
-    detail: string,
-    again: boolean,
-  ): Promise<number> {
-    console.log(`[run] ${again ? "still " : ""}${detail}`);
-    const from = this.clock.now();
-    const asleep = this.timing?.span("sleeping", undefined, { reason: detail });
-    await this.clock.wait(Math.max(0, until - from), this.stopping.signal);
-    asleep?.({
-      result: this.stopping.signal.aborted ? "interrupted" : "woke",
-    });
-    const ms = this.clock.now() - from;
-    console.log("[run] woke");
-    return ms;
-  }
-  private outcome(stop: StopReason, sleptMs: number): RunOutcome {
-    return runOutcome({
-      stop,
-      loops: this.loops,
-      sleptMs,
-      roleWaitMs: this.waitedMs,
-      roleIssues: this.roleIssues,
-      offlineMs:
-        this.offlineMs +
-        (this.offlineSince === undefined
-          ? 0
-          : this.clock.now() - this.offlineSince),
-      rateLimitedMs: this.rateLimitedMs,
-      diskLow: this.diskLow,
-      landed: this.landedThisRun,
-      quotaHeld: this.heldIssues,
-      slotWaits: this.slotWaits?.() ?? [],
-      providers: this.config.providers,
-      quotas: this.scheduler.quotas,
-      leftovers: this.leftovers,
-      resumed: this.resumed,
-      jobs: Object.values(this.state.jobs),
-      opensRequests: Boolean(this.forge.request),
-      uncommitted: this.landing.uncommitted,
-    });
-  }
+  const landIssue = (issue: Issue) => land(landDeps, issue);
+  const queueDeps: ReadQueueDeps = {
+    planning,
+    scheduler,
+    loop,
+    readFrom: (from) => readFrom(baseDeps, from),
+    candidates: openCandidates,
+  };
+  const chooseDeps: ChooseDeps = {
+    scheduler,
+    store,
+    slots,
+    finders,
+    loop,
+    stop,
+    clock,
+    stageTimeoutMinutes: config.stageTimeoutMinutes,
+    timing,
+  };
+  const startDeps: StartDeps = {
+    slots,
+    store,
+    stop,
+    finished: (number) => finished(candidateDeps, number),
+    work: workIssue,
+    land: landIssue,
+  };
+  const fillDeps: FillDeps = {
+    loops,
+    slots,
+    outage,
+    forge,
+    scheduler,
+    finders,
+    git,
+    waitUntilReady: () => ready(stop.stopping.signal, true),
+    readQueue: (from) => readQueue(queueDeps, from),
+    choose: (issues) => choose(chooseDeps, issues),
+    start: (...args) => start(startDeps, ...args),
+  };
+  const fillSlots = (baseBranch: string, track: Track) =>
+    fill(fillDeps, baseBranch, track);
+
+  // The steps of the loop.
+  const steps: Steps = {
+    startUp: (baseBranch, swept) =>
+      startUp(
+        {
+          forge: config.forge,
+          base,
+          loop,
+          outage,
+          timing,
+          planning,
+          removeLeftovers: removeOld,
+          sweep: () => sweepNow(),
+          resume: (from) => resume(resumeDeps, from),
+        },
+        baseBranch,
+        swept,
+      ),
+    getReady: (baseBranch, progress) =>
+      getReady(
+        {
+          clock,
+          stop,
+          slots,
+          outage,
+          landing,
+          finders,
+          planning,
+          forge,
+          readFrom: (from) => readFrom(baseDeps, from),
+          cleanLanded: () => cleanLanded(sweepDeps),
+        },
+        baseBranch,
+        progress,
+      ),
+    startWork: (baseBranch, pass, progress) =>
+      startWork(
+        {
+          stop,
+          clock,
+          slots,
+          loops,
+          stageTimeoutMinutes: config.stageTimeoutMinutes,
+          outage,
+          fill: fillSlots,
+        },
+        baseBranch,
+        pass,
+        progress,
+      ),
+    takeStock: (started, pass, progress) =>
+      takeStock(
+        {
+          stop,
+          clock,
+          slots,
+          loop,
+          finders,
+          outage,
+          scheduler,
+          stageTimeoutMinutes: config.stageTimeoutMinutes,
+          server,
+        },
+        started,
+        pass,
+        progress,
+      ),
+    waitOrStop: (next, pass, progress) =>
+      waitOrStop(
+        {
+          clock,
+          stop,
+          slots,
+          outage,
+          scheduler,
+          finders,
+          timing,
+          waitedForRole: (ms) => {
+            roleWork.waitedMs += ms;
+          },
+        },
+        next,
+        pass,
+        progress,
+      ),
+    recoverPass: (progress, pass) =>
+      recoverPass(
+        { diskFailure: diskFailed, recoverDisk: recover },
+        progress,
+        pass,
+      ),
+    endOnFault: (progress, body) =>
+      endOnFault({ stop, scheduler }, progress, body),
+    finish: (reason, sleptMs) =>
+      finish(
+        {
+          outage,
+          loop,
+          timing,
+          readBaseAgain: () => readBaseAgain(baseDeps),
+        },
+        reason,
+        sleptMs,
+      ),
+    outcome: (reason, sleptMs) =>
+      runOutcome({
+        stop: reason,
+        loops,
+        sleptMs,
+        roleWaitMs: roleWork.waitedMs,
+        roleIssues: roleWork.issues,
+        offlineMs: outage.offlineMs,
+        rateLimitedMs: outage.rateLimitedMs,
+        diskLow: disk.low,
+        landed: store.landedThisRun,
+        quotaHeld: loop.heldIssues,
+        slotWaits: slotWaits(),
+        providers: config.providers,
+        quotas: scheduler.quotas,
+        leftovers: cleanup.leftovers,
+        resumed: resumption.resumed,
+        jobs: Object.values(state.jobs),
+        opensRequests: Boolean(forge.request),
+        uncommitted: landing.uncommitted,
+      }),
+  };
+
+  return {
+    // The run itself.
+    run: (baseBranch: string, swept?: boolean) => run(steps, baseBranch, swept),
+    defaultBranch: (plan?: boolean) => defaultBranch(baseDeps, plan),
+    // What the session does around it.
+    stop,
+    hooks,
+    pids,
+    sweep: sweepNow,
+    waitUntilReady: () => ready(),
+    waitForLockDisk: () => waitForLockDisk(readyDeps),
+    recoverDisk: recover,
+    retryDisk: retry,
+    // What the CLI reads for a plan.
+    candidates: openCandidates,
+    lineage,
+    // The parts.
+    root,
+    config,
+    loops,
+    store,
+    scheduler,
+    tracker,
+    forge,
+    stages,
+    timing,
+    account,
+    planning,
+    finders,
+    landing,
+    outage,
+    slots,
+    disk,
+    cleanup,
+    loop,
+    startedAt,
+    // Single steps.
+    fill: fillSlots,
+    work: workIssue,
+    land: landIssue,
+    attend: attendIssue,
+    stage,
+    resume: (baseBranch: string) => resume(resumeDeps, baseBranch),
+    budgeted,
+  };
 }

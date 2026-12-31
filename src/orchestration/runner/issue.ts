@@ -32,6 +32,7 @@ import { toddlerVersion, type Timing } from "../../domain/timing/index.ts";
 import { estimateIssue } from "../estimates/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";
 import { context, mergeFixNote, skillInstructions } from "./prompts.ts";
+import type { Resumption } from "./resume.ts";
 import type { StageCalls } from "./stage-call.ts";
 
 // What one issue's pipeline uses of the run.
@@ -46,9 +47,8 @@ export interface IssueDeps {
   stopping: AbortSignal;
   // Issues this run has already taken up.
   retried: Set<number>;
-  // Issues open when a resumed run began, and the record of those it started again.
-  resumeKnown?: Set<number>;
-  resumed?: { restarted: number[] };
+  // What a run started from a fresh checkout found, and the record of the issues it started again.
+  resumption: Resumption;
   git(args: string[]): Promise<string>;
   base(key: string, branch?: string): ReturnType<Forge["base"]>;
   lineage(issue: Issue): Promise<{ spec?: number; blockers?: number[] }>;
@@ -98,13 +98,14 @@ export async function workOnce(
       mergeFixRounds: 0,
     };
     deps.store.state.jobs[issue.number] = job;
-    if (deps.resumeKnown?.has(issue.number))
-      deps.resumed?.restarted.push(issue.number);
+    if (deps.resumption.known?.has(issue.number))
+      deps.resumption.resumed?.restarted.push(issue.number);
     try {
       deps.store.save();
     } catch (error) {
       delete deps.store.state.jobs[issue.number];
-      if (deps.resumeKnown?.has(issue.number)) deps.resumed?.restarted.pop();
+      if (deps.resumption.known?.has(issue.number))
+        deps.resumption.resumed?.restarted.pop();
       throw error;
     }
   }

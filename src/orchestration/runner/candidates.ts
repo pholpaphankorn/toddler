@@ -1,11 +1,10 @@
-// Owns candidate selection: which open issues may start now, the request check it asks, and whether an issue is finished. Leaves the fill to implement-review.ts and the run loop to index.ts.
+// Owns candidate selection: which open issues may start now, the request check it asks, and whether an issue is finished. Leaves starting them to implement-review.ts and the run loop to loop.ts.
 import type { Issue } from "../../domain/issues/index.ts";
 import type { Config } from "../../domain/config/index.ts";
 import type { Forge } from "../../adapters/forge/index.ts";
 import type { Job, State } from "../../domain/jobs/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";
 
-// Live views of what candidate selection uses, so a collaborator replaced on the Runner (a test double) is the one used.
 export interface CandidateDeps {
   config: Pick<Config, "landing">;
   forge: Forge;
@@ -14,10 +13,11 @@ export interface CandidateDeps {
   persist(job: Job, changes: Partial<Job>): void;
   working: Map<number, unknown>;
   landingJobs: Set<number>;
-  landedThisRun?: Set<number>;
-  started: string;
+  landedThisRun: Set<number>;
+  // When the run started, and whether a sweep is still owed: both change during a run, so they are read live.
+  readonly started: string;
+  readonly sweepPending: boolean;
   requested: Map<number, boolean | undefined>;
-  sweepPending: boolean;
   forgeRead<T>(key: string, call: () => Promise<T>): Promise<T>;
   guarded<T>(key: string, call: () => Promise<T>): Promise<T | undefined>;
   backingOff(key: string): boolean;
@@ -27,7 +27,10 @@ export interface CandidateDeps {
 }
 
 // Landed, or approved and waiting on phol: a PR on hold, or a local run on hold.
-export function finished(deps: CandidateDeps, number: number): boolean {
+export function finished(
+  deps: Pick<CandidateDeps, "config" | "forge" | "state">,
+  number: number,
+): boolean {
   const job = deps.state.jobs[number];
   return (
     job?.status === "landed" ||
@@ -65,7 +68,7 @@ async function reconcile(deps: CandidateDeps, issues: Issue[]) {
         });
         if (polled.state !== "landed") return;
         deps.persist(job, { status: "landed", landedByPush: true });
-        deps.landedThisRun?.add(job.number);
+        deps.landedThisRun.add(job.number);
       });
     }
   }
