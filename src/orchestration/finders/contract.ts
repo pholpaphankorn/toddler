@@ -1,10 +1,13 @@
 // Owns the types one finder role and the finder module share: the parts the run hands the module, what a role may do through its host, the session a role describes and the role's own contract. Leaves every behaviour to the files that implement it.
 import type { Job, JobStore } from "../../domain/jobs/index.ts";
 import type { GateDeps } from "../finding-gate/index.ts";
-import type { Agents } from "../runner/agents/index.ts";
-import type { Activity, Control } from "../runner/control/index.ts";
-import type { Outage } from "../runner/outage/index.ts";
-import type { Project } from "../runner/project/index.ts";
+import type {
+  Activity,
+  Agents,
+  Control,
+  Outage,
+  Project,
+} from "../runner/index.ts";
 import type { Reservation } from "../scheduler/index.ts";
 
 export type Track = (promise: Promise<void>) => void;

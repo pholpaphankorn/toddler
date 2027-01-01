@@ -2,11 +2,13 @@
 import type { Issue } from "../../domain/issues/index.ts";
 import type { JobStore, Plan } from "../../domain/jobs/index.ts";
 import type { PlanTiming } from "../estimates/index.ts";
-import type { Agents } from "../runner/agents/index.ts";
-import type { Backlog } from "../runner/backlog/index.ts";
-import type { Control } from "../runner/control/index.ts";
-import type { Outage } from "../runner/outage/index.ts";
-import type { Project } from "../runner/project/index.ts";
+import type {
+  Agents,
+  Backlog,
+  Control,
+  Outage,
+  Project,
+} from "../runner/index.ts";
 import type { Prompt } from "../../infrastructure/utils/index.ts";
 import { once } from "../../adapters/tracker/index.ts";
 import { providerAdapters } from "../../adapters/providers/index.ts";

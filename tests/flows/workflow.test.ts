@@ -12,8 +12,7 @@ import {
   report,
   alternating,
   parked,
-  landIssue,
-  workIssue,
+  isolatedIssues,
 } from "../runner-fixture.ts";
 
 import { FilesTracker } from "../../src/adapters/tracker/index.ts";
@@ -437,7 +436,7 @@ test("single provider reviews itself and resumed implementer remains sticky", as
     providers: ["claude"],
     forge: "none",
   });
-  await workIssue(runner, issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.deepEqual(
     events
       .filter((event) => event[0] === "stage")
@@ -456,7 +455,7 @@ test("single provider reviews itself and resumed implementer remains sticky", as
     status: "implementation",
     implementer: "claude",
   };
-  await workIssue(resumed.runner, issue(1), "main");
+  await isolatedIssues(resumed.runner).work(issue(1), "main");
   assert.deepEqual(
     resumed.events
       .filter((event) => event[0] === "stage")
@@ -470,8 +469,9 @@ test("single provider reviews itself and resumed implementer remains sticky", as
 
 test("implementation -> ranker-picked review -> push exact SHA -> PR without auto-merge by default", async () => {
   const { runner, events, state } = fixture({}, { ranker: alternating() });
-  await workIssue(runner, issue(1), "main");
-  await landIssue(runner, issue(1));
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(1), "main");
+  await issues.land(issue(1));
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -502,8 +502,9 @@ test("pull request reports verification passed without including its output", as
     stdout: role === "review" ? report() : "done",
     verification: "verbose test output",
   });
-  await workIssue(runner, issue(1), "main");
-  await landIssue(runner, issue(1));
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(1), "main");
+  await issues.land(issue(1));
   const body = events.find((event) => event[0] === "open")![5];
   assert.match(body, /Coordinator verification \(`make check`\): passed\./);
   assert.doesNotMatch(body, /verbose test output/);
@@ -541,7 +542,7 @@ test("a long verify failure keeps its last lines in attention.detail", async () 
       },
     },
   );
-  await workIssue(runner, issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   const error = state.jobs[1].attention!.detail;
   assert.ok(error.length > 1000);
   assert.match(
@@ -589,7 +590,7 @@ test("attention detail names an early failure in a long verify", async () => {
       },
     },
   );
-  await workIssue(runner, issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.match(
     state.jobs[1].attention!.detail,
     /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
@@ -622,7 +623,7 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
       candidates.map((issue) => issue.number),
       [2],
     );
-    await workIssue(runner, candidates[0], "main");
+    await isolatedIssues(runner).work(candidates[0], "main");
     assert.equal(state.jobs[2].status, "approved");
     assert.equal(state.jobs[2].branch, "toddler/local-2");
     assert.ok(
@@ -646,8 +647,9 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
 
 test("local issues with a forge open a PR that does not close a GitHub issue", async () => {
   const { runner, events, state } = fixture({ issues: "files" });
-  await workIssue(runner, issue(7), "codex", "main");
-  await landIssue(runner, issue(7));
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(7), "codex", "main");
+  await issues.land(issue(7));
   assert.equal(state.jobs[7].status, "approved");
   const create = events.find((event) => event[0] === "open")!;
   assert.equal(create[1], "toddler/local-7");
@@ -672,7 +674,7 @@ test("quota interruption transfers unfinished implementation and uses remaining 
       verification: "",
     };
   };
-  await workIssue(runner, issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -888,7 +890,7 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
 test("new jobs start from the ref returned by the forge", async () => {
   const { runner, state, events, forge } = fixture({ forge: "none" });
   forge.base = async () => ({ branch: "main", ref: "refs/forge/base" });
-  await workIssue(runner, issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.ok(
     events.some(
       (event) => event[1] === "rev-parse" && event[2] === "refs/forge/base",

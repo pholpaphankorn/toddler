@@ -4,8 +4,7 @@ import {
   config,
   issue,
   parked,
-  landIssue,
-  workIssue,
+  isolatedIssues,
 } from "../../runner-fixture.ts";
 
 import test from "node:test";
@@ -86,11 +85,12 @@ test("fake forge: a refused auto-merge enable ends as auto-merge-off on the next
   const polls = ["none", "auto-merge-off"] as const;
   let polled = 0;
   forge.poll = async () => ({ state: polls[polled++] });
-  await workIssue(runner, issue(1), "main");
-  assert.equal(await quiet(() => landIssue(runner, issue(1))), "attention");
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(1), "main");
+  assert.equal(await quiet(() => issues.land(issue(1))), "attention");
   assert.equal(state.jobs[1].attention?.reason, "refused");
   // Next run: attend clears the attention, the poll sets it again.
-  assert.equal(await quiet(() => landIssue(runner, issue(1))), "attention");
+  assert.equal(await quiet(() => issues.land(issue(1))), "attention");
   assert.equal(state.jobs[1].attention?.reason, "auto-merge-off");
   assert.equal(polled, 2);
 });

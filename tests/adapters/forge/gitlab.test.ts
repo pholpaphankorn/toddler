@@ -11,7 +11,7 @@ import {
 import type { Quotas } from "../../../src/domain/quota/index.ts";
 import { captureConsole, withConsole } from "../../capture-console.ts";
 import { JobStore } from "../../../src/domain/jobs/index.ts";
-import { landIssue } from "../../runner-fixture.ts";
+import { isolatedIssues } from "../../runner-fixture.ts";
 
 const config = {
   ...defaults,
@@ -300,7 +300,7 @@ test("publishing GitLab merge requests uses the tracker reference in the generat
       agents: { quotas: {} as Quotas },
     });
     assert.equal(
-      await landIssue(runner, {
+      await isolatedIssues(runner).land({
         number: 3,
         title: "Example",
         labels: [],
@@ -361,7 +361,7 @@ test("GitLab delivery enables auto-merge, lands once merged, and is refused when
       agents: { quotas: {} as Quotas },
     });
     const { result } = await withConsole("error", () =>
-      landIssue(runner, {
+      isolatedIssues(runner).land({
         number: 3,
         title: "Example",
         labels: [],

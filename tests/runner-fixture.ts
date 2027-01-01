@@ -35,10 +35,7 @@ import type { Tracker } from "../src/adapters/tracker/index.ts";
 import type { Clock, Scheduler } from "../src/orchestration/scheduler/index.ts";
 import { attend } from "../src/orchestration/runner/issues/attend.ts";
 import { land } from "../src/orchestration/runner/issues/land.ts";
-import {
-  createIssueRun,
-  type IssueRun,
-} from "../src/orchestration/runner/issues/record.ts";
+import { createIssueRun } from "../src/orchestration/runner/issues/record.ts";
 import { work } from "../src/orchestration/runner/issues/work.ts";
 import type { RoleList, Track } from "../src/orchestration/finders/index.ts";
 import { fill } from "../src/orchestration/runner/loop/start-work.ts";
@@ -357,22 +354,16 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
 // Single steps, for a test that drives one on a run's own parts instead of running the whole loop.
 export const fillSlots = (runner: Run, baseBranch: string, track: Track) =>
   fill(runner, baseBranch, track);
-// The steps of one issue share a record for as long as the run lives, apart from the one the run's own loop keeps.
-const records = new WeakMap<Run, IssueRun>();
-export function issueRun(runner: Run): IssueRun {
-  let record = records.get(runner);
-  if (!record) records.set(runner, (record = createIssueRun(runner)));
-  return record;
+// An issue loop on the run's parts with a memory of its own, apart from the one `runner.run()` keeps: for tests of
+// single steps, which don't also run the loop. Steps from one call share that memory; each call starts afresh.
+export function isolatedIssues(runner: Run) {
+  const run = createIssueRun(runner);
+  return {
+    work: work.bind(null, run),
+    land: land.bind(null, run),
+    attend: attend.bind(null, run),
+  };
 }
-type Rest<T> = T extends (run: IssueRun, ...rest: infer R) => unknown
-  ? R
-  : never;
-export const workIssue = (runner: Run, ...rest: Rest<typeof work>) =>
-  work(issueRun(runner), ...rest);
-export const landIssue = (runner: Run, ...rest: Rest<typeof land>) =>
-  land(issueRun(runner), ...rest);
-export const attendIssue = (runner: Run, ...rest: Rest<typeof attend>) =>
-  attend(issueRun(runner), ...rest);
 
 // A real Stage over a fake sandcastle, on the run's own config, root, git and clock.
 function realStageOver({

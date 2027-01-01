@@ -2,11 +2,13 @@
 import { follow } from "./follow.ts";
 import type { Issue } from "../../domain/issues/index.ts";
 import type { Job, JobStore } from "../../domain/jobs/index.ts";
-import type { Agents } from "../runner/agents/index.ts";
-import type { Control } from "../runner/control/index.ts";
-import type { Outage } from "../runner/outage/index.ts";
-import type { Project } from "../runner/project/index.ts";
-import type { Workspace } from "../runner/workspace/index.ts";
+import type {
+  Agents,
+  Control,
+  Outage,
+  Project,
+  Workspace,
+} from "../runner/index.ts";
 import { retries } from "./host-merge.ts";
 export { changesParentControl, holdReason } from "./parent-control.ts";
 export { landFinding, landPlan } from "./finding.ts";

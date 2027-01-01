@@ -27,7 +27,7 @@ export function openSession(
   if (!reservation) return false;
   spec.started?.();
   const { job } = spec;
-  const endFinding = activity.beginFinding();
+  const endFinding = activity.beginFinding(job.branch);
   const running = (async () => {
     try {
       await spec.body({ signal: control.stopping, reservation });

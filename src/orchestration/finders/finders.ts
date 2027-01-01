@@ -1,6 +1,6 @@
 // Owns the finder module the run builds: the registry of roles in run order and the Finders that start the first due role and count the issues the roles wrote. Leaves each role's steps to its own file and when to start one to runner/loop/.
 import type { RunEnd } from "../../domain/outcome/index.ts";
-import type { Activity, Control } from "../runner/control/index.ts";
+import type { Activity, Control } from "../runner/index.ts";
 import { FINDER_MINUTES } from "../stage/index.ts";
 import type { FinderParts, FinderRole, RoleHost, Track } from "./contract.ts";
 import { openSession } from "./frame.ts";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, issue, attendIssue } from "../../runner-fixture.ts";
+import { fixture, issue, isolatedIssues } from "../../runner-fixture.ts";
 import { fakeClock } from "../../fakes.ts";
 import type { Job } from "../../../src/orchestration/runner/index.ts";
 import type { Command } from "../../../src/infrastructure/utils/index.ts";
@@ -124,7 +124,7 @@ test("an interrupt during a budget hold leaves the job without attention", async
   const { runner, account, interrupt } = held();
   await account!.charge({ rest: 3 });
   const job = { number: 1, status: "implementing" } as unknown as Job;
-  const run = attendIssue(runner, issue(1), job, async () => {
+  const run = isolatedIssues(runner).attend(issue(1), job, async () => {
     await runner.outage.forge.base("main");
   });
   await pause();

@@ -23,11 +23,13 @@ import {
   type Job,
 } from "../../../src/domain/jobs/index.ts";
 import { Landing } from "../../../src/orchestration/landing/index.ts";
-import type { Agents } from "../../../src/orchestration/runner/agents/index.ts";
-import type { Control } from "../../../src/orchestration/runner/control/index.ts";
-import type { Outage } from "../../../src/orchestration/runner/outage/index.ts";
+import type {
+  Agents,
+  Control,
+  Outage,
+  Workspace,
+} from "../../../src/orchestration/runner/index.ts";
 import { createProject } from "../../../src/orchestration/runner/project/index.ts";
-import type { Workspace } from "../../../src/orchestration/runner/workspace/index.ts";
 import type { Clock } from "../../../src/orchestration/scheduler/index.ts";
 import {
   command,

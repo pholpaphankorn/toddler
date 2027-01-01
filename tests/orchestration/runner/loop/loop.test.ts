@@ -464,7 +464,7 @@ oneWorking.beginWork(issue);
 const oneLanding = createActivity();
 oneLanding.beginLanding(1);
 const oneFinding = createActivity();
-oneFinding.beginFinding();
+oneFinding.beginFinding("toddler/finder-1");
 const busyRows: [string, Fakes, boolean][] = [
   ["with an issue working", { activity: oneWorking }, true],
   ["with an issue landing", { activity: oneLanding }, true],

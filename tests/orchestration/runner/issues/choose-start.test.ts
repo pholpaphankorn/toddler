@@ -171,7 +171,7 @@ test("a stage that ends exactly at the deadline still starts", async () => {
 
 test("a running finder keeps an issue that must run alone waiting, and not for quota", async () => {
   const { run } = await chooser();
-  run.activity.beginFinding();
+  run.activity.beginFinding("toddler/finder-1");
   const picks = choose(run, [issue(1, [])]);
   assert.deepEqual(picks, { starts: [], landing: [], waiting: true });
   assert.equal(run.heldByQuota, false);

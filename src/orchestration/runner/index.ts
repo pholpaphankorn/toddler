@@ -1,4 +1,4 @@
-// Owns building a run: its parts, each handed only parts built before it, and the loop that drives them. Leaves the loop to loop/ and what each part hides to its own folder.
+// Owns building a run: its parts, each handed only parts built before it, and the loop that drives them; and what code outside runner/ may use of the parts. Leaves the loop to loop/ and what each part hides to its own folder.
 import type { JobStore } from "../../domain/jobs/index.ts";
 import { Finders, type RoleList } from "../finders/index.ts";
 import { Landing } from "../landing/index.ts";
@@ -15,6 +15,14 @@ import { createWorkspace, type WorkspaceInputs } from "./workspace/index.ts";
 
 export { StageFailure } from "../stage/index.ts";
 export { loadState, type Job } from "../../domain/jobs/index.ts";
+
+// What other code may use of the parts: their types, and the check that a host can be reached.
+export type { Agents } from "./agents/index.ts";
+export type { Backlog } from "./backlog/index.ts";
+export type { Activity, Control } from "./control/index.ts";
+export { httpsProbe, type Outage, type RemoteInputs } from "./outage/index.ts";
+export type { Project } from "./project/index.ts";
+export type { Workspace } from "./workspace/index.ts";
 
 // What a run is given. Each group belongs to the part that uses it, which also sets its defaults.
 export interface RunOptions {

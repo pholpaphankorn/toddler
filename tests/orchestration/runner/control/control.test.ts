@@ -40,7 +40,7 @@ test("work, landings and a finder are busy until each ends, and every end counts
   const activity = createActivity();
   const endWork = activity.beginWork({ number: 1, title: "", labels: [] });
   const endLanding = activity.beginLanding(1);
-  const endFinding = activity.beginFinding();
+  const endFinding = activity.beginFinding("toddler/finder-1");
   assert.equal(activity.busy, 3);
   endWork();
   assert.deepEqual([activity.working, activity.landing], [[], [1]]);
@@ -48,6 +48,9 @@ test("work, landings and a finder are busy until each ends, and every end counts
   endLanding();
   assert.equal(activity.isBusy(1), false);
   assert.equal(activity.finding, true);
+  assert.equal(activity.findingBranch, "toddler/finder-1");
   endFinding();
+  assert.equal(activity.finding, false);
+  assert.equal(activity.findingBranch, undefined);
   assert.deepEqual([activity.busy, activity.ended], [0, 3]);
 });

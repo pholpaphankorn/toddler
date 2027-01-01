@@ -6,8 +6,7 @@ import {
   fixture,
   issue,
   fillSlots,
-  landIssue,
-  workIssue,
+  isolatedIssues,
 } from "../../runner-fixture.ts";
 import type { Job, Run } from "../../../src/orchestration/runner/index.ts";
 import { join } from "node:path";
@@ -68,7 +67,7 @@ test("typed stage disk exhaustion retries even when repository space is healthy"
       verification: "",
     };
   };
-  await workIssue(runner, issue(1), "main", "main");
+  await isolatedIssues(runner).work(issue(1), "main", "main");
   assert.equal(attempts, 2);
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
@@ -102,7 +101,7 @@ test("landing retries a disk-full close after space returns", async () => {
   clock.wait = async () => {
     free = 6_000_000_000;
   };
-  await landIssue(runner, issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.equal(attempts, 2);
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[1].attention, undefined);
@@ -163,7 +162,7 @@ test("disk exhaustion during a stage waits and retries without charging the issu
       verification: "",
     };
   };
-  await workIssue(runner, issue(1), "main", "main");
+  await isolatedIssues(runner).work(issue(1), "main", "main");
   assert.equal(attempts, 2);
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
@@ -197,7 +196,7 @@ test("a disk-full initial state save retries the job after space returns", async
         : "done",
     verification: "",
   });
-  await workIssue(runner, issue(1), "main", "main");
+  await isolatedIssues(runner).work(issue(1), "main", "main");
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
   assert.ok(writes > 1);
@@ -389,7 +388,7 @@ test("landing waits again after base lookup before delivery", async () => {
     assert.ok(free >= 5_000_000_000);
     return deliver(...args);
   };
-  await landIssue(runner, issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.equal(state.jobs[1].status, "landed");
 });
 
@@ -423,7 +422,7 @@ test("landing waits before closing an approved local issue with a current base",
     if (ms === 300_000 && !signal?.aborted) free = 6_000_000_000;
     await wait(ms, signal);
   };
-  await landIssue(runner, issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.ok(closed);
 });
 
@@ -553,7 +552,7 @@ test("landing waits for disk before preparing its verification", async () => {
     }
     await wait(ms, signal);
   };
-  await landIssue(runner, issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.equal(waits, 2);
   assert.ok(verified);
   assert.ok(events.some((e) => e[1] === "worktree" && e[2] === "add"));

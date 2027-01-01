@@ -118,7 +118,7 @@ export function createSweeper({
           continue;
         if (
           (!verify && !issue && !finder && !deadScratch) ||
-          (finder && activity.finding) ||
+          branch === activity.findingBranch ||
           activity.isBusy(number)
         )
           continue;

@@ -7,11 +7,13 @@ export interface Activity {
   beginWork(issue: Issue): () => void;
   // Landing is host work and takes no slot.
   beginLanding(number: number): () => void;
-  // A finder session; one runs at a time.
-  beginFinding(): () => void;
+  // A finder session on its own branch; one runs at a time.
+  beginFinding(branch: string): () => void;
   readonly working: readonly Issue[];
   readonly landing: readonly number[];
   readonly finding: boolean;
+  // The running finder's branch, whose worktree is in use.
+  readonly findingBranch: string | undefined;
   // How many are working or landing, a running finder included.
   readonly busy: number;
   // How much work ended this run. An end after a pass began reading makes that pass's view of the backlog old.
@@ -23,7 +25,7 @@ export interface Activity {
 export function createActivity(): Activity {
   const working = new Map<number, Issue>();
   const landing = new Set<number>();
-  let finding = false;
+  let findingBranch: string | undefined;
   let ended = 0;
   return {
     beginWork(issue) {
@@ -40,10 +42,10 @@ export function createActivity(): Activity {
         ended++;
       };
     },
-    beginFinding() {
-      finding = true;
+    beginFinding(branch) {
+      findingBranch = branch;
       return () => {
-        finding = false;
+        findingBranch = undefined;
         ended++;
       };
     },
@@ -54,10 +56,15 @@ export function createActivity(): Activity {
       return [...landing];
     },
     get finding() {
-      return finding;
+      return findingBranch !== undefined;
+    },
+    get findingBranch() {
+      return findingBranch;
     },
     get busy() {
-      return working.size + landing.size + (finding ? 1 : 0);
+      return (
+        working.size + landing.size + (findingBranch === undefined ? 0 : 1)
+      );
     },
     get ended() {
       return ended;

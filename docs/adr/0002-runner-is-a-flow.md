@@ -65,7 +65,7 @@ flowchart TB
   end
 ```
 
-The parts are folders of `src/orchestration/runner/`, except the three beside it. `Landing` and `PlanningGate` are still classes with a few public fields, such as the landings held up by uncommitted edits. Other code can import only a folder's `index.ts`, which says what the part shows.
+The parts are folders of `src/orchestration/runner/`, except the three beside it. `Landing` and `PlanningGate` are still classes with a few public fields, such as the landings held up by uncommitted edits. Each folder's `index.ts` says what the part shows, and the other parts import only that. Code outside `runner/` imports only `runner/index.ts`, which re-exports what that code needs.
 
 Two things are shared and hide nothing: the `Project` (`project/`: what never changes during a run, such as the config, the clock and git) and the saved jobs. Each is handed over by name to the parts that use it.
 

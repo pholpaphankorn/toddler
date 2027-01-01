@@ -4,7 +4,7 @@ import {
   issue,
   report,
   alternating,
-  workIssue,
+  isolatedIssues,
 } from "../../runner-fixture.ts";
 
 import test from "node:test";
@@ -42,7 +42,7 @@ test("stage prompts assemble role instructions, rules, skills, and issue in orde
         verification: "",
       };
     };
-    await workIssue(runner, issue(1), "main");
+    await isolatedIssues(runner).work(issue(1), "main");
     for (const [index, role] of ["implementation", "review"].entries()) {
       const prompt = prompts[index];
       const markers = [
@@ -153,8 +153,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
         verification: "",
       };
     };
-    await workIssue(
-      runner,
+    await isolatedIssues(runner).work(
       issue(1),
       "main",
       undefined,
@@ -201,7 +200,7 @@ test("stage prompts explicitly load each role's skills for the selected provider
       verification: "",
     };
   };
-  await workIssue(runner, issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.ok(
     !prompts[0].includes("Load these skills:") &&
       !prompts[0].includes(

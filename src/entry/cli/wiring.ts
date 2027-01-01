@@ -19,13 +19,11 @@ import {
 import { selectLoops } from "../../domain/config/index.ts";
 import {
   createRun,
+  httpsProbe,
+  type RemoteInputs,
   type Run,
   type RunOptions,
 } from "../../orchestration/runner/index.ts";
-import {
-  httpsProbe,
-  type RemoteInputs,
-} from "../../orchestration/runner/outage/index.ts";
 import { forgeFacts } from "../../adapters/forge/index.ts";
 import { JobStore, loadState, saveState } from "../../domain/jobs/index.ts";
 import { realClock } from "../../orchestration/scheduler/index.ts";
