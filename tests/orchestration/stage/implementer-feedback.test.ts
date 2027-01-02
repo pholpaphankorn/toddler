@@ -14,12 +14,6 @@ const mistakes: [string, Partial<Config>, string, RegExp][] = [
     "fmt",
     /Formatter failed: fmt[\s\S]*fmt broke/,
   ],
-  [
-    "a failing verify",
-    { verify: "make check" },
-    "make check",
-    /verification failed: make check[\s\S]*not ok 1 - early failure[\s\S]*assertion boom[\s\S]*test\/example.ts:4:2[\s\S]*# fail 1/,
-  ],
 ];
 for (const [kind, overrides, breaks, expected] of mistakes)
   test(`${kind} goes back to the implementer with a note and then lands`, async () => {
@@ -144,7 +138,7 @@ const agent = (model: string) => ({
 for (const verdict of ["changes_requested", "approved"] as const)
   test(`a ${verdict} review resets failedStages, so failures on either side of it do not park the issue`, async () => {
     const { runner, state, tracker } = fixture(
-      { verify: "make check" },
+      { format: "make check" },
       {
         sandcastle: {
           codex: agent,
@@ -152,7 +146,7 @@ for (const verdict of ["changes_requested", "approved"] as const)
           createSandbox: async ({ branch }: { branch: string }) => ({
             worktreePath: `/fixture/${branch}`,
             close: async () => ({}),
-            // Implementation verifies: n fail, one passes before the first review, n fail, one passes before the second.
+            // Implementation format runs: n fail, one passes before the first review, n fail, one passes before the second.
             exec: async (command: string) => {
               if (command !== "make check")
                 return { exitCode: 0, stdout: "", stderr: "" };

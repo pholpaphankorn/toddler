@@ -129,8 +129,8 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
   for (const lines of parseWorktrees(listing)) {
     if (!lines.includes("detached")) continue;
     const name = lines[0].match(
-      // One path segment only: a checkout under .sandcastle/worktrees/toddler-verify-N-… would otherwise match from its own path.
-      /\/\.sandcastle\/worktrees\/(toddler-(?:verify-\d+-[^/]+|finder-\d+|(?:issue|local)-\d+))$/,
+      // One path segment only: a checkout under .sandcastle/worktrees/toddler-issue-N would otherwise match from its own path.
+      /\/\.sandcastle\/worktrees\/(toddler-(?:finder-\d+|(?:issue|local)-\d+))$/,
     )?.[1];
     if (
       name &&
@@ -160,22 +160,21 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
       }
     }
     for (const branch of new Set(names)) {
-      const verify = /^toddler\/verify-(\d+)-/.exec(branch);
       const issue = /^toddler\/(?:issue|local)-(\d+)$/.exec(branch);
       const finder = /^toddler\/finder-\d+$/.test(branch);
       // Stage's throwaway sandboxes: toddler/init-<ms>-<8 hex>. This run's own are newer than startedAt and in use.
       const scratch = /^toddler\/init-(\d+)-[0-9a-f]{8}$/.exec(branch);
       const deadScratch = !!scratch && Number(scratch[1]) < deps.startedAt;
-      const number = Number((verify ?? issue)?.[1]);
+      const number = Number(issue?.[1]);
       const job = deps.state.jobs[number];
       if (
-        verify || finder || scratch || job?.status === "landed"
+        finder || scratch || job?.status === "landed"
           ? phase !== 0
           : phase !== 1
       )
         continue;
       if (
-        (!verify && !issue && !finder && !deadScratch) ||
+        (!issue && !finder && !deadScratch) ||
         (finder && deps.finding) ||
         deps.working.has(number) ||
         deps.landingJobs.has(number)
@@ -213,35 +212,19 @@ async function sweepOnce(deps: SweepDeps, issues?: Issue[]): Promise<void> {
   }
   await bestEffort("prune worktrees", () => git(["worktree", "prune"]));
 }
-// Landed jobs are cleaned once, then flagged in state.json: worktrees, local and verify branches, the tracking ref, the merged remote branch, saved verify output.
+// Landed jobs are cleaned once, then flagged in state.json: worktrees, the local branch, the tracking ref, the merged remote branch.
 export async function cleanLanded(deps: SweepDeps): Promise<void> {
   for (const job of Object.values(deps.state.jobs)) {
     if (job.status !== "landed" || job.cleaned) continue;
     const git = (args: string[]) =>
       deps.gitCommand("git", args, { cwd: deps.root });
-    const verifyPrefix = `toddler/verify-${job.number}-`;
-    const heads = await git([
-      "for-each-ref",
-      "--format=%(refname)",
-      "refs/heads/toddler/",
-    ]).catch(() => "");
-    const branches = [
-      job.branch,
-      ...heads
-        .split("\n")
-        .filter((name) => name.startsWith(`refs/heads/${verifyPrefix}`))
-        .map((name) => name.slice("refs/heads/".length)),
-    ];
-    for (const branch of branches) {
-      const worktrees = await worktreesOf(deps, branch);
-      for (const worktree of worktrees)
-        await bestEffort(`remove worktree ${worktree}`, () =>
-          git(["worktree", "remove", "--force", worktree]),
-        );
-      await bestEffort(`delete branch ${branch}`, () =>
-        git(["branch", "-D", branch]),
+    for (const worktree of await worktreesOf(deps, job.branch))
+      await bestEffort(`remove worktree ${worktree}`, () =>
+        git(["worktree", "remove", "--force", worktree]),
       );
-    }
+    await bestEffort(`delete branch ${job.branch}`, () =>
+      git(["branch", "-D", job.branch]),
+    );
     const { remote } = deps.config;
     await bestEffort(`delete tracking ref ${remote}/${job.branch}`, () =>
       git(["update-ref", "-d", `refs/remotes/${remote}/${job.branch}`]),
@@ -259,12 +242,6 @@ export async function cleanLanded(deps: SweepDeps): Promise<void> {
             throw error;
         }),
       );
-    deps.persist(job, {
-      cleaned: true,
-      verification: undefined,
-      ...(job.mergeFix && {
-        mergeFix: { ...job.mergeFix, output: undefined },
-      }),
-    });
+    deps.persist(job, { cleaned: true });
   }
 }

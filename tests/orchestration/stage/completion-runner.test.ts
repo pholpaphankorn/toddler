@@ -46,7 +46,6 @@ test(
         const service = join(temp, "service.pid");
         const overrides = {
           install: `sleep 120 >/dev/null 2>&1 & echo $! > '${service}'`,
-          verify: `${check} && kill -0 $(cat '${service}')`,
           format: check,
           maxFailedStages: 1,
           roles: {

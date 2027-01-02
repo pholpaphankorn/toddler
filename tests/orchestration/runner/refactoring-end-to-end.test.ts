@@ -323,7 +323,6 @@ function reviewRun(
       log: "",
       sha: "base",
       stdout: `<sandcastle-findings>${JSON.stringify({ findings: [finding("Split the parser")] })}</sandcastle-findings>`,
-      verification: "",
     };
   };
   if (replay) made.stage.replay = replay;

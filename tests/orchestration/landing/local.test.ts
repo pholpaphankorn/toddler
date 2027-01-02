@@ -10,13 +10,13 @@ import "../../../src/adapters/providers/index.ts";
 
 import { join } from "node:path";
 
-import { landingRepo, pass, quiet } from "../../landing-repo.ts";
+import { landingRepo, quiet } from "../../landing-repo.ts";
 
 test("regression: a failed local fast-forward never ends in landed and keeps dependents blocked", async () => {
   const repo = landingRepo();
   try {
     const before = repo.git("rev-parse", "main");
-    const { runner, state, tracker, clock, interrupt } = landing(repo, pass);
+    const { runner, state, tracker, clock, interrupt } = landing(repo);
     tracker.issues = async () => [issue(1), issue(2)];
     tracker.blocked = async (item, landed) => item.number === 2 && !landed!(1);
     // Any git error while moving the base: here another git process holds the index.

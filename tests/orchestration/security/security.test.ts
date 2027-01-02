@@ -313,7 +313,7 @@ test("the weekly prompt covers the four questions, STRIDE and the data flows", (
     "Denial of service",
     "Elevation of privilege",
     "Issue text and comments: tracker → host → agent prompts",
-    "Run logs and verify output: sandbox → host logs → later prompts",
+    "Run logs: sandbox → host logs → later prompts",
     "Timing history: host → local files",
     "Findings: agent output → host gate → tracker or forge",
     "Forge credentials: host → push and pull request calls",
@@ -414,7 +414,6 @@ test("scans run on the host without an agent; the secret itself never reaches th
       log: "",
       sha: "base",
       stdout: `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`,
-      verification: "",
     };
   };
   const quiet = captureConsole("error");

@@ -293,7 +293,7 @@ export async function attend(
         attention: {
           reason:
             error instanceof AttentionError ? error.reason : "stage-failed",
-          // Keep the end: failures (e.g. a verify logTail, up to 16 KB) end with the actual error.
+          // Keep the end: failures (e.g. a CI log tail, up to 16 KB) end with the actual error.
           detail: message.slice(-20_000),
           ...(log && { log }),
           at: new Date().toISOString(),

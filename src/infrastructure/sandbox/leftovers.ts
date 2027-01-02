@@ -11,16 +11,11 @@ const run = promisify(execFile);
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type LeftoverKind =
-  | "preserved-worktree"
-  | "sandbox-root"
-  | "host-temp-worktree"
-  | "verify-worktree";
+  "preserved-worktree" | "sandbox-root" | "host-temp-worktree";
 
 export interface Leftover {
   kind: LeftoverKind;
   path: string;
-  /** The branch removed along with a verify worktree. */
-  branch?: string;
   /** The repository to run git in. */
   root?: string;
 }
@@ -78,10 +73,6 @@ async function defaultRemove(l: Leftover) {
     }).catch(() => {});
     rmSync(l.path, { recursive: true, force: true });
     await run("git", ["worktree", "prune"], { cwd: l.root }).catch(() => {});
-    if (l.branch)
-      await run("git", ["branch", "-D", l.branch], { cwd: l.root }).catch(
-        () => {},
-      );
   } else rmSync(l.path, { recursive: true, force: true });
 }
 
@@ -93,7 +84,7 @@ const real = (p: string) => {
   }
 };
 
-// The four kinds of leftover: toddler's worktrees under .sandcastle/worktrees (verify ones with their branch), host merge worktrees and seatbelt sandbox roots in the temp folder.
+// The three kinds of leftover: toddler's worktrees under .sandcastle/worktrees, host merge worktrees and seatbelt sandbox roots in the temp folder.
 export async function findLeftovers(
   root: string,
   tmp: string = tmpdir(),
@@ -117,21 +108,8 @@ export async function findLeftovers(
     const at = real(path);
     const name = basename(at);
     if (at.startsWith(managed + "/")) {
-      if (
-        !/^toddler-(?:verify-\d+-.+|finder-\d+|(?:issue|local)-\d+)$/.test(name)
-      )
-        continue;
-      if (name.startsWith("toddler-verify-")) {
-        const attached = lines
-          .find((l) => l.startsWith("branch refs/heads/"))
-          ?.slice("branch refs/heads/".length);
-        found.push({
-          kind: "verify-worktree",
-          path: at,
-          root,
-          branch: attached ?? name.replace("toddler-", "toddler/"),
-        });
-      } else found.push({ kind: "preserved-worktree", path: at, root });
+      if (!/^toddler-(?:finder-\d+|(?:issue|local)-\d+)$/.test(name)) continue;
+      found.push({ kind: "preserved-worktree", path: at, root });
       seen.add(at);
     } else if (at.startsWith(temp + "/") && name.startsWith("toddler-merge-")) {
       found.push({ kind: "host-temp-worktree", path: at, root });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, report } from "../runner-fixture.ts";
+import { fixture, issue, report, scripted } from "../runner-fixture.ts";
 import { fakeSandbox } from "../fakes.ts";
 import { GitHubForge, PushFailed } from "../../src/adapters/forge/index.ts";
 import {
@@ -155,7 +155,7 @@ const failing = (messages: (string | undefined)[]) => {
   return async () => {
     const message = messages[calls++];
     if (message) throw new StageFailure(message, "stage.log", undefined, true);
-    return { sha: "reviewed", verification: "ok", stdout: "" };
+    return { sha: "reviewed", stdout: "" };
   };
 };
 
@@ -238,18 +238,18 @@ test("6 failures in a row need attention as stage-failed with the last failure",
   assert.equal(calls, 12);
 });
 
-test("a non-plain failure such as a failed verify pauses at once with its log", async () => {
+test("a non-plain stage failure pauses at once with its log", async () => {
   const { runner, state, tracker, fakeStage } = fixture();
   tracker.issues = async () => [issue(1)];
   let calls = 0;
   fakeStage.impl = async () => {
     calls++;
-    throw new StageFailure("Verification failed", "test log");
+    throw new StageFailure("Sandbox broke", "test log");
   };
   await runner.run("main");
   assert.equal(calls, 1);
   assert.equal(state.jobs[1].attention?.reason, "stage-failed");
-  assert.equal(state.jobs[1].attention?.detail, "Verification failed");
+  assert.equal(state.jobs[1].attention?.detail, "Sandbox broke");
   assert.equal(state.jobs[1].failedStages ?? 0, 0);
 });
 
@@ -267,7 +267,6 @@ test("5 failures, a pass, then 5 more do not need attention", async () => {
     // First review rejects so implementation runs again, then approves.
     return {
       sha: "reviewed",
-      verification: "ok",
       stdout: report(reviews++ ? "approved" : "changes_requested"),
     };
   };
@@ -431,36 +430,29 @@ test("git broken in a worktree costs one stage failure; the worktree is recreate
   assert.equal(outcome.stop.kind, "no-available-issues");
 });
 
-test("a failing merge fix check starts another merge fix round with the check as the note", async () => {
-  let behind = 2;
-  const { runner, state, tracker, fakeStage } = fixture(
-    {
-      forge: "none",
-      landing: "request",
-    },
-    {
-      git:
-        (next) =>
-        async (file, args = [], options) => {
-          if (args[0] === "merge-base" && args[2] === "base" && behind-- > 0)
-            throw Object.assign(new Error("not ancestor"), { code: 1 });
-          return next(file, args, options);
-        },
-    },
-  );
+test("failing CI sends an approved request back to the agent with the failing check, then it lands", async () => {
+  const { runner, state, tracker, forge, fakeStage } = fixture({
+    forge: "github",
+    landing: "request",
+  });
   tracker.issues = async () => [issue(1)];
+  scripted(forge, { "toddler/issue-1": ["none", "ci-failed", "landed"] }, []);
+  const poll = forge.poll;
+  forge.poll = async (job) => {
+    const polled = await poll(job);
+    return polled.state === "ci-failed"
+      ? {
+          ...polled,
+          checks: [{ name: "check", link: "", tail: "check exploded" }],
+        }
+      : polled;
+  };
   const prompts: string[] = [];
   const impl = fakeStage.impl;
   fakeStage.impl = async (job, provider, role, prompt) => {
     if (role === "implementation") prompts.push(prompt);
     return impl(job, provider, role, prompt);
   };
-  // The verify run alongside the review passes; the first landing verify fails.
-  let verifies = 0;
-  fakeStage.verify = async () =>
-    state.jobs[1].status === "review" || verifies++
-      ? { passed: true }
-      : { passed: false, output: "check exploded" };
   await runner.run("main");
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /check exploded/);

@@ -28,13 +28,16 @@ export function validateProject(
     ...Object.keys(defaults),
     "repository",
     "mergeMethod",
-    "verify",
     "liveTest",
     "install",
     "format",
     "parentControl",
     "autoMerge",
   ]);
+  if (project.verify !== undefined)
+    throw new Error(
+      `${path}: the verify setting was removed, and CI now does this: delete the "verify" line, run that command in CI, and make the CI check required on the base branch`,
+    );
   for (const key of Object.keys(project))
     if (!known.has(key)) throw new Error(`${path}: unknown setting ${key}`);
   if (project.autoMerge !== undefined) {
@@ -262,14 +265,8 @@ export function validateConfig(
       `${path}: repository must be ${config.forge === "gitlab" ? "group/project (possibly nested)" : "owner/name"}`,
     );
   }
-  config.verify ??= "";
   if (config.liveTest !== undefined && typeof config.liveTest !== "string") {
     throw new Error(`${path}: "liveTest" must be a shell command`);
-  }
-  if (typeof config.verify !== "string") {
-    throw new Error(
-      `${path}: "verify" must be a shell command that checks the project (e.g. "npm test")`,
-    );
   }
   config.format ??= "";
   if (typeof config.format !== "string") {

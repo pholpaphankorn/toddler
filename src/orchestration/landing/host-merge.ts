@@ -1,4 +1,4 @@
-// Owns merging the base into a job's branch on the host: the base, ancestry, the chain proof, the merge and its verify; leaves the merge fix round and delivering to merge-fix.ts and deliver.ts.
+// Owns merging the base into a job's branch on the host: the base, ancestry, the chain proof, and the merge; leaves the merge fix round and delivering to merge-fix.ts and deliver.ts.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,6 @@ export type HostMergeDeps = Pick<
   LandingDeps,
   | "git"
   | "gitCommand"
-  | "verify"
   | "timing"
   | "tracker"
   | "forge"
@@ -136,31 +135,6 @@ export async function merge(
     await deps.git(["worktree", "remove", "--force", directory]);
     await rm(directory, { recursive: true, force: true });
   }
-}
-// The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
-export async function verify(
-  deps: HostMergeDeps,
-  job: Job,
-  sha: string,
-  base: string,
-  signal: AbortSignal,
-): Promise<void> {
-  const ended = deps.timing?.span("verify", job.number, { on: "merge" });
-  let result;
-  try {
-    result = await deps.verify(job, sha, signal);
-  } catch (error) {
-    ended?.({ result: "error" });
-    throw error;
-  }
-  ended?.({ result: result.passed ? "passed" : "failed" });
-  // The failure is in the merged result, so the round starts from the same merge.
-  if (!result.passed)
-    throw new MergeFixNeeded({
-      trigger: "verify",
-      base,
-      output: result.output,
-    });
 }
 // Landing by push with a merge method: the approved sha rebuilt on the base in a throwaway host worktree.
 // The worktree is dropped, so no half-done rebase is left. Deliver merges the base in first, so a base conflict surfaces there, not here.

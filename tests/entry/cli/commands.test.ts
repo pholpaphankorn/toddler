@@ -103,7 +103,6 @@ function project(issues: string[] = []) {
     JSON.stringify({
       forge: "none",
       issues: "files",
-      verify: "true",
       roles: { implementation: { skills: [] }, review: { skills: [] } },
     }),
   );

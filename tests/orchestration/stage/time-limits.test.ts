@@ -24,12 +24,13 @@ function setup(
     run?: (signal: AbortSignal) => Promise<{ stdout: string }> | undefined;
   },
   root?: string,
+  raw = false,
 ) {
   // The failure count each stage failure leaves on issue 1, read from the state as it is saved.
   const counted: number[] = [];
   let jobs: () => Record<number, { failedStages?: number }> = () => ({});
   const { runner, state, quotas, tracker, interrupt } = fixture(
-    {},
+    { format: "make check" },
     {
       root: root,
       save: () => {
@@ -37,6 +38,7 @@ function setup(
         if (failed && failed !== counted.at(-1)) counted.push(failed);
       },
       sandcastle: {
+        raw,
         codex: agent,
         claudeCode: agent,
         createSandbox: async ({ branch }: { branch: string }) => ({
@@ -67,10 +69,13 @@ function setup(
   tracker.issues = async () => [issue(1)];
   // As the real quotas do: an interrupt aborts every held reservation.
   Object.assign(quotas, {
-    stop: () =>
-      (
-        quotas as { onStop?: (p: string, m?: string, r?: string) => void }
-      ).onStop?.("codex", undefined, "runner interrupted"),
+    stop: () => {
+      const { onSleep } = quotas as {
+        onSleep?: (p: string, m?: string, r?: string) => void;
+      };
+      for (const provider of ["codex", "claude"])
+        onSleep?.(provider, undefined, "runner interrupted");
+    },
   });
   const prompts: string[] = [];
   let closed = 0;
@@ -85,7 +90,7 @@ function setup(
   };
 }
 
-test("a hung verify is killed at 1 h and goes back with `ran past 1 h`", async () => {
+test("a hung format is killed at 1 h and goes back with `ran past 1 h`", async () => {
   let hung = true;
   const { runner, state, prompts, closed } = setup({
     exec: (command) => {
@@ -99,7 +104,7 @@ test("a hung verify is killed at 1 h and goes back with `ran past 1 h`", async (
   assert.equal(prompts.length, 2);
   assert.match(
     prompts[1],
-    /verification failed: make check[\s\S]*make check ran past 1 h/,
+    /make check[\s\S]*ran past 1 h|ran past 1 h[\s\S]*make check/,
   );
   assert.equal(state.jobs[1].status, "approved");
   assert.ok(closed() >= 2);
@@ -146,30 +151,6 @@ test("an interrupt during a hung command ends the run promptly", async () => {
   assert.ok(closed() >= 1);
 });
 
-test("a hung landing verify fails as a verify with `ran past 1 h`, so a merge fix round follows", async () => {
-  const { runner } = fixture(
-    {},
-    {
-      sandcastle: {
-        createSandbox: async () => ({
-          close: async () => ({}),
-          exec: async (command: string) => {
-            if (command === "make check") {
-              setImmediate(() => elapse(60));
-              return never();
-            }
-            return ok;
-          },
-        }),
-      },
-    },
-  );
-  const stage = runner.stages as Stage;
-  const result = await stage.verify({ number: 1 }, "abc");
-  assert.equal(result.passed, false);
-  assert.match((result as { output: string }).output, /ran past 1 h/);
-});
-
 // A command that prints without end: lines go to onLine until the host stops listening.
 const flood = (options?: { onLine?: (line: string) => void }) =>
   new Promise<typeof ok>((resolve) => {
@@ -183,94 +164,12 @@ const flood = (options?: { onLine?: (line: string) => void }) =>
     pump();
   });
 
-// Landing verifies hang (or print without end) in a sandbox on a `toddler/verify-` branch; stages never do. The verify run alongside a review runs while the job is in review, so only a verify of an approved job hangs.
-function landing(onHang: () => void, issues = [1], printing = false) {
-  let behind = 1;
-  let hung = false;
-  const fixed = fixture(
-    { forge: "none", landing: "request" },
-    {
-      // The first merge-base checks find the branch behind the base, so a landing rebases.
-      git:
-        (base) =>
-        async (file, args = [], options) => {
-          if (
-            args[0] === "merge-base" &&
-            args[2] === "base" &&
-            options?.cwd === fixed.root &&
-            behind-- > 0
-          )
-            throw Object.assign(new Error("not ancestor"), { code: 1 });
-          return base(file, args, options);
-        },
-      sandcastle: {
-        codex: agent,
-        claudeCode: agent,
-        createSandbox: async ({ branch }: { branch: string }) => ({
-          worktreePath: `/fixture/${branch}`,
-          close: async () => ({}),
-          exec: async (
-            command: string,
-            options?: { onLine?: (line: string) => void },
-          ) => {
-            if (
-              command === "make check" &&
-              branch.startsWith("toddler/verify-") &&
-              fixed.state.jobs[Number(/verify-(\d+)-/.exec(branch)?.[1])]
-                ?.status !== "review" &&
-              !hung
-            ) {
-              hung = true;
-              if (printing) return flood(options);
-              setImmediate(onHang);
-              return never();
-            }
-            return ok;
-          },
-          run: async ({ name }: { name: string }) => ({
-            stdout: name.endsWith("review") ? report() : "done",
-          }),
-        }),
-      },
-    },
-  );
-  const { runner, state, tracker, interrupt } = fixed;
-  tracker.issues = async () => issues.map((n) => issue(n));
-  return { runner, state, interrupt };
-}
-
-test("a hung landing verify becomes a merge fix round and the next landing proceeds", async (t) => {
-  const logs: string[] = [];
-  t.mock.method(console, "log", (line: string) => logs.push(String(line)));
-  const { runner, state } = landing(() => elapse(60), [1, 2]);
-  await runner.run("main");
-  assert.equal(state.jobs[1].mergeFixRounds, 1);
-  assert.ok(logs.some((line) => line.includes("verify: merge fix round 1")));
-  assert.equal(state.jobs[1].status, "landed");
-  assert.equal(state.jobs[2].status, "landed");
-});
-
-test("an interrupt during a landing verify ends the run without parking the issue", async () => {
-  const { runner, state, interrupt } = landing(() => {
-    interrupt();
-    runner.scheduler.stop();
-  });
-  await Promise.race([
-    runner.run("main"),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("run did not end")), 2000),
-    ),
-  ]);
-  assert.equal(state.jobs[1].attention, undefined);
-  assert.notEqual(state.jobs[1].status, "landed");
-});
-
 test("the limits default to 60 and 180 minutes", () => {
   assert.equal(defaults.commandTimeoutMinutes, 60);
   assert.equal(defaults.stageTimeoutMinutes, 180);
 });
 
-test("a verify that prints without end is stopped at 50 MB and goes back with the tail", async () => {
+test("a format that prints without end is stopped at 50 MB and goes back with the tail", async () => {
   let flooding = true;
   const root = mkdtempSync(join(tmpdir(), "toddler-flood-"));
   const { runner, state, prompts, counted } = setup(
@@ -289,7 +188,7 @@ test("a verify that prints without end is stopped at 50 MB and goes back with th
   assert.equal(prompts.length, 2);
   assert.match(
     prompts[1],
-    /verification failed: make check[\s\S]*printed over 50 MB/,
+    /printed over 50 MB[\s\S]*make check|make check[\s\S]*printed over 50 MB/,
   );
   assert.match(prompts[1], /\d+ x{100}/);
   assert.equal(state.jobs[1].status, "approved");
@@ -305,35 +204,20 @@ test("a verify that prints without end is stopped at 50 MB and goes back with th
   rmSync(root, { recursive: true, force: true });
 });
 
-test("an over-cap landing verify becomes a merge fix round and the next landing proceeds", async (t) => {
-  const logs: string[] = [];
-  t.mock.method(console, "log", (line: string) => logs.push(String(line)));
-  const { runner, state } = landing(() => {}, [1, 2], true);
-  await runner.run("main");
-  assert.equal(state.jobs[1].mergeFixRounds, 1);
-  assert.ok(logs.some((line) => line.includes("verify: merge fix round 1")));
-  assert.equal(state.jobs[1].status, "landed");
-  assert.equal(state.jobs[2].status, "landed");
-});
-
 test("a command that floods stderr is stopped too: stderr is folded into stdout", async () => {
-  const { runner } = fixture(
-    {},
+  let flooding = true;
+  const { runner, prompts } = setup(
     {
-      sandcastle: {
-        raw: true,
-        createSandbox: async () => ({
-          close: async () => ({}),
-          // Like sandcastle: only stdout reaches onLine, so only a folded stderr is seen.
-          exec: async (
-            command: string,
-            options?: { onLine?: (l: string) => void },
-          ) => (command === "exec 2>&1; make check" ? flood(options) : ok),
-        }),
+      // Like sandcastle: only stdout reaches onLine, so only a folded stderr is seen.
+      exec: (command, options) => {
+        if (command !== "exec 2>&1; make check" || !flooding) return;
+        flooding = false;
+        return flood(options);
       },
     },
+    undefined,
+    true,
   );
-  const result = await (runner.stages as Stage).verify({ number: 1 }, "abc");
-  assert.equal(result.passed, false);
-  assert.match((result as { output: string }).output, /printed over 50 MB/);
+  await runner.run("main");
+  assert.match(prompts[1], /printed over 50 MB/);
 });

@@ -40,7 +40,7 @@ const project = (writes: boolean) => {
   const built: { number: number; at: number }[] = [];
   fakeStage.impl = async (job) => {
     built.push({ number: job.number, at: clock.now() - start });
-    return { sha: "x", stdout: "", verification: "" };
+    return { sha: "x", stdout: "" };
   };
   tracker.writeFinding = async () => {
     ledger.created++;
@@ -60,7 +60,6 @@ const project = (writes: boolean) => {
       stdout: writes
         ? found
         : `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`,
-      verification: "",
     };
   };
   return { runner, ledger, built, finders: () => finders, start, clock };

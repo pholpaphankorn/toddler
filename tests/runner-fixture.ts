@@ -12,7 +12,6 @@ import {
   type StageRequest,
   type StageResult,
   type StageRunner,
-  type Verified,
 } from "../src/orchestration/stage/index.ts";
 import {
   defaults,
@@ -63,7 +62,6 @@ export const config: Config = {
   landing: "hold",
   maxParallelIssues: 2,
   repository: "example/repo",
-  verify: "make check",
   install: "",
   format: "",
 };
@@ -108,7 +106,7 @@ export const parked = (signal?: AbortSignal) =>
     else signal?.addEventListener("abort", () => resolve());
   });
 
-// A Stage whose agent work a test scripts: `impl` answers run, `verified` answers verify.
+// A Stage whose agent work a test scripts: `impl` answers run.
 export class FakeStage implements StageRunner {
   score: NonNullable<StageRunner["score"]> = async () => {
     throw new Error("no scorer scripted");
@@ -121,11 +119,9 @@ export class FakeStage implements StageRunner {
   ) => Promise<Omit<StageResult, "log"> & { log?: string }> = async () => {
     throw new Error("no stage scripted");
   };
-  verified: Verified = { passed: true };
   async run({ job, provider, role, prompt }: StageRequest) {
     return { log: "", ...(await this.impl(job, provider, role, prompt)) };
   }
-  verify: StageRunner["verify"] = async () => this.verified;
 }
 const limits = new Set<{ ms: number; resolve: () => void }>();
 // The fake clock passes `minutes` for the stage: every command or stage limit that short is hit.
@@ -140,7 +136,7 @@ export const elapse = (minutes: number) => {
 // the host. The suite's HOME is a scratch folder set once for the whole run (tests/test-env.ts), so no test can touch
 // the developer's real ~/.codex, ~/.claude or ~/.agents.
 
-// A stage writes its logs under the runner root, and an over-cap verify writes 50 MiB there. The default root is a
+// A stage writes its logs under the runner root, and an over-cap command writes 50 MiB there. The default root is a
 // folder of this test process's own, removed when the process exits, so a test run leaves no log behind. It sits in the
 // checkout's ignored node_modules/.cache, not the system temp folder: the sweep leaves every worktree under the temp
 // folder alone, so a root there would hide the managed worktrees the cleanup tests expect it to remove.
@@ -288,7 +284,6 @@ export function fixture(overrides: Partial<Config> = {}, seams: Seams = {}) {
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "Implementation done",
-      verification: "",
     };
   };
   runner.readRules = seams.readRules ?? (() => runner.config.parentControl);

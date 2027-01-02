@@ -8,11 +8,11 @@ import { realClock } from "../../orchestration/scheduler/index.ts";
 import { commitOnly } from "../../adapters/kit/index.ts";
 import { sandboxedStage, startSiteControl } from "./run.ts";
 
-// Has an agent propose the empty install, format and verify commands and writes those that pass. Returns lines to print.
+// Has an agent propose the empty install and format commands and writes those that pass. Returns lines to print.
 async function proposeCommands(
   root: string,
   path: string,
-  project: { install: string; format?: string; verify: string },
+  project: { install: string; format?: string },
 ): Promise<string> {
   try {
     const config = loadConfig(root, { checkSkillNames: false });
@@ -29,7 +29,6 @@ async function proposeCommands(
       proposal = await stage.proposeCommands({
         install: project.install,
         format: project.format ?? "",
-        verify: project.verify,
       });
     } finally {
       await control.stop();
@@ -105,8 +104,8 @@ export async function init(root: string) {
   }
   await mkdir(join(root, ".sandcastle"), { recursive: true });
   const project = repository
-    ? { forge, repository, install: "", verify: "" }
-    : { forge: "none", install: "", verify: "" };
+    ? { forge, repository, install: "" }
+    : { forge: "none", install: "" };
   await writeFile(path, `${JSON.stringify(project, null, 2)}\n`);
   const created = [".sandcastle/config.json"];
   const proposal = await proposeCommands(root, path, project);
@@ -122,8 +121,8 @@ export async function init(root: string) {
   console.log(`Wrote ${path} for ${repository ?? "local issues (no forge repository found)"}.${remotes ? `\nGit remote(s) ${remotes.replaceAll("\n", ", ")} could not be read. Log in with gh or glab and rerun toddler init (remove the generated config first).` : ""}
 ${committed}${proposal}
 Next:${repository ? `\n  0. Label issues ${defaults.issueLabel} or set \"issues\": \"files\".` : `\n  0. Write issues as .sandcastle/specs/<spec-number>-<slug>/issues/<number>-<slug>.md files (spec in spec.md beside issues/), labelled ${defaults.issueLabel} (files without it are drafts). Nothing is pushed. Approved work is fast-forwarded into the base branch; set "landing": "hold" to stop at approved.`}
-  1. Optionally set "install" to a shell command that installs dependencies in each new sandbox (e.g. "npm ci"),
-     and "verify" to a shell command that checks this project inside the sandbox (e.g. "npm test").
+  1. Optionally set "install" to a shell command that installs dependencies in each new sandbox (e.g. "npm ci").
+     toddler does not run this project's tests before landing: make your CI check required on the base branch.
   2. Optionally put stack-specific agent notes in AGENTS.md or CLAUDE.md; agents read them from the worktree.
   3. Then run: toddler setup`);
 }

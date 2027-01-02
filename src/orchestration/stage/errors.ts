@@ -40,7 +40,7 @@ export class StageFailure extends Error {
     this.note = note;
   }
 }
-// A sandbox command stopped for running past commandTimeoutMinutes or printing past OUTPUT_CAP; Stage turns it into a retry, a note, or a failed verify.
+// A sandbox command stopped for running past commandTimeoutMinutes or printing past OUTPUT_CAP; Stage turns it into a retry or a note.
 export class CommandTimedOut extends Error {
   // "ran past 1 h" or "printed over 50 MB".
   reason: string;

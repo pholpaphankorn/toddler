@@ -52,7 +52,6 @@ test("at the deadline a running stage finishes and the run exits without error",
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   const outcome = await h.runner.run("main");

@@ -148,7 +148,7 @@ test("an issue a finder writes while the fill pass reads the backlog still start
       return stage(request);
     }
     await sessionReleased;
-    return { log: "", sha: "base", stdout: found, verification: "" };
+    return { log: "", sha: "base", stdout: found };
   };
   const outcome = await h.runner.run("main");
   assert.equal(written.length, 1);

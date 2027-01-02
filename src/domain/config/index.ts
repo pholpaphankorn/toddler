@@ -49,13 +49,11 @@ export interface Config extends Defaults {
   repository: string;
   /** How an approved issue is merged: for `request` the forge's merge call, for `push` how toddler rebuilds the branch on the base. Absent: the forge's default, or the branch as it is. No effect on `hold`. */
   mergeMethod?: "merge" | "squash" | "rebase";
-  /** Shell command run inside the sandbox worktree; must exit 0 before a stage is accepted. Empty: no check. */
-  verify: string;
   /** Host command run against the landed commit before a testing session. */
   liveTest?: string;
   /** Shell command run in each new sandbox before the agent starts (e.g. "npm ci"); must exit 0. Empty: nothing installed. */
   install: string;
-  /** Shell command run in the sandbox after each implementation stage (e.g. "npm run format"); any changes it makes are committed before verify and review. Empty: not run. */
+  /** Shell command run in the sandbox after each implementation stage (e.g. "npm run format"); any changes it makes are committed before review. Empty: not run. */
   format: string;
   /** What agents may reach: the stricter of the committed project key and the machine-wide file. Absent: no rules. */
   parentControl?: ParentControl;

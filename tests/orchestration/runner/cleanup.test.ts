@@ -59,7 +59,6 @@ test("typed stage disk exhaustion retries even when repository space is healthy"
         role === "review"
           ? '<sandcastle-review>{"verdict":"approved","findings":[],"summary":"ok","validation":"ok"}</sandcastle-review>'
           : "done",
-      verification: "",
     };
   };
   await runner.work(issue(1), "main", "main");
@@ -116,7 +115,7 @@ test("shutdown during a disk read prevents the reserved stage from starting", as
   );
   fakeStage.impl = async () => {
     started = true;
-    return { sha: "", stdout: "", verification: "" };
+    return { sha: "", stdout: "" };
   };
   const reservation = runner.scheduler.reserve("codex", "test");
   const stage = runner.stage(
@@ -155,7 +154,6 @@ test("disk exhaustion during a stage waits and retries without charging the issu
         role === "review"
           ? '<sandcastle-review>{"verdict":"approved","findings":[],"summary":"ok","validation":"ok"}</sandcastle-review>'
           : "done",
-      verification: "",
     };
   };
   await runner.work(issue(1), "main", "main");
@@ -190,7 +188,6 @@ test("a disk-full initial state save retries the job after space returns", async
       role === "review"
         ? '<sandcastle-review>{"verdict":"approved","findings":[],"summary":"ok","validation":"ok"}</sandcastle-review>'
         : "done",
-    verification: "",
   });
   await runner.work(issue(1), "main", "main");
   assert.equal(state.jobs[1].status, "approved");
@@ -500,10 +497,10 @@ test("low disk waits before saving a new job", async () => {
   assert.equal(state.jobs[1].status, "landed");
 });
 
-test("landing waits for disk before preparing its verification", async () => {
+test("landing waits for disk before preparing its host merge", async () => {
   let free = 0;
   let behind = true;
-  const { runner, state, events, forge, clock, fakeStage } = fixture(
+  const { runner, state, events, forge, clock } = fixture(
     {
       forge: "none",
       landing: "request",
@@ -533,16 +530,10 @@ test("landing waits for disk before preparing its verification", async () => {
   } as Job;
   const wait = clock.wait;
   let waits = 0;
-  let verified = false;
-  fakeStage.verify = async () => {
-    verified = true;
-    return { passed: true };
-  };
   clock.wait = async (ms, signal) => {
     if (ms === 300_000 && !signal?.aborted) {
       if (!waits)
         assert.ok(!events.some((e) => e[1] === "worktree" && e[2] === "add"));
-      assert.equal(verified, false);
       waits++;
       free = 6_000_000_000;
     }
@@ -550,7 +541,6 @@ test("landing waits for disk before preparing its verification", async () => {
   };
   await runner.land(issue(1));
   assert.equal(waits, 2);
-  assert.ok(verified);
   assert.ok(events.some((e) => e[1] === "worktree" && e[2] === "add"));
   assert.equal(state.jobs[1].status, "landed");
 });

@@ -282,16 +282,14 @@ test("init detects GitHub, GitLab, or no forge", () => {
               forge: "github",
               repository: "owner/name",
               install: "",
-              verify: "",
             }
           : scenario === "gitlab"
             ? {
                 forge: "gitlab",
                 repository: "group/sub/project",
                 install: "",
-                verify: "",
               }
-            : { forge: "none", install: "", verify: "" },
+            : { forge: "none", install: "" },
       );
       assert.match(
         result.stdout,

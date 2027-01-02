@@ -15,7 +15,6 @@ const config = {
   ...defaults,
   landing: "hold",
   repository: "o/r",
-  verify: "",
 } as Config;
 
 test("planChanges lists only what the plan changes", () => {

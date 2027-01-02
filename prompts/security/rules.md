@@ -12,7 +12,7 @@ These sensitive paths changed (data):
 Weekly threat model of toddler's data flows.
 Data flows:
 - Issue text and comments: tracker → host → agent prompts
-- Run logs and verify output: sandbox → host logs → later prompts
+- Run logs: sandbox → host logs → later prompts
 - Timing history: host → local files
 - Claude/Codex session timestamps: local session files (only when readSessions is on) → derived minutes in timing.jsonl → other projects via registry; no provider
 - Findings: agent output → host gate → tracker or forge

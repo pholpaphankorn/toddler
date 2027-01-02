@@ -14,7 +14,6 @@ const config = {
   forge: "gitlab",
   repository: "group/sub/project",
   issueLabel: "workflow::ready",
-  verify: "",
 } as Config;
 
 test("GitLab: a closed request still counts for hasRequest, and requests are merge requests", async () => {

@@ -52,7 +52,6 @@ test("a finder stage runs on the landed base branch with the review role's model
       log: "",
       sha: request.job.baseSha,
       stdout: block(),
-      verification: "",
     };
   };
   await runner.fill("main", track);
@@ -76,7 +75,6 @@ test("a malformed findings block is dropped by the shape check", async () => {
     log: "",
     sha: "base",
     stdout: "<sandcastle-findings>{nope",
-    verification: "",
   });
   await runner.fill("main", track);
   await Promise.all(tracked);
@@ -90,13 +88,12 @@ test("a finder stage starts only when no issue is ready and nothing waits to lan
   fakeStage.impl = async () => ({
     sha: "reviewed",
     stdout: "Implementation done",
-    verification: "",
   });
   const original = fakeStage.run.bind(fakeStage);
   fakeStage.run = async (request) => {
     if (!request.finder) return original(request);
     finders++;
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   tracker.issues = async () => [issue(1)];
   await runner.fill("main", track);
@@ -123,7 +120,7 @@ test("a run without the testing loop starts no finder", async () => {
   let finders = 0;
   fakeStage.run = async () => {
     finders++;
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   await runner.fill("main", track);
   await Promise.all(tracked);
@@ -137,7 +134,7 @@ test("a second finder stage waits while one is running", async () => {
   fakeStage.run = async () => {
     finders++;
     await parked(release.signal);
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   await runner.fill("main", track);
   await runner.fill("main", track);
@@ -157,11 +154,11 @@ test("a running finder holds a slot, so a ready issue waits for it", async () =>
   let impls = 0;
   fakeStage.impl = async () => {
     impls++;
-    return { sha: "x", stdout: "", verification: "" };
+    return { sha: "x", stdout: "" };
   };
   fakeStage.run = async () => {
     await parked(release.signal);
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   await runner.fill("main", track);
   assert.ok(runner.finders.busy);
@@ -187,7 +184,7 @@ test("a finder does not start when its provider has no spare quota", async () =>
   let finders = 0;
   fakeStage.run = async () => {
     finders++;
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   await runner.fill("main", track);
   await Promise.all(tracked);
@@ -203,7 +200,7 @@ test("a finder stops at a deadline it cannot fit, whatever the stage timeout", a
   let finders = 0;
   fakeStage.run = async () => {
     finders++;
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   await runner.fill("main", track);
   await Promise.all(tracked);
@@ -283,11 +280,11 @@ test("a run holding only the testing loop starts one finder and no issues", asyn
   let impls = 0;
   fakeStage.impl = async () => {
     impls++;
-    return { sha: "x", stdout: "", verification: "" };
+    return { sha: "x", stdout: "" };
   };
   fakeStage.run = async () => {
     finders++;
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   tracker.issues = async () => [issue(1)];
   await runner.run("main");
@@ -318,7 +315,7 @@ const idleRun = (lastBaseline?: (now: number) => number) => {
   const counted = { finders: 0 };
   fakeStage.run = async () => {
     counted.finders++;
-    return { log: "", sha: "base", stdout: block(), verification: "" };
+    return { log: "", sha: "base", stdout: block() };
   };
   if (lastBaseline)
     runner.state.lastBaselineSession = new Date(
@@ -354,7 +351,7 @@ const waitingRun = (writes: boolean) => {
   let written = false;
   fakeStage.impl = async (job) => {
     built.push(job.number);
-    return { sha: "x", stdout: "", verification: "" };
+    return { sha: "x", stdout: "" };
   };
   tracker.writeFinding = async () => {
     written = true;
@@ -374,7 +371,6 @@ const waitingRun = (writes: boolean) => {
       stdout: writes
         ? block()
         : `<sandcastle-findings>{"findings":[]}</sandcastle-findings>`,
-      verification: "",
     };
   };
   return { runner, built, finders: () => finders };

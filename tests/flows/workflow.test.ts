@@ -122,7 +122,6 @@ test("a freed slot starts the next ready issue without waiting for the others", 
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   const run = runner.run("main");
@@ -167,7 +166,6 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   const run = runner.run("main");
@@ -200,7 +198,6 @@ test("a failing issue keeps its dependents blocked while the others land", async
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   const outcome = await runner.run("main");
@@ -340,7 +337,6 @@ test("after a host fault, no further stage starts or delivers", async () => {
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   const run = runner.run("main");
@@ -491,107 +487,6 @@ test("implementation -> ranker-picked review -> push exact SHA -> PR without aut
   assert.ok(!events.some((event) => event.includes("close")));
 });
 
-test("pull request reports verification passed without including its output", async () => {
-  const { runner, events, fakeStage } = fixture();
-  fakeStage.impl = async (_job, _provider, role) => ({
-    sha: "reviewed",
-    stdout: role === "review" ? report() : "done",
-    verification: "verbose test output",
-  });
-  await runner.work(issue(1), "main");
-  await runner.land(issue(1));
-  const body = events.find((event) => event[0] === "open")![5];
-  assert.match(body, /Coordinator verification \(`make check`\): passed\./);
-  assert.doesNotMatch(body, /verbose test output/);
-});
-
-test("a long verify failure keeps its last lines in attention.detail", async () => {
-  const agent = (model: string) => ({
-    model,
-    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-  });
-  const { runner, state } = fixture(
-    { verify: "npm test" },
-    {
-      git: issueOneBranch,
-      sandcastle: {
-        codex: agent,
-        claudeCode: agent,
-        createSandbox: async () => ({
-          worktreePath: "/fixture",
-          close: async () => ({}),
-          run: async () => ({ stdout: "done" }),
-          exec: async (cmd: string) =>
-            cmd === "npm test"
-              ? {
-                  exitCode: 1,
-                  stdout: Array.from(
-                    { length: 60 },
-                    (_, i) => `  ok ${i + 1} some test name here`,
-                  ).join("\n"),
-                  stderr:
-                    "not ok 61 - the actual failure\nAssertionError: expected 1 to equal 2",
-                }
-              : { exitCode: 0, stdout: "", stderr: "" },
-        }),
-      },
-    },
-  );
-  await runner.work(issue(1), "main");
-  const error = state.jobs[1].attention!.detail;
-  assert.ok(error.length > 1000);
-  assert.match(
-    error,
-    /not ok 61 - the actual failure[\s\S]*some test name here/,
-  );
-  assert.ok(error.endsWith("AssertionError: expected 1 to equal 2"));
-});
-
-test("attention detail names an early failure in a long verify", async () => {
-  const agent = (model: string) => ({
-    model,
-    buildPrintCommand: () => ({ command: "cli", stdin: "" }),
-  });
-  const { runner, state } = fixture(
-    { verify: "npm test" },
-    {
-      git: issueOneBranch,
-      sandcastle: {
-        codex: agent,
-        claudeCode: agent,
-        createSandbox: async () => ({
-          worktreePath: "/fixture",
-          close: async () => ({}),
-          run: async () => ({ stdout: "done" }),
-          exec: async (cmd: string) =>
-            cmd === "npm test"
-              ? {
-                  exitCode: 1,
-                  stdout: [
-                    "not ok 1 - early failure",
-                    "  ---",
-                    "  error: boom",
-                    "  ...",
-                    ...Array.from(
-                      { length: 3000 },
-                      (_, i) => `ok ${i + 2} - passed`,
-                    ),
-                    "# fail 1",
-                  ].join("\n"),
-                  stderr: "",
-                }
-              : { exitCode: 0, stdout: "", stderr: "" },
-        }),
-      },
-    },
-  );
-  await runner.work(issue(1), "main");
-  assert.match(
-    state.jobs[1].attention!.detail,
-    /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
-  );
-});
-
 test("local issues skip closed and blocked files, never call GitHub, and stop on a local branch with forge none", async () => {
   const root = mkdtempSync(join(tmpdir(), "toddler-local-"));
   try {
@@ -665,7 +560,6 @@ test("quota interruption transfers unfinished implementation and uses remaining 
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   await runner.work(issue(1), "main");
@@ -797,7 +691,7 @@ test("same provider/role stages for different issues overlap", async () => {
     active++;
     await firstDone;
     active--;
-    return { stdout: "", sha: "", verification: "" };
+    return { stdout: "", sha: "" };
   };
   const reserve = () =>
     runner.scheduler.reserve(

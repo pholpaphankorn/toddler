@@ -20,7 +20,7 @@ for (const finder of [false, true]) {
       fakeStage.impl = async () => {
         events.push("run");
         if (fails) throw new Error("boom");
-        return { sha: "", stdout: "", verification: "" };
+        return { sha: "", stdout: "" };
       };
       const reservation = runner.scheduler.reserve("codex", "test");
       await runner

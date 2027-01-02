@@ -28,10 +28,6 @@ Your last run switched branches. The host checked out `{{branch}}` again; stay o
 {{message}}
 {{output}}
 
-## verify-failed
-Host-required verification failed: {{command}}
-{{output}}
-
 ## review-unparsed
 Your last review report could not be parsed: {{message}}. End your reply with exactly one <{{reviewTag}}>{"verdict":"approved"|"changes_requested","findings":[strings],"summary":string,"validation":string}</{{reviewTag}}> block; approved has no findings, changes_requested has at least one.
 

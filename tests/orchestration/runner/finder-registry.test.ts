@@ -140,7 +140,6 @@ test("with every role due, the sessions start in run order: security, refactorin
       log: "",
       sha: "base",
       stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-      verification: "",
     };
   };
   const quiet = captureConsole();

@@ -1,4 +1,4 @@
-import { landing, verifying } from "./fixture.ts";
+import { landing } from "./fixture.ts";
 
 import { fixture, scripted, issue, report } from "../../runner-fixture.ts";
 
@@ -19,12 +19,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { type Config } from "../../../src/domain/config/index.ts";
 
-import {
-  landingRepo,
-  pass,
-  quiet,
-  type LandingRepo,
-} from "../../landing-repo.ts";
+import { landingRepo, quiet, type LandingRepo } from "../../landing-repo.ts";
 
 // behind → host merge conflict → a merge fix round with real stages on a real issue worktree, kept between
 // stages like a preserved one; `implement` scripts the implementer (attempt counts from 1), the reviewer approves.
@@ -44,12 +39,10 @@ function mergeFixRun(
     model,
     buildPrintCommand: () => ({ command: "cli", stdin: "" }),
   });
-  const verifySandbox = verifying([], pass).createSandbox;
   let attempt = 0;
   let reviewPrompt = "";
   const { runner, state, forge, tracker } = landing(
     repo,
-    pass,
     { forge: "github", ...overrides },
     {
       // The rounds run on the scripted sandbox with no quota reservation to wait for.
@@ -61,8 +54,6 @@ function mergeFixRun(
         codex: agent,
         claudeCode: agent,
         createSandbox: async (options: { branch: string }) => {
-          if (options.branch !== "toddler/local-1")
-            return verifySandbox(options as never);
           if (!seen.length)
             repo.git("worktree", "add", worktree, options.branch);
           return {
@@ -401,7 +392,6 @@ test("merge fix caps: past maxMergeFixRounds is merge-fix-cap; review rejections
     return {
       sha: "fixed",
       stdout: role === "review" ? report("changes_requested") : "done",
-      verification: "",
     };
   };
   await quiet(() => runner.work(issue(1), "main"));

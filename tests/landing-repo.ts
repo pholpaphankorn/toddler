@@ -72,6 +72,5 @@ export function hostMerge(repo: LandingRepo) {
   return merge;
 }
 
-export const pass = () => ({ exitCode: 0, stdout: "" });
 export const quiet = async <T>(action: () => Promise<T>) =>
   (await withConsole("error", action)).result;

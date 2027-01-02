@@ -1,6 +1,6 @@
-// The fake `claude`, `codex`, usage command and verify command for `npm run smoke:overnight`.
+// The fake `claude`, `codex`, and usage command for `npm run smoke:overnight`.
 // Installed by scripts/smoke-overnight.ts into a temp bin/ next to config.json and fixtures/.
-// Usage: node smoke-fake-agent.mjs <claude|codex|usage|verify> [provider] [args...]
+// Usage: node smoke-fake-agent.mjs <claude|codex|usage> [provider] [args...]
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,11 +38,6 @@ if (kind === "usage") {
       weeklyByModel: {},
     }),
   );
-} else if (kind === "verify") {
-  // The first verify hangs, to prove it is killed; later ones pass.
-  const hang = await first("verify");
-  await event(`verify ${hang ? `hang ${process.pid}` : "pass"}`);
-  if (hang) setInterval(() => {}, 1000);
 } else if (args[0] === "--version") {
   console.log(`smoke-fake-${kind} 0.0.0`);
 } else if (
