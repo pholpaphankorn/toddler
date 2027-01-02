@@ -69,18 +69,6 @@ test("a preserved worktree with edits is kept and listed", async () => {
   );
 });
 
-test("a dirty verify worktree is removed", async () => {
-  const gone: string[] = [];
-  const report = await cleanLeftovers([mk("v", "verify-worktree")], {
-    ageMs: () => 8 * DAY,
-    held: () => false,
-    isDirty: async () => true,
-    remove: async (l) => void gone.push(l.path),
-  });
-  assert.deepEqual(gone, ["v"]);
-  assert.equal(report.needsDecision.length, 0);
-});
-
 // Real git, real folders, real age/dirty/remove: only the live-process list is passed in.
 test("a fixture of real leftovers: old and clean go, young, held and edited stay", async () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "leftover-fixture-")));
@@ -128,7 +116,7 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
   const heldWt = wt("toddler-local-3");
   const dirty = wt("toddler-local-4");
   writeFileSync(join(dirty, "edit.txt"), "uncommitted");
-  const verify = wt("toddler-verify-5-abc", "toddler/verify-5-abc");
+  const finder = wt("toddler-finder-5", "toddler/finder-5");
   const sandbox = join(tmp, "sandcastle-seatbelt-xyz");
   const bwrapRoot = join(tmp, "sandcastle-bwrap-xyz");
   mkdirSync(bwrapRoot);
@@ -137,7 +125,7 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
   writeFileSync(join(sandbox, "f"), "x");
   const merge = join(tmp, "toddler-merge-abc");
   mkdirSync(merge);
-  for (const p of [old, heldWt, dirty, verify, sandbox, bwrapRoot, merge])
+  for (const p of [old, heldWt, dirty, finder, sandbox, bwrapRoot, merge])
     age(p, 8);
   age(young, 6);
 
@@ -148,28 +136,24 @@ test("a fixture of real leftovers: old and clean go, young, held and edited stay
     "preserved-worktree",
     "preserved-worktree",
     "preserved-worktree",
+    "preserved-worktree",
     "sandbox-root",
     "sandbox-root",
-    "verify-worktree",
   ]);
   const report = await cleanLeftovers(found, {
     held: heldBy([join(heldWt, "src")]),
   });
   assert.deepEqual(
     report.removed.map((l) => l.path).sort(),
-    [old, verify, sandbox, bwrapRoot, merge].sort(),
+    [old, finder, sandbox, bwrapRoot, merge].sort(),
   );
   assert.deepEqual(
     report.needsDecision.map((l) => l.path),
     [dirty],
   );
-  for (const p of [old, verify, sandbox, bwrapRoot, merge])
+  for (const p of [old, finder, sandbox, bwrapRoot, merge])
     assert.equal(existsSync(p), false);
   for (const p of [young, heldWt, dirty]) assert.equal(existsSync(p), true);
-  assert.equal(
-    git(root, "branch", "--list", "toddler/verify-5-abc").toString().trim(),
-    "",
-  );
   rmSync(base, { recursive: true, force: true });
 });
 

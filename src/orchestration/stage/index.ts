@@ -1,4 +1,4 @@
-// Owns the Stage: one stage in a sandbox, its run and verify; leaves its error types to errors.ts and stage order to the Runner.
+// Owns the Stage: one stage in a sandbox and its run; leaves its error types to errors.ts and stage order to the Runner.
 export * from "./errors.ts";
 export { IMPLEMENTATION_DONE } from "./agent-run.ts";
 export {
@@ -23,14 +23,9 @@ import { sweepSandbox } from "../../infrastructure/sandbox/index.ts";
 import type { LimitSignal } from "../../adapters/providers/index.ts";
 import type { StreamLimit } from "../../adapters/providers/index.ts";
 import { runAgent, usageOf } from "./agent-run.ts";
-import { verifySha } from "./verify.ts";
 import { replayFindings } from "./replay.ts";
 import { checkDirtyTree, checkMergeFix, checkReviewer } from "./checks.ts";
-import {
-  fence,
-  logTail,
-  verifyTail,
-} from "../../infrastructure/utils/index.ts";
+import { fence, logTail } from "../../infrastructure/utils/index.ts";
 import {
   abortUnfinished,
   check,
@@ -70,7 +65,6 @@ export type SandboxProvider = CreateSandboxOptions["sandbox"];
 export interface StageResult {
   stdout: string;
   sha: string;
-  verification: string;
   log: string;
   // What the provider reported of the agent's last model call; absent when it reports none.
   usage?: Record<string, number>;
@@ -101,7 +95,6 @@ export interface StageRequest {
 }
 // One finder charter session never runs longer than this.
 export const FINDER_MINUTES = 90;
-export type Verified = { passed: true } | { passed: false; output: string };
 // What Runner and Landing need from a stage; tests give a fake.
 export interface StageRunner {
   score?(
@@ -120,12 +113,6 @@ export interface StageRunner {
     signal: AbortSignal,
     repo?: string,
   ): Promise<Finding[]>;
-  verify(
-    job: { number: number },
-    sha: string,
-    signal?: AbortSignal,
-    ready?: () => Promise<boolean>,
-  ): Promise<Verified>;
 }
 
 export interface StageOptions {
@@ -145,8 +132,8 @@ export interface StageOptions {
   completionGraceMs?: number;
 }
 
-// Everything inside one sandbox: setup, the agent, the checks after it, verify, teardown.
-export const INIT_FIELDS = ["install", "format", "verify"] as const;
+// Everything inside one sandbox: setup, the agent, the checks after it, teardown.
+export const INIT_FIELDS = ["install", "format"] as const;
 export type InitField = (typeof INIT_FIELDS)[number];
 // The tag of the block the proposal ends with.
 const COMMANDS_TAG = "toddler-commands";
@@ -496,7 +483,7 @@ export class Stage implements StageRunner {
           prompt("shared-retry-notes#no-commits", { message }),
         );
       }
-      // Format deterministically before verify and review instead of trusting the agent to remember.
+      // Format deterministically before review instead of trusting the agent to remember.
       if (role === "implementation" && config.format.trim()) {
         const formatted = await check(
           this.host,
@@ -531,11 +518,9 @@ export class Stage implements StageRunner {
           after = await git(this.host, ["rev-parse", "HEAD"], cwd);
         }
       }
-      // Verify is not run here: the runner verifies the head in its own sandbox alongside the review of it.
       return {
         stdout: result.stdout,
         sha: after,
-        verification: "",
         log,
         usage: usageOf(result),
       };
@@ -638,7 +623,6 @@ export class Stage implements StageRunner {
       return {
         stdout: result.stdout,
         sha: job.baseSha,
-        verification: "",
         log,
         usage,
       };
@@ -656,26 +640,6 @@ export class Stage implements StageRunner {
   ): Promise<Finding[]> {
     const host = repo ? { ...this.host, root: repo } : this.host;
     return replayFindings(host, findings, state, baseBranch, signal);
-  }
-  // The command is trusted, but what it runs is agent-written repo code: a sandbox with no agent, never the host.
-  async verify(
-    job: { number: number },
-    sha: string,
-    signal: AbortSignal = new AbortController().signal,
-    ready: () => Promise<boolean> = async () => true,
-  ): Promise<Verified> {
-    return verifySha(
-      {
-        host: this.host,
-        config: this.config,
-        root: this.root,
-        clock: this.clock,
-      },
-      job,
-      sha,
-      signal,
-      ready,
-    );
   }
   // Init's commands: an agent proposes the empty ones, each runs once in a fresh sandbox, only passes are kept.
   async proposeCommands(

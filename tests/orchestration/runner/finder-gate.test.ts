@@ -124,7 +124,7 @@ for (const role of roles) {
     let stages = 0;
     made.fakeStage.run = async () => {
       stages++;
-      return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+      return { log: "", sha: "base", stdout: EMPTY };
     };
     await made.fill();
     await Promise.all(made.tracked);
@@ -164,7 +164,7 @@ for (const role of roles) {
     let stages = 0;
     made.fakeStage.run = async () => {
       stages++;
-      return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+      return { log: "", sha: "base", stdout: EMPTY };
     };
     await made.fill();
     await Promise.all(made.tracked);
@@ -186,7 +186,7 @@ for (const role of roles) {
     let stages = 0;
     made.fakeStage.run = async () => {
       stages++;
-      return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+      return { log: "", sha: "base", stdout: EMPTY };
     };
     await made.fill();
     await Promise.all(made.tracked);
@@ -210,7 +210,7 @@ for (const role of roles) {
       stages++;
       entered();
       await parked(release.signal);
-      return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+      return { log: "", sha: "base", stdout: EMPTY };
     };
     await made.fill();
     await made.fill();
@@ -225,7 +225,7 @@ for (const role of roles) {
     let stages = 0;
     made.fakeStage.run = async () => {
       stages++;
-      return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+      return { log: "", sha: "base", stdout: EMPTY };
     };
     const quiet = captureConsole("error");
     try {
@@ -334,7 +334,6 @@ for (const role of roles) {
         log: "",
         sha: "base",
         stdout: EMPTY,
-        verification: "",
       });
       const quiet = captureConsole("error");
       try {
@@ -356,7 +355,7 @@ for (const role of roles) {
       let stages = 0;
       reloaded.fakeStage.run = async () => {
         stages++;
-        return { log: "", sha: "base", stdout: EMPTY, verification: "" };
+        return { log: "", sha: "base", stdout: EMPTY };
       };
       await reloaded.fill();
       await Promise.all(reloaded.tracked);
@@ -375,7 +374,6 @@ test("security: a saved threat model keeps the threat model not due after a relo
     log: "",
     sha: "base",
     stdout: EMPTY,
-    verification: "",
   });
   const quiet = captureConsole("error");
   try {
@@ -417,7 +415,6 @@ async function savedAfterRun(
     log: "",
     sha: "base",
     stdout,
-    verification: "",
   });
   const quiet = captureConsole("error");
   try {

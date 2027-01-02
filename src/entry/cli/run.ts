@@ -35,7 +35,7 @@ import {
 } from "../../adapters/forge/index.ts";
 import { deadlineFor, runnerFor, serverGit, wire } from "./wiring.ts";
 
-// The sandbox every stage and verify runs in; only `toddler run` needs one.
+// The sandbox every stage runs in; only `toddler run` needs one.
 export async function sandboxedStage(
   config: Config,
   root: string,

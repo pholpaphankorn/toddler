@@ -7,7 +7,6 @@ import {
   merge,
   prove,
   rebuild,
-  verify,
 } from "./host-merge.ts";
 import { CloseRefused } from "../../adapters/tracker/index.ts";
 import type { Issue } from "../../domain/issues/index.ts";
@@ -33,7 +32,7 @@ export async function close(
     throw new HostError((error as Error).message);
   }
 }
-// Holds the landing turn: merge the base in when it moved, verify, hand the exact SHA to the forge.
+// Holds the landing turn: merge the base in when it moved, hand the exact SHA to the forge.
 export async function deliver(
   deps: LandingDeps,
   issue: Issue,
@@ -84,13 +83,11 @@ export async function deliver(
       ended?.({ result: "merged" });
       await deps.disk?.();
       if (signal.aborted) return;
-      await verify(deps, job, sha, base, signal);
-      if (signal.aborted) return;
     }
     await deps.disk?.();
     if (signal.aborted) return;
     await prove(deps, job, sha, base);
-    // Push with a merge method: the proven sha is rebuilt on the base, verified, and that rebuilt sha is what lands.
+    // Push with a merge method: the proven sha is rebuilt on the base, and that rebuilt sha is what lands.
     // `sha` stays the branch side, so a moved base merges into it again, never into the rebuild.
     let landing = sha;
     const { mergeMethod } = deps.config;
@@ -106,8 +103,6 @@ export async function deliver(
         request(deps, issue, job).title,
       );
       await deps.disk?.();
-      if (signal.aborted) return;
-      await verify(deps, job, landing, base, signal);
       if (signal.aborted) return;
     }
     // Last: a sleep another call started while this one worked holds the push too.
@@ -163,6 +158,6 @@ export function request(deps: LandingDeps, issue: Issue, job: Job) {
   const { ref, closes } = tracker.requestReference(issue);
   return {
     title: `Fix ${ref}: ${issue.title}`.slice(0, 200),
-    body: `## Summary\n\nIssue ${ref} → implementation → review → ${deps.forge.request?.name ?? "pull request"}\n\n${job.report?.summary ?? "Adopted from an open request."}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report?.validation ?? "see the request"}\n\n${config.verify.trim() ? `Coordinator verification (\`${config.verify}\`): passed.` : "Coordinator verification: none configured."}\n\nReviewed by ${job.reviewerModel ?? (job.reviewer ? modelList(config.roles.review.models[job.reviewer])[0] : "an earlier run")} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
+    body: `## Summary\n\nIssue ${ref} → implementation → review → ${deps.forge.request?.name ?? "pull request"}\n\n${job.report?.summary ?? "Adopted from an open request."}\n\n${closes}## Evidence\n\n- **Before:** Issue ${ref} was open when assigned.\n- **After:** ${job.report?.validation ?? "see the request"}\n\nReviewed by ${job.reviewerModel ?? (job.reviewer ? modelList(config.roles.review.models[job.reviewer])[0] : "an earlier run")} at ${job.reviewedSha}.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** ${config.repository}\n\nReview the diff and any manual QA limitations before merging.\n`,
   };
 }

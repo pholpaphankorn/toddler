@@ -20,7 +20,7 @@ function setup() {
         prompts.push(prompt);
         const tag = /<(toddler-commands)>/.exec(prompt)?.[1];
         return {
-          stdout: `Looked.\n<${tag}>${JSON.stringify({ install: "npm ci", verify: "npm test" })}</${tag}>`,
+          stdout: `Looked.\n<${tag}>${JSON.stringify({ install: "npm ci", format: "npm run format" })}</${tag}>`,
         };
       },
     }),
@@ -44,17 +44,16 @@ test("the init prompt asks for the commands block the host parses", async () => 
   const { commands } = await stage.proposeCommands({
     install: "",
     format: "",
-    verify: "",
   });
   assert.equal(prompts.length, 1);
-  assert.deepEqual(commands, { install: "npm ci", verify: "npm test" });
+  assert.deepEqual(commands, { install: "npm ci", format: "npm run format" });
   assert.match(prompts[0], /ONE line and run from the repository root/);
   assert.match(prompts[0], /Do not modify files or commit\./);
 });
 
 test("the init prompt asks only for the fields still empty", async () => {
   const { stage, prompts } = setup();
-  await stage.proposeCommands({ install: "npm ci", format: "", verify: "" });
-  assert.match(prompts[0], /propose shell commands for: format, verify\./);
+  await stage.proposeCommands({ install: "npm ci", format: "" });
+  assert.match(prompts[0], /propose shell commands for: format\./);
   assert.doesNotMatch(prompts[0], /for: install/);
 });

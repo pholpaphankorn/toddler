@@ -104,9 +104,6 @@ const unavailable: StageRunner = {
   run: async () => {
     throw new Error("No stage runner configured");
   },
-  verify: async () => {
-    throw new Error("No stage runner configured");
-  },
 };
 
 // One no-auth HTTPS request: any HTTP response, an error status included, means the host is reachable.
@@ -506,20 +503,6 @@ export class Runner {
       git: (args, cwd) => runner.git(args, cwd),
       gitCommand: (file, args, options) =>
         runner.gitCommand(file, args, options),
-      verify: async (job, sha, signal) => {
-        const result = await runner.stages.verify(job, sha, signal, () =>
-          runner.waitUntilReady(signal),
-        );
-        if (
-          !result.passed &&
-          (await runner.diskFailure(new Error(result.output)))
-        )
-          throw Object.assign(
-            new Error(`ENOSPC during verification: ${result.output}`),
-            { code: "ENOSPC" },
-          );
-        return result;
-      },
       disk: () => runner.waitUntilReady(),
       diskFailure: (error) => runner.diskFailure(error),
       offlineAfter: (error) => runner.offlineAfter(error),
@@ -916,7 +899,7 @@ export class Runner {
   cleanOld = async (): Promise<CleanupReport> => {
     const busy = new Set([...this.working.keys(), ...this.landingJobs]);
     const held = heldBy(await liveCwds(), (l) => {
-      const n = /toddler-(?:verify-|issue-|local-)(\d+)/.exec(l.path)?.[1];
+      const n = /toddler-(?:issue-|local-)(\d+)/.exec(l.path)?.[1];
       return n !== undefined && busy.has(Number(n));
     });
     return cleanLeftovers(await findLeftovers(this.root), { held });

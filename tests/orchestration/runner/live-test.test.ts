@@ -184,7 +184,6 @@ test("an offline custom base runs even while an issue branch is checked out", as
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -293,7 +292,6 @@ test("an issue branch without a recorded base does not run its live command", as
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -346,7 +344,6 @@ test("a hosted finding request is submitted and the testing session starts", asy
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -415,7 +412,6 @@ test("a limited run reserves time for the testing session after a live timeout",
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -515,7 +511,6 @@ test("a failed live test reaches the testing session and yields one finding", as
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -561,7 +556,6 @@ test("invalid landed config files a finding and still starts testing", async () 
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -606,7 +600,6 @@ test("a failed live test with blank output still files a finding", async () => {
       log: "",
       sha,
       stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-      verification: "",
     });
     const tracked: Promise<void>[] = [];
     await runner.fill("main", (p) => tracked.push(p));
@@ -653,7 +646,6 @@ test("refused finding delivery preserves the finding and starts testing", async 
         log: "",
         sha,
         stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-        verification: "",
       };
     };
     const tracked: Promise<void>[] = [];
@@ -723,7 +715,6 @@ test("a tracker error keeps the finding for a later run", async () => {
           log: "",
           sha,
           stdout: '<sandcastle-findings>{"findings":[]}</sandcastle-findings>',
-          verification: "",
         };
       };
       const tracked: Promise<void>[] = [];

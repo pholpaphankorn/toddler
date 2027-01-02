@@ -8,7 +8,6 @@ const base = {
   ...defaults,
   landing: "request",
   repository: "owner/repo",
-  verify: "",
 } as Config;
 
 // Raw `gh api repos/...` response of a repository that allows these methods.

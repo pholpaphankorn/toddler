@@ -18,7 +18,6 @@ test("changes requested runs a fix then another review before publishing", async
         role === "review"
           ? report(++reviews === 1 ? "changes_requested" : "approved")
           : "done",
-      verification: "",
     };
   };
   await runner.work(issue(1), "main");
@@ -68,7 +67,6 @@ test("malformed review and changed reviewed SHA cannot push or open a PR", async
     fakeStage.impl = async (_job, _provider, role) => ({
       sha: "different",
       stdout: role === "review" && changedSha ? report() : "missing verdict",
-      verification: "",
     });
     await runner.work(issue(1), "main");
     await runner.land(issue(1));

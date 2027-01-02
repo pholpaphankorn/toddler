@@ -19,12 +19,11 @@ export interface Job {
   failedStages?: number;
   mergeFixRounds: number;
   mergeFix?: {
-    trigger: "conflict" | "ci-failed" | "verify";
+    trigger: "conflict" | "ci-failed";
     base?: string;
     // The proven host chain last pushed on a forge; the round fast-forwards to it first.
     from?: string;
     checks?: { name: string; link: string; tail?: string }[];
-    output?: string;
   };
   attention?: {
     reason:
@@ -45,7 +44,6 @@ export interface Job {
   // The provider whose implementation stage last succeeded; sticky while it has quota.
   implementer?: Provider;
   implementationSha?: string;
-  verification?: string;
   // Set once a landed job's worktrees, branches and refs have been deleted.
   cleaned?: boolean;
   feedback?: string[];

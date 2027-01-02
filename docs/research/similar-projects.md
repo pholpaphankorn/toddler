@@ -11,7 +11,7 @@ The 8 toddler features used as columns:
 1. **Issues**: picks labeled GitHub issues (or local markdown issues), honours blocking.
 2. **Sandbox**: OS sandbox (Seatbelt), fresh worktree per stage, no unsandboxed fallback.
 3. **X-review**: the other provider (Codex vs Claude) reviews, implement/review rounds.
-4. **Verify**: host-owned `verify` (and `install`) command the agent can't weaken.
+4. **CI**: the project's required CI checks gate every landing.
 5. **PR**: push and open a PR, or leave a local branch / run offline.
 6. **Subs**: Claude Pro/Max and ChatGPT subscription logins, no API keys.
 7. **Quota**: reads weekly / 5-hour quota, ranks providers by it, stops and resumes.
@@ -28,9 +28,9 @@ The 8 toddler features used as columns:
 - **Closest for cross-review: [ai-pr-loop](https://github.com/jshentu-nv/ai-pr-loop)** (no license, last push 2026-11-06). Codex reviews, Claude fixes, iterates to approval, on GitHub PRs or GitLab MRs, using logged-in CLIs. **Gap:** starts from an existing PR; no issue picking, sandbox, verify gate, or quota.
 - **Closest for quota: [CodexBar](https://github.com/steipete/CodexBar)** (MIT, 2026-11-14) and [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) (MIT, 2026-07-05) read session/weekly windows; none of them schedules agent work across providers.
 
-The big GUI orchestrators ([Orchestrator.inc agent-orchestrator](https://github.com/OrchestratorInc/agent-orchestrator), [Paradev](https://github.com/ParadevAI/Paradev), [Vibe Kanban](https://github.com/BloopAI/vibe-kanban)) are interactive desktop apps with worktrees and PRs, not an AFK headless runner with a sandbox and a hard verify gate.
+The big GUI orchestrators ([Orchestrator.inc agent-orchestrator](https://github.com/OrchestratorInc/agent-orchestrator), [Paradev](https://github.com/ParadevAI/Paradev), [Vibe Kanban](https://github.com/BloopAI/vibe-kanban)) are interactive desktop apps with worktrees and PRs, not an AFK headless runner with a sandbox and a hard CI gate.
 
-**What is unique to toddler** (not found anywhere): quota-ranked provider choice across Claude and Codex subscriptions with stop/resume; deterministic Codex-vs-Claude review rounds inside an issue-to-PR runner; an OS sandbox with no unsandboxed fallback combined with a host-owned verify command. Whether that combination is worth maintaining is the real decision; no existing project replaces it today.
+**What is unique to toddler** (not found anywhere): quota-ranked provider choice across Claude and Codex subscriptions with stop/resume; deterministic Codex-vs-Claude review rounds inside an issue-to-PR runner; an OS sandbox with no unsandboxed fallback combined with landing that waits for required CI. Whether that combination is worth maintaining is the real decision; no existing project replaces it today.
 
 ---
 
@@ -115,7 +115,7 @@ Only toddler (of everything found):
 
 1. **Quota-ranked provider choice** across Claude and Codex subscriptions (weekly, then 5-hour), with stop-when-low and a resumable state file. Others either show quota (CodexBar, Usage-Monitor) or react to rate-limit errors (Ralphy, claude-auto-resume).
 2. **Deterministic cross-provider review rounds inside an issue-to-PR runner.** Cross-review exists only as standalone PR loops (ai-pr-loop, codex-review-loop) or plugins.
-3. **Hard safety posture**: OS sandbox with no fallback, plus a host-owned `verify` the agent cannot weaken, plus forge credentials kept out of the sandbox. Symphony matches the last point and has a Codex sandbox; nobody else has all three.
+3. **Hard safety posture**: OS sandbox with no fallback, plus landing that waits for required CI, plus forge credentials kept out of the sandbox. Symphony matches the last point and has a Codex sandbox; nobody else has all three.
 4. **Real GitHub blocking** (dependencies API) and local `blocked_by`, matched only by Symphony (best-effort) and ccpm (`depends_on`, but run by the agent).
 
 Could borrow or replace:

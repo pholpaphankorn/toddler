@@ -35,7 +35,6 @@ const config: Config = {
   landing: "hold",
   maxParallelIssues: 2,
   repository: "example/repo",
-  verify: "make check",
   install: "",
   format: "",
 };
@@ -180,44 +179,6 @@ test("implementation stages run the formatter and commit its changes; review nev
     /Formatter failed: npm run format/,
   );
 });
-// Verify runs in its own sandbox alongside the review (the runner's job), so no stage runs it.
-test("neither an implementation nor a review stage runs verify", async () => {
-  const commands: string[] = [];
-  const stage = stageOf({
-    sandcastle: bareExec({
-      codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
-      createSandbox: async () => ({
-        worktreePath: "/fixture",
-        close: async () => ({}),
-        exec: async (cmd: string) => {
-          commands.push(cmd);
-          return { exitCode: 0, stdout: "# pass 3" };
-        },
-        run: async () => ({ stdout: report() }),
-      }),
-    }),
-    git: async (_file, args = []) =>
-      args[0] === "branch"
-        ? "toddler/issue-1"
-        : args[0] === "rev-parse"
-          ? "implemented"
-          : "",
-  });
-  const job = fake<Job>({
-    number: 1,
-    branch: "toddler/issue-1",
-    baseSha: "base",
-  });
-  const implemented = await go(stage, job, "codex", "implementation");
-  const reviewed = await go(stage, job, "codex", "review");
-  assert.deepEqual(
-    commands.filter((cmd) => cmd === "make check"),
-    [],
-  );
-  assert.equal(implemented.verification, "");
-  assert.equal(reviewed.sha, "implemented");
-  assert.equal(reviewed.verification, "");
-});
 
 test("Claude stage records stream quota limits, ignores malformed lines, and records none when no event shows", async () => {
   const event = (type: string, utilization: number) =>
@@ -286,7 +247,7 @@ test("Claude stage records stream quota limits, ignores malformed lines, and rec
     assert.deepEqual(recorded, [expected]);
   }
 });
-test("Sandcastle stage uses the requested model, installs first, never runs the verify command, and always closes", async () => {
+test("Sandcastle stage uses the requested model, installs first, and always closes", async () => {
   for (const provider of providers) {
     let closed = false,
       captured: any;
@@ -343,7 +304,6 @@ test("Sandcastle stage uses the requested model, installs first, never runs the 
     );
     assert.equal(captured.agent.captureSessions, false);
     assert.equal(captured.logging.type, "file");
-    assert.ok(!commands.some(({ cmd }) => cmd === "make check"));
     const setup = commands.find(({ cmd }) =>
       cmd.includes('"$HOME/.claude/skills"'),
     )!;
@@ -356,7 +316,6 @@ test("Sandcastle stage uses the requested model, installs first, never runs the 
       assert.ok(!setup.cmd.includes(`'${name}'`));
     }
     assert.equal(commands[0].options.stdin, "fake-login");
-    assert.equal(result.verification, "");
     assert.equal(closed, true);
     runner.config = { ...config, install: "npm ci" };
     commands.length = 0;
@@ -532,98 +491,6 @@ test("a stage runs on the reserved model from the provider's list", async () => 
   assert.equal(built.model, "m2");
 });
 
-test("verify checks readiness before every sandbox after an install timeout", async () => {
-  let attempts = 0;
-  let checks = 0;
-  const stage = stageOf({
-    config: { ...config, install: "npm ci" },
-    sweep: async () => [],
-    clock: {
-      now: () => 0,
-      wait: async (_ms, signal) => {
-        if (attempts === 1) return;
-        await new Promise<void>((resolve) =>
-          signal?.addEventListener("abort", () => resolve()),
-        );
-      },
-    },
-    sandcastle: fake({
-      createSandbox: async () => {
-        attempts++;
-        assert.equal(checks, attempts);
-        return {
-          close: async () => ({}),
-          exec: async () =>
-            attempts === 1
-              ? await new Promise(() => {})
-              : { exitCode: 0, stdout: "", stderr: "" },
-        };
-      },
-    }),
-  });
-  const result = await stage.verify(
-    { number: 7 },
-    "abc",
-    undefined,
-    async () => {
-      checks++;
-      return true;
-    },
-  );
-  assert.deepEqual(result, { passed: true });
-  assert.equal(attempts, 2);
-});
-
-test("verify runs the command in a fresh sandbox: pass, fail with its output, install failure", async () => {
-  const seen: string[] = [];
-  let exitCode = 0;
-  let closed = 0;
-  const stage = stageOf({
-    sandcastle: bareExec({
-      createSandbox: async (options: {
-        branch: string;
-        baseBranch: string;
-      }) => {
-        seen.push(`${options.branch}@${options.baseBranch}`);
-        return {
-          worktreePath: "/fixture",
-          close: async () => void closed++,
-          exec: async (cmd: string) => ({
-            exitCode: cmd === "make check" ? exitCode : 0,
-            stdout: "out",
-            stderr: "err",
-          }),
-        };
-      },
-    }),
-  });
-  assert.deepEqual(await stage.verify({ number: 7 }, "abcdef0123456789"), {
-    passed: true,
-  });
-  assert.deepEqual(seen, ["toddler/verify-7-abcdef012345@abcdef0123456789"]);
-  exitCode = 1;
-  assert.deepEqual(await stage.verify({ number: 7 }, "abcdef0123456789"), {
-    passed: false,
-    output: "out\nerr",
-  });
-  stage.config = { ...config, install: "npm ci", verify: "make check" };
-  stage.sandcastle = fake({
-    createSandbox: async () => ({
-      worktreePath: "/fixture",
-      close: async () => void closed++,
-      exec: async () => ({ exitCode: 1, stdout: "", stderr: "" }),
-    }),
-  });
-  await assert.rejects(
-    stage.verify({ number: 7 }, "abc"),
-    /Sandbox install failed: npm ci/,
-  );
-  assert.equal(closed, 3);
-  stage.config = { ...config, verify: "" };
-  assert.deepEqual(await stage.verify({ number: 7 }, "abc"), { passed: true });
-  assert.equal(seen.length, 2, "no sandbox without a verify command");
-});
-
 // A real repo: reviewed work on the branch, a base that moved on, and a merge fix round started by the host.
 test("a merge fix round must commit the pinned base and keep the approved work", async () => {
   const top = mkdtempSync(join(tmpdir(), "toddler-stage-"));
@@ -657,7 +524,7 @@ test("a merge fix round must commit the pinned base and keep the approved work",
       return go(
         stageOf({
           git: command,
-          config: { ...config, verify: "" },
+          config,
           sandcastle: bareExec({
             codex: () => ({ buildPrintCommand: () => ({ command: "cli" }) }),
             createSandbox: async () => ({
@@ -741,7 +608,7 @@ for (const misbehaviour of ["commit", "switch branches", "break git"]) {
       const stage = stageOf({
         git: command,
         root: repo,
-        config: { ...config, verify: "" },
+        config,
         sweep: async () => [],
         sandcastle: bareExec({
           claudeCode: () => ({

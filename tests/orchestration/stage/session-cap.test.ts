@@ -29,7 +29,7 @@ function fake(counter: { now: number; max: number }): StageRunner {
   };
   return {
     run: async () => (await session(), {}) as never,
-    verify: async () => (await session(), { passed: true }),
+    score: async () => (await session(), ""),
   };
 }
 const held = async (cap: SessionCap, s: StageRunner, r: never) => {
@@ -58,7 +58,7 @@ test("two runs of ten sessions each never exceed a machine cap of ten", async ()
   await Promise.all(
     Array.from({ length: 10 }, (_, i) => [
       held(a, sa, request(i)),
-      sb.verify({ number: i }, "sha"),
+      sb.score!("sha", "codex", "m", "task" as never, undefined as never),
     ]).flat(),
   );
   assert.equal(counter.max, 10);

@@ -12,7 +12,6 @@ const config = {
   ...defaults,
   landing: "hold",
   repository: "o/r",
-  verify: "",
 } as Config;
 const numbers = (issues: { number: number }[]) => issues.map((i) => i.number);
 

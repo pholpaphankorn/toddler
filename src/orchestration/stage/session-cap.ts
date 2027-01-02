@@ -1,4 +1,4 @@
-// Owns the machine-wide count of live agent and verify sessions and the stage wrapper that takes a slot per session. Leaves what a stage does to stage/.
+// Owns the machine-wide count of live agent sessions and the stage wrapper that takes a slot per session. Leaves what a stage does to stage/.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MemoryGate } from "./memory-gate.ts";
@@ -128,7 +128,7 @@ export class SessionCap {
   }
 }
 
-// The stage with a machine slot held for each verify run and scoring; the runner takes one for each agent stage itself, before its own pre-stage steps.
+// The stage with a machine slot held for scoring; the runner takes one for each agent stage itself, before its own pre-stage steps.
 export function capSessions(stage: StageRunner, cap: SessionCap): StageRunner {
   const inSlot = async <T>(
     what: string,
@@ -154,9 +154,5 @@ export function capSessions(stage: StageRunner, cap: SessionCap): StageRunner {
       replay: (...args: Parameters<NonNullable<StageRunner["replay"]>>) =>
         stage.replay!(...args),
     }),
-    verify: (job, sha, signal, ready) =>
-      inSlot(`#${job.number} verify`, signal, () =>
-        stage.verify(job, sha, signal, ready),
-      ),
   };
 }

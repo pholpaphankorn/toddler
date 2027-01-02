@@ -28,7 +28,7 @@ export const CHARTER: Record<DataClass, ClassRule> = {
     leavesMac: "Yes: to the model provider in agent prompts",
   },
   logs: {
-    source: "Sandbox runs and verify output",
+    source: "Sandbox runs",
     storage: "Run logs on the Mac, masked of private details",
     retention: "Kept until a person deletes the run logs",
     purpose: "Diagnose failures and feed later stages",

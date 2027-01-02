@@ -33,7 +33,7 @@ export async function mergeFix(
   if (job.mergeFixRounds >= deps.config.maxMergeFixRounds)
     throw new AttentionError(
       "merge-fix-cap",
-      `Merge fix round limit reached (${fix.trigger}); needs human attention${fix.trigger === "verify" && fix.output && /^\s*not ok\b/m.test(fix.output) ? `\n\n${fix.output}` : ""}`,
+      `Merge fix round limit reached (${fix.trigger}); needs human attention`,
     );
   deps.store.persist(job, {
     status: "implementation",

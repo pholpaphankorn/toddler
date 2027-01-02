@@ -265,7 +265,7 @@ test("a run logs its start line and ends with run ended, holding caffeinate -is 
   fakeStage.impl = async () => {
     assert.ok(existsSync(lockPath));
     assert.equal(caffeinate.killed, false);
-    return { sha: "reviewed", stdout: "done", verification: "" };
+    return { sha: "reviewed", stdout: "done" };
   };
   await start();
   assert.deepEqual(spawned[0].args, ["-is", "-w", "4242"]);
@@ -335,7 +335,7 @@ test("a second Ctrl+C logs a forced end before exiting 130", async () => {
   fakeStage.impl = async () => {
     proc.emit("SIGINT", "SIGINT");
     proc.emit("SIGINT", "SIGINT");
-    return { sha: "reviewed", stdout: "done", verification: "" };
+    return { sha: "reviewed", stdout: "done" };
   };
   await start();
   assert.equal(notifications, 1);
@@ -381,7 +381,7 @@ test("a second Ctrl+C exits while terminal automation is waiting", async () => {
     await new Promise((resolve) => setTimeout(resolve, 800));
     exitsBeforeRelease = h.proc.exits.slice();
     writeFileSync(release, "");
-    return { sha: "reviewed", stdout: "done", verification: "" };
+    return { sha: "reviewed", stdout: "done" };
   };
   await h.start();
   assert.deepEqual(exitsBeforeRelease, [130]);
@@ -406,7 +406,7 @@ test("Ctrl+C forces exit while crash notification is blocked", async () => {
     await new Promise((resolve) => setTimeout(resolve, 800));
     exits = h.proc.exits.slice();
     release();
-    return { sha: "reviewed", stdout: "done", verification: "" };
+    return { sha: "reviewed", stdout: "done" };
   };
   await h.start();
   assert.deepEqual(exits, [130]);

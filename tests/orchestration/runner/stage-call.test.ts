@@ -37,7 +37,7 @@ for (const { what, finder, needs } of [
       let started = false;
       fakeStage.impl = async () => {
         started = true;
-        return { sha: "", stdout: "", verification: "" };
+        return { sha: "", stdout: "" };
       };
       const reservation = runner.scheduler.reserve("codex", "test");
       const stage = runner.stage(

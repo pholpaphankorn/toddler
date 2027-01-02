@@ -19,7 +19,7 @@ _Avoid_: system prompt, guardrails
 
 **Agent**: one provider running one role for one stage. Use it only for that pairing, never to mean the provider or the role alone.
 
-**Stage**: one agent working an issue's branch in a fresh sandbox, ending in a commit toddler has checked or a stage failure. A verify with no agent is not a stage.
+**Stage**: one agent working an issue's branch in a fresh sandbox, ending in a commit toddler has checked or a stage failure.
 _Avoid_: step, phase, turn
 
 **Job**: toddler's saved record of one issue's progress through its stages and landing (where it stands, its rounds, its branch, what was reviewed and delivered, and any attention), kept across runs.
@@ -81,10 +81,10 @@ _Avoid_: shipping, publishing
 **Landed**: an issue whose work is in the base branch. Only a landed issue lets the issues that depend on it start; approved is not enough.
 _Avoid_: done, merged
 
-**Host merge**: a merge of the base branch into an issue's reviewed branch, made by toddler itself with no agent, and landed without another review when it is clean and passes the project's verify.
+**Host merge**: a merge of the base branch into an issue's reviewed branch, made by toddler itself with no agent, and landed without another review when it is clean.
 _Avoid_: rebase, sync, update branch
 
-**Merge fix round**: one return of an approved issue to implement → review because something an agent can fix blocks it from landing (a conflict with the base, failing CI, a failing verify). Its review looks only at what changed since the last approval.
+**Merge fix round**: one return of an approved issue to implement → review because something an agent can fix blocks it from landing (a conflict with the base, failing CI). Its review looks only at what changed since the last approval.
 _Avoid_: rework, conflict round, retry
 
 **Provider login**: the subscription sign-in toddler holds for one provider, made through toddler and kept apart from the user's own sign-ins to that provider's CLI on the same machine.

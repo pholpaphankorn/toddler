@@ -41,7 +41,7 @@ function night(reply: () => string = () => answer()) {
     overlap = Math.max(overlap, ++running);
     await new Promise((resolve) => setImmediate(resolve));
     running--;
-    return { log: "", sha: "base", stdout: reply(), verification: "" };
+    return { log: "", sha: "base", stdout: reply() };
   };
   tracker.writeFinding = async (item, role, label) => {
     written.push({ title: item.title, role, label });

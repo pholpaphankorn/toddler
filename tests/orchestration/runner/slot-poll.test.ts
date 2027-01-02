@@ -89,10 +89,9 @@ test("the poll repeats while one stage holds the slot, also after a wait that en
   };
   fakeStage.impl = (_job, _provider, role) =>
     role === "review"
-      ? Promise.resolve({ sha: "reviewed", stdout: report(), verification: "" })
+      ? Promise.resolve({ sha: "reviewed", stdout: report() })
       : new Promise((resolve) => {
-          const release = () =>
-            resolve({ sha: "reviewed", stdout: "done", verification: "" });
+          const release = () => resolve({ sha: "reviewed", stdout: "done" });
           // A poll that is never re-armed calls no finish: the stage then ends on its own and the asserts below fail.
           const timer = setTimeout(release, 5_000);
           finish = () => {
@@ -120,7 +119,7 @@ test("an interrupt during a stage drains the run without spinning on an aborted 
   fakeStage.impl = async () => {
     interrupt();
     await new Promise((resolve) => setImmediate(resolve));
-    return { sha: "reviewed", stdout: "done", verification: "" };
+    return { sha: "reviewed", stdout: "done" };
   };
   await runner.run("main");
   assert.ok(waits < 10, `waits: ${waits}`);

@@ -44,7 +44,7 @@ async function freshRun(repo: LandingRepo, read: string[]) {
         }) => {
           const worktree = join(repo.top, branch.replaceAll("/", "-"));
           if (!existsSync(worktree)) {
-            // A branch Sandcastle has not seen is cut from the base it is given, as the verify sandbox's is.
+            // A branch Sandcastle has not seen is cut from the base it is given, as a throwaway sandbox's is.
             const known =
               spawnSync(
                 "git",

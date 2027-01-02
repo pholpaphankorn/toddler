@@ -76,7 +76,7 @@ test("quota polling keeps its 120 s interval while a forge rate limit sleeps", a
   const stageStart = now;
   fakeStage.impl = async () => {
     await clock.wait(1_500_000);
-    return { sha: "reviewed", stdout: "done", verification: "" };
+    return { sha: "reviewed", stdout: "done" };
   };
   pump();
   await runner

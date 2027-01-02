@@ -6,7 +6,7 @@ import { claudeAdapter } from "../../../src/adapters/providers/claude/index.ts";
 import { elapse, fixture } from "../../runner-fixture.ts";
 import type { Stage } from "../../../src/orchestration/stage/index.ts";
 
-const none = { install: "", format: "", verify: "" };
+const none = { install: "", format: "" };
 const answer = (commands: object) =>
   `Looked around.\n<toddler-commands>${JSON.stringify(commands)}</toddler-commands>`;
 
@@ -50,54 +50,57 @@ function setup(
 
 test("init commands: only the passing ones are kept", async () => {
   const { stage, ran } = setup(
-    answer({ install: "npm ci", format: "npm run fmt", verify: "npm test" }),
+    answer({ install: "npm ci", format: "npm run fmt" }),
     { "npm run fmt": { exitCode: 1, stdout: "a\nb\nboom\n" } },
   );
   const { commands, notes } = await stage.proposeCommands(none);
-  assert.deepEqual(commands, { install: "npm ci", verify: "npm test" });
+  assert.deepEqual(commands, { install: "npm ci" });
   assert.deepEqual(
     ran.filter((c) => c.startsWith("npm")),
-    ["npm ci", "npm run fmt", "npm test"],
+    ["npm ci", "npm run fmt"],
   );
   assert.match(notes.join("\n"), /format: `npm run fmt` failed[^]*boom/);
 });
 
 test("init commands: a timed-out command is not kept", async () => {
-  const { stage } = setup(answer({ install: "npm ci", verify: "npm test" }), {
-    "npm test": "hang",
-  });
+  const { stage } = setup(
+    answer({ install: "npm ci", format: "npm run fmt" }),
+    {
+      "npm run fmt": "hang",
+    },
+  );
   const running = stage.proposeCommands(none);
   await new Promise((resolve) => setTimeout(resolve, 50));
   elapse(24 * 60);
   const { commands, notes } = await running;
   assert.deepEqual(commands, { install: "npm ci" });
-  assert.match(notes.join("\n"), /verify.*ran past/);
+  assert.match(notes.join("\n"), /format.*ran past/);
 });
 
 test("init commands: a set field is neither run nor replaced", async () => {
   const { stage, ran } = setup(
-    answer({ install: "other", format: "npm run fmt", verify: "npm test" }),
+    answer({ install: "other", format: "npm run fmt" }),
   );
   const { commands } = await stage.proposeCommands({
     ...none,
     install: "npm ci",
   });
-  assert.deepEqual(commands, { format: "npm run fmt", verify: "npm test" });
+  assert.deepEqual(commands, { format: "npm run fmt" });
   assert.ok(!ran.includes("other") && !ran.includes("npm ci"));
 });
 
 test("init commands: a multi-line command is not run or kept", async () => {
   const { stage, ran } = setup(
-    answer({ install: "npm ci\nrm -rf x", verify: "npm test" }),
+    answer({ install: "npm ci\nrm -rf x", format: "npm run fmt" }),
   );
   const { commands, notes } = await stage.proposeCommands(none);
-  assert.deepEqual(commands, { verify: "npm test" });
+  assert.deepEqual(commands, { format: "npm run fmt" });
   assert.ok(!ran.some((c) => c.includes("rm -rf")));
   assert.match(notes.join("\n"), /install: not run/);
 });
 
 test("init commands: with no provider nothing is proposed", async () => {
-  const { stage, ran } = setup(answer({ verify: "npm test" }), {}, false);
+  const { stage, ran } = setup(answer({ format: "npm run fmt" }), {}, false);
   const { commands, notes } = await stage.proposeCommands(none);
   assert.deepEqual(commands, {});
   assert.deepEqual(ran, []);

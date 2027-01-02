@@ -141,7 +141,6 @@ test("a fake run records outcomes, rounds, tokens, the issue as picked, and run 
       role === "review"
         ? report(reviews++ ? "approved" : "changes_requested")
         : "done",
-    verification: "",
     ...(role === "implementation" && {
       usage: { inputTokens: 10, outputTokens: 5, contextTokens: 900 },
     }),
@@ -201,7 +200,6 @@ test("a failed stage records its reason, and a merge fix round its number and tr
     return {
       sha: "reviewed",
       stdout: role === "review" ? report() : "done",
-      verification: "",
     };
   };
   await runner.run("main");

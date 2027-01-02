@@ -6,7 +6,6 @@ import type { Config } from "../../domain/config/index.ts";
 import type { Forge } from "../../adapters/forge/index.ts";
 import type { Tracker } from "../../adapters/tracker/index.ts";
 import type { Command } from "../../infrastructure/utils/index.ts";
-import type { Verified } from "../stage/index.ts";
 import type { Clock } from "../scheduler/index.ts";
 import type { Timing } from "../../domain/timing/index.ts";
 export { changesParentControl, holdReason } from "./parent-control.ts";
@@ -28,7 +27,6 @@ export interface LandingDeps {
   git: (args: string[], cwd?: string) => Promise<string>;
   // The raw git command, for the host merge: a conflict is a merge fix round, any other failure pauses the issue.
   gitCommand: Command;
-  verify: (job: Job, sha: string, signal: AbortSignal) => Promise<Verified>;
   // True when a failure was the forge being unreachable: landing pauses instead of failing.
   offlineAfter?: (error: unknown) => Promise<boolean>;
   // A failed online forge call: sleeps a rate limit, throws on an expired login, else returns the backoff to wait.
@@ -44,7 +42,7 @@ export interface LandingDeps {
   diskFailure?: (error: unknown) => Promise<boolean>;
 }
 
-// Gets approved jobs into the base: host merge + verify + deliver one job at a time, then polls until landed.
+// Gets approved jobs into the base: host merge + deliver one job at a time, then polls until landed.
 export class Landing {
   deps: LandingDeps;
   turn: Promise<void> = Promise.resolve();

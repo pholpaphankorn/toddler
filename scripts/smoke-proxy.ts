@@ -83,7 +83,6 @@ writeFileSync(
       providers,
       install: "",
       format: "",
-      verify: "",
       stageTimeoutMinutes: 15,
       roles: {
         implementation: {

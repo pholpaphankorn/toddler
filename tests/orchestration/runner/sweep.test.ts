@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { execFileSync } from "node:child_process";
 
-test("sweep removes both moved and detached verify worktrees", async () => {
+test("sweep removes both moved and detached finder worktrees", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -32,9 +32,9 @@ test("sweep removes both moved and detached verify worktrees", async () => {
     );
     const managed = join(root, ".sandcastle", "worktrees");
     mkdirSync(managed, { recursive: true });
-    const branch = "toddler/verify-9-abc";
+    const branch = "toddler/finder-9";
     const moved = join(managed, "moved");
-    const detached = join(managed, "toddler-verify-9-abc");
+    const detached = join(managed, "toddler-finder-9");
     git("branch", branch);
     git("worktree", "add", "-q", moved, branch);
     git("worktree", "add", "-q", "--detach", detached, "HEAD");
@@ -124,7 +124,7 @@ test("sweep rejects a symlink alias to an outside worktree", async () => {
     mkdirSync(managed, { recursive: true });
     const outside = join(root, "outside");
     git("worktree", "add", "-q", "--detach", outside, "HEAD");
-    symlinkSync(outside, join(managed, "toddler-verify-9-abc"));
+    symlinkSync(outside, join(managed, "toddler-finder-9"));
     const { runner } = fixture(
       {},
       {
@@ -133,7 +133,7 @@ test("sweep rejects a symlink alias to an outside worktree", async () => {
           () =>
           async (_file, args = []) =>
             args.join(" ") === "worktree list --porcelain -z"
-              ? `worktree ${join(managed, "toddler-verify-9-abc")}\0detached\0\0`
+              ? `worktree ${join(managed, "toddler-finder-9")}\0detached\0\0`
               : git(...args),
       },
     );
@@ -144,7 +144,7 @@ test("sweep rejects a symlink alias to an outside worktree", async () => {
   }
 });
 
-test("concurrent sweeps share a backlog read after local verify cleanup", async () => {
+test("concurrent sweeps share a backlog read after local finder cleanup", async () => {
   const { runner, events, tracker } = fixture(
     {},
     {
@@ -152,7 +152,7 @@ test("concurrent sweeps share a backlog read after local verify cleanup", async 
         (next) =>
         async (file, args = [], options) => {
           if (args[0] === "for-each-ref")
-            return "refs/heads/toddler/verify-9-abc\nrefs/heads/toddler/issue-8";
+            return "refs/heads/toddler/finder-9\nrefs/heads/toddler/issue-8";
           return next(file, args, options);
         },
     },
@@ -170,13 +170,13 @@ test("concurrent sweeps share a backlog read after local verify cleanup", async 
   while (!finish) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(reads, 1);
   assert.ok(
-    events.some((e) => e.join(" ") === "git branch -D toddler/verify-9-abc"),
+    events.some((e) => e.join(" ") === "git branch -D toddler/finder-9"),
   );
   finish([]);
   await Promise.all([first, second]);
 });
 
-test("startup removes a moved managed verify worktree even with a same-named tag", async () => {
+test("startup removes a moved managed finder worktree even with a same-named tag", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -192,11 +192,11 @@ test("startup removes a moved managed verify worktree even with a same-named tag
       "-qm",
       "initial",
     );
-    const branch = "toddler/verify-9-abc";
+    const branch = "toddler/finder-9";
     const managed = join(root, ".sandcastle", "worktrees");
     mkdirSync(managed, { recursive: true });
     git("branch", branch);
-    const moved = join(managed, "moved-verify");
+    const moved = join(managed, "moved-finder");
     git("worktree", "add", "-q", moved, branch);
     git("tag", branch);
     const { runner } = fixture(
@@ -218,7 +218,7 @@ test("startup removes a moved managed verify worktree even with a same-named tag
   }
 });
 
-test("a verify path containing a newline cannot remove a resumable worktree", async () => {
+test("a finder path containing a newline cannot remove a resumable worktree", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -237,11 +237,11 @@ test("a verify path containing a newline cannot remove a resumable worktree", as
     const managed = join(root, ".sandcastle", "worktrees");
     mkdirSync(managed, { recursive: true });
     const keep = join(managed, "toddler-issue-1");
-    const verify = keep + "\nextra";
+    const finder = keep + "\nextra";
     git("branch", "toddler/issue-1");
-    git("branch", "toddler/verify-2-abc");
+    git("branch", "toddler/finder-2");
     git("worktree", "add", "-q", keep, "toddler/issue-1");
-    git("worktree", "add", "-q", verify, "toddler/verify-2-abc");
+    git("worktree", "add", "-q", finder, "toddler/finder-2");
     const { runner, tracker } = fixture(
       {},
       {
@@ -255,25 +255,23 @@ test("a verify path containing a newline cannot remove a resumable worktree", as
     tracker.issues = async () => [issue(1)];
     await runner.sweep();
     assert.equal(existsSync(keep), true);
-    assert.equal(existsSync(verify), false);
+    assert.equal(existsSync(finder), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("startup preserves a verify worktree belonging to another checkout", async () => {
-  const foreign =
-    "/another-checkout/.sandcastle/worktrees/toddler-verify-9-abc";
+test("startup preserves a finder worktree belonging to another checkout", async () => {
+  const foreign = "/another-checkout/.sandcastle/worktrees/toddler-finder-9";
   const { runner, events } = fixture(
     {},
     {
       git:
         (next) =>
         async (file, args = [], options) => {
-          if (args[0] === "for-each-ref")
-            return "refs/heads/toddler/verify-9-abc";
+          if (args[0] === "for-each-ref") return "refs/heads/toddler/finder-9";
           if (args.join(" ") === "worktree list --porcelain -z")
-            return `worktree ${foreign}\0branch refs/heads/toddler/verify-9-abc\0\0`;
+            return `worktree ${foreign}\0branch refs/heads/toddler/finder-9\0\0`;
           return next(file, args, options);
         },
     },
@@ -281,7 +279,7 @@ test("startup preserves a verify worktree belonging to another checkout", async 
   await runner.sweep();
   assert.ok(!events.some((e) => e.includes(foreign)));
   assert.ok(
-    !events.some((e) => e.join(" ") === "git branch -D toddler/verify-9-abc"),
+    !events.some((e) => e.join(" ") === "git branch -D toddler/finder-9"),
   );
 });
 
@@ -337,12 +335,12 @@ test("startup keeps a resumable branch checked out in a stale issue directory", 
   );
 });
 
-test("startup removes detached managed verify worktrees and landed branches offline, leaving temporary worktrees alone", async () => {
+test("startup removes detached managed finder worktrees and landed branches offline, leaving temporary worktrees alone", async () => {
   const root = mkdtempSync(join(process.cwd(), ".cleanup-test-"));
   const previousTmpdir = process.env.TMPDIR;
   process.env.TMPDIR = join(root, "temporary");
   try {
-    const detached = join(root, ".sandcastle/worktrees/toddler-verify-2-abc");
+    const detached = join(root, ".sandcastle/worktrees/toddler-finder-2");
     const temporary = join(tmpdir(), "elsewhere");
     const { runner, events, state, tracker } = fixture(
       {},
@@ -381,19 +379,16 @@ test("startup removes detached managed verify worktrees and landed branches offl
   }
 });
 
-test("startup finds detached verify worktrees when the checkout sits under a managed verify worktree", async () => {
-  const verifyRoot = join(
+test("startup finds detached finder worktrees when the checkout sits under a managed finder worktree", async () => {
+  const finderRoot = join(
     fixture().runner.root,
-    ".sandcastle/worktrees/toddler-verify-260-abc",
+    ".sandcastle/worktrees/toddler-finder-260",
   );
-  const detached = join(
-    verifyRoot,
-    ".sandcastle/worktrees/toddler-verify-2-abc",
-  );
+  const detached = join(finderRoot, ".sandcastle/worktrees/toddler-finder-2");
   const { runner, events, tracker } = fixture(
     {},
     {
-      root: verifyRoot,
+      root: finderRoot,
       git:
         (next) =>
         async (file, args = [], options) => {
@@ -411,7 +406,7 @@ test("startup finds detached verify worktrees when the checkout sits under a man
   assert.ok(calls.includes(`worktree remove --force ${detached}`));
 });
 
-test("startup sweeps stale issue and verify branches but keeps resumable and attention work", async () => {
+test("startup sweeps stale issue and finder branches but keeps resumable and attention work", async () => {
   const { runner, events, state, tracker, interrupt } = fixture(
     {},
     {
@@ -421,12 +416,12 @@ test("startup sweeps stale issue and verify branches but keeps resumable and att
           if (args[0] === "for-each-ref")
             return [1, 2, 3, 4]
               .map((n) => `refs/heads/toddler/issue-${n}`)
-              .concat("refs/heads/toddler/verify-2-abc")
+              .concat("refs/heads/toddler/finder-2")
               .join("\n");
           if (args.join(" ") === "worktree list --porcelain -z")
             return (
               [1, 2, 3, 4].map((n) => listing(`toddler/issue-${n}`)).join("") +
-              listing("toddler/verify-2-abc")
+              listing("toddler/finder-2")
             );
           return next(file, args, options);
         },
@@ -455,7 +450,7 @@ test("startup sweeps stale issue and verify branches but keeps resumable and att
   for (const branch of [
     "toddler/issue-1",
     "toddler/issue-4",
-    "toddler/verify-2-abc",
+    "toddler/finder-2",
   ]) {
     assert.ok(calls.includes(`worktree remove --force ${worktree(branch)}`));
     assert.ok(calls.includes(`branch -D ${branch}`));
@@ -487,8 +482,7 @@ test("a landed issue's worktrees, branches, tracking ref and remote branch are d
           const text = args.join(" ");
           if (text === "worktree list --porcelain -z")
             return listing("toddler/issue-1");
-          if (args[0] === "for-each-ref")
-            return "refs/heads/toddler/issue-1\nrefs/heads/toddler/verify-1-abc\nrefs/heads/toddler/verify-2-abc";
+          if (args[0] === "for-each-ref") return "refs/heads/toddler/issue-1";
           if (text === "branch -D toddler/issue-1") throw new Error("busy");
           if (text.startsWith("push origin --delete")) {
             // The default git records the call itself, as the recorded event for this push.
@@ -510,29 +504,8 @@ test("a landed issue's worktrees, branches, tracking ref and remote branch are d
   assert.ok(
     git.includes(`worktree remove --force ${worktree("toddler/issue-1")}`),
   );
-  assert.ok(git.includes("branch -D toddler/verify-1-abc"));
-  assert.ok(git.includes("branch -D toddler/verify-2-abc"));
   assert.ok(git.includes("update-ref -d refs/remotes/origin/toddler/issue-1"));
   assert.ok(git.includes("push origin --delete toddler/issue-1"));
-});
-
-test("a landed job holds no verify output", async () => {
-  const { runner, state, tracker, fakeStage } = fixture({
-    landing: "request",
-    forge: "github",
-  });
-  fakeStage.impl = async (_job, _p, role) => ({
-    sha: "reviewed",
-    stdout:
-      role === "review"
-        ? `<sandcastle-review>${JSON.stringify({ verdict: "approved", findings: [], summary: "s", validation: "v" })}</sandcastle-review>`
-        : "done",
-    verification: "verify output",
-  });
-  tracker.issues = async () => [issue(1)];
-  await runner.run("main");
-  assert.equal(state.jobs[1].status, "landed");
-  assert.equal(state.jobs[1].verification, undefined);
 });
 
 test("an issue needing attention keeps its worktree and branches but loses ignored files", async () => {
@@ -566,33 +539,6 @@ test("an issue needing attention keeps its worktree and branches but loses ignor
   );
 });
 
-test("verify removes its worktree and branch, clean or dirty, and a failing delete is logged", async () => {
-  const calls: string[] = [];
-  const { stage } = fixture(
-    {},
-    {
-      git:
-        () =>
-        async (_file, args = []) => {
-          calls.push(args.join(" "));
-          if (args[0] === "worktree") throw new Error("gone already");
-          return "";
-        },
-      sandcastle: {
-        createSandbox: async ({ branch }: { branch: string }) => ({
-          worktreePath: `/fixture/${branch}`,
-          close: async () => ({ preservedWorktreePath: "/kept" }),
-          exec: async () => ({ exitCode: 1, stdout: "", stderr: "bad" }),
-        }),
-      },
-    },
-  );
-  const result = await stage.verify({ number: 3 }, "abcdef0123456789");
-  assert.equal(result.passed, false);
-  assert.ok(calls.includes("worktree remove --force /kept"));
-  assert.ok(calls.includes("branch -D toddler/verify-3-abcdef012345"));
-});
-
 test("a hand-merged request landed by recheck is cleaned in the same pass", async () => {
   const { runner, events, state, tracker, forge } = fixture(
     {
@@ -616,7 +562,6 @@ test("a hand-merged request landed by recheck is cleaned in the same pass", asyn
     branch: "toddler/issue-1",
     baseBranch: "main",
     reviewedSha: "reviewed",
-    verification: "verify output",
   } as never;
   forge.poll = async () => ({ state: "landed" });
   tracker.issues = async () => [];
@@ -625,7 +570,6 @@ test("a hand-merged request landed by recheck is cleaned in the same pass", asyn
     .filter((e) => e[0] === "git")
     .map((e) => e.slice(1).join(" "));
   assert.equal(state.jobs[1].status, "landed");
-  assert.equal(state.jobs[1].verification, undefined);
   assert.ok(
     git.includes(`worktree remove --force ${worktree("toddler/issue-1")}`),
   );

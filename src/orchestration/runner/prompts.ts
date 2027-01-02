@@ -77,19 +77,11 @@ export async function context(
     baseBranch: job.baseBranch,
   });
 }
-// What a merge fix round hands the implementer; check tails and verify output are untrusted data.
-export function mergeFixNote(
-  { config }: { config: Config },
-  job: Job,
-): Prompt | undefined {
+// What a merge fix round hands the implementer; check tails are untrusted data.
+export function mergeFixNote(job: Job): Prompt | undefined {
   const fix = job.mergeFix;
   if (!fix) return undefined;
-  const checks = [
-    ...(fix.checks ?? []),
-    ...(fix.output === undefined
-      ? []
-      : [{ name: config.verify, link: "", tail: fix.output }]),
-  ];
+  const checks = fix.checks ?? [];
   return joinPrompts(
     [
       prompt("implementation/rules#merge-fix", {

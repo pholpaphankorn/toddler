@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaults, loadConfig } from "../../../src/domain/config/index.ts";
 
-test("project config overrides defaults, must name a repository, and verify is optional", () => {
+test("project config overrides defaults, and must name a repository", () => {
   const root = mkdtempSync(join(tmpdir(), "toddler-config-"));
   try {
     assert.throws(() => loadConfig(root), /toddler init/);
@@ -21,7 +21,6 @@ test("project config overrides defaults, must name a repository, and verify is o
         JSON.stringify(value),
       );
     write({ repository: "owner/repo" });
-    assert.equal(loadConfig(root).verify, "");
     assert.equal(loadConfig(root).install, "");
     assert.equal(loadConfig(root).format, "");
     write({ repository: "owner/repo", format: true });
@@ -36,13 +35,10 @@ test("project config overrides defaults, must name a repository, and verify is o
     }
     write({ repository: "owner/repo", install: ["npm ci"] });
     assert.throws(() => loadConfig(root), /"install"/);
-    write({ repository: "owner/repo", verify: 5 });
-    assert.throws(() => loadConfig(root), /"verify"/);
-    write({ repository: "not a repo", verify: "npm test" });
+    write({ repository: "not a repo" });
     assert.throws(() => loadConfig(root), /repository/);
     write({
       repository: "owner/repo",
-      verify: "npm test",
       sleepAt: { codex: { weekly: 20 } },
       roles: {
         ...config.roles,
@@ -76,6 +72,28 @@ test("project config overrides defaults, must name a repository, and verify is o
     assert.equal(loaded.forge, "github");
     write({ forge: "none" });
     assert.equal(loadConfig(root).repository, "local");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a config that still sets verify is told the setting was removed and CI does this now", () => {
+  const root = mkdtempSync(join(tmpdir(), "toddler-config-"));
+  try {
+    mkdirSync(join(root, ".sandcastle"));
+    for (const verify of ["npm test", "", 5]) {
+      writeFileSync(
+        join(root, ".sandcastle/config.json"),
+        JSON.stringify({ repository: "owner/repo", verify }),
+      );
+      assert.throws(
+        () => loadConfig(root),
+        (error: Error) =>
+          /the verify setting was removed, and CI now does this/.test(
+            error.message,
+          ) && !/unknown setting/.test(error.message),
+      );
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

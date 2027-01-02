@@ -79,7 +79,7 @@ const server = createServer((request, response) => {
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = (server.address() as { port: number }).port;
 
-// The fake agent, installed as both `claude` and `codex`, plus fake usage and verify commands.
+// The fake agent, installed as both `claude` and `codex`, plus fake usage commands.
 copyFileSync(
   join(checkout, "scripts/smoke-fake-agent.mjs"),
   join(bin, "smoke-fake-agent.mjs"),
@@ -96,7 +96,6 @@ const tool = (name: string, body: string) => {
 const fake = `"${process.execPath}" "${join(bin, "smoke-fake-agent.mjs")}"`;
 tool("claude", `exec ${fake} claude "$@"`);
 tool("codex", `exec ${fake} codex "$@"`);
-tool("smoke-verify", `exec ${fake} verify "$@"`);
 tool("claude-usage", `exec ${fake} usage claude`);
 tool("codex-usage", `exec ${fake} usage codex`);
 // The first fetch and the first push of each caller fail; the sandbox cannot write the marker, so it never sees a failure.
@@ -160,7 +159,6 @@ writeFileSync(
     {
       forge: "none",
       issues: "files",
-      verify: "smoke-verify",
       commandTimeoutMinutes: 1,
       maxParallelIssues: 3,
       roles: { implementation: { skills: [] }, review: { skills: [] } },
@@ -367,7 +365,7 @@ try {
   check("SIGHUP removes the lock", !existsSync(lock));
   check("no caffeinate is left after SIGHUP", !(await caffeinating(b.pid)));
 
-  // 3. The rest of the night: the misbehaving agents, the hung verify, and every issue landing.
+  // 3. The rest of the night: the misbehaving agents and every issue landing.
   armed = true;
   const c = start("run-3-finish");
   const finished = await Promise.race([
@@ -386,23 +384,6 @@ try {
   );
   check("no caffeinate is left after the run", !(await caffeinating(c.pid)));
   check("a run log exists and ends", /run ended: /.test(lastRunLog()));
-
-  const hung = events.find((e) => e.startsWith("verify hang "));
-  const hungPid = Number(hung?.split(" ")[2]);
-  check(
-    "a hung verify is killed",
-    !!hung &&
-      (() => {
-        try {
-          process.kill(hungPid, 0);
-          return false;
-        } catch {
-          return true;
-        }
-      })() &&
-      events.includes("verify pass"),
-    hung ? `pid ${hungPid}` : "verify never hung",
-  );
 
   const allClosed = (
     await Promise.all(

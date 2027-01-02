@@ -128,7 +128,6 @@ test("each finder session of a project that sets roles.<role>.prompt starts with
       log: "",
       sha: "base",
       stdout: `<${FINDINGS_TAG}>{"findings":[]}</${FINDINGS_TAG}>`,
-      verification: "",
     };
   };
   const quiet = captureConsole();
