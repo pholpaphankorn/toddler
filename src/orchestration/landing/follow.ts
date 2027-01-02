@@ -5,51 +5,44 @@ import {
   type Polled,
 } from "../../adapters/forge/index.ts";
 import { MergeFixNeeded, mergeFix } from "./merge-fix.ts";
-import { ancestor, base as forgeBase, prove } from "./host-merge.ts";
+import { ancestor, base as forgeBase, prove, retries } from "./host-merge.ts";
 import { deliver } from "./deliver.ts";
 import type { Issue } from "../../domain/issues/index.ts";
 import { AttentionError, type Job } from "../../domain/jobs/index.ts";
-import type { LandingDeps, LandingEvent } from "./index.ts";
-import type { HostMergeDeps } from "./host-merge.ts";
+import type { Landing, LandingEvent, LandingParts } from "./index.ts";
 
 // The host commits last handed to the forge on top of reviewedSha (host merges, close commit), if any.
 export async function pushed(
-  deps: HostMergeDeps,
+  parts: LandingParts,
   job: Job,
 ): Promise<string | undefined> {
   const sha = job.deliveredSha;
   if (
     sha &&
     sha !== job.reviewedSha &&
-    (await ancestor(deps, job.reviewedSha!, sha))
+    (await ancestor(parts, job.reviewedSha!, sha))
   )
     return sha;
 }
-// What following a request uses of the Landing.
-export interface FollowDeps {
-  deps: LandingDeps;
-  // Jobs waiting on uncommitted edits to the checked-out base, with the paths in the way.
-  uncommitted: Map<number, string[]>;
-  // One job at a time through the host merge and delivery.
-  serial<T>(action: () => Promise<T>): Promise<T>;
-  noteLanded(job: Job): Promise<void>;
-}
 export async function follow(
-  landing: FollowDeps,
+  landing: Landing,
   issue: Issue,
   job: Job,
   signal: AbortSignal,
   waiting: { end?: () => void },
 ): Promise<LandingEvent> {
-  const { forge, config, clock } = landing.deps;
+  const { parts } = landing;
+  const { project, workspace, store, outage } = parts;
+  const { forge } = outage;
+  const { config, clock } = project;
   // Build on what was already pushed, so the next plain push fast-forwards it.
-  let sha = (await pushed(landing.deps, job)) ?? job.reviewedSha!;
+  let sha = (await pushed(parts, job)) ?? job.reviewedSha!;
   let pollFailed = false;
   const poll = async (): Promise<Polled> => {
     pollFailed = false;
     let polled;
     try {
-      await landing.deps.online?.();
+      await outage.waitOpen();
       polled = await forge.poll({
         branch: job.branch,
         sha: job.rebuiltSha ?? sha,
@@ -58,11 +51,9 @@ export async function follow(
       });
     } catch (error) {
       // A failed poll is no verdict: ask again next time.
-      if (!(await landing.deps.offlineAfter?.(error))) {
-        const backoff = await landing.deps.failed?.(
-          `poll #${job.number}`,
-          error,
-        );
+      if (!(await outage.offlineAfter(error))) {
+        const backoff =
+          retries(parts) && (await outage.failed(`poll #${job.number}`, error));
         if (backoff) await clock.wait(backoff, signal);
       }
       console.error(
@@ -71,29 +62,24 @@ export async function follow(
       pollFailed = true;
       return { state: "waiting" };
     }
-    landing.deps.recovered?.(`poll #${job.number}`);
+    outage.recovered(`poll #${job.number}`);
     const head = polled.head;
     if (!head || head === sha) return polled;
     // A head object missing locally is no push of ours.
     const is = (older: string, newer: string) =>
-      ancestor(landing.deps, older, newer).catch(() => false);
+      ancestor(parts, older, newer).catch(() => false);
     // Toddler's own earlier push (before a merge fix round, or a push that then failed): a plain push fast-forwards it.
     if (await is(head, sha)) return { state: "none" };
     // Host commits pushed on reviewedSha but not recorded: carry on from them once proven.
     if (await is(job.reviewedSha!, head)) {
-      await landing.deps.disk?.();
+      await workspace.ready();
       if (signal.aborted) return { state: "waiting" };
-      const { ref } = await forgeBase(landing.deps, job, signal);
-      await landing.deps.disk?.();
+      const { ref } = await forgeBase(parts, job, signal);
+      await workspace.ready();
       if (signal.aborted) return { state: "waiting" };
-      await prove(
-        landing.deps,
-        job,
-        head,
-        await landing.deps.git(["rev-parse", ref]),
-      );
+      await prove(parts, job, head, await project.git(["rev-parse", ref]));
       sha = head;
-      landing.deps.store.persist(job, { deliveredSha: sha });
+      store.persist(job, { deliveredSha: sha });
       return polled;
     }
     throw new AttentionError(
@@ -109,7 +95,7 @@ export async function follow(
   // Resume re-checks the forge (or the local base) before acting.
   let polled = await poll();
   while (!signal.aborted) {
-    await landing.deps.online?.();
+    await outage.waitOpen();
     if (signal.aborted) return;
     // A delivery that got no answer (its push, request or enable failed) may have opened the request without auto-merge:
     // that is our doing, not a human's, so deliver again, which reuses the request and enables it.
@@ -123,20 +109,20 @@ export async function follow(
           config.landing === "push" && !job.pr
             ? forge.closeIssue?.(job.number)
             : undefined;
-        landing.deps.store.persist(job, {
+        store.persist(job, {
           status: "landed",
           ...(config.landing === "push" && !job.pr && { landedByPush: true }),
           ...(closing && { closePending: true }),
         });
         if (closing)
           await closing().then(
-            () => landing.deps.store.persist(job, { closePending: undefined }),
+            () => store.persist(job, { closePending: undefined }),
             (error) =>
               console.error(
                 `[issue #${job.number}] could not close the issue, will retry: ${(error as Error).message}`,
               ),
           );
-        landing.deps.store.landedThisRun.add(job.number);
+        store.landedThisRun.add(job.number);
         waiting.end?.();
         await landing.noteLanded(job);
         console.log(`[issue #${job.number}] landed on ${job.baseBranch}`);
@@ -147,46 +133,48 @@ export async function follow(
         let result;
         try {
           result = await landing.serial(() =>
-            deliver(landing.deps, issue, job, sha, signal),
+            deliver(parts, issue, job, sha, signal),
           );
         } catch (error) {
           if (signal.aborted) return; // an interrupt, not a failure
           if (
             !(error instanceof MergeFixNeeded) &&
             !(error instanceof AttentionError) &&
-            (await landing.deps.offlineAfter?.(error))
+            (await outage.offlineAfter(error))
           )
             break; // Offline: nothing counts; the loop top waits for the network.
           if (error instanceof PushFailed) {
             // Online, forgeFailed ends a run whose call fails for an hour; without it, six failures end the landing.
-            if (!landing.deps.failed && ++failures > 5) throw error.cause;
+            if (!retries(parts) && ++failures > 5) throw error.cause;
             // A failed base read says nothing about the push or a pending auto-merge enable.
             const base = error instanceof BaseFailed;
             if (!base) enableFailed = true;
             console.error(
               `[issue #${job.number}] push failed, will retry: ${error.message}`,
             );
-            sha = (await pushed(landing.deps, job)) ?? sha;
-            const backoff = await landing.deps.failed?.(
-              `${base ? "base" : "deliver"} #${job.number}`,
-              error.cause,
-            );
+            sha = (await pushed(parts, job)) ?? sha;
+            const backoff =
+              retries(parts) &&
+              (await outage.failed(
+                `${base ? "base" : "deliver"} #${job.number}`,
+                error.cause,
+              ));
             if (backoff) await clock.wait(backoff, signal);
             break;
           }
           landing.uncommitted.delete(job.number);
           if (!(error instanceof MergeFixNeeded)) throw error;
           return await mergeFix(
-            landing.deps,
+            parts,
             job,
             error.fix,
-            await pushed(landing.deps, job),
+            await pushed(parts, job),
           );
         }
         if (!result) return;
         failures = 0;
         enableFailed = false;
-        landing.deps.recovered?.(`deliver #${job.number}`);
+        outage.recovered(`deliver #${job.number}`);
         waitedMs = 0;
         sha = result.sha;
         const { delivered } = result;
@@ -211,12 +199,12 @@ export async function follow(
           continue;
         }
         if (delivered.state === "waiting") {
-          landing.deps.store.persist(job, {
+          store.persist(job, {
             status:
               config.landing === "hold" || job.holdReason
                 ? "approved"
                 : "landing",
-            pr: landing.deps.forge.request ? delivered.url : undefined,
+            pr: outage.forge.request ? delivered.url : undefined,
           });
           console.log(`[issue #${job.number}] ${delivered.url}`);
           if (config.landing === "hold" || job.holdReason) return "approved";
@@ -242,17 +230,17 @@ export async function follow(
         );
       case "ci-failed":
         return await mergeFix(
-          landing.deps,
+          parts,
           job,
           {
             trigger: "ci-failed",
             checks: polled.checks,
           },
-          await pushed(landing.deps, job),
+          await pushed(parts, job),
         );
     }
     const started = clock.now();
-    waiting.end ??= landing.deps.timing?.span("wait", job.number, {
+    waiting.end ??= project.timing?.span("wait", job.number, {
       kind: "landing",
       reason: polled.state,
     });

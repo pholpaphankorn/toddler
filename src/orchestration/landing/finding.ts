@@ -1,5 +1,4 @@
 // Owns landing a written finding and an approved plan through the landing setting; leaves numbering, the file's shape and the commit's contents to the tracker.
-import type { Config } from "../../domain/config/index.ts";
 import type { Delivered, Forge } from "../../adapters/forge/index.ts";
 import {
   once,
@@ -13,7 +12,7 @@ import {
 // A forge that filed the issue itself has nothing to land: no delivery is returned.
 // A push onto a base that moved writes the finding again on the new base.
 export async function landFinding(
-  deps: { tracker: Tracker; forge: Forge; config: Pick<Config, "landing"> },
+  deps: { tracker: Tracker; forge: Forge },
   finding: NewIssue,
   role: string,
   label: "toddler" | "adult",

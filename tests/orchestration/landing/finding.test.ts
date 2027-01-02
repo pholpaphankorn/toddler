@@ -113,7 +113,6 @@ test("landing=push lands on the base branch directly", async () => {
     {
       tracker,
       forge: new NoneForge(repo.root, command),
-      config: { landing: "push" },
     },
     finding(),
     "testing",
@@ -142,13 +141,7 @@ test("landing=request hands the branch to the forge as a request", async () => {
       { state: "waiting", url: "u" }
     ),
   } as unknown as Forge;
-  await landFinding(
-    { tracker, forge, config: { landing: "request" } },
-    finding(),
-    "testing",
-    "adult",
-    "main",
-  );
+  await landFinding({ tracker, forge }, finding(), "testing", "adult", "main");
   assert.equal(seen[0].branch, "toddler/finding-42");
   assert.equal(repo.git("rev-parse", "main"), mainBefore);
   assert.doesNotMatch(
@@ -202,7 +195,7 @@ test("landing=hold still hands the branch to the forge", async () => {
     ),
   } as unknown as Forge;
   const out = await landFinding(
-    { tracker, forge, config: { landing: "hold" } },
+    { tracker, forge },
     finding(),
     "testing",
     "toddler",
@@ -233,7 +226,7 @@ test("a finding is numbered from the fetched ref and written again when the push
     ),
   } as unknown as Forge;
   const out = await landFinding(
-    { tracker, forge, config: { landing: "push" } },
+    { tracker, forge },
     finding(),
     "testing",
     "toddler",
@@ -283,7 +276,7 @@ test("every moved delivery discards its undelivered branch", async () => {
     deliver: async () => ({ state: "moved" }),
   } as unknown as Forge;
   const out = await landFinding(
-    { tracker, forge, config: { landing: "push" } },
+    { tracker, forge },
     finding(),
     "testing",
     "toddler",
@@ -306,7 +299,7 @@ test("an uncertain delivery retries the exact held commit", async () => {
       return { state: "waiting", url: "u" };
     },
   } as unknown as Forge;
-  const deps = { tracker, forge, config: { landing: "request" as const } };
+  const deps = { tracker, forge };
   await assert.rejects(
     landFinding(deps, item, "testing", "toddler", "main"),
     /request lookup failed/,

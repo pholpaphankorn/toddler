@@ -1,7 +1,13 @@
 import test from "node:test";
 import { summarize } from "../../../src/domain/outcome/index.ts";
 import assert from "node:assert/strict";
-import { fixture, issue, parked, usage } from "../../runner-fixture.ts";
+import {
+  fixture,
+  issue,
+  parked,
+  usage,
+  fillSlots,
+} from "../../runner-fixture.ts";
 import { fakeClock, recordFindings } from "../../fakes.ts";
 import type { Config } from "../../../src/domain/config/index.ts";
 import type { Seams } from "../../runner-fixture.ts";
@@ -55,19 +61,19 @@ test("a finder stage runs on the landed base branch with the review role's model
       verification: "",
     };
   };
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].finder, true);
   assert.equal(seen[0].job.baseSha, "base");
   assert.match(seen[0].job.branch, /^toddler\/finder-/);
   assert.equal(seen[0].role, "review");
-  assert.equal(seen[0].model, runner.config.roles.review.models.codex);
+  assert.equal(seen[0].model, runner.project.config.roles.review.models.codex);
   assert.deepEqual(
     written.map((f) => f.title),
     ["Broken thing"],
   );
-  assert.equal(runner.finders.busy, false);
+  assert.equal(runner.activity.finding, false);
 });
 
 test("a malformed findings block is dropped by the shape check", async () => {
@@ -78,10 +84,10 @@ test("a malformed findings block is dropped by the shape check", async () => {
     stdout: "<sandcastle-findings>{nope",
     verification: "",
   });
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.deepEqual(written, []);
-  assert.equal(runner.state.droppedFindings, 1);
+  assert.equal(runner.store.state.droppedFindings, 1);
 });
 
 test("a finder stage starts only when no issue is ready and nothing waits to land", async () => {
@@ -99,17 +105,17 @@ test("a finder stage starts only when no issue is ready and nothing waits to lan
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   tracker.issues = async () => [issue(1)];
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   assert.equal(finders, 0, "an issue is ready");
   await Promise.all(tracked);
 
   tracker.issues = async () => [];
-  runner.landingJobs.add(9);
-  await runner.fill("main", track);
+  const endLanding = runner.activity.beginLanding(9);
+  await fillSlots(runner, "main", track);
   assert.equal(finders, 0, "a job is landing");
-  runner.landingJobs.clear();
+  endLanding();
 
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(finders, 1);
 });
@@ -125,7 +131,7 @@ test("a run without the testing loop starts no finder", async () => {
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(finders, 0);
 });
@@ -139,14 +145,14 @@ test("a second finder stage waits while one is running", async () => {
     await parked(release.signal);
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  await runner.fill("main", track);
-  await runner.fill("main", track);
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
+  await fillSlots(runner, "main", track);
+  await fillSlots(runner, "main", track);
   assert.equal(finders, 1);
   release.abort();
   await Promise.all(tracked);
   // One finder per run: an idle run with both loops on still ends.
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(finders, 1);
 });
@@ -163,10 +169,10 @@ test("a running finder holds a slot, so a ready issue waits for it", async () =>
     await parked(release.signal);
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  await runner.fill("main", track);
-  assert.ok(runner.finders.busy);
+  await fillSlots(runner, "main", track);
+  assert.ok(runner.activity.finding);
   tracker.issues = async () => [issue(1)];
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   assert.equal(impls, 0);
   release.abort();
   await Promise.all(tracked);
@@ -189,7 +195,7 @@ test("a finder does not start when its provider has no spare quota", async () =>
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(finders, 0);
 });
@@ -205,7 +211,7 @@ test("a finder stops at a deadline it cannot fit, whatever the stage timeout", a
     finders++;
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(finders, 0);
 });
@@ -252,7 +258,7 @@ test("a finder session that edits and commits leaves the base branch unchanged",
       },
     },
   );
-  await runner.fill("main", track);
+  await fillSlots(runner, "main", track);
   await Promise.all(tracked);
   assert.equal(created.length, 1);
   assert.match(created[0].branch, /^toddler\/finder-/);
@@ -321,7 +327,7 @@ const idleRun = (lastBaseline?: (now: number) => number) => {
     return { log: "", sha: "base", stdout: block(), verification: "" };
   };
   if (lastBaseline)
-    runner.state.lastBaselineSession = new Date(
+    runner.store.state.lastBaselineSession = new Date(
       lastBaseline(clock.now()),
     ).toISOString();
   tracker.issues = async () => [];

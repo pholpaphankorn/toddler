@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
 import {
@@ -129,10 +129,10 @@ async function file(
   ).runner;
   await deliverFinding(
     {
-      state: runner.state,
-      tracker: runner.tracker,
-      config: runner.config,
-      forge: runner.forge,
+      state: runner.store.state,
+      tracker: runner.outage.tracker,
+      config: runner.project.config,
+      forge: runner.outage.forge,
       now: () => Date.now(),
       runId: "run",
       save: () => {},
@@ -344,13 +344,13 @@ async function pass(over: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const f = fixture({ loops: ["security"] }, { root: r.root }).runner;
   // The weekly red team is not due at the pass time, so a quiet run stays quiet.
-  f.state.lastRedTeam = new Date(
+  f.store.state.lastRedTeam = new Date(
     Date.parse("2026-01-10T00:00:00Z"),
   ).toISOString();
   let now = Date.parse("2026-01-10T00:00:00Z");
   const scanned = await runScans(scanners, exec, r.root);
   const base = {
-    state: f.state,
+    state: f.store.state,
     clock: () => now,
     commit: "c1",
     vault: new PrivateVault(),
@@ -370,7 +370,7 @@ async function pass(over: Record<string, unknown> = {}) {
   };
   return {
     calls,
-    state: f.state,
+    state: f.store.state,
     run: async (
       extra: {
         now?: number;
@@ -384,7 +384,7 @@ async function pass(over: Record<string, unknown> = {}) {
       const chosen =
         pick ??
         securityDecide(
-          f.state,
+          f.store.state,
           { alerts: scanned.alerts, changed },
           ["src/proxy.ts"],
           new Set(),
@@ -420,7 +420,7 @@ test("scans run on the host without an agent; the secret itself never reaches th
   const quiet = captureConsole("error");
   const tracked: Promise<void>[] = [];
   try {
-    await made.runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(made.runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
   } finally {
     quiet.restore();

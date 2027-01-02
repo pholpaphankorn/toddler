@@ -100,7 +100,7 @@ test("a rate limit another call starts before delivery holds the delivery too", 
     // Another poll hits the limit after landing's last base lookup, before the delivery call.
     if (limitedAt === undefined && state.jobs[1]?.status === "approved") {
       limitedAt = clock.now();
-      void runner.forgeFailed("poll #9", new Error("HTTP 429"));
+      void runner.outage.failed("poll #9", new Error("HTTP 429"));
     }
     return result;
   };
@@ -154,7 +154,7 @@ test("forge none surfaces a local startup error at once, without backing off", a
   };
   const started = clock.now();
   await assert
-    .rejects(runner.defaultBranch(), /Check out a branch/)
+    .rejects(runner.backlog.defaultBranch(), /Check out a branch/)
     .finally(restore);
   assert.ok(clock.now() - started < 1000);
 });
@@ -171,6 +171,6 @@ test("defaultBranch reads the Parent Controls rules from the run's real base ref
     },
   );
   const base = await forge.base("main");
-  await runner.defaultBranch();
+  await runner.backlog.defaultBranch();
   assert.deepEqual(refs, [base.ref]);
 });

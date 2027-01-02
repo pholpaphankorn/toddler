@@ -1,19 +1,19 @@
 import test from "node:test";
-import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
+import { savedPrompt } from "../../../../src/infrastructure/utils/index.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { config, fixture, usage } from "../../runner-fixture.ts";
-import { fakeClock } from "../../fakes.ts";
-import type { Job } from "../../../src/orchestration/runner/index.ts";
-import { Quotas } from "../../../src/domain/quota/index.ts";
-import { providerAdapters } from "../../../src/adapters/providers/index.ts";
+import { config, fixture, usage } from "../../../runner-fixture.ts";
+import { fakeClock } from "../../../fakes.ts";
+import type { Job } from "../../../../src/orchestration/runner/index.ts";
+import { Quotas } from "../../../../src/domain/quota/index.ts";
+import { providerAdapters } from "../../../../src/adapters/providers/index.ts";
 import {
   FINDER_MINUTES,
   StageCancelled,
   StageFailure,
-} from "../../../src/orchestration/stage/index.ts";
+} from "../../../../src/orchestration/stage/index.ts";
 
 // Intent: the rules of a stage call under a reservation stay as they were while the call moves to its own file
 // (spec 24, item 6). These two rules had no test: removing either one left the whole suite passing.
@@ -39,16 +39,14 @@ for (const { what, finder, needs } of [
         started = true;
         return { sha: "", stdout: "", verification: "" };
       };
-      const reservation = runner.scheduler.reserve("codex", "test");
-      const stage = runner.stage(
+      const reservation = runner.agents.scheduler.reserve("codex", "test");
+      const stage = runner.agents.stage({
         job,
-        "codex",
-        "implementation",
-        savedPrompt(""),
+        role: "implementation",
+        prompt: savedPrompt(""),
         reservation,
-        false,
         finder,
-      );
+      });
       if (starts) await stage;
       else await assert.rejects(stage, StageCancelled);
       reservation.release();
@@ -80,15 +78,14 @@ test("a stage that ends cancelled, at a usage limit or on a failed login closes 
       fakeStage.impl = async () => {
         throw error;
       };
-      const reservation = runner.scheduler.reserve("codex", "test");
+      const reservation = runner.agents.scheduler.reserve("codex", "test");
       await assert.rejects(
-        runner.stage(
+        runner.agents.stage({
           job,
-          "codex",
-          "implementation",
-          savedPrompt(""),
+          role: "implementation",
+          prompt: savedPrompt(""),
           reservation,
-        ),
+        }),
       );
       reservation.release();
     }

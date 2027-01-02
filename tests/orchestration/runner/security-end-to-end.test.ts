@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { config, fixture } from "../../runner-fixture.ts";
+import { config, fixture, fillSlots } from "../../runner-fixture.ts";
 import { command } from "../../../src/infrastructure/utils/index.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
@@ -131,7 +131,7 @@ function session(
           // A host failure while the run stops, after the scratch repository is made stuck.
           if (hostFailure && options.cwd !== r.root) {
             chmodSync(join(options.cwd, ".git"), 0o555);
-            runner.stopping.abort();
+            runner.control.stop();
             throw new HostError("host failed while stopping");
           }
           return {
@@ -159,7 +159,7 @@ function session(
                 chmodSync(join(sandboxes.at(-1)!.cwd, ".git"), 0o555);
               // The run is stopped while the stuck scratch repository is still in place.
               if (interrupt) {
-                runner.stopping.abort();
+                runner.control.stop();
                 throw new StageCancelled("stopped by the run");
               }
               const stdout = `<sandcastle-findings>${JSON.stringify({ findings: [private_] })}</sandcastle-findings>`;
@@ -192,7 +192,7 @@ function session(
     const stderr = captureConsole("error");
     try {
       const tracked: Promise<void>[] = [];
-      await runner.fill("main", (p) => tracked.push(p));
+      await fillSlots(runner, "main", (p) => tracked.push(p));
       await Promise.all(tracked);
     } finally {
       stdout.restore();
@@ -249,7 +249,7 @@ test("through the runner, a private finding stays out of public files and logs; 
   const local = join(r.root, ".sandcastle/security/private.jsonl");
   assert.match(readFileSync(local, "utf8"), /parseBlob/);
   assert.ok(!tracked(r).some((f) => f.startsWith(".sandcastle/security")));
-  assert.ok(s.runner.state.lastThreatModel);
+  assert.ok(s.runner.store.state.lastThreatModel);
 });
 
 test("without private advisories the loop stops for a person, now and in later runs", async () => {
@@ -298,7 +298,7 @@ test("the weekly red team runs in a scratch repository, never the project", asyn
     s.prompts[0]!,
     /disposable scratch repository at .*toddler-redteam-/,
   );
-  assert.ok(s.runner.state.lastRedTeam);
+  assert.ok(s.runner.store.state.lastRedTeam);
   assert.ok(!s.prompts[0]!.includes(r.root));
   const scratch = /(\/\S*toddler-redteam-[^\s`'"]*?)[.,;:]?(?=\s|$)/m.exec(
     s.prompts[0]!,
@@ -386,7 +386,7 @@ test("a red-team scratch repository that will not go fails the run, and the slot
     await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
       removalErrors.includes(error.code ?? ""),
     );
-    assert.equal(s.runner.finders.busy, false);
+    assert.equal(s.runner.activity.finding, false);
   } finally {
     s.unstick();
   }
@@ -410,7 +410,7 @@ test("an interruption with a stuck scratch repository keeps the removal failure 
     await assert.rejects(s.run(), (error: NodeJS.ErrnoException) =>
       removalErrors.includes(error.code ?? ""),
     );
-    assert.equal(s.runner.finders.busy, false);
+    assert.equal(s.runner.activity.finding, false);
   } finally {
     s.unstick();
   }
@@ -432,7 +432,7 @@ test("an interruption with a host failure and a stuck scratch repository keeps t
   );
   try {
     await assert.rejects(s.run(), HostError);
-    assert.equal(s.runner.finders.busy, false);
+    assert.equal(s.runner.activity.finding, false);
   } finally {
     s.unstick();
   }

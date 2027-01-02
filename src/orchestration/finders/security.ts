@@ -39,7 +39,6 @@ import {
 import type { StageFailure } from "../stage/index.ts";
 import type { FinderRole, RoleHost } from "./contract.ts";
 import { deliverFinding } from "../finding-gate/index.ts";
-import { gateFor } from "./frame.ts";
 
 // The weekly red team: a session of its own, in a scratch repository.
 export type RedTeamDue = { reason: "red-team" };
@@ -134,18 +133,20 @@ function removeScratch(dir: string | undefined) {
 // The security role. Scans run once per run on the host, with no agent; a session starts only for a new alert, a sensitive change, the weekly threat model or the weekly red team. A session that failed is not retried in the run, and a stop holds until the run ends.
 export function securityRole(
   host: RoleHost,
-  scan: SecurityScan = () => runScans(scanners, hostExec, host.deps.root),
+  scan: SecurityScan = () =>
+    runScans(scanners, hostExec, host.parts.project.root),
 ): FinderRole {
-  const { deps } = host;
+  const { project, control, outage, agents, store } = host.parts;
+  const { state } = store;
   const tried = new Set<string>();
   let halted = false;
   let scanned:
     { alerts: Alert[]; failed: string[]; changed: string[] } | undefined;
-  const file = join(deps.root, ".sandcastle/security/private.jsonl");
+  const file = join(project.root, ".sandcastle/security/private.jsonl");
   const ignored = (): boolean => {
     try {
       execFileSync("git", ["check-ignore", "-q", file], {
-        cwd: deps.root,
+        cwd: project.root,
         stdio: "ignore",
       });
       return true;
@@ -159,7 +160,7 @@ export function securityRole(
     async startIfDue(baseBranch, baseSha, track) {
       if (halted) return false;
       // Without private advisories, details wait in the local file for a person; nothing more runs until that is dealt with.
-      if (!advisoriesSupported(deps.config.forge)) {
+      if (!advisoriesSupported(project.config.forge)) {
         let pending = false;
         try {
           pending = statSync(file).size > 0;
@@ -174,12 +175,12 @@ export function securityRole(
       }
       if (!scanned) {
         const { alerts, failed } = await scan();
-        const since = deps.state.securityCommit;
+        const since = state.securityCommit;
         let changed: string[] = [];
         if (since)
           try {
             changed = (
-              await deps.git(["diff", "--name-only", `${since}..${baseSha}`])
+              await project.git(["diff", "--name-only", `${since}..${baseSha}`])
             )
               .split("\n")
               .filter(Boolean);
@@ -190,15 +191,15 @@ export function securityRole(
       }
       const seen = scanned;
       const pick = securityDecide(
-        deps.state,
+        state,
         seen,
-        deps.config.securityPaths,
+        project.config.securityPaths,
         tried,
-        deps.clock.now(),
+        project.clock.now(),
       );
       if (!pick) return false;
       const redTeam = pick.session.reason === "red-team";
-      const now = deps.clock.now();
+      const now = project.clock.now();
       const job = {
         number: 0,
         branch: `toddler/security-${now}`,
@@ -233,7 +234,7 @@ export function securityRole(
             try {
               if (redTeam) {
                 scratch = createScratch();
-                assertDisposable(scratch, deps.root, (dir) =>
+                assertDisposable(scratch, project.root, (dir) =>
                   execFileSync("git", ["remote"], {
                     cwd: dir,
                     encoding: "utf8",
@@ -243,16 +244,16 @@ export function securityRole(
                 );
               }
               const result = await securityPass({
-                state: deps.state,
-                clock: () => deps.clock.now(),
+                state,
+                clock: () => project.clock.now(),
                 commit: baseSha,
                 vault,
                 own: await projectInstructions(
-                  deps.root,
-                  deps.config.roles.security.prompt,
+                  project.root,
+                  project.config.roles.security.prompt,
                 ),
                 to: {
-                  advisories: advisoriesSupported(deps.config.forge),
+                  advisories: advisoriesSupported(project.config.forge),
                   file,
                   isIgnored: ignored,
                   append: (path, text) => {
@@ -262,25 +263,23 @@ export function securityRole(
                   vault,
                 },
                 agent: async (prompt) => {
-                  const stage = await deps.stage(
+                  const stage = await agents.stage({
                     job,
-                    reservation.provider,
-                    "security",
+                    role: "security",
                     prompt,
                     reservation,
-                    false,
-                    true,
-                    scratch,
-                  );
+                    finder: true,
+                    repo: scratch,
+                  });
                   log = stage.log;
-                  deps.endStage(job, "completed");
+                  agents.endStage(job, "completed");
                   return stage.stdout;
                 },
                 verify: async (finding) =>
                   ((
-                    await deps.stages.replay?.(
+                    await agents.stages.replay?.(
                       [finding],
-                      deps.state,
+                      state,
                       // A red-team finding reproduces in its scratch repository, which is gone afterwards.
                       scratch ? "main" : baseBranch,
                       signal,
@@ -293,7 +292,7 @@ export function securityRole(
                   // Only now do the details exist in the vault; mask the session's own log.
                   scrub(log);
                   await deliverFinding(
-                    { ...gateFor(deps, "security"), agent: shared },
+                    { ...host.gate("security"), agent: shared },
                     undefined,
                     baseSha,
                     baseBranch,
@@ -301,7 +300,7 @@ export function securityRole(
                   );
                 },
               });
-              deps.save();
+              store.save();
               if (result.stop) {
                 halted = true;
                 console.error(`[security] stopped: ${result.stop}`);

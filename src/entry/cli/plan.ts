@@ -17,10 +17,11 @@ export async function plan(
     const runner = runnerFor(wired, { deadline });
     await wired.quotas.refresh();
     // Only the files tracker reads issues from the base; a forge's issues are its own.
-    if (!trackerFacts[config.issues].onForge) await runner.defaultBranch(true);
+    if (!trackerFacts[config.issues].onForge)
+      await runner.backlog.defaultBranch(true);
     const pass = previewFill(
-      runner.scheduler,
-      await runner.candidates(true),
+      runner.agents.scheduler,
+      await runner.planning.candidates(true),
       wired.state.jobs,
     );
     const { open, blockedBy, timing } = await timingFor(runner, wired);
@@ -34,12 +35,12 @@ export async function plan(
     console.log(
       wired.flags.json
         ? JSON.stringify(
-            planJson(runner.scheduler, pass, adults, timing),
+            planJson(runner.agents.scheduler, pass, adults, timing),
             null,
             2,
           )
         : planText(
-            runner.scheduler,
+            runner.agents.scheduler,
             pass,
             adults,
             timing,

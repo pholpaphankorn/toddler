@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture, issue } from "../../runner-fixture.ts";
+import { fixture, issue, isolatedIssues } from "../../runner-fixture.ts";
 import { fakeClock } from "../../fakes.ts";
 import type { Job } from "../../../src/orchestration/runner/index.ts";
 import type { Command } from "../../../src/infrastructure/utils/index.ts";
@@ -60,10 +60,10 @@ test("budgeted forge calls charge the account budget", async () => {
   for (const f of [fa, fb])
     f.forge.base = async () => ({ branch: "main", ref: "main" });
   const start = clock.t;
-  await a.budgeted().forge.base("main");
-  await b.budgeted().forge.base("main");
+  await a.outage.forge.base("main");
+  await b.outage.forge.base("main");
   assert.equal(clock.t, start);
-  await a.budgeted().forge.base("main");
+  await a.outage.forge.base("main");
   assert.deepEqual(sleeps, [3_600_000]);
 });
 
@@ -83,11 +83,11 @@ test("a rate-limit reply in one run holds the other run until the real reset", a
     return { branch: "main", ref: "main" };
   };
   fb.forge.base = async () => ({ branch: "main", ref: "main" });
-  await withConsole("log", () => a.budgeted().forge.base("main"));
+  await withConsole("log", () => a.outage.forge.base("main"));
   // A has slept out its own wait; put the clock back to see B held.
   clock.t = before;
   sleeps.length = 0;
-  await b.budgeted().forge.base("main");
+  await b.outage.forge.base("main");
   assert.deepEqual(sleeps, [20 * 60_000]);
   assert.equal(clock.t, reset);
 });
@@ -121,11 +121,11 @@ function held() {
 const pause = () => new Promise((r) => setTimeout(r, 20));
 
 test("an interrupt during a budget hold leaves the job without attention", async () => {
-  const { runner, interrupt } = held();
-  await runner.account!.charge({ rest: 3 });
+  const { runner, account, interrupt } = held();
+  await account!.charge({ rest: 3 });
   const job = { number: 1, status: "implementing" } as unknown as Job;
-  const run = runner.attend(issue(1), job, async () => {
-    await runner.budgeted().forge.base("main");
+  const run = isolatedIssues(runner).attend(issue(1), job, async () => {
+    await runner.outage.forge.base("main");
   });
   await pause();
   interrupt();
@@ -134,26 +134,25 @@ test("an interrupt during a budget hold leaves the job without attention", async
 });
 
 test("a graceful stop does not cut short a delivery held on the budget", async () => {
-  const { runner, interrupt } = held();
-  await runner.account!.charge({ rest: 3 });
+  const { runner, account, interrupt } = held();
+  await account!.charge({ rest: 3 });
   let settled = false;
-  const call = runner
-    .budgeted()
-    .forge.deliver({} as never)
+  const call = runner.outage.forge
+    .deliver({} as never)
     .catch((e: Error) => e)
     .finally(() => (settled = true));
   await pause();
   interrupt();
   await pause();
   assert.equal(settled, false);
-  runner.cancelDelivery();
+  runner.control.forceStop();
   assert.match(String(await call), /stopped while waiting/);
 });
 
 test("a call costing more than the bucket's cap fails at once", async () => {
-  const { a } = twoRuns({ rest: 5, graphql: 5 });
+  const { fa } = twoRuns({ rest: 5, graphql: 5 });
   await assert.rejects(
-    a.account!.charge({ rest: 10 }),
+    fa.account!.charge({ rest: 10 }),
     /more than the rest budget/,
   );
 });
@@ -162,9 +161,9 @@ test("a GraphQL-only method is charged to the GraphQL bucket", async () => {
   const { clock, sleeps, a, fa } = twoRuns({ rest: 5, graphql: 1 });
   fa.forge.hasRequest = async () => false;
   const start = clock.t;
-  await a.budgeted().forge.hasRequest("x");
+  await a.outage.forge.hasRequest("x");
   assert.equal(clock.t, start);
-  await a.budgeted().forge.hasRequest("x");
+  await a.outage.forge.hasRequest("x");
   assert.deepEqual(sleeps, [3_600_000]);
 });
 
@@ -175,9 +174,9 @@ test("a quota poll still runs while a call waits on the budget", async () => {
     poll: async () => void polls++,
   }));
   fa.forge.base = async () => ({ branch: "main", ref: "main" });
-  await a.account!.charge({ rest: 1 });
-  const before = a.rateLimitedMs;
-  await a.budgeted().forge.base("main");
+  await fa.account!.charge({ rest: 1 });
+  const before = a.outage.report().rateLimitedMs;
+  await a.outage.forge.base("main");
   assert.ok(polls >= 1);
-  assert.equal(a.rateLimitedMs - before, 3_600_000);
+  assert.equal(a.outage.report().rateLimitedMs - before, 3_600_000);
 });

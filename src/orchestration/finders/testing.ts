@@ -17,24 +17,27 @@ import {
   finderPrompt,
   parseCharter,
 } from "./testing-prompt.ts";
-import { gateFor, readAt, stopped } from "./frame.ts";
+import { readAt, stopped } from "./frame.ts";
 
 export function testingRole(host: RoleHost): FinderRole {
-  const { deps } = host;
+  const { project, control, outage, agents, store } = host.parts;
+  const { state } = store;
   // A trigger whose session has been tried this run is not tried again in it.
   const attempted = new Set<string>();
   return {
     loop: "testing",
     async startIfDue(baseBranch, baseSha, track) {
-      const open = await deps.read("fill testing", () => deps.tracker.issues());
-      const due = await deps.read("fill testing", () =>
-        testingDue(deps.state, deps.tracker, open, deps.clock.now()),
+      const open = await outage.read("fill testing", () =>
+        outage.tracker.issues(),
+      );
+      const due = await outage.read("fill testing", () =>
+        testingDue(state, outage.tracker, open, project.clock.now()),
       );
       if (!due) return false;
       // A failed session leaves its trigger unspent for the next run, but is not retried within this one.
       const key =
         due.reason === "baseline"
-          ? `baseline:${new Date(deps.clock.now()).toDateString()}`
+          ? `baseline:${new Date(project.clock.now()).toDateString()}`
           : `spec:${due.landed.join(",")}`;
       if (attempted.has(key)) return false;
       return startTesting(
@@ -60,8 +63,9 @@ function startTesting(
   track: Track,
   attempted: Set<string>,
 ): boolean {
-  const { deps } = host;
-  const now = deps.clock.now();
+  const { project, control, outage, agents, store } = host.parts;
+  const { state } = store;
+  const now = project.clock.now();
   // A throwaway branch on the landed base, never an issue branch.
   const job = {
     number: 0,
@@ -82,9 +86,12 @@ function startTesting(
       started: () => attempted.add(key),
       async body({ signal: stopping, reservation }) {
         const ended = new AbortController();
-        if (deps.deadline !== undefined)
-          deps.clock
-            .wait(Math.max(0, deps.deadline - deps.clock.now()), ended.signal)
+        if (control.deadline !== undefined)
+          project.clock
+            .wait(
+              Math.max(0, control.deadline - project.clock.now()),
+              ended.signal,
+            )
             .then(
               () => {
                 if (!ended.signal.aborted) deadline.abort();
@@ -96,9 +103,13 @@ function startTesting(
           let liveBase = "";
           let liveBranch = baseBranch;
           try {
-            const base = await deps.forge.base(baseBranch);
+            const base = await outage.forge.base(baseBranch);
             if (base.branch) {
-              await deps.git(["rev-parse", "--verify", `${base.ref}^{commit}`]);
+              await project.git([
+                "rev-parse",
+                "--verify",
+                `${base.ref}^{commit}`,
+              ]);
               liveBase = base.branch === baseBranch ? baseSha : "";
               liveBranch = base.branch;
             }
@@ -110,14 +121,14 @@ function startTesting(
             job.baseBranch = liveBranch;
           }
           const liveBudget =
-            deps.deadline === undefined
+            control.deadline === undefined
               ? 30 * 60_000
               : Math.min(
                   30 * 60_000,
                   Math.max(
                     0,
-                    (deps.deadline -
-                      deps.clock.now() -
+                    (control.deadline -
+                      project.clock.now() -
                       FINDER_MINUTES * 60_000) /
                       2,
                   ),
@@ -125,34 +136,33 @@ function startTesting(
           const live =
             liveBase && liveBudget > 0
               ? await liveTest(
-                  deps.root,
+                  project.root,
                   liveBase,
                   signal,
                   liveBudget,
-                  deps.gitCommand,
+                  project.gitCommand,
                 )
               : undefined;
           await deliverFinding(
-            gateFor(deps, "testing"),
+            host.gate("testing"),
             live,
             liveBase,
             liveBranch,
             signal,
           );
-          const result = await deps.stage(
+          const result = await agents.stage({
             job,
-            reservation.provider,
-            "review",
-            joinPrompts(
+            role: "review",
+            prompt: joinPrompts(
               [
                 finderPrompt(
                   await projectInstructions(
-                    deps.root,
-                    deps.config.roles.testing.prompt,
+                    project.root,
+                    project.config.roles.testing.prompt,
                   ),
                   job.baseBranch,
                   job.baseSha,
-                  deps.state.lastFinderSession,
+                  state.lastFinderSession,
                 ),
                 live
                   ? live.passed
@@ -168,42 +178,41 @@ function startTesting(
               live?.passed ? "\n" : "",
             ),
             reservation,
-            false,
-            true,
-          );
-          deps.endStage(job, "completed");
+            finder: true,
+          });
+          agents.endStage(job, "completed");
           // Only a session that ran spends its trigger; a failed one is tried again.
-          markSession(deps.state, due, deps.clock.now());
-          deps.save();
+          markSession(state, due, project.clock.now());
+          store.save();
           const charter = parseCharter(result.stdout);
           const checked = checkTestingRules(
             charter,
-            checkFindings(result.stdout, deps.state),
+            checkFindings(result.stdout, state),
           );
           const replayed =
-            (await deps.stages.replay?.(
+            (await agents.stages.replay?.(
               checked.kept,
-              deps.state,
+              state,
               liveBranch,
               signal,
             )) ?? checked.kept;
           if (replayed.length)
             await deliverFinding(
               {
-                ...gateFor(deps, "testing"),
+                ...host.gate("testing"),
                 agent: replayed,
-                read: readAt(deps.root, job.baseSha),
+                read: readAt(project.root, job.baseSha),
               },
               undefined,
               liveBase,
               liveBranch,
               signal,
             );
-          deps.state.droppedFindings =
-            (deps.state.droppedFindings ?? 0) + checked.dropped;
+          state.droppedFindings =
+            (state.droppedFindings ?? 0) + checked.dropped;
           if (charter && charter !== "red base")
-            deps.state.lastFinderSession = startedAt;
-          deps.save();
+            state.lastFinderSession = startedAt;
+          store.save();
         } finally {
           ended.abort();
         }

@@ -11,19 +11,20 @@ import {
 } from "../refactoring/index.ts";
 import type { FinderRole, RoleHost } from "./contract.ts";
 import { deliverFinding } from "../finding-gate/index.ts";
-import { gateFor, readAt, stopped } from "./frame.ts";
+import { readAt, stopped } from "./frame.ts";
 
 export function refactoringRole(host: RoleHost): FinderRole {
-  const { deps } = host;
+  const { project, control, outage, agents, store } = host.parts;
+  const { state } = store;
   // A failed session is not retried within this run.
   let tried = false;
   return {
     loop: "refactoring",
     async startIfDue(baseBranch, baseSha, track) {
       if (tried) return false;
-      const due = refactoringDue(deps.state, deps.clock.now());
+      const due = refactoringDue(state, project.clock.now());
       if (!due) return false;
-      const now = deps.clock.now();
+      const now = project.clock.now();
       // A read-only session in its own branch name, never an issue branch.
       const job = {
         number: 0,
@@ -43,45 +44,43 @@ export function refactoringRole(host: RoleHost): FinderRole {
             tried = true;
           },
           async body({ signal, reservation }) {
-            const result = await deps.stage(
+            const result = await agents.stage({
               job,
-              reservation.provider,
-              "refactoring",
-              refactoringPrompt(
+              role: "refactoring",
+              prompt: refactoringPrompt(
                 await projectInstructions(
-                  deps.root,
-                  deps.config.roles.refactoring.prompt,
+                  project.root,
+                  project.config.roles.refactoring.prompt,
                 ),
                 baseBranch,
                 baseSha,
-                hostHotspots(deps.root, baseSha),
+                hostHotspots(project.root, baseSha),
               ),
               reservation,
-              false,
-              true,
-            );
-            deps.endStage(job, "completed");
+              finder: true,
+            });
+            agents.endStage(job, "completed");
             const checked = checkRefactoring(
-              checkFindings(result.stdout, deps.state),
+              checkFindings(result.stdout, state),
             );
-            deps.state.droppedFindings =
-              (deps.state.droppedFindings ?? 0) + checked.dropped;
+            state.droppedFindings =
+              (state.droppedFindings ?? 0) + checked.dropped;
             // The shared replay gate keeps the order, so blockers stay ahead of what they block.
             const replayed =
-              (await deps.stages.replay?.(
+              (await agents.stages.replay?.(
                 checked.kept,
-                deps.state,
+                state,
                 baseBranch,
                 signal,
               )) ?? checked.kept;
             // The cadence is marked after the replay: a session that fails before it is due again.
-            markRefactoring(deps.state, due, deps.clock.now());
-            deps.save();
+            markRefactoring(state, due, project.clock.now());
+            store.save();
             await deliverFinding(
               {
-                ...gateFor(deps, "refactoring"),
+                ...host.gate("refactoring"),
                 agent: replayed,
-                read: readAt(deps.root, baseSha),
+                read: readAt(project.root, baseSha),
               },
               undefined,
               baseSha,

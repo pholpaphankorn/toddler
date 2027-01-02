@@ -31,7 +31,7 @@ test("hasRequest is asked once per issue across fill passes", async () => {
   };
   for (let pass = 0; pass < 3; pass++)
     assert.deepEqual(
-      (await runner.candidates()).map((i) => i.number),
+      (await runner.planning.candidates()).map((i) => i.number),
       [1],
     );
   assert.deepEqual(asked.sort(), ["toddler/issue-1", "toddler/issue-2"]);

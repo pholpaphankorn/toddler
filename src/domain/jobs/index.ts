@@ -121,7 +121,7 @@ export function saveState(path: string, state: State): void {
   renameSync(`${path}.tmp`, path);
 }
 
-// Work that needs a human (or a fresh run) before it can go on; Runner records it on the job.
+// Work that needs a human (or a fresh run) before it can go on; the implement-review loop records it on the job.
 export class AttentionError extends Error {
   reason: NonNullable<Job["attention"]>["reason"];
   log?: string;
@@ -136,7 +136,7 @@ export class AttentionError extends Error {
   }
 }
 
-// The jobs of a run, shared by Runner and Landing: holds them, saves a change, and remembers what landed this run.
+// The jobs of a run, shared by its steps and Landing: holds them, saves a change, and remembers what landed this run.
 // It holds no rules about which status follows which.
 export class JobStore {
   state: State;

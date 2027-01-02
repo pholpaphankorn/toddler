@@ -1,13 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "../../runner-fixture.ts";
-import { fakeClock } from "../../fakes.ts";
+import { fakeClock, fakeForge } from "../../fakes.ts";
 import { forgeTokenVariables } from "../../../src/adapters/forge/index.ts";
 import { stageEnvironment } from "../../../src/entry/cli/sandbox-env.ts";
-import {
-  budgetedForge,
-  budgetedTracker,
-} from "../../../src/orchestration/runner/budget.ts";
+import type { Outage } from "../../../src/orchestration/runner/outage/index.ts";
 import { captureConsole } from "../../capture-console.ts";
 
 const WINDOW = 15 * 60_000;
@@ -15,13 +12,15 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 // A counting fake forge serving `limit` calls per window and answering HTTP 429 beyond it.
 // `served` is what it answered, `attempts` every call that reached it. The cooldown ends only when `reset()` runs.
-function setup(initial: number) {
+// `overrides` are methods of that forge a test scripts itself.
+function setup(initial: number, overrides: Record<string, unknown> = {}) {
   let limit = initial;
   const clock = fakeClock();
   const { runner, forge } = fixture(
     { landing: "request" },
     {
       clock,
+      forge: fakeForge([], { none: false }, overrides),
       gh: async () => {
         throw new Error("gh: down");
       },
@@ -59,10 +58,18 @@ function setup(initial: number) {
   };
 }
 
-// The implement-review loop uses the runner's own forge; a finder loop gets its own view of the same runner.
+// Whether a rate-limit sleep is running now: whoever waits for the forge to open is still waiting a turn later.
+const coolingDown = async (outage: Outage) => {
+  let open = false;
+  void outage.waitOpen().then(() => (open = true));
+  await tick();
+  return !open;
+};
+
+// Both loops call the run's one budgeted forge.
 const loops = (runner: ReturnType<typeof setup>["runner"]) => ({
-  implement: runner.forge,
-  finder: runner.budgeted().forge,
+  implement: runner.outage.forge,
+  finder: runner.outage.forge,
 });
 
 test("a finder loop stops calling once the implement loop's 429 starts the cooldown", async () => {
@@ -105,7 +112,10 @@ test("a cooldown the finder starts holds back the implement loop's calls", async
     const first = finder.hasRequest("f");
     await tick();
     assert.equal(t.attempts.length, 1);
-    assert.ok(runner.limited, "the finder's 429 started a cooldown");
+    assert.ok(
+      await coolingDown(runner.outage),
+      "the finder's 429 started a cooldown",
+    );
     lift();
     const second = implement.hasRequest("a");
     await tick();
@@ -119,37 +129,36 @@ test("a cooldown the finder starts holds back the implement loop's calls", async
 });
 
 test("the budget wraps only the async forge calls and leaves the synchronous ones alone", () => {
-  const { runner, restore } = setup(1);
+  const { runner, restore } = setup(1, {
+    closeIssue: () => () => Promise.resolve(1),
+    doctorChecks: () => [],
+    tracker: {},
+  });
   try {
-    const tracker = runner.tracker;
+    const tracker = runner.outage.tracker;
     assert.equal(typeof tracker.branch(7), "string");
     assert.ok(!String(tracker.branch(7)).includes("[object Promise]"));
-    const forge = budgetedForge(runner, {
-      closeIssue: () => () => Promise.resolve(1),
-      doctorChecks: () => [],
-      tracker: {},
-    } as never) as { closeIssue(n: number): () => Promise<number> };
-    assert.equal(typeof forge.closeIssue(1), "function");
-    assert.ok(budgetedTracker(runner, {}));
+    assert.equal(typeof runner.outage.forge.closeIssue!(1), "function");
+    assert.ok(runner.outage.forge.tracker);
   } finally {
     restore();
   }
 });
 
 test("lineage and the close function closeIssue returns wait out a cooldown", async () => {
-  const { runner, t, lift, reset, restore } = setup(0);
+  const seen: string[] = [];
+  const { runner, t, lift, reset, restore } = setup(0, {
+    closeIssue: () => async () => void seen.push("close"),
+    tracker: { lineage: async () => void seen.push("lineage") },
+  });
   try {
-    const seen: string[] = [];
-    const forge = budgetedForge(runner, {
-      closeIssue: () => async () => void seen.push("close"),
-      tracker: { lineage: async () => void seen.push("lineage") },
-    } as never) as {
+    const forge = runner.outage.forge as unknown as {
       closeIssue(n: number): () => Promise<void>;
       tracker: { lineage(n: number): Promise<void> };
     };
-    const first = runner.forge.hasRequest("x");
+    const first = runner.outage.forge.hasRequest("x");
     await tick();
-    assert.ok(runner.limited);
+    assert.ok(await coolingDown(runner.outage));
     lift();
     const pending = [forge.tracker.lineage(1), forge.closeIssue(1)()];
     await tick();
@@ -164,16 +173,18 @@ test("lineage and the close function closeIssue returns wait out a cooldown", as
 });
 
 test("a write that fails ambiguously is not asked again", async () => {
-  const { runner, restore } = setup(1);
+  let calls = 0;
+  const { runner, restore } = setup(1, {
+    deliver: async () => {
+      calls++;
+      throw new Error("socket hang up");
+    },
+  });
   try {
-    let calls = 0;
-    const forge = budgetedForge(runner, {
-      deliver: async () => {
-        calls++;
-        throw new Error("socket hang up");
-      },
-    } as never) as { deliver(job: object): Promise<unknown> };
-    await assert.rejects(forge.deliver({}), /socket hang up/);
+    await assert.rejects(
+      runner.outage.forge.deliver({} as never),
+      /socket hang up/,
+    );
     assert.equal(calls, 1);
   } finally {
     restore();

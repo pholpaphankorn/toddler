@@ -1,6 +1,6 @@
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 
 const REPRODUCE =
   "a test reproduces this and fails on the base branch, then passes";
@@ -49,7 +49,7 @@ function night(reply: () => string = () => answer()) {
   };
   const fill = async () => {
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => void tracked.push(p));
+    await fillSlots(runner, "main", (p) => void tracked.push(p));
     await Promise.all(tracked);
   };
   return {
@@ -91,7 +91,7 @@ test("the last issue of a spec landing starts a session, an unfinished spec does
       reviewRounds: 0,
       mergeFixRounds: 0,
     }) as never;
-  runner.state.jobs[5] = job(5);
+  runner.store.state.jobs[5] = job(5);
   tracker.lineage = async () => ({ spec: 1, blockers: [] });
   tracker.issues = async () => [
     { number: 6, title: "next", labels: ["blocked"] },
@@ -116,7 +116,10 @@ test("the testing session uses the review role's models", async () => {
   const n = night();
   await n.fill();
   assert.deepEqual(n.sessions, [
-    { role: "review", model: n.runner.config.roles.review.models.codex },
+    {
+      role: "review",
+      model: n.runner.project.config.roles.review.models.codex,
+    },
   ]);
 });
 

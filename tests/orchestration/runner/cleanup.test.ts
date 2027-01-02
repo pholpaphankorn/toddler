@@ -2,8 +2,13 @@ import { summarize } from "../../../src/domain/outcome/index.ts";
 import { savedPrompt } from "../../../src/infrastructure/utils/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue } from "../../runner-fixture.ts";
-import type { Job, Runner } from "../../../src/orchestration/runner/index.ts";
+import {
+  fixture,
+  issue,
+  fillSlots,
+  isolatedIssues,
+} from "../../runner-fixture.ts";
+import type { Job, Run } from "../../../src/orchestration/runner/index.ts";
 import { join } from "node:path";
 import { AttentionError } from "../../../src/domain/jobs/index.ts";
 import {
@@ -19,7 +24,7 @@ import { withConsole } from "../../capture-console.ts";
 // The disk drops as each scheduled run starts, so the run's own disk gate sees the drop.
 const dropDiskOnRun =
   (drop: () => void) =>
-  (run: Runner["scheduler"]["run"]): Runner["scheduler"]["run"] =>
+  (run: Run["agents"]["scheduler"]["run"]): Run["agents"]["scheduler"]["run"] =>
   (reservation, action) =>
     run(reservation, async (signal) => {
       drop();
@@ -37,7 +42,7 @@ test("a failed disk space read preserves the original failure", async () => {
     },
   );
   await assert.rejects(
-    runner.retryDisk(async () => {
+    runner.workspace.retry(async () => {
       throw original;
     }),
     (error) => error === original,
@@ -62,7 +67,7 @@ test("typed stage disk exhaustion retries even when repository space is healthy"
       verification: "",
     };
   };
-  await runner.work(issue(1), "main", "main");
+  await isolatedIssues(runner).work(issue(1), "main", "main");
   assert.equal(attempts, 2);
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
@@ -96,7 +101,7 @@ test("landing retries a disk-full close after space returns", async () => {
   clock.wait = async () => {
     free = 6_000_000_000;
   };
-  await runner.land(issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.equal(attempts, 2);
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(state.jobs[1].attention, undefined);
@@ -118,14 +123,13 @@ test("shutdown during a disk read prevents the reserved stage from starting", as
     started = true;
     return { sha: "", stdout: "", verification: "" };
   };
-  const reservation = runner.scheduler.reserve("codex", "test");
-  const stage = runner.stage(
-    { number: 1 } as Job,
-    "codex",
-    "implementation",
-    savedPrompt(""),
+  const reservation = runner.agents.scheduler.reserve("codex", "test");
+  const stage = runner.agents.stage({
+    job: { number: 1 } as Job,
+    role: "implementation",
+    prompt: savedPrompt(""),
     reservation,
-  );
+  });
   while (!resolve) await new Promise((r) => setImmediate(r));
   interrupt();
   resolve(6_000_000_000);
@@ -158,7 +162,7 @@ test("disk exhaustion during a stage waits and retries without charging the issu
       verification: "",
     };
   };
-  await runner.work(issue(1), "main", "main");
+  await isolatedIssues(runner).work(issue(1), "main", "main");
   assert.equal(attempts, 2);
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
@@ -192,7 +196,7 @@ test("a disk-full initial state save retries the job after space returns", async
         : "done",
     verification: "",
   });
-  await runner.work(issue(1), "main", "main");
+  await isolatedIssues(runner).work(issue(1), "main", "main");
   assert.equal(state.jobs[1].status, "approved");
   assert.equal(state.jobs[1].attention, undefined);
   assert.ok(writes > 1);
@@ -217,10 +221,10 @@ test("disk wait polls quota while another agent is running", async () => {
   quotas.refresh = async () => {
     polls.push(now);
   };
-  const reservation = runner.scheduler.reserve("codex", "test");
+  const reservation = runner.agents.scheduler.reserve("codex", "test");
   let finish!: () => void;
   let running = false;
-  const agent = runner.scheduler.run(reservation, async () => {
+  const agent = runner.agents.scheduler.run(reservation, async () => {
     running = true;
     await new Promise<void>((resolve) => {
       finish = resolve;
@@ -234,7 +238,7 @@ test("disk wait polls quota while another agent is running", async () => {
     await wait(ms, signal);
     if (now >= 300_000) free = 6_000_000_000;
   };
-  await runner.fill("main", () => {});
+  await fillSlots(runner, "main", () => {});
   assert.ok(running);
   finish();
   await agent;
@@ -275,8 +279,8 @@ test("disk wait retries deferred backlog cleanup before measuring space", async 
     }
     await wait(ms, signal);
   };
-  await runner.sweep();
-  await runner.fill("main", () => {});
+  await runner.workspace.sweep();
+  await fillSlots(runner, "main", () => {});
   assert.equal(reads >= 3, true);
   assert.ok(events.some((e) => e[1] === "worktree" && e[2] === "remove"));
   assert.equal(waits, 1);
@@ -312,15 +316,15 @@ test("a stage waits for connectivity lost during a disk wait", async () => {
     await wait(ms, signal);
   };
   const impl = fakeStage.impl;
-  const startedOffline: (number | undefined)[] = [];
+  const startedOffline: boolean[] = [];
   fakeStage.impl = async (...args) => {
-    startedOffline.push(runner.offlineSince);
+    startedOffline.push(runner.outage.isOffline());
     return impl(...args);
   };
   const outcome = await runner.run("main");
   assert.ok(outcome.offlineMs >= 300_000, "the run waited for the connection");
   assert.ok(startedOffline.length > 0);
-  assert.ok(startedOffline.every((since) => since === undefined));
+  assert.ok(startedOffline.every((offline) => !offline));
   assert.equal(state.jobs[1].status, "approved");
 });
 
@@ -384,7 +388,7 @@ test("landing waits again after base lookup before delivery", async () => {
     assert.ok(free >= 5_000_000_000);
     return deliver(...args);
   };
-  await runner.land(issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.equal(state.jobs[1].status, "landed");
 });
 
@@ -418,7 +422,7 @@ test("landing waits before closing an approved local issue with a current base",
     if (ms === 300_000 && !signal?.aborted) free = 6_000_000_000;
     await wait(ms, signal);
   };
-  await runner.land(issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.ok(closed);
 });
 
@@ -548,7 +552,7 @@ test("landing waits for disk before preparing its verification", async () => {
     }
     await wait(ms, signal);
   };
-  await runner.land(issue(1));
+  await isolatedIssues(runner).land(issue(1));
   assert.equal(waits, 2);
   assert.ok(verified);
   assert.ok(events.some((e) => e[1] === "worktree" && e[2] === "add"));
@@ -587,7 +591,7 @@ test("disk recovery does not retry an ENOSPC message when disk is healthy", asyn
   const { runner } = fixture({}, { freeSpace: async () => 6_000_000_000 });
   let attempts = 0;
   await assert.rejects(
-    runner.retryDisk(async () => {
+    runner.workspace.retry(async () => {
       attempts++;
       throw new Error("expected ENOSPC");
     }),
@@ -606,7 +610,7 @@ test("a typed disk-full error waits before retrying even when repository disk is
     waits++;
   };
   let attempts = 0;
-  await runner.retryDisk(async () => {
+  await runner.workspace.retry(async () => {
     if (++attempts === 1)
       throw Object.assign(new Error("full"), { code: "ENOSPC" });
   });
@@ -625,14 +629,14 @@ test("the disk floor comes from the option: below it a stage waits with disk low
   clock.wait = async (ms, signal) => {
     if (ms === 5 * 60_000 && !signal?.aborted) {
       assert.equal(events.filter((e) => e[0] === "stage").length, 0);
-      sawLow = runner.diskLow;
+      sawLow = runner.workspace.report().diskLow;
       free = 25_000_000_000;
     }
     await wait(ms, signal);
   };
   const outcome = await runner.run("main");
   assert.ok(sawLow);
-  assert.equal(runner.diskLow, false);
+  assert.equal(runner.workspace.report().diskLow, false);
   assert.equal(state.jobs[1].status, "landed");
   assert.equal(outcome.diskLow, undefined);
 });
@@ -676,7 +680,7 @@ test("the night cleanup runs before the disk gate decides, and its report surviv
   assert.equal(state.jobs[1].status, "landed");
   assert.ok(passes >= 2, "a later pass ran");
   assert.deepEqual(
-    runner.leftovers?.removed.map((l) => l.path),
+    runner.workspace.report().leftovers?.removed.map((l) => l.path),
     ["/old"],
   );
 });
@@ -699,7 +703,7 @@ test("a run that ends while disk is low says so in its summary", async () => {
 
 const worktree = (branch: string) =>
   join(
-    fixture().runner.root,
+    fixture().runner.project.root,
     ".sandcastle/worktrees",
     branch.replaceAll("/", "-"),
   );

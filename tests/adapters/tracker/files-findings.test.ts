@@ -13,7 +13,7 @@ import {
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import type { NewIssue } from "../../../src/adapters/tracker/index.ts";
 
-// Direct tests of the files tracker's finding writes and adult history, read straight from git, with no Runner.
+// Direct tests of the files tracker's finding writes and adult history, read straight from git, with no run.
 
 const finding = (
   title: string,

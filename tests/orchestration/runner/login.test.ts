@@ -4,7 +4,7 @@ import { config, fixture, issue, usage } from "../../runner-fixture.ts";
 import { fakeClock } from "../../fakes.ts";
 import { Quotas } from "../../../src/domain/quota/index.ts";
 import { StageFailure } from "../../../src/orchestration/runner/index.ts";
-import { renewBeforeStage } from "../../../src/orchestration/runner/logins.ts";
+import { renewBeforeStage } from "../../../src/orchestration/runner/agents/logins.ts";
 import { providerAdapters } from "../../../src/adapters/providers/index.ts";
 import type { Config, Provider } from "../../../src/domain/config/index.ts";
 import { withConsole } from "../../capture-console.ts";
@@ -188,8 +188,14 @@ test("two parallel stages failing on login together share one renewal and both r
     },
   });
   tracker.issues = async () => [
-    issue(1, [runner.config.issueLabel, runner.config.parallelLabel]),
-    issue(2, [runner.config.issueLabel, runner.config.parallelLabel]),
+    issue(1, [
+      runner.project.config.issueLabel,
+      runner.project.config.parallelLabel,
+    ]),
+    issue(2, [
+      runner.project.config.issueLabel,
+      runner.project.config.parallelLabel,
+    ]),
   ];
   providerAdapters.codex.renewLogin = async () => {
     renewed.push("codex");

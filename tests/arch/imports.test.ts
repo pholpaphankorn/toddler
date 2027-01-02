@@ -3,21 +3,28 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
-import { importsOf, repo, sources } from "./source.ts";
+import { importsOf, repo, repoPath, sources } from "./source.ts";
 
-/** Imports that reach a file inside a folder, other than its index.ts, from outside that folder. */
+// Nested folders any code may import by their index.ts: a few files need one provider's own behaviour, such as where its login comes from, which the providers' shared index.ts does not offer.
+const openFolders = ["adapters/providers/claude", "adapters/providers/codex"];
+
+/** Imports that reach a folder's internal file from outside that folder, or a folder nested in a job folder (`<layer>/<job>/`) from outside that job folder. */
 function violations(root: string): string[] {
   const found: string[] = [];
-  for (const file of sources(root)) {
-    for (const target of importsOf(file)) {
-      const folder = dirname(target);
-      if (folder === resolve(root) || target.endsWith(`${sep}index.ts`))
-        continue;
-      if (!file.startsWith(folder + sep)) {
-        found.push(`${relative(root, file)} imports ${relative(root, target)}`);
-      }
+  for (const path of sources(root)) {
+    const file = repoPath(root, path);
+    for (const target of importsOf(path).map((t) => repoPath(root, t))) {
+      const folders = target.split("/").slice(0, -1);
+      const folder = folders.join("/");
+      const job = folders.slice(0, 2).join("/");
+      const outside = (dir: string) => !file.startsWith(`${dir}/`);
+      const internalFile =
+        folder !== "" && !target.endsWith("/index.ts") && outside(folder);
+      const nestedFolder =
+        folder !== job && !openFolders.includes(folder) && outside(job);
+      if (internalFile || nestedFolder) found.push(`${file} imports ${target}`);
     }
   }
   return found;
@@ -67,15 +74,45 @@ test("an import of a folder's internal file is caught", () => {
     'import { x } from "../a/inner.ts";\nimport "../a/index.ts";\n',
   );
   assert.deepEqual(violations(root), ["b/index.ts imports a/inner.ts"]);
+
+  // A folder nested in a job folder is internal to the job, its index.ts included.
+  const layer = join(root, "layer");
+  mkdirSync(join(layer, "job", "part"), { recursive: true });
+  mkdirSync(join(layer, "job", "sibling"));
+  mkdirSync(join(layer, "other"));
+  writeFileSync(
+    join(layer, "job", "part", "index.ts"),
+    "export const y = 1;\n",
+  );
+  writeFileSync(
+    join(layer, "job", "sibling", "index.ts"),
+    'import { y } from "../part/index.ts";\n',
+  );
+  writeFileSync(
+    join(layer, "other", "index.ts"),
+    'import { y } from "../job/part/index.ts";\n',
+  );
+  assert.deepEqual(violations(root), [
+    "b/index.ts imports a/inner.ts",
+    "layer/other/index.ts imports layer/job/part/index.ts",
+  ]);
 });
 
 // The run loop asks the finder registry for sessions; it names no finder loop and reaches no role's folder.
 test("the run loop names no finder loop and imports no role's folder", () => {
-  const loop = join(repo, "src", "orchestration", "runner", "index.ts");
+  const root = join(repo, "src", "orchestration", "runner");
+  const files = sources(root);
+  // Named so the guard cannot go on passing over a folder the loop has left.
+  assert.ok(files.includes(join(root, "loop", "start-work.ts")));
   const loopNames = /["'`](testing|refactoring|security)["'`]/;
-  assert.doesNotMatch(readFileSync(loop, "utf8"), loopNames);
-  const reached = importsOf(loop).filter((target) =>
-    /[\\/](security|refactoring|findings)[\\/]/.test(target),
+  assert.deepEqual(
+    files.filter((file) => loopNames.test(readFileSync(file, "utf8"))),
+    [],
   );
+  const reached = files
+    .flatMap(importsOf)
+    .filter((target) =>
+      /[\\/](security|refactoring|findings)[\\/]/.test(target),
+    );
   assert.deepEqual(reached, []);
 });

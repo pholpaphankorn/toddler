@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { command } from "../../../src/infrastructure/utils/index.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
@@ -113,7 +113,7 @@ function sessions(repo: ReturnType<typeof scratch>) {
   const run = async (findings: object[]) => {
     answer = findings;
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     await Promise.all(tracked);
     return runner;
   };
@@ -137,7 +137,10 @@ test("a testing session writes one issue, and the same session again writes noth
   try {
     const first = sessions(repo);
     const runner = await first([finding("flaky")]);
-    assert.ok(runner.state.lastFinderSession, "a named charter saves its time");
+    assert.ok(
+      runner.store.state.lastFinderSession,
+      "a named charter saves its time",
+    );
     const issues = await read(repo).issues();
     assert.equal(issues.length, 1);
     const body = issues[0]!.body ?? "";
@@ -242,7 +245,7 @@ test("a failed live test and an agent finding in one session file one issue each
       titles.some((t) => /flaky/.test(t)),
       titles.join(", "),
     );
-    assert.ok(runner.state.lastFinderSession);
+    assert.ok(runner.store.state.lastFinderSession);
   } finally {
     rmSync(repo.root, { recursive: true, force: true });
   }

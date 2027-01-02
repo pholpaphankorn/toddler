@@ -116,7 +116,8 @@ test("fresh checkout recovers held Parent Controls requests in request and push 
           return next(file, args, options);
         },
     );
-    await runner.resume("main");
+    runner.backlog.begin("main");
+    await runner.backlog.resume();
     assert.match(state.jobs[7].holdReason!, /waiting for phol to merge/);
     assert.equal(state.jobs[7].holdReviewedSha, "head7");
   }
@@ -153,7 +154,8 @@ test("landing push adopts no open request and deletes no branch: their heads wer
         return next(file, args, options);
       },
   );
-  await runner.resume("main");
+  runner.backlog.begin("main");
+  await runner.backlog.resume();
   assert.deepEqual(state.jobs, {});
   assert.deepEqual(pushes, []);
 });

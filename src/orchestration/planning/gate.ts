@@ -1,14 +1,16 @@
-// Owns the planning gate before selection: the format check and its safe repairs, the plan and its approval, and the one read-only planning agent call. Leaves the run loop and the candidate list to the Runner, the agent's session to the stage, and the writes themselves to the tracker and landing.
-import type { Config } from "../../domain/config/index.ts";
-import type { State } from "../../domain/jobs/index.ts";
+// Owns the planning gate before selection: the format check and its safe repairs, the plan and its approval, and the one read-only planning agent call. Leaves the run loop and which issues may start to runner/, the agent's session to the stage, and the writes themselves to the tracker and landing.
 import type { Issue } from "../../domain/issues/index.ts";
-import type { Forge } from "../../adapters/forge/index.ts";
-import type { Plan } from "../../domain/jobs/index.ts";
+import type { JobStore, Plan } from "../../domain/jobs/index.ts";
 import type { PlanTiming } from "../estimates/index.ts";
-import type { StageRunner } from "../stage/index.ts";
-import type { Scheduler } from "../scheduler/index.ts";
+import type {
+  Agents,
+  Backlog,
+  Control,
+  Outage,
+  Project,
+} from "../runner/index.ts";
 import type { Prompt } from "../../infrastructure/utils/index.ts";
-import { once, type Tracker } from "../../adapters/tracker/index.ts";
+import { once } from "../../adapters/tracker/index.ts";
 import { providerAdapters } from "../../adapters/providers/index.ts";
 import type { ProviderAdapter } from "../../adapters/providers/index.ts";
 import { landFinding, landPlan } from "../landing/index.ts";
@@ -34,26 +36,21 @@ import {
   type Planner,
 } from "./index.ts";
 
-// What the gate reads from the Runner. Each member is read when used, so a collaborator replaced on the Runner is the one the gate calls.
-export interface PlanningDeps {
-  readonly config: Config;
-  readonly state: State;
-  save(): void;
-  readonly tracker: Tracker;
-  readonly forge: Forge;
-  readonly scheduler: Pick<Scheduler, "planParallel" | "modelFor" | "reserve">;
-  stages(): StageRunner;
-  stopSignal(): AbortSignal;
-  baseBranch(): string;
-  // The open issues the run may select now, without the ones the format check holds back.
-  candidates(): Promise<Issue[]>;
-  lineage(issue: Issue): Promise<{ blockers?: number[] }>;
-  git(args: string[]): Promise<string>;
+// The parts of the run the gate uses, and what planning alone is given.
+export interface PlanningParts {
+  readonly project: Project;
+  readonly control: Control;
+  readonly outage: Outage;
+  readonly agents: Agents;
+  readonly store: JobStore;
+  readonly backlog: Backlog;
+  readonly inputs?: PlanningInputs;
+}
+export interface PlanningInputs {
+  // The planning stage, called once before loops select work; none: the queue keeps its own order.
   readonly planner?: Planner;
+  // Estimates and the night forecast handed to the planner as evidence; may fail or be absent.
   readonly planTiming?: () => Promise<PlanTiming>;
-  readonly loops: readonly string[];
-  deadline(): number | undefined;
-  now(): number;
 }
 
 // The first configured provider whose adapter states it can run read-only; undefined when none does.
@@ -83,19 +80,20 @@ export class PlanningGate {
   private heldForFormat = new Set<number>();
   private reportedDraftFormat = new Map<number, string>();
 
-  private readonly deps: PlanningDeps;
+  private readonly parts: PlanningParts;
 
-  constructor(deps: PlanningDeps) {
-    this.deps = deps;
+  constructor(parts: PlanningParts) {
+    this.parts = parts;
   }
 
   // Whether this run has a planner; without one, the gate only checks formats.
   get enabled(): boolean {
-    return this.deps.planner !== undefined;
+    return this.parts.inputs?.planner !== undefined;
   }
 
-  // Drops the issues the format check holds back from selection.
-  withoutHeld(found: Issue[]): Issue[] {
+  // The backlog's issues that may start now, without the ones the format check left malformed or blocked this run: the base may not show the fix yet.
+  async candidates(preview = false): Promise<Issue[]> {
+    const found = await this.parts.backlog.candidates(preview);
     return this.heldForFormat.size
       ? found.filter((i) => !this.heldForFormat.has(i.number))
       : found;
@@ -107,23 +105,27 @@ export class PlanningGate {
     signal: AbortSignal,
   ): Promise<string | undefined> {
     const provider = readOnlyProvider(
-      this.deps.config.providers,
+      this.parts.project.config.providers,
       providerAdapters,
     );
     if (provider === undefined) return undefined;
-    const model = this.deps.scheduler.modelFor("planning", provider);
-    const stages = this.deps.stages();
+    const model = this.parts.agents.scheduler.modelFor("planning", provider);
+    const { stages } = this.parts.agents;
     if (model === undefined || !stages.score) return undefined;
-    const base = await this.deps.forge.base(this.deps.baseBranch());
-    const sha = await this.deps.git(["rev-parse", base.ref]);
-    const reservation = this.deps.scheduler.reserve(provider, model);
+    const base = await this.parts.outage.forge.base(this.parts.backlog.branch);
+    const sha = await this.parts.project.git(["rev-parse", base.ref]);
+    const reservation = this.parts.agents.scheduler.reserve(provider, model);
     try {
       return await stages.score(
         sha,
         provider,
         model,
         prompt,
-        AbortSignal.any([signal, reservation.signal, this.deps.stopSignal()]),
+        AbortSignal.any([
+          signal,
+          reservation.signal,
+          this.parts.control.stopping,
+        ]),
       );
     } finally {
       reservation.release();
@@ -136,7 +138,7 @@ export class PlanningGate {
     inputs?: string,
   ): Promise<Plan | undefined> {
     if (!plan) return undefined;
-    const issues = (await this.deps.candidates()).sort(
+    const issues = (await this.candidates()).sort(
       (a, b) => a.number - b.number,
     );
     const queued = new Set(issues.map((i) => i.number));
@@ -144,7 +146,8 @@ export class PlanningGate {
     // Blockers outside the queue (closed ones) are not the plan's to change; they travel with every change set.
     const outside = new Map<number, number[]>();
     for (const [index, issue] of issues.entries()) {
-      const blockers = (await this.deps.tracker.lineage(issue)).blockers;
+      const blockers = (await this.parts.outage.tracker.lineage(issue))
+        .blockers;
       outside.set(
         issue.number,
         blockers.filter((b) => !queued.has(b)),
@@ -157,16 +160,16 @@ export class PlanningGate {
         priority: issue.priority ?? (label ? Number(label) : index + 1),
         dependencies: blockers.filter((b) => queued.has(b)),
         parallelSafe:
-          this.deps.config.parallelLabel !== undefined &&
-          issue.labels.includes(this.deps.config.parallelLabel),
+          this.parts.project.config.parallelLabel !== undefined &&
+          issue.labels.includes(this.parts.project.config.parallelLabel),
       });
     }
-    const approved = this.deps.state.approvedPlan;
+    const approved = this.parts.store.state.approvedPlan;
     // Priority is not read back from the tracker, so a plan already approved and applied still differs from the queue; keep using it.
     if (approved && JSON.stringify(approved.plan) === JSON.stringify(plan)) {
       if (approved.inputs !== inputs) {
         approved.inputs = inputs;
-        this.deps.save();
+        this.parts.store.save();
       }
       return approved.plan;
     }
@@ -176,11 +179,11 @@ export class PlanningGate {
     if (approved?.key === key) {
       if (approved.inputs !== inputs) {
         approved.inputs = inputs;
-        this.deps.save();
+        this.parts.store.save();
       }
       return approved.plan;
     }
-    const seen = verdict(await this.deps.tracker.knownIssues(), key);
+    const seen = verdict(await this.parts.outage.tracker.knownIssues(), key);
     if (seen === "accepted") {
       // The host, not the planner, writes the approved changes; a rejected set changes nothing and the queue stays as it is.
       try {
@@ -198,41 +201,37 @@ export class PlanningGate {
         // Only a parallel-safety grant leaves nothing to write to the tracker.
         if (applied.length)
           await landPlan(
-            { tracker: this.deps.tracker, forge: this.deps.forge },
+            this.parts.outage,
             applied,
-            this.deps.baseBranch(),
-            this.deps.stopSignal(),
+            this.parts.backlog.branch,
+            this.parts.control.stopping,
           );
       } catch (error) {
         console.error(`[planning] not applied: ${(error as Error).message}`);
         return undefined;
       }
-      this.deps.state.approvedPlan = { key, plan, inputs };
-      this.deps.save();
+      this.parts.store.state.approvedPlan = { key, plan, inputs };
+      this.parts.store.save();
       return plan;
     }
     if (seen === "unasked")
       await landFinding(
-        {
-          tracker: this.deps.tracker,
-          forge: this.deps.forge,
-          config: this.deps.config,
-        },
+        this.parts.outage,
         finding,
         "planning",
         "adult",
-        this.deps.baseBranch(),
-        this.deps.stopSignal(),
+        this.parts.backlog.branch,
+        this.parts.control.stopping,
       );
     return undefined;
   }
 
   // Before selection: report malformed issues, apply the role's safe format repairs through the tracker, and ask an adult issue for any intent that is missing, blocking the malformed issue on it.
   async checkFormat(plan: Plan | undefined, reportOnly = false): Promise<void> {
-    const queued = await this.deps.candidates();
-    const drafts = await this.deps.tracker.drafts();
+    const queued = await this.candidates();
+    const drafts = await this.parts.outage.tracker.drafts();
     const issues = [...queued, ...drafts];
-    const found = malformed(issues, this.deps.config);
+    const found = malformed(issues, this.parts.project.config);
     const isQueued = (n: number) => queued.some((i) => i.number === n);
     for (const m of found)
       if (isQueued(m.issue)) this.heldForFormat.add(m.issue);
@@ -248,14 +247,14 @@ export class PlanningGate {
     }
     this.reportedDraftFormat = reportedDrafts;
     if (reportOnly) return;
-    const tracker = this.deps.tracker;
+    const tracker = this.parts.outage.tracker;
     for (const m of found) {
       // Drafts are reported without making them eligible for selection.
       if (!isQueued(m.issue)) continue;
       const issue = issues.find((i) => i.number === m.issue)!;
       const repair = plan?.repairs
         ?.filter((r) => r.issue === m.issue)
-        .map((r) => safeRepair(issue, r, this.deps.config))
+        .map((r) => safeRepair(issue, r, this.parts.project.config))
         .find(Boolean);
       if (repair) {
         const { issue: n, ...fields } = repair;
@@ -265,7 +264,7 @@ export class PlanningGate {
         continue;
       }
       // A missing label alone is only reported: it says nothing about what is wanted.
-      const wanted = intentProblems(m, this.deps.config);
+      const wanted = intentProblems(m, this.parts.project.config);
       if (!wanted.length) continue;
       const known = await tracker.knownIssues();
       let question = intentQuestion({ ...m, problems: wanted });
@@ -279,12 +278,12 @@ export class PlanningGate {
       if (!prior)
         asked = (
           await landFinding(
-            { tracker, forge: this.deps.forge, config: this.deps.config },
+            this.parts.outage,
             finding,
             "planning",
             "adult",
-            this.deps.baseBranch(),
-            this.deps.stopSignal(),
+            this.parts.backlog.branch,
+            this.parts.control.stopping,
           )
         ).number;
       if (asked !== undefined)
@@ -297,14 +296,16 @@ export class PlanningGate {
     number: number,
     repair: { body?: string; addLabels?: string[]; blockedBy?: number[] },
   ): Promise<"applied" | undefined> {
-    const tracker = this.deps.tracker;
-    const base = once(() => this.deps.forge.base(this.deps.baseBranch()));
+    const tracker = this.parts.outage.tracker;
+    const base = once(() =>
+      this.parts.outage.forge.base(this.parts.backlog.branch),
+    );
     const landed = await tracker.writeRepair(number, repair, base);
     if (landed === "applied") return "applied";
     if (!landed) return undefined;
     try {
-      const delivered = await this.deps.forge.deliver({
-        signal: this.deps.stopSignal(),
+      const delivered = await this.parts.outage.forge.deliver({
+        signal: this.parts.control.stopping,
         branch: landed.branch,
         sha: landed.sha,
         base: (await base()).branch,
@@ -324,7 +325,7 @@ export class PlanningGate {
 
   // Planning runs before a batch of selection, and again only when the queue or settings changed since (new accepted findings, tracker edits); callers refresh only while nothing is running. It only reads; a failure or invalid plan leaves the queue as it is.
   async planFirst(): Promise<void> {
-    const planner = this.deps.planner;
+    const planner = this.parts.inputs?.planner;
     if (!planner) {
       try {
         await this.checkFormat(undefined);
@@ -336,32 +337,34 @@ export class PlanningGate {
     // Set once the view is recorded: a planner failure after that is not retried, but a failed read is.
     let viewed = false;
     try {
-      const issues = await this.deps.candidates();
+      const issues = await this.candidates();
       // A refresh with nothing left to select has nothing to plan.
       if (this.planned !== undefined && !issues.length) return;
       const open = new Set(
-        (await this.deps.tracker.issues()).map((i) => i.number),
+        (await this.parts.outage.tracker.issues()).map((i) => i.number),
       );
       const blockers: Record<number, number[]> = {};
       for (const issue of issues)
         blockers[issue.number] = (
-          (await this.deps.lineage(issue)).blockers ?? []
+          (await this.parts.backlog.lineage(issue)).blockers ?? []
         ).filter((b) => open.has(b));
       // Estimates are evidence only; without them the plan still holds.
-      const timing = await this.deps.planTiming?.().catch(() => undefined);
+      const timing = await this.parts.inputs
+        ?.planTiming?.()
+        .catch(() => undefined);
       const input = planInput(
         issues,
-        this.deps.state.jobs,
+        this.parts.store.state.jobs,
         {
-          loops: this.deps.loops,
-          stageTimeoutMinutes: this.deps.config.stageTimeoutMinutes,
-          parallelLabel: this.deps.config.parallelLabel,
+          loops: this.parts.control.loops,
+          stageTimeoutMinutes: this.parts.project.config.stageTimeoutMinutes,
+          parallelLabel: this.parts.project.config.parallelLabel,
         },
         timing,
         blockers,
       );
       const fingerprint = inputsKey(input);
-      const orphans = orphanedWork(open, this.deps.state.jobs);
+      const orphans = orphanedWork(open, this.parts.store.state.jobs);
       const view = `${fingerprint}:${orphans.join(",")}`;
       if (view === this.planned) return;
       // Toddler's own progress (an issue finished or landing, a blocker closed) only shrinks the queue: keep the plan, filtered, without calling the planner.
@@ -388,7 +391,7 @@ export class PlanningGate {
           this.plan = {
             order: this.plan.order.filter((e) => left.has(e.issue)),
           };
-        this.deps.scheduler.planParallel = new Set(
+        this.parts.agents.scheduler.planParallel = new Set(
           this.plan ? parallelWork(this.plan) : [],
         );
         return;
@@ -407,19 +410,20 @@ export class PlanningGate {
           `[planning] unfinished work no longer queued: ${orphans.map((n) => `#${n}`).join(", ")}; needs a person's judgment, not replanning. To resume planning, finish the work (status landed) or delete those jobs from .sandcastle/state.json`,
         );
         this.plan = undefined;
-        this.deps.scheduler.planParallel = new Set();
+        this.parts.agents.scheduler.planParallel = new Set();
         await this.checkFormat(undefined, true);
         return;
       }
       this.unresolved = [];
-      const saved = this.deps.state.approvedPlan;
+      const saved = this.parts.store.state.approvedPlan;
       let proposed: Plan | undefined;
       if (saved?.inputs === fingerprint) {
         proposed = saved.plan;
       } else {
         const limit = Math.min(
-          this.deps.config.stageTimeoutMinutes * 60_000,
-          (this.deps.deadline() ?? Infinity) - this.deps.now(),
+          this.parts.project.config.stageTimeoutMinutes * 60_000,
+          (this.parts.control.deadline ?? Infinity) -
+            this.parts.project.clock.now(),
         );
         proposed = await planOnce(planner, input, limit);
       }
@@ -432,13 +436,13 @@ export class PlanningGate {
         saved?.inputs === fingerprint
           ? proposed
           : await this.approve(proposed, fingerprint);
-      this.deps.scheduler.planParallel = new Set(
+      this.parts.agents.scheduler.planParallel = new Set(
         this.plan ? parallelWork(this.plan) : [],
       );
     } catch {
       if (!viewed) this.planned = undefined;
       this.plan = undefined;
-      this.deps.scheduler.planParallel = new Set();
+      this.parts.agents.scheduler.planParallel = new Set();
     }
   }
 }

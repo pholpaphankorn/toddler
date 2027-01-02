@@ -12,6 +12,7 @@ import {
   report,
   alternating,
   parked,
+  isolatedIssues,
 } from "../runner-fixture.ts";
 
 import { FilesTracker } from "../../src/adapters/tracker/index.ts";
@@ -173,12 +174,14 @@ test("a job with no reviewer waits and frees its slot, then resumes when a revie
   const run = runner.run("main");
   await until(
     () =>
-      stages.includes("2-implementation") && !!gate && !runner.working.has(1),
+      stages.includes("2-implementation") &&
+      !!gate &&
+      !runner.activity.isBusy(1),
   );
   // Issue 1 is waiting at review: not running, not needing attention.
   assert.equal(state.jobs[1].status, "review");
   assert.equal(state.jobs[1].attention, undefined);
-  assert.equal(runner.working.has(1), false);
+  assert.equal(runner.activity.isBusy(1), false);
   gate();
   const outcome = await run;
   assert.ok(stages.includes("1-review") && stages.includes("2-review"));
@@ -223,7 +226,7 @@ test("with nothing able to start, the run sleeps until wakeAt through the inject
   quotas.retryAt = () => (waits.length ? undefined : Date.now() + 60_000);
   clock.wait = async (ms, signal) => {
     // Only the sleep counts; the poll wait is armed while a stage runs.
-    if (runner.working.size) return parked(signal);
+    if (runner.activity.working.length) return parked(signal);
     waits.push(ms);
     quotas.available = () => true;
   };
@@ -253,7 +256,7 @@ function sleepingRun(
   clock.now = () => now;
   clock.wait = async (ms, signal) => {
     // The poll wait is armed while a stage runs; only sleeps move the clock.
-    if (runner.working.size) return parked(signal);
+    if (runner.activity.working.length) return parked(signal);
     waits.push(ms);
     now += ms;
     onWait?.(interrupt);
@@ -344,7 +347,7 @@ test("after a host fault, no further stage starts or delivers", async () => {
     };
   };
   const run = runner.run("main");
-  await until(() => runner.interrupted);
+  await until(() => runner.control.stopping.aborted);
   release();
   const outcome = await run;
   assert.equal(outcome.stop.kind, "host-error");
@@ -433,7 +436,7 @@ test("single provider reviews itself and resumed implementer remains sticky", as
     providers: ["claude"],
     forge: "none",
   });
-  await runner.work(issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.deepEqual(
     events
       .filter((event) => event[0] === "stage")
@@ -452,7 +455,7 @@ test("single provider reviews itself and resumed implementer remains sticky", as
     status: "implementation",
     implementer: "claude",
   };
-  await resumed.runner.work(issue(1), "main");
+  await isolatedIssues(resumed.runner).work(issue(1), "main");
   assert.deepEqual(
     resumed.events
       .filter((event) => event[0] === "stage")
@@ -466,8 +469,9 @@ test("single provider reviews itself and resumed implementer remains sticky", as
 
 test("implementation -> ranker-picked review -> push exact SHA -> PR without auto-merge by default", async () => {
   const { runner, events, state } = fixture({}, { ranker: alternating() });
-  await runner.work(issue(1), "main");
-  await runner.land(issue(1));
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(1), "main");
+  await issues.land(issue(1));
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -498,8 +502,9 @@ test("pull request reports verification passed without including its output", as
     stdout: role === "review" ? report() : "done",
     verification: "verbose test output",
   });
-  await runner.work(issue(1), "main");
-  await runner.land(issue(1));
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(1), "main");
+  await issues.land(issue(1));
   const body = events.find((event) => event[0] === "open")![5];
   assert.match(body, /Coordinator verification \(`make check`\): passed\./);
   assert.doesNotMatch(body, /verbose test output/);
@@ -537,7 +542,7 @@ test("a long verify failure keeps its last lines in attention.detail", async () 
       },
     },
   );
-  await runner.work(issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   const error = state.jobs[1].attention!.detail;
   assert.ok(error.length > 1000);
   assert.match(
@@ -585,7 +590,7 @@ test("attention detail names an early failure in a long verify", async () => {
       },
     },
   );
-  await runner.work(issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.match(
     state.jobs[1].attention!.detail,
     /not ok 1 - early failure[\s\S]*error: boom[\s\S]*# fail 1/,
@@ -613,12 +618,12 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
       { issues: "files", forge: "none" },
       { root, tracker: new FilesTracker(root) },
     );
-    const candidates = await runner.candidates();
+    const candidates = await runner.planning.candidates();
     assert.deepEqual(
       candidates.map((issue) => issue.number),
       [2],
     );
-    await runner.work(candidates[0], "main");
+    await isolatedIssues(runner).work(candidates[0], "main");
     assert.equal(state.jobs[2].status, "approved");
     assert.equal(state.jobs[2].branch, "toddler/local-2");
     assert.ok(
@@ -632,7 +637,7 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
       !events.some((event) => event[0] === "open" || event[0] === "merge"),
     );
     assert.deepEqual(
-      (await runner.candidates()).map((issue) => issue.number),
+      (await runner.planning.candidates()).map((issue) => issue.number),
       [],
     );
   } finally {
@@ -642,8 +647,9 @@ test("local issues skip closed and blocked files, never call GitHub, and stop on
 
 test("local issues with a forge open a PR that does not close a GitHub issue", async () => {
   const { runner, events, state } = fixture({ issues: "files" });
-  await runner.work(issue(7), "codex", "main");
-  await runner.land(issue(7));
+  const issues = isolatedIssues(runner);
+  await issues.work(issue(7), "codex", "main");
+  await issues.land(issue(7));
   assert.equal(state.jobs[7].status, "approved");
   const create = events.find((event) => event[0] === "open")!;
   assert.equal(create[1], "toddler/local-7");
@@ -668,7 +674,7 @@ test("quota interruption transfers unfinished implementation and uses remaining 
       verification: "",
     };
   };
-  await runner.work(issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.deepEqual(
     events.filter((event) => event[0] === "stage"),
     [
@@ -712,7 +718,7 @@ test("a ranking failure while filling stops the run and releases every reservati
   assert.equal(staged, false);
   assert.equal(state.jobs[2], undefined);
   for (const provider of providers)
-    assert.equal(runner.scheduler.running(provider), 0);
+    assert.equal(runner.agents.scheduler.running(provider), 0);
 });
 
 test("no available issue or quota terminates without starting agents", async () => {
@@ -800,24 +806,22 @@ test("same provider/role stages for different issues overlap", async () => {
     return { stdout: "", sha: "", verification: "" };
   };
   const reserve = () =>
-    runner.scheduler.reserve(
+    runner.agents.scheduler.reserve(
       "codex",
       modelList(config.roles.implementation.models.codex)[0],
     );
-  const first = runner.stage(
-    fake<Job>({ number: 1 }),
-    "codex",
-    "implementation",
-    savedPrompt("task"),
-    reserve(),
-  );
-  const second = runner.stage(
-    fake<Job>({ number: 2 }),
-    "codex",
-    "implementation",
-    savedPrompt("task"),
-    reserve(),
-  );
+  const first = runner.agents.stage({
+    job: fake<Job>({ number: 1 }),
+    role: "implementation",
+    prompt: savedPrompt("task"),
+    reservation: reserve(),
+  });
+  const second = runner.agents.stage({
+    job: fake<Job>({ number: 2 }),
+    role: "implementation",
+    prompt: savedPrompt("task"),
+    reservation: reserve(),
+  });
   await new Promise<void>((resolve) => setImmediate(resolve));
   try {
     assert.equal(active, 2);
@@ -864,16 +868,20 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
   );
   state.jobs[1] = {
     status: "implementation",
-    attention: { reason: "stage-failed", detail: "x", at: runner.started },
+    attention: {
+      reason: "stage-failed",
+      detail: "x",
+      at: new Date().toISOString(),
+    },
   } as Job;
   state.jobs[2] = { status: "landed" } as Job;
-  runner.working.set(5, { issue: issue(5), provider: "codex" });
+  runner.activity.beginWork(issue(5));
   state.jobs[6] = {
     status: "review",
     attention: { reason: "stage-failed", detail: "old", at: "2000-01-01" },
   } as Job;
   assert.deepEqual(
-    (await runner.candidates()).map((item) => item.number),
+    (await runner.planning.candidates()).map((item) => item.number),
     [6],
   );
   assert.deepEqual(checked, [4, 6]);
@@ -882,7 +890,7 @@ test("runner uses tracker and forge seams and skips finished, busy or flagged is
 test("new jobs start from the ref returned by the forge", async () => {
   const { runner, state, events, forge } = fixture({ forge: "none" });
   forge.base = async () => ({ branch: "main", ref: "refs/forge/base" });
-  await runner.work(issue(1), "main");
+  await isolatedIssues(runner).work(issue(1), "main");
   assert.ok(
     events.some(
       (event) => event[1] === "rev-parse" && event[2] === "refs/forge/base",

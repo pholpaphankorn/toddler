@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, issue, report } from "../runner-fixture.ts";
+import { fixture, issue, report, isolatedIssues } from "../runner-fixture.ts";
 import { fakeSandbox } from "../fakes.ts";
 import { GitHubForge, PushFailed } from "../../src/adapters/forge/index.ts";
 import {
@@ -469,18 +469,35 @@ test("a failing merge fix check starts another merge fix round with the check as
 });
 
 test("re-entering a job within one run keeps its failedStages", async () => {
-  const { runner, state, tracker } = fixture();
+  const { runner, state } = fixture();
   const target = issue(1);
-  tracker.issues = async () => [target];
-  await runner.run("main");
+  // Two issue loops stand for two runs.
+  await isolatedIssues(runner).work(target, "main");
   const job = state.jobs[1];
   job.failedStages = 2;
-  runner.retried.clear(); // a new run
-  await runner.attend(target, job, async () => {});
+  const next = isolatedIssues(runner);
+  await next.attend(target, job, async () => {});
   assert.equal(job.failedStages, 0);
   job.failedStages = 2;
-  await runner.attend(target, job, async () => {}); // same run, e.g. after quota returns
+  await next.attend(target, job, async () => {}); // same run, e.g. after quota returns
   assert.equal(job.failedStages, 2);
+});
+
+test("a second run on the same runner gives a job a fresh failure budget", async () => {
+  const { runner, state, tracker, fakeStage } = fixture();
+  tracker.issues = async () => [issue(1)];
+  await runner.run("main");
+  // The job is mid-stage with failures counted, as a run that died leaves it.
+  Object.assign(state.jobs[1], { status: "implementation", failedStages: 2 });
+  const failed: (number | undefined)[] = [];
+  const impl = fakeStage.impl;
+  fakeStage.impl = async (...stage) => {
+    failed.push(state.jobs[1].failedStages);
+    return impl(...stage);
+  };
+  await runner.run("main");
+  assert.deepEqual(failed, [0, 0]);
+  assert.equal(state.jobs[1].status, "approved");
 });
 
 for (const forge of ["github", "none"] as const)

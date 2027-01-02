@@ -166,11 +166,7 @@ export async function deliverFinding(
         };
         try {
           const { delivered, number } = await landFinding(
-            {
-              tracker: deps.tracker,
-              forge: deps.forge,
-              config: deps.config,
-            },
+            deps,
             item,
             deps.role,
             candidate.labels[0]!,

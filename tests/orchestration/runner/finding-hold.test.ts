@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "../../runner-fixture.ts";
+import { fixture, fillSlots } from "../../runner-fixture.ts";
 import { command } from "../../../src/infrastructure/utils/index.ts";
 import { FilesTracker } from "../../../src/adapters/tracker/index.ts";
 import { NoneForge } from "../../../src/adapters/forge/none.ts";
@@ -102,14 +102,14 @@ async function session(
   const quietError = captureConsole("error");
   try {
     const tracked: Promise<void>[] = [];
-    await runner.fill("main", (p) => tracked.push(p));
+    await fillSlots(runner, "main", (p) => tracked.push(p));
     if (loops.includes("refactoring")) await reached;
-    const before = runner.finders.busy;
+    const before = runner.activity.finding;
     release();
     await Promise.all(tracked);
     return {
       before,
-      after: runner.finders.busy,
+      after: runner.activity.finding,
       issues: await tracker.issues(),
       sessions,
     };

@@ -131,7 +131,7 @@ test("an interrupt during a hung command ends the run promptly", async () => {
       if (command !== "make check") return;
       setImmediate(() => {
         interrupt();
-        runner.scheduler.stop();
+        runner.agents.scheduler.stop();
       });
       return never();
     },
@@ -164,7 +164,7 @@ test("a hung landing verify fails as a verify with `ran past 1 h`, so a merge fi
       },
     },
   );
-  const stage = runner.stages as Stage;
+  const stage = runner.agents.stages as Stage;
   const result = await stage.verify({ number: 1 }, "abc");
   assert.equal(result.passed, false);
   assert.match((result as { output: string }).output, /ran past 1 h/);
@@ -253,7 +253,7 @@ test("a hung landing verify becomes a merge fix round and the next landing proce
 test("an interrupt during a landing verify ends the run without parking the issue", async () => {
   const { runner, state, interrupt } = landing(() => {
     interrupt();
-    runner.scheduler.stop();
+    runner.agents.scheduler.stop();
   });
   await Promise.race([
     runner.run("main"),
@@ -333,7 +333,10 @@ test("a command that floods stderr is stopped too: stderr is folded into stdout"
       },
     },
   );
-  const result = await (runner.stages as Stage).verify({ number: 1 }, "abc");
+  const result = await (runner.agents.stages as Stage).verify(
+    { number: 1 },
+    "abc",
+  );
   assert.equal(result.passed, false);
   assert.match((result as { output: string }).output, /printed over 50 MB/);
 });

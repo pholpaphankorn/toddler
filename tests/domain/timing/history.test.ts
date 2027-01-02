@@ -141,12 +141,12 @@ test("forge adult issues write opened and closed; files issues write none withou
         return [...seen.values()];
       };
     }
-    await runner.candidates();
-    await runner.candidates();
+    await runner.planning.candidates();
+    await runner.planning.candidates();
     open = [];
     // The forge history is read at most every five minutes, so the close is read a little later.
     await clock.wait(5 * 60_000);
-    await runner.candidates();
+    await runner.planning.candidates();
     if (issues === "files") {
       assert.equal(existsSync(path), false);
       continue;
@@ -161,7 +161,7 @@ test("forge adult issues write opened and closed; files issues write none withou
     // A later run reads the history: a closed adult issue is not opened again.
     open = [issue(7, ["toddler", "adult"])];
     const later = fixture(overrides, { timingPath: path, tracker, clock });
-    await later.runner.candidates();
+    await later.runner.planning.candidates();
     assert.equal(lines(path).length, 2);
   }
 });
@@ -178,7 +178,7 @@ test("an issue held for quota while other work runs still gets a wait span", asy
       scheduler: { nextPollAt: () => (working() ? Date.now() : undefined) },
     },
   );
-  working = () => runner.working.size;
+  working = () => runner.activity.working.length;
   // Both issues may run side by side, so only quota can hold the second.
   const parallel = (number: number) =>
     issue(number, ["toddler", "parallel-safe"]);
@@ -201,7 +201,7 @@ test("an issue held for quota while other work runs still gets a wait span", asy
     held ? (undefined as never) : reading(provider);
   const wait = clock.wait;
   clock.wait = async (ms, signal) => {
-    if (held && runner.working.size) {
+    if (held && runner.activity.working.length) {
       // The second wait follows a fill pass that ran while issue 1 was still running: quota returns and issue 1 finishes.
       if (polled) {
         held = false;

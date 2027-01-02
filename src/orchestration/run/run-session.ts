@@ -3,7 +3,6 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Pids } from "../../infrastructure/utils/index.ts";
 import { onStopSignal } from "../../infrastructure/sandbox/index.ts";
 import {
   endReason,
@@ -11,8 +10,10 @@ import {
   type RunOutcome,
 } from "../../domain/outcome/index.ts";
 import { notifyTerminal } from "../../adapters/terminal/index.ts";
+import { psPids, type Pids } from "../../infrastructure/utils/index.ts";
 import { reportSilentDeath, type RunLog } from "./run-log.ts";
 import { takeLock } from "./run-lock.ts";
+import type { Run } from "../runner/index.ts";
 
 // The slice of `process` a session uses; tests pass an EventEmitter-backed stand-in.
 export type Proc = Pick<
@@ -21,17 +22,14 @@ export type Proc = Pick<
 >;
 
 export interface SessionOptions {
-  runner: {
-    interrupted: boolean;
-    cancelDelivery?(): void;
-    notifyAttention?: () => void;
-    pids: Pids;
-    sweep?(): Promise<void>;
-    waitUntilReady(): Promise<boolean>;
-    waitForLockDisk(): Promise<boolean>;
-    recoverDisk(error: unknown): Promise<boolean>;
-    retryDisk<T>(action: () => Promise<T>): Promise<T>;
-    run(base: string, swept?: boolean): Promise<RunOutcome>;
+  // What a session uses of the run it holds.
+  runner: Pick<Run, "run"> & {
+    control: Pick<Run["control"], "stop" | "forceStop">;
+    workspace: Pick<
+      Run["workspace"],
+      "ready" | "waitForLockDisk" | "retry" | "sweep"
+    >;
+    issues: Pick<Run["issues"], "onAttention">;
   };
   quotas: { stop(): void };
   lockPath: string;
@@ -42,21 +40,23 @@ export interface SessionOptions {
   // Runs once the lock is held, before the run starts.
   prepare?: () => Promise<void>;
   proc?: Proc;
+  // Tells whether the process an earlier lock names is still alive.
+  pids?: Pids;
   spawn?: typeof nodeSpawn;
   notify?: (signal: AbortSignal) => void | Promise<void>;
 }
 
 // Everything around one run: lock, log, caffeinate, and the signals and crashes that end it.
 export async function runSession(o: SessionOptions): Promise<RunOutcome> {
-  const proc = o.proc ?? process;
-  const { log } = o;
+  const { log, proc = process, pids = psPids } = o;
+  const { control, workspace } = o.runner;
   let lock: Awaited<ReturnType<typeof takeLock>>;
   for (;;) {
     try {
-      lock = await takeLock(o.lockPath, o.runner.pids, log);
+      lock = await takeLock(o.lockPath, pids, log);
       try {
         await lock.write(
-          `${proc.pid}\n${(await o.runner.pids.startTime(proc.pid)) ?? ""}\n`,
+          `${proc.pid}\n${(await pids.startTime(proc.pid)) ?? ""}\n`,
           0,
           "utf8",
         );
@@ -68,7 +68,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
-      if (!(await o.runner.waitForLockDisk())) throw error;
+      if (!(await workspace.waitForLockDisk())) throw error;
     }
   }
   reportSilentDeath(log);
@@ -90,7 +90,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     pending.add(task);
     void task.finally(() => pending.delete(task));
   };
-  o.runner.notifyAttention = startNotification;
+  o.runner.issues.onAttention = startNotification;
   let notified = false;
   const notifyEnd = async () => {
     if (!notified) {
@@ -122,7 +122,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
       if (forced) return;
       forced = true;
       terminating = true;
-      o.runner.cancelDelivery?.();
+      control.forceStop();
       let finished = false;
       const timer = setTimeout(() => {
         log.line("terminal notification: timed out during forced shutdown");
@@ -142,14 +142,14 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     }
     stopping = true;
     if (signal === "SIGHUP") reason = "terminal closed";
-    o.runner.interrupted = true;
+    control.stop();
     o.quotas.stop();
     proc.exitCode = 130;
   };
   const offStop = onStopSignal(stop, proc);
   const crash = (error: unknown) => {
-    o.runner.interrupted = true;
-    o.runner.cancelDelivery?.();
+    control.stop();
+    control.forceStop();
     o.quotas.stop();
     const err = error instanceof Error ? error : new Error(String(error));
     const outcome: RunOutcome = {
@@ -177,16 +177,16 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
   try {
-    await o.runner.retryDisk(() =>
+    await workspace.retry(() =>
       mkdir(dirname(log.path), { recursive: true }).then(() => {}),
     );
-    await o.runner.sweep?.();
-    const ready = await o.runner.waitUntilReady();
-    const baseBranch = ready ? await o.runner.retryDisk(o.baseBranch) : "";
+    await workspace.sweep();
+    const ready = await workspace.ready();
+    const baseBranch = ready ? await workspace.retry(o.baseBranch) : "";
     log.line(
       `toddler ${o.version} pid ${proc.pid} providers ${o.providers.join(",")} base ${baseBranch}`,
     );
-    if (ready && o.prepare) await o.runner.retryDisk(o.prepare);
+    if (ready && o.prepare) await workspace.retry(o.prepare);
     const outcome = await o.runner.run(baseBranch, true);
     const { lines, exitCode } = summarize(outcome);
     const ended =
@@ -213,7 +213,7 @@ export async function runSession(o: SessionOptions): Promise<RunOutcome> {
     throw error;
   } finally {
     await notifyEnd();
-    o.runner.notifyAttention = undefined;
+    o.runner.issues.onAttention = undefined;
     offStop();
     proc.removeListener("uncaughtException", crash);
     proc.removeListener("unhandledRejection", crash);

@@ -1,8 +1,8 @@
 // Owns renewing a provider login on the host and turning a failed stage into a StageFailure, putting the provider to sleep on a limit. Leaves deciding when to renew and what a failure ends to stage-call.ts.
-import { providerAdapters } from "../../adapters/providers/index.ts";
-import type { Provider } from "../../domain/config/index.ts";
-import type { Reservation, Scheduler } from "../scheduler/index.ts";
-import { StageFailure } from "../stage/index.ts";
+import { providerAdapters } from "../../../adapters/providers/index.ts";
+import type { Provider } from "../../../domain/config/index.ts";
+import type { Reservation, Scheduler } from "../../scheduler/index.ts";
+import { StageFailure } from "../../stage/index.ts";
 
 // Per provider: the renewal in flight and how many have succeeded, so parallel stages share one renewal.
 export type Renewals = Map<

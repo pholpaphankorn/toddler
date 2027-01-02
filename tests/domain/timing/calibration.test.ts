@@ -26,7 +26,7 @@ test("a picked issue gets one estimated line that calibration reads back", async
     },
     { timingPath: path },
   );
-  const timing = runner.timing!;
+  const timing = runner.project.timing!;
   // Two finished issues, so a similar estimate exists.
   for (const [n, text] of [
     [8, "Fix the behavior of parsing"],
